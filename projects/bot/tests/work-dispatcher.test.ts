@@ -104,6 +104,7 @@ test("full pages are read back to back up to the pass limit, and only a pass tha
                 )
             const backend = yield* scripted([...pages(true), ...pages(false), work({}, "cursor_fresh")])
             yield* startWorkDispatcher(backend.backend, () => Effect.void)
+            yield* backend.connected(true)
             const firstPass: BackendCall[] = []
             for (let page = 0; page < workPagesPerPass; page++) firstPass.push(yield* backend.next)
             assert.deepEqual(firstPass.map(sentAt), Array(workPagesPerPass).fill(0))
@@ -201,12 +202,13 @@ test("a changed work signal dispatches at once, at most every three seconds, and
         }),
     ))
 
-test("due times from a dispatch and from mutation answers set the timer, and a safety pass runs every two minutes", () =>
+test("due times from a dispatch and from mutation answers set the timer, and a safety pass runs every ten minutes while push is connected", () =>
     run(
         Effect.gen(function* () {
             const backend = yield* scripted([work({}, null, 60000)]),
                 notices = createWorkNotices()
             yield* startWorkDispatcher(backend.backend, () => Effect.void, notices)
+            yield* backend.connected(true)
             assert.equal(sentAt(yield* backend.next), 0)
             yield* TestClock.adjust(59999)
             yield* TestClock.adjust(1)
@@ -585,5 +587,25 @@ test("a silent WebSocket disconnect drops safety polling to two minutes and reco
             assert.equal(sentAt(yield* backend.next), workDegradedPollMs + workMinGapMs)
             yield* TestClock.adjust(workSafetyPollMs)
             assert.equal(sentAt(yield* backend.next), workDegradedPollMs + workMinGapMs + workSafetyPollMs)
+        }),
+    ))
+
+test("when the WebSocket never connects at startup, polling stays at two minutes until it connects", () =>
+    run(
+        Effect.gen(function* () {
+            const backend = yield* scripted([])
+            yield* startWorkDispatcher(backend.backend, () => Effect.void)
+            yield* backend.connected(false)
+            assert.equal(sentAt(yield* backend.next), 0)
+            yield* TestClock.adjust(workDegradedPollMs)
+            assert.equal(sentAt(yield* backend.next), workDegradedPollMs)
+            yield* TestClock.adjust(workDegradedPollMs)
+            assert.equal(sentAt(yield* backend.next), 2 * workDegradedPollMs)
+            // Once push finally connects, it runs a catch-up pass and switches to the healthy 10-minute interval
+            yield* backend.connected(true)
+            yield* TestClock.adjust(workMinGapMs)
+            assert.equal(sentAt(yield* backend.next), 2 * workDegradedPollMs + workMinGapMs)
+            yield* TestClock.adjust(workSafetyPollMs)
+            assert.equal(sentAt(yield* backend.next), 2 * workDegradedPollMs + workMinGapMs + workSafetyPollMs)
         }),
     ))

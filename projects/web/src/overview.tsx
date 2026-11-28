@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { permissionKeyTitles } from "@neonflux/contracts/permission-names"
 import type { StaffClass } from "@neonflux/contracts/moderation"
 import type { DashboardOverviewState, SetupProblem } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { Icon, navigation, sectionIcons, sectionLink, sectionNames } from "./dashboard-sections"
 import { useDraftSections } from "./drafts"
@@ -71,15 +71,16 @@ function PermissionCheck({
         setFailed(false)
         client.mutation(dashboardApi.requestSetupCheck, { sessionToken, serverId }).catch(() => setFailed(true))
     }, [client, sessionToken, serverId])
+    const sessionKey = sessionIdentity(sessionToken)
     useEffect(() => {
         if (!checkFresh) return
-        const serverKey = `${sessionToken}:${serverId}`
+        const serverKey = `${sessionKey}:${serverId}`
         if (requestedForServerRef.current === serverKey) return
         requestedForServerRef.current = serverKey
         if (check?.state === "queued") return
         if (check?.checkedAt !== undefined && Date.now() - check.checkedAt < AUTO_CHECK_COOLDOWN_MS) return
         request()
-    }, [checkFresh, check?.state, check?.checkedAt, request, sessionToken, serverId])
+    }, [checkFresh, check?.state, check?.checkedAt, request, sessionKey, serverId])
     const checking = check?.state === "queued" || check === undefined
     const hasProblems = Boolean(check && check.state !== "failed" && check.problems.length > 0)
     const isFailed = check?.state === "failed"

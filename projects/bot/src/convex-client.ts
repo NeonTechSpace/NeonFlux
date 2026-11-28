@@ -19,14 +19,16 @@ export function convexBackendClient(url: string): BackendClient {
             const client = new ConvexClient(url, { logger: false, unsavedChangesWarning: false })
             const stop = client.onUpdate(makeFunctionReference<"query">(name), args, onValue, onError)
             let lastConnected: boolean | undefined
+            const report = (connected: boolean) => {
+                if (connected !== lastConnected) {
+                    lastConnected = connected
+                    onConnectionChange?.(connected)
+                }
+            }
             const stopConnection = onConnectionChange
-                ? client.subscribeToConnectionState((state) => {
-                      if (state.isWebSocketConnected !== lastConnected) {
-                          lastConnected = state.isWebSocketConnected
-                          onConnectionChange(state.isWebSocketConnected)
-                      }
-                  })
+                ? client.subscribeToConnectionState((state) => report(state.isWebSocketConnected))
                 : undefined
+            if (onConnectionChange) report(client.connectionState().isWebSocketConnected)
             return () => {
                 stopConnection?.()
                 stop()

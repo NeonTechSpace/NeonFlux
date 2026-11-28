@@ -195,10 +195,11 @@ export const evaluate = serviceMutation({
                 (!sameContent || w.contentHash === hash)
             const scopedChannels =
                 !sameContent && candidate.channelIds.length > 0 && candidate.channelIds.length <= MAX_INDEXED_CHANNELS
-                    ? candidate.channelIds.filter((cid) => !candidate.exemptChannelIds.includes(cid))
+                    ? [...new Set(candidate.channelIds.filter((cid) => !candidate.exemptChannelIds.includes(cid)))]
                     : undefined
             if (scopedChannels) {
-                let remaining = Math.max(candidate.threshold * 2, 128)
+                let remaining = Math.max(candidate.threshold * 4, 256)
+                const seen = new Set<string>()
                 for (const scopedChannel of scopedChannels) {
                     const sources = [
                         ctx.db
@@ -226,6 +227,8 @@ export const evaluate = serviceMutation({
                         for await (const w of source.order("desc")) {
                             if (remaining <= 0) return false
                             remaining--
+                            if (seen.has(w._id)) continue
+                            seen.add(w._id)
                             if (matches(w) && (count += w.count ?? 1) >= candidate.threshold) return true
                         }
                     }

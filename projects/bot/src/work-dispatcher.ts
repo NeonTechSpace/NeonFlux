@@ -53,8 +53,9 @@ type WorkWake = (
 ) => Effect.Effect<void>
 // The one dispatcher for the whole process. It asks the backend which servers have due work and wakes those servers'
 // workers, so a server without due work causes no backend requests. A pass runs at once when the work signal changes,
-// when a time reported by a dispatch or a mutation answer arrives, and otherwise every two minutes. Wakes only signal a
-// worker's queue, so every wake is delivered before the next page and a busy worker never holds the dispatcher
+// when a time reported by a dispatch or a mutation answer arrives, every ten minutes while push is connected, and every
+// two minutes until push connects or whenever it drops. Wakes only signal a worker's queue, so every wake is delivered
+// before the next page and a busy worker never holds the dispatcher
 export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, notices?: WorkNotices) {
     const post = createBackendRequest(backend),
         client = backend.client ?? convexBackendClient(backend.url)
@@ -65,6 +66,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
             dueAt: number | undefined,
             version: number | undefined,
             pushFailed = false,
+            pushConfirmed = false,
             socketSeenConnected = false,
             socketLost = false,
             // The failure of the subscription, when it failed rather than sent a signal NeonFlux cannot read
@@ -84,8 +86,11 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     pushFailed = next === undefined
                     pushFailure = undefined
                     if (next !== undefined) {
+                        pushConfirmed = true
                         socketSeenConnected = true
                         socketLost = false
+                    } else {
+                        pushConfirmed = false
                     }
                     if (next !== undefined && next !== version) {
                         version = next
@@ -96,12 +101,14 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 },
                 (error) => {
                     pushFailed = true
+                    pushConfirmed = false
                     pushFailure = error
                     poke()
                 },
                 (connected) => {
                     if (connected) {
                         const recovered = socketLost
+                        pushConfirmed = true
                         socketSeenConnected = true
                         socketLost = false
                         if (recovered) {
@@ -109,8 +116,9 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                             resume = false
                         }
                         poke()
-                    } else if (socketSeenConnected) {
-                        socketLost = true
+                    } else {
+                        pushConfirmed = false
+                        if (socketSeenConnected) socketLost = true
                         poke()
                     }
                 },
@@ -163,7 +171,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 // expires after two minutes, does not wait out a five-minute backoff when the backend is back
                 const retry = lastPass === undefined ? now : lastPass + workDelay(failures)
                 const probe = failures > 0 && pending && probed !== lastPass
-                const safetyPollMs = degraded ? workDegradedPollMs : workSafetyPollMs
+                const safetyPollMs = pushConfirmed ? workSafetyPollMs : workDegradedPollMs
                 const target =
                     lastPass === undefined
                         ? now
@@ -179,6 +187,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     yield* Effect.raceFirst(Queue.take(pokes), Effect.sleep(Duration.millis(target - now)))
                     continue
                 }
+                if (lastPass !== undefined && !pushConfirmed && !pushFailed && !socketLost) socketLost = true
                 if (probe && now < retry) probed = now
                 // A cursor reads only the sources it names, so a pass that a signal or a due time started reads its first
                 // page fresh and holds the cursor for the backend to go on with

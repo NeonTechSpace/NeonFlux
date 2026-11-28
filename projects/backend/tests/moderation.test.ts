@@ -2436,3 +2436,34 @@ test("An earlier rate rule scanning heavy noise never starves later channel-scop
         "delete",
     )
 })
+
+test("A scoped rate rule listing both a thread and its parent channel counts each thread message once", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("spam", {
+            name: "thread-and-parent",
+            action: "delete",
+            priority: 10,
+            threshold: 3,
+            windowSeconds: 60,
+            channelIds: ["35", "30"],
+        }),
+    })
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("t1", { channelId: "35", parentChannelId: "30" })))
+            .grant,
+        undefined,
+    )
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("t2", { channelId: "35", parentChannelId: "30" })))
+            .grant,
+        undefined,
+    )
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("t3", { channelId: "35", parentChannelId: "30" }))).grant
+            ?.action,
+        "delete",
+    )
+})
