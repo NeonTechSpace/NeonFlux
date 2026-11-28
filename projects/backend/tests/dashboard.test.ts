@@ -1023,7 +1023,7 @@ test("Custom responses match and render arguments with the current shared prefix
         await t.mutation(internal.responses.evaluate, {
             request: { ...event, messageId: "91", content: "!hello friends" },
         }),
-        { send: false },
+        { send: false, autoIdle: true },
     )
     const evaluated = await t.mutation(internal.responses.evaluate, {
         request: { ...event, messageId: "92", content: "??hello friends" },
