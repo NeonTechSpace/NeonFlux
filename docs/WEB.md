@@ -234,7 +234,7 @@ The Private cases section under Moderation shows moderation cases, appeals and m
 
 A case or appeal that the owner erased with `!mod erase` shows that it was erased, never its text
 
-Every view asks NeonFlux to check the viewer's access. The bot reads the viewer's current roles and whether the viewer owns the server from Fluxer with its own token, so the check never uses the viewer's sign-in. A view waits while the check runs, which usually takes a few seconds. A passed check serves the views for two minutes, so paging and opening cases need no new check, and a role removed in Fluxer stops the viewer's access at the next check after those two minutes. A refused check stands for 10 seconds before **Check again** asks the bot once more, and a check the bot does not answer within a minute shows that NeonFlux could not check the viewer's access
+Every view asks NeonFlux to check the viewer's access. The bot reads the viewer's current roles and whether the viewer owns the server from Fluxer with its own token, so the check never uses the viewer's sign-in. A view waits while the check runs, which usually takes a few seconds. A passed check serves the views for two minutes, so paging and opening cases need no new check, and a role removed in Fluxer stops the viewer's access at the next check after those two minutes. A refused check stands for 10 seconds before **Check again** asks the bot once more, and a check the bot does not answer within two minutes shows that NeonFlux could not check the viewer's access
 
 Members without Manage community reach this section only from the member view of a server that names a private data role, and the check still decides whether they see anything. Every view that shows data is recorded in the [audit log](#audit-log)
 
@@ -285,7 +285,7 @@ while it builds. A check of the same archive on an unchanged server keeps the pl
 that already started keeps its outcome on screen instead.
 **Match fully** also deletes the channels and categories the archive does not hold, and changing it makes a new check. A
 check waits at least 10 seconds after the previous one, and the page says to wait when it does not take a request. One
-the bot does not answer within a minute says so. When the archive message is gone, the key changed or the member no longer owns
+the bot does not answer within two minutes says so. When the archive message is gone, the key changed or the member no longer owns
 the server, the section says so, and in the last case the check that was never confirmed is removed. A check forgotten
 with `!backup forget`, or removed at least seven days after it expired, is gone from the section as it is from
 `!backup status`, and a new `!backup preview` starts again. The first check comes from `!backup preview` in the DM, because the website never picks an archive. The page prints the exact DM commands to make an encrypted backup and to check an archive, and the commands in its failure messages. When the bot serves several servers, each command names the open server right after the command name, such as `!backup --server 123 preview`
@@ -366,7 +366,7 @@ The Dashboard link section under Basics creates, renames or removes the one link
 
 ### Server structure
 
-The Server structure section under Basics shows the server's categories and its text, voice, announcement, forum, media and link channels, as NeonFlux reads them for the member with its own token: The channels the member can view, a category the member cannot view only when it holds one the member can, and each channel's active threads under it. Threads are fixed children of their channel and cannot be moved. A private thread is listed only when NeonFlux can see it and the member can manage threads in its channel. **Show closed threads** asks NeonFlux for a channel's 100 most recently closed threads. Opening the section and **Check again** ask NeonFlux to read the server again, at most once every 10 seconds, and a read the bot does not answer within a minute says so
+The Server structure section under Basics shows the server's categories and its text, voice, announcement, forum, media and link channels, as NeonFlux reads them for the member with its own token: The channels the member can view, a category the member cannot view only when it holds one the member can, and each channel's active threads under it. Threads are fixed children of their channel and cannot be moved. A private thread is listed only when NeonFlux can see it and the member can manage threads in its channel. **Show closed threads** asks NeonFlux for a channel's 100 most recently closed threads. Opening the section and **Check again** ask NeonFlux to read the server again, at most once every 10 seconds, and a read the bot does not answer within two minutes says so
 
 Rename categories and channels, and change their order by dragging a row or with **Up**, **Down** and each channel's
 category choice, which work from the keyboard too. A dragged category goes before the category it is dropped on, and a

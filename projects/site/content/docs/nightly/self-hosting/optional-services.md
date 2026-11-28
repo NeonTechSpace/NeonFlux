@@ -50,7 +50,7 @@ YouTube and Twitch call the deployment's own HTTP Actions address, which Convex 
 
 ## X feeds
 
-[Bluesky feeds](../features/feeds.md) need nothing here. X needs your own paid key, and X bills per post read
+[Bluesky feeds](../features/feeds.md) need nothing here. X needs a paid X API key, and X bills per post read
 
 > **Not tested against real X:** X feeds have only run against a local copy of X's published API description
 
