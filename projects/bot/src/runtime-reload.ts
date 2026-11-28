@@ -15,6 +15,8 @@ import { helpDeskRuntimes } from "./helpdesk-worker.ts"
 import { levelingRechecks } from "./leveling.ts"
 import { metadataRechecks } from "./metadata-log-events.ts"
 import { onboardingRuntimes } from "./onboarding.ts"
+import { moderationRechecks } from "./protections.ts"
+import { responsesRechecks } from "./responses.ts"
 import { stickyRuntimes } from "./sticky-worker.ts"
 import { forgetSuggestionCards } from "./suggestion-reactions.ts"
 import { voiceRuntimes } from "./voice-worker.ts"
@@ -44,9 +46,14 @@ export function reloadServerRuntime(
         // Jail and bot-only rights keep their settings in memory
         case "jail":
             return jailRuntimes.get(serverId)?.reload() ?? Effect.void
-        // Moderation staff may read the jail channel
+        // Moderation staff may read the jail channel, and cached message protection hints recheck on the next message
         case "moderation":
-            return jailRuntimes.get(serverId)?.staffChanged() ?? Effect.void
+            return Effect.sync(() => moderationRechecks.get(serverId)?.()).pipe(
+                Effect.andThen(jailRuntimes.get(serverId)?.staffChanged() ?? Effect.void),
+            )
+        // Autoresponder idle hints clear whenever response rules or settings change
+        case "responses":
+            return Effect.sync(() => responsesRechecks.get(serverId)?.())
         case "rights":
             return rightsRuntimes.get(serverId)?.reload() ?? Effect.void
         case "helpdesk":
@@ -61,8 +68,12 @@ export function reloadServerRuntime(
             return Effect.sync(() => forgetSuggestionCards(client, serverId))
         // Leveling stops sending candidates while it is off and remembers each member's cooldown, so a change rechecks both
         case "leveling":
-        case "presets":
             return levelingRechecks.get(serverId)?.() ?? Effect.void
+        case "presets":
+            return Effect.sync(() => {
+                moderationRechecks.get(serverId)?.()
+                responsesRechecks.get(serverId)?.()
+            }).pipe(Effect.andThen(levelingRechecks.get(serverId)?.() ?? Effect.void))
         // The newcomer checklist is kept in memory too, so it is read again
         case "onboarding":
             return (onboardingRuntimes.get(serverId)?.reload() ?? Effect.void).pipe(Effect.catch(() => Effect.void))

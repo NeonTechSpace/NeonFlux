@@ -15,8 +15,10 @@ import { warnFailure } from "./contained.ts"
 
 /** Every worker kind, in the contract's order, so a reported kind is never skipped */
 export const workKinds = ServiceWorkKind.literals
-/** Without any other trigger, the dispatcher still asks the backend this often */
-export const workSafetyPollMs = 120000
+/** Without any other trigger while push is healthy, the dispatcher runs a safety pass this often */
+export const workSafetyPollMs = 600000
+/** Fallback safety interval when the real-time work signal subscription is unavailable */
+export const workDegradedPollMs = 120000
 // Passes start at least this far apart, so a stream of new work costs at most one dispatch call every three seconds
 export const workMinGapMs = 3000
 /** Full pages are read back to back, up to this many per pass */
@@ -139,6 +141,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 // expires after two minutes, does not wait out a five-minute backoff when the backend is back
                 const retry = lastPass === undefined ? now : lastPass + workDelay(failures)
                 const probe = failures > 0 && pending && probed !== lastPass
+                const safetyPollMs = pushFailed ? workDegradedPollMs : workSafetyPollMs
                 const target =
                     lastPass === undefined
                         ? now
@@ -148,7 +151,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                               : retry
                           : Math.max(
                                 lastPass + workMinGapMs,
-                                Math.min(pending ? now : Infinity, dueAt ?? Infinity, lastPass + workSafetyPollMs),
+                                Math.min(pending ? now : Infinity, dueAt ?? Infinity, lastPass + safetyPollMs),
                             )
                 if (target > now) {
                     yield* Effect.raceFirst(Queue.take(pokes), Effect.sleep(Duration.millis(target - now)))

@@ -160,8 +160,9 @@ function handleProtectionMessage(
 
 /**
  * The gate answer for a member's message and, while message protection is on, the protection verdict. While the last answer
- * reported protection on, one evaluation answers both. Otherwise the gate answers alone, and a stale hint costs one more call,
- * never a skipped check. A protection that could not judge the message reports unknown, as containProtection does
+ * reported protection on, one evaluation answers both. For ordinary non-command chat when protection is known off at DEFCON 3,
+ * the cached gate avoids a redundant backend round-trip until a chat command or dashboard/backup reload invalidates it.
+ * A protection that could not judge the message reports unknown, as containProtection does
  */
 export function admitMemberMessage(
     store: ModerationStore,
@@ -172,8 +173,27 @@ export function admitMemberMessage(
     client: Client,
     gate: GateRequest,
     protect = true,
+    ordinaryChat = false,
 ) {
     return Effect.gen(function* () {
+        if (
+            ordinaryChat &&
+            gate.command === "public" &&
+            hints.known() &&
+            !hints.messageProtection() &&
+            hints.defcon() === 3
+        ) {
+            return {
+                gate: {
+                    allowed: true,
+                    defcon: 3 as const,
+                    messageProtectionEnabled: false,
+                    joinProtectionEnabled: hints.joinProtection(),
+                    botMessageProtectionEnabled: hints.botMessages(),
+                },
+                blocked: false as const,
+            }
+        }
         const tried = protect && hints.messageProtection()
         if (tried) {
             const evaluated = yield* containProtection(
@@ -244,19 +264,23 @@ export function handleBotProtectionMessage(
     })
 }
 
+/** Server-scoped invalidation hooks so dashboard or backup changes clear cached moderation hints immediately */
+export const moderationRechecks = new Map<string, () => void>()
+
 /** What the last moderation answer reported. Undefined until the first answer */
 export interface ModerationHints {
+    readonly known: () => boolean
     readonly botMessages: () => boolean
     readonly messageProtection: () => boolean
     readonly joinProtection: () => boolean
     readonly defcon: () => 1 | 2 | 3 | undefined
+    readonly recheck: () => void
 }
 
 /**
  * The gate flags and DEFCON level as the server's startup observation, each gate, evaluation and join answer and each chat
- * settings change report them. A bot message costs no backend call while bot message checks are off, and the other hints only
- * choose which call answers first, since every member message and join still asks the backend. A change made on the dashboard
- * applies from the server's next answer
+ * settings change report them. A bot message costs no backend call while bot message checks are off, and ordinary chat skips
+ * gate checks while protection is known off at DEFCON 3 until a chat command or dashboard/backup reload invalidates the hint
  */
 export function trackModerationHints(store: ModerationStore) {
     let gate: ModerationGateResult | undefined
@@ -281,10 +305,14 @@ export function trackModerationHints(store: ModerationStore) {
                 ),
     }
     const hints: ModerationHints = {
+        known: () => gate !== undefined,
         botMessages: () => gate?.botMessageProtectionEnabled ?? false,
         messageProtection: () => gate?.messageProtectionEnabled ?? true,
         joinProtection: () => gate?.joinProtectionEnabled ?? true,
         defcon: () => gate?.defcon,
+        recheck: () => {
+            gate = undefined
+        },
     }
     return { hints, store: tracked }
 }

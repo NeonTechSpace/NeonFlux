@@ -32,9 +32,9 @@ async function until(check: () => boolean) {
     for (let turn = 0; turn < 200 && !check(); turn++) await act(() => new Promise((resolve) => setImmediate(resolve)))
     assert(check())
 }
-test("a hidden tab keeps refreshing its sign-in, and a transient failure recovers on the next refresh", async (context) => {
-    // Timers are controlled, including the cache cleanup, and query updates are delivered as microtasks
-    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+test("a hidden tab pauses background sign-in refreshes, re-verifies on focus and recovers from transient failures", async (context) => {
+    // Timers and Date are controlled, including the cache cleanup and staleTime, and query updates are delivered as microtasks
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] })
     notifyManager.setScheduler(queueMicrotask)
     const session = {
         sessionToken: "synthetic-session",
@@ -55,7 +55,12 @@ test("a hidden tab keeps refreshing its sign-in, and a transient failure recover
     const ui = render(createElement(SessionProvider, null, createElement(Probe)))
     const text = () => ui.container.textContent
     await until(() => text() === "Synthetic user")
-    context.mock.timers.tick(3 * 60 * 1000)
+    // Hidden tabs do not burn Convex actions or invalidate live queries every 3 minutes
+    context.mock.timers.tick(9 * 60 * 1000)
+    await act(() => new Promise((resolve) => setImmediate(resolve)))
+    assert.equal(calls, 1)
+    // Returning focus refreshes immediately, and transient failures recover on the next visible interval
+    focusManager.setFocused(true)
     await until(() => text() === "Synthetic user error")
     assert.equal(calls, 2)
     context.mock.timers.tick(3 * 60 * 1000)

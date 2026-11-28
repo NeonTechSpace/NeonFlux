@@ -174,6 +174,9 @@ function nativeReply(reply: ResponseReply) {
     return reply.type === "text" ? { content: reply.text } : { embeds: [reply.embed] }
 }
 
+/** Server-scoped invalidation hooks so dashboard or backup changes clear cached idle autoresponder state */
+export const responsesRechecks = new Map<string, () => void>()
+
 export function handleResponse(store: ResponseStore, serverId: string, context: BotEventContext<"messageCreate">) {
     return Effect.gen(function* () {
         const { message, client, reply } = context
@@ -212,11 +215,12 @@ export function handleResponse(store: ResponseStore, serverId: string, context: 
             return {
                 known: "defined" in result,
                 customNames: "customNames" in result ? result.customNames : [],
+                autoIdle: "autoIdle" in result && result.autoIdle === true,
             }
         // The backend reservation stays consumed, so a redelivered message never replies twice
         yield* reply(nativeReply(result.reply)).pipe(
             Effect.mapError(() => new ResponseHandlingError({ stage: "send" })),
         )
-        return { known: true, customNames: [] as readonly string[] }
+        return { known: true, customNames: [] as readonly string[], autoIdle: false }
     })
 }

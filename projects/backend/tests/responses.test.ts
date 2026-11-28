@@ -450,7 +450,7 @@ test("Both module switches preserve definitions and management remains available
     await f.create("automatic", "auto")
     for (const kind of ["custom", "auto"] as const) await f.manage({ type: "module", enabled: false }, kind)
     assert.deepEqual(await f.evaluate("!customrule"), { send: false })
-    assert.deepEqual(await f.evaluate("Hello"), { send: false })
+    assert.deepEqual(await f.evaluate("Hello"), { send: false, autoIdle: true })
     const result = await f.manage({ type: "list" })
     assert.ok(!result.duplicate && result.type === "list")
     assert.equal(result.total, 1)
@@ -684,7 +684,7 @@ test("Only a reply reserves its message, so silent evaluations write nothing", a
     const noMatch = f.event("!future"),
         plain = f.event("Hello")
     assert.deepEqual(await read(await f.post("/responses/evaluate", noMatch)), { send: false })
-    assert.deepEqual(await read(await f.post("/responses/evaluate", plain)), { send: false })
+    assert.deepEqual(await read(await f.post("/responses/evaluate", plain)), { send: false, autoIdle: true })
     assert.equal((await receipts(noMatch.messageId)) + (await receipts(plain.messageId)), 0)
     assert.equal((await f.t.run((c) => c.db.query("responseSettings").collect())).length, 0)
     await f.create("future")

@@ -95,29 +95,35 @@ export const evaluate = serviceMutation({
             .take(3)
         const earlier = earlierCase.find((c) => c.origin !== "manual")
         if (earlier) return answer({ duplicate: true, blocked: earlier.blocksPublic })
-        const claim = await receipt(ctx, serverId, `message:${messageId}`, now)
-        const version = input.event === "create" ? "create" : `edit:${timestamp}:${hash}`
-        const latestEdit = Math.max(
-            0,
-            ...claim.row.versions.filter((v) => v.startsWith("edit:")).map((v) => Number(v.split(":")[1])),
-        )
-        if (
-            claim.row.claimed ||
-            claim.row.versions.includes(version) ||
-            (input.event === "edit" && timestamp < latestEdit) ||
-            (input.event === "create" && claim.row.createCounted)
-        )
-            return answer({ duplicate: true, blocked: claim.row.blocked })
-        await ctx.db.patch(claim.row._id, {
-            versions: [...claim.row.versions, version].slice(-2),
-            createCounted: input.event === "create" || claim.row.createCounted,
-        })
         const protectedMember =
             targetIsStaff ||
             context.targetProtected ||
             Object.values(settings.staffRoleIds).some((list) => list.some((id) => roleIds.includes(id))) ||
             userId === context.botId
+        // Staff and bot messages never trigger automod or honeypots, so skip receipt and window writes completely
         if (protectedMember) return answer({ duplicate: false, blocked: false })
+        const version = input.event === "create" ? "create" : `edit:${timestamp}:${hash}`
+        const claim = await receipt(ctx, serverId, `message:${messageId}`, now, {
+            versions: [version],
+            createCounted: input.event === "create",
+        })
+        if (claim.duplicate) {
+            const latestEdit = Math.max(
+                0,
+                ...claim.row.versions.filter((v) => v.startsWith("edit:")).map((v) => Number(v.split(":")[1])),
+            )
+            if (
+                claim.row.claimed ||
+                claim.row.versions.includes(version) ||
+                (input.event === "edit" && timestamp < latestEdit) ||
+                (input.event === "create" && claim.row.createCounted)
+            )
+                return answer({ duplicate: true, blocked: claim.row.blocked })
+            await ctx.db.patch(claim.row._id, {
+                versions: [...claim.row.versions, version].slice(-2),
+                createCounted: input.event === "create" || claim.row.createCounted,
+            })
+        }
         const rules = settings.automodEnabled
             ? (
                   await ctx.db
@@ -137,45 +143,86 @@ export const evaluate = serviceMutation({
                 timestamp,
                 expiresAt: now + 300000,
             }
-            await ctx.db.insert("automodWindows", { ...where, kind: "message", contentHash: hash })
-            // Mention and link counts are kept only while a rule counts them
+            // Window rows are stored only while at least one enabled rule actually counts that window kind
             const counted = (type: AutomodRule["type"]) => rules.some((r) => r.enabled && r.type === type)
+            if (counted("spam") || counted("repeat"))
+                await ctx.db.insert("automodWindows", { ...where, kind: "message", contentHash: hash })
             if (mentions && counted("mention-rate"))
                 await ctx.db.insert("automodWindows", { ...where, kind: "mention", count: mentions })
             if (links && counted("link-rate"))
                 await ctx.db.insert("automodWindows", { ...where, kind: "link", count: links })
         }
-        // Adds up the rule's qualifying rows and stops once its threshold is reached. Every mention and link row counts at least one,
-        // so a rule reads at most 100 of them. Repeat rules read only windows of the same content, so the member's other messages
-        // in the window are never read
+        // Adds up qualifying rows with a strict shared per-event read budget so skipped channels never stall evaluation
+        // or hit Convex read limits. Single-channel rules read their channel and parent-thread indexes directly
+        let windowReadsRemaining = 256
         const reaches = async (candidate: AutomodRule, kind: "message" | "mention" | "link", sameContent = false) => {
             let count = 0
             const since = now - candidate.windowSeconds * 1000
-            const windows = sameContent
-                ? ctx.db
-                      .query("automodWindows")
-                      .withIndex("by_server_user_hash_time", (q) =>
-                          q
-                              .eq("serverId", serverId)
-                              .eq("userId", userId)
-                              .eq("contentHash", hash)
-                              .gte("timestamp", since),
-                      )
-                : ctx.db
-                      .query("automodWindows")
-                      .withIndex("by_server_user_kind_time", (q) =>
-                          q.eq("serverId", serverId).eq("userId", userId).eq("kind", kind).gte("timestamp", since),
-                      )
-            for await (const w of windows.order("desc")) {
-                if (
-                    w.kind === kind &&
-                    (!candidate.channelIds.length ||
-                        listsChannel(candidate.channelIds, w.channelId, w.parentChannelId)) &&
-                    !listsChannel(candidate.exemptChannelIds, w.channelId, w.parentChannelId) &&
-                    (!sameContent || w.contentHash === hash) &&
-                    (count += w.count ?? 1) >= candidate.threshold
-                )
-                    return true
+            const matches = (w: {
+                kind: string
+                channelId?: string
+                parentChannelId?: string
+                contentHash?: string
+                count?: number
+            }) =>
+                w.kind === kind &&
+                (!candidate.channelIds.length || listsChannel(candidate.channelIds, w.channelId, w.parentChannelId)) &&
+                !listsChannel(candidate.exemptChannelIds, w.channelId, w.parentChannelId) &&
+                (!sameContent || w.contentHash === hash)
+            const singleChannel =
+                !sameContent && candidate.channelIds.length === 1 && candidate.exemptChannelIds.length === 0
+                    ? candidate.channelIds[0]!
+                    : undefined
+            const sources = singleChannel
+                ? [
+                      ctx.db
+                          .query("automodWindows")
+                          .withIndex("by_server_user_kind_channel_time", (q) =>
+                              q
+                                  .eq("serverId", serverId)
+                                  .eq("userId", userId)
+                                  .eq("kind", kind)
+                                  .eq("channelId", singleChannel)
+                                  .gte("timestamp", since),
+                          ),
+                      ctx.db
+                          .query("automodWindows")
+                          .withIndex("by_server_user_kind_parent_time", (q) =>
+                              q
+                                  .eq("serverId", serverId)
+                                  .eq("userId", userId)
+                                  .eq("kind", kind)
+                                  .eq("parentChannelId", singleChannel)
+                                  .gte("timestamp", since),
+                          ),
+                  ]
+                : [
+                      sameContent
+                          ? ctx.db
+                                .query("automodWindows")
+                                .withIndex("by_server_user_hash_time", (q) =>
+                                    q
+                                        .eq("serverId", serverId)
+                                        .eq("userId", userId)
+                                        .eq("contentHash", hash)
+                                        .gte("timestamp", since),
+                                )
+                          : ctx.db
+                                .query("automodWindows")
+                                .withIndex("by_server_user_kind_time", (q) =>
+                                    q
+                                        .eq("serverId", serverId)
+                                        .eq("userId", userId)
+                                        .eq("kind", kind)
+                                        .gte("timestamp", since),
+                                ),
+                  ]
+            for (const source of sources) {
+                for await (const w of source.order("desc")) {
+                    if (windowReadsRemaining <= 0) return false
+                    windowReadsRemaining--
+                    if (matches(w) && (count += w.count ?? 1) >= candidate.threshold) return true
+                }
             }
             return false
         }

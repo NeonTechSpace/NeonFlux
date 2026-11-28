@@ -34,7 +34,13 @@ export function config(row: Doc<"moderationSettings"> | null): ModerationSetting
     return row?.config ?? defaultSettings()
 }
 // Source dedup only: gateway redelivery of the same message or join must not repeat its effect
-export async function receipt(ctx: MutationCtx, serverId: string, key: string, now: number) {
+export async function receipt(
+    ctx: MutationCtx,
+    serverId: string,
+    key: string,
+    now: number,
+    initial?: { versions?: string[]; createCounted?: boolean },
+) {
     const old = await ctx.db
         .query("moderationReceipts")
         .withIndex("by_server_key", (q) => q.eq("serverId", serverId).eq("key", key))
@@ -46,8 +52,8 @@ export async function receipt(ctx: MutationCtx, serverId: string, key: string, n
         expiresAt: now + DAY,
         claimed: false,
         blocked: false,
-        createCounted: false,
-        versions: [],
+        createCounted: initial?.createCounted ?? false,
+        versions: initial?.versions ?? [],
     })
     return { row: (await ctx.db.get(id))!, duplicate: false }
 }

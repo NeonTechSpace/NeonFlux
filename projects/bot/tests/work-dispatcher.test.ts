@@ -15,6 +15,7 @@ import {
     workKinds,
     workMinGapMs,
     workPagesPerPass,
+    workDegradedPollMs,
     workSafetyPollMs,
 } from "../src/work-dispatcher.ts"
 import { fakeClient, quietSignal, type BackendCall } from "./backend-fake.ts"
@@ -304,9 +305,9 @@ test("a failing wake neither stops the dispatcher nor skips the other wakes, and
             )
             yield* backend.next
             yield* backend.signalFails
-            yield* TestClock.adjust(workSafetyPollMs)
-            assert.equal(sentAt(yield* backend.next), workSafetyPollMs)
-            yield* TestClock.adjust(workSafetyPollMs)
+            yield* TestClock.adjust(workDegradedPollMs)
+            assert.equal(sentAt(yield* backend.next), workDegradedPollMs)
+            yield* TestClock.adjust(workDegradedPollMs)
             yield* backend.next
             assert.deepEqual(wakes, ["20", "20"])
         }),

@@ -8,8 +8,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }
-// Read access lasts five minutes per refresh, so an open tab refreshes in the background too, with a minute of slack for
-// browsers that delay timers in hidden tabs. A 60-second staleTime avoids redundant backend calls on quick tab bounces
+// Read access lasts five minutes per refresh while the tab is visible. Background tabs stop polling to avoid
+// re-running live Convex queries, and visibility/focus listeners re-verify immediately when the user returns
 export function useSession() {
     return useQuery<WebSession | null>({
         queryKey: ["session"],
@@ -43,7 +43,7 @@ export function useSession() {
         },
         staleTime: 60 * 1000,
         refetchInterval: 3 * 60 * 1000,
-        refetchIntervalInBackground: true,
+        refetchIntervalInBackground: false,
         refetchOnWindowFocus: true,
     })
 }

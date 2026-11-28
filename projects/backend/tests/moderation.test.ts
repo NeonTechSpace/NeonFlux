@@ -885,6 +885,7 @@ test("Automod edits reevaluate no-match but never punish the same source twice o
     const f = fixture(ctx)
     await f.settings({ automodEnabled: true, automodMode: "enforce" })
     await f.manage({ type: "rule-create", rule: rule() })
+    await f.manage({ type: "rule-create", rule: rule("spam", { name: "spam", threshold: 5 }) })
     const body = f.event("ordinary")
     assert.equal((await read<ModerationEvaluateResult>(await f.post("/moderation/evaluate", body))).grant, undefined)
     f.advance(1)
@@ -2333,4 +2334,57 @@ test("In dry-run mode reaching the limit only logs, with the mode automod enforc
     assert.equal(done.log.action, "log")
     assert.equal(done.notice, undefined)
     assert.equal((await warned(f)).report.warningPenaltyDue, undefined)
+})
+
+test("Content-only automod skips unused window writes, staff skips receipts, and single-channel spam ignores other-channel floods", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("words", { name: "badword", action: "delete", priority: 10, patterns: ["forbidden"] }),
+    })
+    const receiptsBefore = (await f.t.run((c) => c.db.query("moderationReceipts").collect())).length
+    // Staff/protected message skips both receipt and window writes
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("hello", { targetIsStaff: true }))).grant,
+        undefined,
+    )
+    assert.equal((await f.t.run((c) => c.db.query("moderationReceipts").collect())).length, receiptsBefore)
+    assert.equal((await f.t.run((c) => c.db.query("automodWindows").collect())).length, 0)
+    // Ordinary message with only a word rule writes its receipt once and writes zero automodWindows
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("ordinary text"))).grant, undefined)
+    assert.equal((await f.t.run((c) => c.db.query("moderationReceipts").collect())).length, receiptsBefore + 1)
+    assert.equal((await f.t.run((c) => c.db.query("automodWindows").collect())).length, 0)
+    // Add a single-channel spam rule on channel 30, then flood 300 windows in channel 99
+    await f.manage({
+        type: "rule-create",
+        rule: rule("spam", {
+            name: "chan-spam",
+            action: "delete",
+            priority: 20,
+            threshold: 3,
+            windowSeconds: 60,
+            channelIds: ["30"],
+        }),
+    })
+    await f.t.run(async (c) => {
+        for (let index = 0; index < 300; index++) {
+            await c.db.insert("automodWindows", {
+                serverId: "1",
+                userId: "20",
+                channelId: "99",
+                kind: "message",
+                contentHash: "b".repeat(64),
+                timestamp: f.now() - 1000 + index,
+                expiresAt: f.now() + 300000,
+            })
+        }
+    })
+    // Channel-scoped index still hits threshold=3 in channel 30 despite 300 noise rows in channel 99
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("m1", { channelId: "30" }))).grant, undefined)
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("m2", { channelId: "30" }))).grant, undefined)
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("m3", { channelId: "30" }))).grant?.action,
+        "delete",
+    )
 })

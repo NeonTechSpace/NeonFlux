@@ -109,7 +109,7 @@ function idleStores(calls: string[]) {
         feed: fake("feed", {}),
         afk: fake("afk", { observe: () => ({ cleared: false, statuses: [] }) }),
         responses: fake("responses", {
-            evaluate: () => ({ send: false }),
+            evaluate: () => ({ send: false, autoIdle: true }),
             manage: () => ({
                 duplicate: false,
                 type: "list",
@@ -456,15 +456,28 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             measure(t, (bot) => ({ event: ["MESSAGE_CREATE", ordinary(bot, "Hello everyone", undefined, false)] })),
     },
     // Later messages are evaluated from the bot's cached copies, which gateway events keep current. The first message's preflight
-    // answered that leveling is off, so this one sends no XP candidate, and its AFK observation told the bot that the author has no
-    // status, so only the evaluation and the response check remain
+    // answered that leveling is off, its AFK observation told the bot the author has no status, and responses answered autoIdle,
+    // so only the moderation evaluation remains
     "an ordinary message in a warm server, with no matching response": {
-        expected: { fluxer: 0, backend: 2, delivered: 1 },
+        expected: { fluxer: 0, backend: 1, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => ({
                 prepare: bot.emit("MESSAGE_CREATE", ordinary(bot)),
                 event: ["MESSAGE_CREATE", ordinary(bot, "Hello again")],
             })),
+    },
+    // When message protection is also off at DEFCON 3 and no autoresponders exist, warm ordinary chat makes zero backend calls
+    "an ordinary message in a warm server with protection off and no autoresponders": {
+        expected: { fluxer: 0, backend: 0, delivered: 1 },
+        run: (t) =>
+            measure(t, (bot, _native, _calls, moderation) => {
+                moderation.current.automodEnabled = false
+                moderation.current.securityEnabled = false
+                return {
+                    prepare: bot.emit("MESSAGE_CREATE", ordinary(bot)),
+                    event: ["MESSAGE_CREATE", ordinary(bot, "Quiet warm message")],
+                }
+            }),
     },
     // An action still reads the server, its roles, both members and the channel from Fluxer before it deletes. The author's earlier
     // message told the bot that they have no AFK status, so the deleted message asks nothing about it
@@ -993,14 +1006,14 @@ test("an idle bot makes the documented backend calls in a day, and an idle serve
                 yield* settle(bot)
                 const atStart = new Map(billed),
                     storeCalls = calls.length
-                // No step passes a timer without running it, since the dispatcher's safety pass comes every two minutes
-                for (let step = 0; step < 720; step++) {
-                    yield* TestClock.adjust("2 minutes")
+                // Advance one full day in 5-minute steps: safety passes run every 10 minutes (144/day) and usage batches every 10 calls (14/day)
+                for (let step = 0; step < 288; step++) {
+                    yield* TestClock.adjust("5 minutes")
                     yield* settle(bot)
                 }
                 const inDay = (path: string) => (billed.get(path) ?? 0) - (atStart.get(path) ?? 0)
-                assert.equal(inDay("/service/work"), 720)
-                assert.equal(inDay("/service/usage"), 288)
+                assert.equal(inDay("/service/work"), 144)
+                assert.equal(inDay("/service/usage"), 14)
                 assert.equal(inDay("/service/work-signal"), 0)
                 assert.equal(atStart.get("/service/work-signal"), 1)
                 assert.equal(calls.length - storeCalls, 0, calls.slice(storeCalls).join())

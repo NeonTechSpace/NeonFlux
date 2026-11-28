@@ -144,12 +144,11 @@ export const evaluate = serviceMutation({
             .query("responseSettings")
             .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
             .unique()
-        if (state && !state.customEnabled && !state.autoEnabled) return { send: false }
         const prefix = (await readGeneral(ctx, input.serverId))?.prefix ?? "!"
         // A command can only match the custom definition of its name, and other text only automatic responses
         const parsed = command(input.content, prefix)
         if (parsed ? !parsed.name || state?.customEnabled === false : state?.autoEnabled === false)
-            return { send: false }
+            return parsed ? { send: false } : { send: false, autoIdle: true }
         const rows = parsed
             ? await ctx.db
                   .query("responseDefinitions")
@@ -186,7 +185,7 @@ export const evaluate = serviceMutation({
             return { send: true, messageId: input.messageId, ruleName: row.name, reply: rendered }
         }
         // A custom command that exists but cannot reply now still counts as known, so the bot suggests no built-in command for it
-        if (!parsed) return { send: false }
+        if (!parsed) return rows.some((entry) => entry.enabled) ? { send: false } : { send: false, autoIdle: true }
         if (rows.length) return { send: false, defined: true }
         // A role-limited command is left out, since this check has not read the member's roles
         const customNames = (

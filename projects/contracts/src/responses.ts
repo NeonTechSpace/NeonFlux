@@ -288,7 +288,8 @@ export const ResponseEvaluateResult = Schema.Union([
     Schema.Struct({ send: Schema.Literal(false), defined: Schema.Literal(true) }),
     /** No custom command has that name. These are the ones the member could use here, for a typo hint */
     Schema.Struct({ send: Schema.Literal(false), customNames: Schema.Array(name) }),
-    Schema.Struct({ send: Schema.Literal(false) }),
+    /** autoIdle tells the bot no enabled autoresponder exists, so ordinary non-command messages skip evaluate until reloaded */
+    Schema.Struct({ send: Schema.Literal(false), autoIdle: Schema.optionalKey(Schema.Literal(true)) }),
     Schema.Struct({ send: Schema.Literal(true), messageId: Id, ruleName: name, reply: ResponseReply }),
 ])
 export type ResponseEvaluateResult = typeof ResponseEvaluateResult.Type

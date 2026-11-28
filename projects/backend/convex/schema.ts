@@ -2819,6 +2819,8 @@ export default defineSchema({
         expiresAt: v.number(),
     })
         .index("by_server_user_kind_time", ["serverId", "userId", "kind", "timestamp"])
+        .index("by_server_user_kind_channel_time", ["serverId", "userId", "kind", "channelId", "timestamp"])
+        .index("by_server_user_kind_parent_time", ["serverId", "userId", "kind", "parentChannelId", "timestamp"])
         .index("by_server_kind_time", ["serverId", "kind", "timestamp"])
         .index("by_expiry", ["expiresAt"])
         .index("by_server_user_hash_time", ["serverId", "userId", "contentHash", "timestamp"]),

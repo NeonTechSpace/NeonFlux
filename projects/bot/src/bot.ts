@@ -15,7 +15,7 @@ import { handleAfk } from "./afk.ts"
 import type { BotConfig, BotRootConfig } from "./config.ts"
 import { parseManagement } from "./response-command.ts"
 import type { ResponseStore } from "./responses-store.ts"
-import { handleManagement, handleResponse } from "./responses.ts"
+import { handleManagement, handleResponse, responsesRechecks } from "./responses.ts"
 import { notSetUp } from "./reply-style.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import { handleSafetyCommand, initializeModeration, moderationActor, applyDefconPresence } from "./moderation.ts"
@@ -26,6 +26,7 @@ import {
     containProtection,
     handleBotProtectionMessage,
     handleProtectionJoin,
+    moderationRechecks,
     trackModerationHints,
 } from "./protections.ts"
 import { moderationGate } from "@neonflux/contracts/moderation"
@@ -1181,6 +1182,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     const tracked = stores.moderation && trackModerationHints(stores.moderation),
         moderation = tracked?.store,
         moderationHints = tracked?.hints
+    let responsesAutoIdle = false
+    const clearResponsesAutoIdle = () => {
+        responsesAutoIdle = false
+    }
+    if (moderationHints) moderationRechecks.set(config.serverId, moderationHints.recheck)
+    responsesRechecks.set(config.serverId, clearResponsesAutoIdle)
     const {
         responses,
         publishing,
@@ -1972,6 +1979,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                     command: gateClass,
                                 },
                                 !privateInvocation,
+                                commandBody === undefined && !helpMention,
                             )
                             const gate =
                                 privileged && !read && !admitted.gate.allowed
@@ -2715,6 +2723,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                             : withPrefix(parsed.help, invocationPrefix!),
                                                 })
                                             } else if (responses) {
+                                                if (name === "auto") clearResponsesAutoIdle()
                                                 yield* handleManagement(responses, config.serverId, parsed, context)
                                             } else {
                                                 yield* reply({
@@ -2727,16 +2736,17 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                         }
                                         // A prefixed message can only match the custom command of its name, so it is the member's own command
                                         // and has no limit, and a prefix without a command name matches nothing. Other text is an autoresponder check, which has a
-                                        // limit. Limited or paused evaluation skips the hint too, since a custom command of that name may exist
+                                        // limit and skips backend evaluation while the server has no enabled autoresponder. Limited or paused evaluation skips the hint too, since a custom command of that name may exist
                                         const evaluated = !responses
                                             ? true
                                             : invocationPrefix
                                               ? name !== undefined && (yield* optional("custom"))
-                                              : yield* optional("responses")
+                                              : !responsesAutoIdle && (yield* optional("responses"))
                                         const response =
                                             responses && evaluated
                                                 ? yield* handleResponse(responses, config.serverId, context)
                                                 : undefined
+                                        if (!invocationPrefix && response?.autoIdle) responsesAutoIdle = true
                                         // An unknown command close to ones the member can use gets one hint. Other text after the prefix stays unanswered, so chat stays quiet
                                         const suggestion =
                                             evaluated && !response?.known && name && !privateInvocation
@@ -2779,10 +2789,20 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             (event.type !== MessageType.Default && event.type !== MessageType.Reply)
                         )
                             return
-                        yield* admitMemberMessage(moderation, moderationHints!, config, "edit", event, client, {
-                            actor: unprivilegedActor(event.author.id),
-                            command: "public",
-                        })
+                        yield* admitMemberMessage(
+                            moderation,
+                            moderationHints!,
+                            config,
+                            "edit",
+                            event,
+                            client,
+                            {
+                                actor: unprivilegedActor(event.author.id),
+                                command: "public",
+                            },
+                            true,
+                            true,
+                        )
                     }),
             },
             guildMemberAdd: {

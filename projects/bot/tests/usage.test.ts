@@ -3,8 +3,8 @@ import test from "node:test"
 import type { ServiceUsage } from "@neonflux/contracts/service"
 import { Effect, Layer, Logger, Queue, Redacted } from "effect"
 import { TestClock } from "effect/testing"
-import { readCosts } from "../src/costs.ts"
-import { createUsageGuard, startUsageReporter, usageReportMs } from "../src/usage.ts"
+import { countBackendRequest, readCosts } from "../src/costs.ts"
+import { createUsageGuard, startUsageReporter, usageMinBatchCalls, usageReportMs } from "../src/usage.ts"
 import { fakeClient } from "./backend-fake.ts"
 
 const usage = (state: ServiceUsage["state"], calls: number, warn = false): ServiceUsage => ({
@@ -47,7 +47,11 @@ test("usage reports send the calls counted since the last accepted report, and t
                 // The first answer logs the budget state once, before the guard applies it
                 assert.equal(Queue.sizeUnsafe(logs), 1)
                 assert.equal(yield* Queue.take(logs), "Backend budget: normal")
-                // A failed report keeps its calls, so the next one carries both reports' own calls
+                // An idle tick with no new bot activity skips sending a redundant usage mutation
+                yield* TestClock.adjust(usageReportMs)
+                assert.equal(reported.length, 1)
+                // Once enough real backend calls accumulate, a failed report keeps its calls for the next tick
+                for (let index = 0; index < usageMinBatchCalls; index++) countBackendRequest("/service/work")
                 answer = Response.json({ error: "Backend unavailable" }, { status: 503 })
                 yield* TestClock.adjust(usageReportMs)
                 assert.equal(
@@ -57,12 +61,13 @@ test("usage reports send the calls counted since the last accepted report, and t
                 answer = usage("warning", 650, true)
                 yield* TestClock.adjust(usageReportMs)
                 yield* Queue.take(applied)
-                assert.deepEqual(reported.slice(1), [1, 2])
+                assert.deepEqual(reported.slice(1), [usageMinBatchCalls + 1, usageMinBatchCalls + 2])
                 assert.equal(
                     yield* Queue.take(logs),
                     "Backend usage reached 650 of the 1000 backend calls budgeted for 2026-10",
                 )
                 assert.equal(guard.paused(), false)
+                for (let index = 0; index < usageMinBatchCalls; index++) countBackendRequest("/service/work")
                 answer = usage("paused", 900)
                 yield* TestClock.adjust(usageReportMs)
                 yield* Queue.take(applied)
@@ -71,6 +76,7 @@ test("usage reports send the calls counted since the last accepted report, and t
                     yield* Queue.take(logs),
                     "Optional work is paused at 900 of the 1000 backend calls budgeted for 2026-10. Moderation, protections and commands keep running",
                 )
+                // While paused, periodic ticks still poll even without new work so optional work resumes when the window resets
                 answer = usage("normal", 900)
                 yield* TestClock.adjust(usageReportMs)
                 yield* Queue.take(applied)
@@ -91,7 +97,7 @@ test("usage reports send the calls counted since the last accepted report, and t
             ),
         ),
     )
-    // Closing the scope sends one last report
+    // Closing the scope flushes the final report for the last usage call's own delta
     assert.equal(reported.length, 6)
 })
 
