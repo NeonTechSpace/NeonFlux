@@ -4,9 +4,9 @@
     "type": "module",
     "license": "Apache-2.0",
     "scripts": {
-        "build": "node ../scripts/heavy.mjs tsc --project tsconfig.json --singleThreaded",
-        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.test.json --singleThreaded",
-        "test": "pnpm run build && node ../scripts/heavy.mjs node --test --test-concurrency=1 tests/*.test.ts",
+        "build": "node ../scripts/heavy.mjs node ../scripts/tsc.mjs --project tsconfig.json --incremental --tsBuildInfoFile dist/.tsbuildinfo",
+        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.test.json",
+        "test": "pnpm run build && node ../scripts/heavy.mjs node ../scripts/run-tests.mjs tests/*.test.ts",
         "check": "pnpm run typecheck && pnpm run test",
         "dev": "node --env-file-if-exists=.env --watch src/main.ts",
         "start": "node --env-file-if-exists=.env dist/main.js",

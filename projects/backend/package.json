@@ -13,8 +13,8 @@
     },
     "scripts": {
         "codegen": "node ../scripts/heavy.mjs convex codegen",
-        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.json --singleThreaded",
-        "test": "node ../scripts/heavy.mjs node --test --test-concurrency=1 tests/*.test.ts",
+        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.json",
+        "test": "node ../scripts/heavy.mjs node ../scripts/run-tests.mjs tests/*.test.ts",
         "check": "pnpm run typecheck && pnpm run test",
         "dev": "convex dev",
         "deploy:dev": "convex dev --once --typecheck disable",

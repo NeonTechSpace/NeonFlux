@@ -7,7 +7,7 @@
         "./*": "./src/*.ts"
     },
     "scripts": {
-        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.json --singleThreaded",
+        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.json",
         "check": "pnpm run typecheck"
     },
     "dependencies": {

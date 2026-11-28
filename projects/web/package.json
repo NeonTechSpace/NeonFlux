@@ -8,8 +8,8 @@
         "build": "node ../scripts/heavy.mjs vite build",
         "build:cloudflare": "node ./build-cloudflare.mjs",
         "start": "node --env-file-if-exists=.env .output/server/index.mjs",
-        "typecheck": "node ../scripts/heavy.mjs tsc --project tsconfig.json --singleThreaded",
-        "test": "node ../scripts/heavy.mjs tsx --test --test-concurrency=1 tests/*.test.ts",
+        "typecheck": "node ../scripts/heavy.mjs node ../scripts/tsc.mjs --project tsconfig.json",
+        "test": "node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --tsx tests/*.test.ts",
         "check": "pnpm run build && pnpm run typecheck && pnpm run test"
     },
     "dependencies": {
