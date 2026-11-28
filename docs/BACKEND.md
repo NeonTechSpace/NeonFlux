@@ -29,7 +29,7 @@ The bot needs the deployment URL, not the HTTP Actions URL ending in `.convex.si
 | `NEONFLUX_BOT_API_SECRET` | Convex and bot | Shared bot service secret of at least 32 characters, without surrounding spaces. The bot sends only a key derived from it |
 | `NEONFLUX_WEBSITE_URL` | Convex | Optional website origin, such as `https://dashboard.example.com`, using HTTPS or loopback HTTP and without a path. The bot reads it for verification links, the install note and the dashboard link, and the web server reads it as its own origin. A loopback origin is used only when set explicitly |
 | `FLUXER_CLIENT_ID` | Convex | Fluxer OAuth application ID that dashboard sign-in tokens must belong to. The web server reads it from the deployment |
-| `NEONFLUX_SESSION_ENCRYPTION_KEY` | Convex | Optional 64-character hex key for AES-256-GCM encryption of stored dashboard session tokens at rest. Leave absent only in local development |
+| `NEONFLUX_SESSION_ENCRYPTION_KEY` | Convex | Required 64-character hex key for AES-256-GCM encryption of stored dashboard session tokens at rest and signing scoped browser session tokens |
 | `TURNSTILE_SECRET_KEY` | Convex | Cloudflare Turnstile secret for verification starts |
 | `TURNSTILE_HOSTNAMES` | Convex | Optional comma-separated exact lowercase hostnames without scheme, port or path. Defaults to the host of `NEONFLUX_WEBSITE_URL`. Set it only when Turnstile reports another hostname |
 | `NEONFLUX_BACKUP_KEY` | Bot only | Optional base64 encoding of exactly 32 bytes. Leave it absent to disable backup archives |

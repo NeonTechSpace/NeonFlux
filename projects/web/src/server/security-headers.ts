@@ -2,10 +2,25 @@ export interface SecurityHeaderOptions {
     https: boolean
     convexUrl?: string | undefined
     api?: boolean
+    /** Per-request CSP nonce for SSR HTML scripts so script-src never requires 'unsafe-inline' */
+    scriptNonce?: string | undefined
 }
 
 const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"
 const HSTS_HEADER = "max-age=31536000; includeSubDomains"
+
+/** Generates a 128-bit base64url CSP nonce for a single HTML response */
+export function createCspNonce(): string {
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    let binary = ""
+    for (let index = 0; index < bytes.length; index++) binary += String.fromCharCode(bytes[index]!)
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+/** Attaches a per-request CSP nonce to server-rendered <script> elements that do not already carry one */
+export function injectScriptNonce(html: string, nonce: string): string {
+    return html.replace(/<script(?=(?:\s|>))(?![^>]*\bnonce=)/gi, `<script nonce="${nonce}"`)
+}
 
 function convexConnectSources(convexUrl: string | undefined): string[] {
     if (!convexUrl) return []
@@ -29,9 +44,12 @@ export function buildContentSecurityPolicy(options: SecurityHeaderOptions): stri
         "https://challenges.cloudflare.com",
         ...convexConnectSources(options.convexUrl),
     ]
+    const scriptDirective = options.scriptNonce
+        ? `script-src 'self' 'nonce-${options.scriptNonce}' https://challenges.cloudflare.com`
+        : "script-src 'self' https://challenges.cloudflare.com"
     const directives = [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+        scriptDirective,
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' https: data:",
         "font-src 'self'",

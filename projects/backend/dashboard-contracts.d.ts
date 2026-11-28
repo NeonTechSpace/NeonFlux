@@ -2,6 +2,8 @@
 export type DashboardApi = typeof api
 export interface DashboardSession {
     sessionToken: string
+    /** Short-lived browser capability scoped to dashboard reads and writes, never valid for session refresh, rotation, logout or verification */
+    clientToken?: string
     user: { id: string; name: string }
     /** Single-server deployments open straight on their one server, multi-server deployments start on a server picker */
     mode: "single" | "multi"

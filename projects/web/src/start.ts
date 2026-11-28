@@ -27,14 +27,24 @@ function isTrustedForwardedHttps(request: Request, trustProxy: TrustProxyMode): 
 }
 
 const securityHeadersMiddleware = createMiddleware({ type: "request" }).server(async ({ request, next }) => {
-    const [{ securityHeaderContext }, { applySecurityHeaders }] = await Promise.all([
+    const [{ securityHeaderContext }, { applySecurityHeaders, createCspNonce, injectScriptNonce }] = await Promise.all([
         import("./server/auth-runtime"),
         import("./server/security-headers"),
     ])
     const result = await next()
     const { convexUrl, websiteUrl, trustProxy } = securityHeaderContext()
     const https = (websiteUrl ?? request.url).startsWith("https:") || isTrustedForwardedHttps(request, trustProxy)
-    const response = applySecurityHeaders(result.response, { https, convexUrl })
+    let candidate = result.response
+    let scriptNonce: string | undefined
+    const contentType = candidate.headers.get("content-type") ?? ""
+    if (contentType.toLowerCase().includes("text/html") && !candidate.headers.has("Content-Security-Policy")) {
+        scriptNonce = createCspNonce()
+        const html = injectScriptNonce(await candidate.text(), scriptNonce)
+        const headers = new Headers(candidate.headers)
+        headers.delete("content-length")
+        candidate = new Response(html, { status: candidate.status, statusText: candidate.statusText, headers })
+    }
+    const response = applySecurityHeaders(candidate, { https, convexUrl, scriptNonce })
     if (!response.headers.has("Cache-Control")) {
         try {
             response.headers.set("Cache-Control", "private, no-store")

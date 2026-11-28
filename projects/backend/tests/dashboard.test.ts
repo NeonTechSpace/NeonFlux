@@ -468,7 +468,10 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
     })
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
-        token = async () => (await sessionRows(t))[0]!.accessToken
+        token = () => t.run(async (ctx) => (await ctx.db.query("dashboardSessionSecrets").first())?.accessToken),
+        initialCipher = await token()
+    assert.ok(initialCipher?.startsWith("aes-gcm:v1:"))
+    assert.equal((await sessionRows(t))[0]!.accessToken, undefined)
     await assert.rejects(
         t.action(api.dashboard.rotate, { sessionToken: admitted.sessionToken, accessToken: "synthetic-foreign-token" }),
         status(403),
@@ -477,7 +480,7 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
         t.action(api.dashboard.rotate, { sessionToken: admitted.sessionToken, accessToken: "synthetic-unknown-token" }),
         status(403),
     )
-    assert.equal(await token(), "synthetic-provider-token")
+    assert.equal(await token(), initialCipher)
     assert.equal(
         await t.action(api.dashboard.rotate, {
             sessionToken: admitted.sessionToken,
@@ -485,7 +488,9 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
         }),
         null,
     )
-    assert.equal(await token(), "synthetic-rotated-token")
+    const rotatedCipher = await token()
+    assert.ok(rotatedCipher?.startsWith("aes-gcm:v1:"))
+    assert.notEqual(rotatedCipher, initialCipher)
     // The old token no longer works, and the session goes on with the new one
     delete owners["synthetic-provider-token"]
     assert.deepEqual((await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })).user, {
@@ -1715,41 +1720,82 @@ test("Discovery pins the provider API to https://api.fluxer.app and never sends 
     assert.equal(admitted.user.id, "20")
 })
 
-test("Session access tokens encrypt at rest with AES-256-GCM, rotate encrypted, migrate plaintext and fail closed on tampering", async () => {
+test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, scope client tokens and fail closed", async () => {
     const keyA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     const keyB = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+    const secretRows = (t: ReturnType<typeof backend>) =>
+        t.run((ctx) => ctx.db.query("dashboardSessionSecrets").collect())
     const providerFetch = globalThis.fetch
     let customFetch: ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) | undefined
     mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) =>
         customFetch ? customFetch(input, init) : providerFetch(input, init),
     )
     const t = backend()
-    // Plaintext session created while key is unset
-    const legacy = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
-    assert.equal((await sessionRows(t))[0]!.accessToken, "synthetic-provider-token")
 
-    // Enabling encryption migrates the plaintext row transparently on read
+    // Missing or malformed encryption key fails closed with 503
+    delete process.env.NEONFLUX_SESSION_ENCRYPTION_KEY
+    await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
+    process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = "not-64-hex-chars"
+    await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
+
+    // A legacy plaintext row left on dashboardSessions migrates into encrypted dashboardSessionSecrets on read
+    const legacyToken = "1".repeat(64)
+    const legacyHash = Buffer.from(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(legacyToken)),
+    ).toString("hex")
+    await t.run(async (ctx) => {
+        await ctx.db.insert("dashboardSessions", {
+            tokenHash: legacyHash,
+            accessToken: "synthetic-provider-token",
+            userId: "20",
+            userName: "Test member",
+            servers: [{ id: "10", name: "Test server" }],
+            memberServers: [],
+            expiresAt: Date.now() + 300_000,
+            idleAt: Date.now() + 86_400_000,
+            lifetimeAt: Date.now() + 86_400_000,
+        })
+    })
     process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = keyA
-    const migrated = await t.action(api.dashboard.refresh, { sessionToken: legacy.sessionToken })
+    const migrated = await t.action(api.dashboard.refresh, { sessionToken: legacyToken })
     assert.equal(migrated.user.id, "20")
-    const legacyCipher = (await sessionRows(t))[0]!.accessToken
-    assert.ok(legacyCipher.startsWith("aes-gcm:v1:"))
-    assert.ok(!legacyCipher.includes("synthetic-provider-token"))
+    assert.equal((await sessionRows(t))[0]!.accessToken, undefined)
+    const legacySecret = (await secretRows(t))[0]!
+    assert.ok(legacySecret.accessToken.startsWith("aes-gcm:v1:"))
+    assert.ok(!legacySecret.accessToken.includes("synthetic-provider-token"))
 
-    // New admissions encrypt with fresh random IVs and decrypt transparently on refresh and catalog
+    // New admissions encrypt with fresh random IVs inside dashboardSessionSecrets and keep dashboardSessions token-free
     const first = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
     const second = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    assert.ok(first.clientToken && first.clientToken !== first.sessionToken)
     const rows = await sessionRows(t)
+    const secrets = await secretRows(t)
     assert.equal(rows.length, 3)
-    for (const row of rows) {
+    assert.equal(secrets.length, 3)
+    for (const row of rows) assert.equal(row.accessToken, undefined)
+    for (const row of secrets) {
         assert.ok(row.accessToken.startsWith("aes-gcm:v1:"))
         assert.ok(!row.accessToken.includes("synthetic-provider-token"))
     }
-    assert.notEqual(rows[1]!.accessToken, rows[2]!.accessToken)
-    const catalog = await t.action(api.dashboard.catalog, { sessionToken: first.sessionToken, serverId: "10" })
-    assert.equal(catalog.serverId, "10")
+    assert.notEqual(secrets[1]!.accessToken, secrets[2]!.accessToken)
 
-    // Rotation stores a new encrypted ciphertext that decrypts on subsequent refresh
+    // Scoped browser clientToken works for dashboard reads and writes, but cannot refresh, rotate or log out
+    const general = await t.query(api.dashboardViews.general, { sessionToken: first.clientToken!, serverId: "10" })
+    assert.equal(general.serverId, "10")
+    const catalog = await t.action(api.dashboard.catalog, { sessionToken: first.clientToken!, serverId: "10" })
+    assert.equal(catalog.serverId, "10")
+    await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.clientToken! }), status(401))
+    await assert.rejects(
+        t.action(api.dashboard.rotate, { sessionToken: first.clientToken!, accessToken: "synthetic-provider-token" }),
+        status(401),
+    )
+    await assert.rejects(t.mutation(api.dashboard.logout, { sessionToken: first.clientToken! }), status(401))
+    // Refresh returns the scoped client token rather than echoing the cookie sessionToken
+    const refreshed = await t.action(api.dashboard.refresh, { sessionToken: first.sessionToken })
+    assert.equal(refreshed.sessionToken, refreshed.clientToken)
+    assert.notEqual(refreshed.sessionToken, first.sessionToken)
+
+    // Rotation stores a new encrypted ciphertext in dashboardSessionSecrets without touching dashboardSessions
     const seenTokens: string[] = []
     customFetch = async (input, init) => {
         const url = String(input)
@@ -1767,28 +1813,30 @@ test("Session access tokens encrypt at rest with AES-256-GCM, rotate encrypted, 
             return Response.json([{ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }])
         throw new Error(`Unexpected request to ${url}`)
     }
-    const beforeRotate = (await sessionRows(t)).find((row) => row._id === rows[1]!._id)!.accessToken
+    const firstSecretBefore = (await secretRows(t)).find((row) => row.sessionId === rows[1]!._id)!.accessToken
     await t.action(api.dashboard.rotate, {
         sessionToken: first.sessionToken,
         accessToken: "synthetic-rotated-secret-token",
     })
-    const afterRotate = (await sessionRows(t)).find((row) => row._id === rows[1]!._id)!.accessToken
-    assert.ok(afterRotate.startsWith("aes-gcm:v1:"))
-    assert.notEqual(afterRotate, beforeRotate)
-    assert.ok(!afterRotate.includes("synthetic-rotated-secret-token"))
+    const firstSecretAfter = (await secretRows(t)).find((row) => row.sessionId === rows[1]!._id)!.accessToken
+    assert.ok(firstSecretAfter.startsWith("aes-gcm:v1:"))
+    assert.notEqual(firstSecretAfter, firstSecretBefore)
+    assert.ok(!firstSecretAfter.includes("synthetic-rotated-secret-token"))
+    assert.equal((await sessionRows(t)).find((row) => row._id === rows[1]!._id)!.accessToken, undefined)
     seenTokens.length = 0
     await t.action(api.dashboard.refresh, { sessionToken: first.sessionToken })
     assert.ok(seenTokens.every((header) => header === "Bearer synthetic-rotated-secret-token"))
 
-    // Swapping ciphertext into another session row fails AAD binding (tokenHash mismatch) with 401
+    // Swapping ciphertext into another session secret fails AAD binding (tokenHash mismatch) with 401
+    const secondSecret = (await secretRows(t)).find((row) => row.sessionId === rows[2]!._id)!
     await t.run(async (ctx) => {
-        await ctx.db.patch(rows[2]!._id, { accessToken: afterRotate })
+        await ctx.db.patch(secondSecret._id, { accessToken: firstSecretAfter })
     })
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: second.sessionToken }), status(401))
 
     // Truncated or tampered ciphertext fails with 401
     await t.run(async (ctx) => {
-        await ctx.db.patch(rows[2]!._id, { accessToken: "aes-gcm:v1:AAAA" })
+        await ctx.db.patch(secondSecret._id, { accessToken: "aes-gcm:v1:AAAA" })
     })
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: second.sessionToken }), status(401))
 
@@ -1796,10 +1844,9 @@ test("Session access tokens encrypt at rest with AES-256-GCM, rotate encrypted, 
     process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = keyB
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.sessionToken }), status(401))
 
-    // Missing key for an encrypted row or malformed key fails closed with 503
+    // Missing key or malformed key fails closed with 503 on refresh too
     delete process.env.NEONFLUX_SESSION_ENCRYPTION_KEY
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.sessionToken }), status(503))
     process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = "not-64-hex-chars"
-    await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.sessionToken }), status(503))
 })

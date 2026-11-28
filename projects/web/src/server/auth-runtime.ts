@@ -1,9 +1,15 @@
 import { ConvexHttpClient } from "convex/browser"
 import type { DashboardWebConfig } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "../dashboard-api.ts"
-import { createAuthHandlers, createDefaultAuthRateLimiters, type AuthConfig } from "./auth.ts"
+import { createAuthHandlers, createDefaultAuthRateLimiters, isWorkersRuntime, type AuthConfig } from "./auth.ts"
 import { parseTrustProxyMode, type TrustProxyMode } from "./rate-limit.ts"
 import { apiSecurityHeaders } from "./security-headers.ts"
+
+/** On Cloudflare Workers, default TRUST_PROXY to "cloudflare" unless configured explicitly so IP rate limiting stays active */
+function resolveTrustProxy(env: Readonly<Record<string, string | undefined>>, workersDefault = false): TrustProxyMode {
+    if (env.TRUST_PROXY !== undefined) return parseTrustProxyMode(env.TRUST_PROXY)
+    return workersDefault ? "cloudflare" : false
+}
 
 /** The web server's own settings. The Convex deployment owns the website origin and the OAuth application ID */
 interface WebSettings {
@@ -14,7 +20,10 @@ interface WebSettings {
     trustProxy: TrustProxyMode
 }
 /** Reads the web environment. Problems name variables, never their values */
-export function readWebSettings(env: Readonly<Record<string, string | undefined>>): {
+export function readWebSettings(
+    env: Readonly<Record<string, string | undefined>>,
+    options: { workersRuntime?: boolean } = {},
+): {
     settings?: WebSettings
     problems: string[]
 } {
@@ -36,7 +45,7 @@ export function readWebSettings(env: Readonly<Record<string, string | undefined>
                       clientSecret,
                       sessionSecret,
                       turnstileSiteKey: value("TURNSTILE_SITE_KEY"),
-                      trustProxy: parseTrustProxyMode(env.TRUST_PROXY),
+                      trustProxy: resolveTrustProxy(env, options.workersRuntime ?? false),
                   },
               }),
         problems,
@@ -74,7 +83,7 @@ export function resetWebRuntimeCache(): void {
 }
 
 function currentSettings(): WebSettings | undefined {
-    const parsed = readWebSettings(runtimeEnv())
+    const parsed = readWebSettings(runtimeEnv(), { workersRuntime: isWorkersRuntime() })
     if (parsed.settings) {
         loggedProblemsKey = undefined
         return parsed.settings
@@ -135,7 +144,7 @@ export function securityHeaderContext(): {
     return {
         convexUrl,
         websiteUrl: envWebsiteUrl ?? cachedOrigin,
-        trustProxy: parseTrustProxyMode(env.TRUST_PROXY),
+        trustProxy: resolveTrustProxy(env, isWorkersRuntime()),
     }
 }
 

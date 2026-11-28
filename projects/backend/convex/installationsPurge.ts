@@ -189,6 +189,7 @@ export const PURGE_CHILDREN = {
 } as const satisfies Partial<Record<TableNames, { parent: ServerTable; index: string; field: string }>>
 export const PURGE_SHARED: readonly TableNames[] = [
     "dashboardSessions",
+    "dashboardSessionSecrets",
     "workSignal",
     "retentionState",
     "usageMonths",

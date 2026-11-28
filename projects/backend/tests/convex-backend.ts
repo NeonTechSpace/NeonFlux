@@ -8,6 +8,7 @@ import schema from "../convex/schema.ts"
 // a test builds through convexBackend is scanned after the test, so a write over either limit fails the test that made it
 export const DOCUMENT_BYTES = 1 << 20,
     ARRAY_VALUES = 8192
+const TEST_SESSION_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 // A scan transaction ends this far below its read limits, so the next document fits. One that does not is far over the
 // document limit, and convex-test's read limit then fails the test instead
 const SPARE_BYTES = 4 << 20,
@@ -19,15 +20,24 @@ type Row = { _id: string; _creationTime: number } & Record<string, Value>
 
 const tables = Object.keys(schema.tables) as TableNames[]
 let built: Backend[] = []
+let seededSessionKey = false
 
 /** A convex-test backend with the schema and Convex's transaction limits, checked against the document limits after the test */
 export function convexBackend(modules: Record<string, () => Promise<unknown>>, transactionLimits: Limits = true) {
+    if (process.env.NEONFLUX_SESSION_ENCRYPTION_KEY === undefined) {
+        process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = TEST_SESSION_ENCRYPTION_KEY
+        seededSessionKey = true
+    }
     const backend: Backend = convexTest({ schema, modules, transactionLimits })
     built.push(backend)
     return backend
 }
 
 afterEach(async () => {
+    if (seededSessionKey) {
+        delete process.env.NEONFLUX_SESSION_ENCRYPTION_KEY
+        seededSessionKey = false
+    }
     const backends = built
     built = []
     for (const backend of backends) await checkDocuments(backend)

@@ -683,11 +683,13 @@ export function createAuthHandlers(deps: AuthDependencies) {
             }
             try {
                 const session = await deps.refresh(token)
-                // Multi mode offers the bot invite. Single mode serves only its configured server
+                const { clientToken, ...publicSession } = session
+                // Multi mode offers the bot invite. Single mode serves only its configured server.
+                // Browser scripts receive only the short-lived client capability, never the HttpOnly cookie token
                 return json(
                     {
-                        ...session,
-                        sessionToken: token,
+                        ...publicSession,
+                        sessionToken: clientToken ?? publicSession.sessionToken,
                         convexUrl: config.convexUrl,
                         ...(session.mode === "multi" ? { inviteUrl: inviteUrl(config.clientId) } : {}),
                     },

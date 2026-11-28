@@ -9,7 +9,12 @@ import {
     discoverProvider,
 } from "../src/server/auth.ts"
 import { createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
-import { applySecurityHeaders, buildContentSecurityPolicy } from "../src/server/security-headers.ts"
+import {
+    applySecurityHeaders,
+    buildContentSecurityPolicy,
+    createCspNonce,
+    injectScriptNonce,
+} from "../src/server/security-headers.ts"
 import { readWebSettings, resetWebRuntimeCache, runtimeEnv, securityHeaderContext } from "../src/server/auth-runtime.ts"
 import type { AuthDependencies } from "../src/server/auth.ts"
 
@@ -196,6 +201,11 @@ test("The web environment keeps its own settings and names problems without valu
     assert.equal(readWebSettings({ ...valid, TRUST_PROXY: "cloudflare" }).settings?.trustProxy, "cloudflare")
     assert.equal(readWebSettings({ ...valid, TRUST_PROXY: "forwarded" }).settings?.trustProxy, "forwarded")
     assert.equal(readWebSettings({ ...valid, TRUST_PROXY: "invalid" }).settings?.trustProxy, false)
+    assert.equal(readWebSettings(valid, { workersRuntime: true }).settings?.trustProxy, "cloudflare")
+    assert.equal(
+        readWebSettings({ ...valid, TRUST_PROXY: "false" }, { workersRuntime: true }).settings?.trustProxy,
+        false,
+    )
     const broken = readWebSettings({ CONVEX_URL: "not a URL", WEB_SESSION_SECRET: "synthetic-private-short" })
     assert.equal(broken.settings, undefined)
     assert.deepEqual(
@@ -1101,17 +1111,30 @@ test("Cloudflare Workers concurrent refresh never replays single-use refresh tok
     }
 })
 
-test("Security headers attach strict CSP, Turnstile and Convex allowances, and HTTPS-only HSTS", () => {
-    const csp = buildContentSecurityPolicy({ https: true, convexUrl: "https://demo.convex.cloud" })
+test("Security headers attach strict nonce CSP without unsafe-inline, Turnstile and Convex allowances, and HTTPS-only HSTS", () => {
+    const nonce = createCspNonce()
+    assert.ok(nonce.length >= 16)
+    const csp = buildContentSecurityPolicy({ https: true, convexUrl: "https://demo.convex.cloud", scriptNonce: nonce })
+    assert.ok(csp.includes(`script-src 'self' 'nonce-${nonce}' https://challenges.cloudflare.com`))
+    assert.equal(csp.includes("script-src 'self' 'unsafe-inline'"), false)
     assert.ok(csp.includes("https://challenges.cloudflare.com"))
     assert.ok(csp.includes("https://*.convex.cloud"))
     assert.ok(csp.includes("wss://*.convex.cloud"))
     assert.ok(csp.includes("wss://demo.convex.cloud"))
     assert.ok(csp.includes("frame-ancestors 'none'"))
     assert.ok(csp.includes("upgrade-insecure-requests"))
+    const injected = injectScriptNonce(
+        '<script>a()</script><script type="module" src="/app.js"></script><script nonce="kept">b()</script>',
+        nonce,
+    )
+    assert.equal(
+        injected,
+        `<script nonce="${nonce}">a()</script><script nonce="${nonce}" type="module" src="/app.js"></script><script nonce="kept">b()</script>`,
+    )
     const httpsRes = applySecurityHeaders(new Response("<html></html>"), {
         https: true,
         convexUrl: "https://demo.convex.cloud",
+        scriptNonce: nonce,
     })
     assert.equal(httpsRes.headers.get("x-frame-options"), "DENY")
     assert.equal(httpsRes.headers.get("referrer-policy"), "no-referrer")
@@ -1121,4 +1144,32 @@ test("Security headers attach strict CSP, Turnstile and Convex allowances, and H
     const httpRes = applySecurityHeaders(new Response("<html></html>"), { https: false })
     assert.equal(httpRes.headers.get("strict-transport-security"), null)
     assert.equal(httpRes.headers.get("content-security-policy")?.includes("upgrade-insecure-requests"), false)
+})
+
+test("Session endpoint exposes only the scoped browser clientToken and never echoes the HttpOnly cookie token", async () => {
+    const f = fixture({
+        refresh: async (cookieToken) => {
+            assert.equal(cookieToken, "synthetic-cookie-secret")
+            return {
+                ...session,
+                sessionToken: "synthetic-client-token",
+                clientToken: "synthetic-client-token",
+            }
+        },
+    })
+    const res = await f.handlers.session(
+        new Request(`${origin}/api/session`, {
+            method: "POST",
+            headers: {
+                origin,
+                "sec-fetch-site": "same-origin",
+                cookie: "neonflux_session=synthetic-cookie-secret",
+            },
+        }),
+    )
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.sessionToken, "synthetic-client-token")
+    assert.equal("clientToken" in body, false)
+    assert.equal(JSON.stringify(body).includes("synthetic-cookie-secret"), false)
 })

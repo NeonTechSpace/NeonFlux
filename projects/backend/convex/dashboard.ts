@@ -24,12 +24,18 @@ import type { Doc } from "./_generated/dataModel.js"
 import { memberFeatures, privateDataRole, rolePickerEnabled } from "./memberAccess.ts"
 import { writeGeneral } from "./generalSettings.ts"
 import { fail, failedWith } from "./validation.ts"
+import { constantTimeEqual } from "./serviceKey.ts"
 import { ringWork } from "./workSignal.ts"
 
 const ADMISSION_MS = 300000
 // Every dashboard query reads its session row, so each write to it reruns all of that session's live queries.
 // Renewals therefore extend read access only once it has run down by at least this much
 const RENEW_STEP_MS = 60000
+// Short-lived browser capabilities rotate every 15 minutes (valid across the current and previous window = at most 30 minutes)
+// without writing to dashboardSessions, and can never renew, rotate, log out or call verification actions
+const CLIENT_TOKEN_WINDOW_MS = 15 * 60 * 1000
+const VERIFICATION_RATE_WINDOW_MS = 60 * 1000
+const VERIFICATION_RATE_LIMIT = 30
 // A session ends once it goes this long without a renewal, and at the latest this long after sign-in
 const IDLE_MS = 30 * 86400000
 const LIFETIME_MS = 90 * 86400000
@@ -39,16 +45,39 @@ const idleAt = (row: Doc<"dashboardSessions">) => row.idleAt ?? row.expiresAt
 const usable = (row: Doc<"dashboardSessions">, now: number) => idleAt(row) > now && row.lifetimeAt > now
 const ENCRYPTED_TOKEN = "aes-gcm:v1:"
 const TOKEN_KEY_ENV = "NEONFLUX_SESSION_ENCRYPTION_KEY"
+const encoder = new TextEncoder()
 
-async function sessionEncryptionKey() {
+function sessionEncryptionKeyBytes(): Uint8Array<ArrayBuffer> {
     const encoded = process.env[TOKEN_KEY_ENV]
-    if (encoded === undefined) return undefined
-    if (!/^[0-9a-fA-F]{64}$/.test(encoded)) fail(503, "Dashboard session encryption is misconfigured")
-    const bytes = Uint8Array.from({ length: 32 }, (_, index) => parseInt(encoded.slice(index * 2, index * 2 + 2), 16))
-    return crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"])
+    if (!encoded || !/^[0-9a-fA-F]{64}$/.test(encoded)) fail(503, "Dashboard session encryption is misconfigured")
+    const bytes = new Uint8Array(new ArrayBuffer(32))
+    for (let index = 0; index < 32; index++) bytes[index] = parseInt(encoded.slice(index * 2, index * 2 + 2), 16)
+    return bytes
 }
 
-const tokenBinding = (hash: string) => new TextEncoder().encode(ENCRYPTED_TOKEN + hash)
+async function sessionEncryptionKey() {
+    return crypto.subtle.importKey("raw", sessionEncryptionKeyBytes(), "AES-GCM", false, ["encrypt", "decrypt"])
+}
+
+async function clientTokenSigningKey() {
+    return crypto.subtle.importKey("raw", sessionEncryptionKeyBytes(), { name: "HMAC", hash: "SHA-256" }, false, [
+        "sign",
+    ])
+}
+
+async function clientTokenMac(sessionId: string, hash: string, windowIndex: number): Promise<string> {
+    const key = await clientTokenSigningKey()
+    const payload = encoder.encode(`client-token:v1:${sessionId}:${hash}:${windowIndex}`)
+    const signed = new Uint8Array(await crypto.subtle.sign("HMAC", key, payload))
+    return Array.from(signed, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
+async function mintClientToken(sessionId: string, hash: string, now: number): Promise<string> {
+    const windowIndex = Math.floor(now / CLIENT_TOKEN_WINDOW_MS)
+    return `${sessionId}.${windowIndex}.${await clientTokenMac(sessionId, hash, windowIndex)}`
+}
+
+const tokenBinding = (hash: string) => encoder.encode(ENCRYPTED_TOKEN + hash)
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), (character) => character.charCodeAt(0))
 function toBase64(bytes: Uint8Array) {
     let binary = ""
@@ -57,10 +86,9 @@ function toBase64(bytes: Uint8Array) {
 }
 
 // Actions generate the IV before the database mutation, so a retry writes the same ciphertext
-async function sealAccessToken(accessToken: string, hash: string, key: CryptoKey | undefined) {
-    if (!key) return accessToken
+async function sealAccessToken(accessToken: string, hash: string, key: CryptoKey) {
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const data = new TextEncoder().encode(accessToken)
+    const data = encoder.encode(accessToken)
     const encrypted = new Uint8Array(
         await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: tokenBinding(hash) }, key, data),
     )
@@ -70,41 +98,64 @@ async function sealAccessToken(accessToken: string, hash: string, key: CryptoKey
     return ENCRYPTED_TOKEN + toBase64(payload)
 }
 
-async function readProviderSession(ctx: ActionCtx, sessionToken: string): Promise<Doc<"dashboardSessions">> {
-    const stored = await ctx.runQuery(internal.dashboard.secret, { sessionToken })
+async function unsealProviderSession(
+    ctx: ActionCtx,
+    session: Doc<"dashboardSessions">,
+    storedAccessToken: string,
+    legacy: boolean,
+): Promise<Doc<"dashboardSessions"> & { accessToken: string }> {
     const key = await sessionEncryptionKey()
-    if (!stored.accessToken.startsWith(ENCRYPTED_TOKEN)) {
-        if (key) {
-            const sealed = await sealAccessToken(stored.accessToken, stored.tokenHash, key)
-            await ctx.runMutation(internal.dashboard.migrateAccessToken, {
-                sessionId: stored._id,
-                previous: stored.accessToken,
-                sealed,
-            })
-        }
-        return stored
+    if (!storedAccessToken.startsWith(ENCRYPTED_TOKEN)) {
+        const sealed = await sealAccessToken(storedAccessToken, session.tokenHash, key)
+        await ctx.runMutation(internal.dashboard.migrateAccessToken, {
+            sessionId: session._id,
+            previous: storedAccessToken,
+            sealed,
+        })
+        return { ...session, accessToken: storedAccessToken }
     }
-    if (!key) fail(503, "Dashboard session encryption is misconfigured")
+    if (legacy) {
+        await ctx.runMutation(internal.dashboard.migrateAccessToken, {
+            sessionId: session._id,
+            previous: storedAccessToken,
+            sealed: storedAccessToken,
+        })
+    }
     try {
-        const bytes = fromBase64(stored.accessToken.slice(ENCRYPTED_TOKEN.length))
+        const bytes = fromBase64(storedAccessToken.slice(ENCRYPTED_TOKEN.length))
         if (bytes.length <= 28) fail(401, "Sign in again")
         const plaintext = await crypto.subtle.decrypt(
-            { name: "AES-GCM", iv: bytes.slice(0, 12), additionalData: tokenBinding(stored.tokenHash) },
+            { name: "AES-GCM", iv: bytes.slice(0, 12), additionalData: tokenBinding(session.tokenHash) },
             key,
             bytes.slice(12),
         )
-        return { ...stored, accessToken: new TextDecoder().decode(plaintext) }
+        return { ...session, accessToken: new TextDecoder().decode(plaintext) }
     } catch (error) {
         if (error instanceof ConvexError) throw error
         fail(401, "Sign in again")
     }
 }
 
+async function readProviderSession(
+    ctx: ActionCtx,
+    sessionToken: string,
+    cookieOnly = false,
+): Promise<Doc<"dashboardSessions"> & { accessToken: string }> {
+    const { session, accessToken, legacy } = await ctx.runQuery(
+        cookieOnly ? internal.dashboard.secretCookie : internal.dashboard.secret,
+        { sessionToken },
+    )
+    return unsealProviderSession(ctx, session, accessToken, legacy)
+}
+
 export async function verifiedDashboardIdentity(
     ctx: ActionCtx,
     sessionToken: string,
 ): Promise<{ userId: string; sessionId: string }> {
-    const stored = await readProviderSession(ctx, sessionToken)
+    const { session, accessToken, legacy } = await ctx.runMutation(internal.dashboard.consumeVerificationQuota, {
+        sessionToken,
+    })
+    const stored = await unsealProviderSession(ctx, session, accessToken, legacy)
     const identity = await verifyProvider(stored.accessToken)
     if (identity.user.id !== stored.userId) fail(403, "Identity changed")
     return { userId: stored.userId, sessionId: stored._id }
@@ -114,7 +165,7 @@ export async function verifiedManager(
     ctx: ActionCtx,
     sessionToken: string,
     serverId: string,
-): Promise<{ stored: Doc<"dashboardSessions">; identity: ProviderIdentity }> {
+): Promise<{ stored: Doc<"dashboardSessions"> & { accessToken: string }; identity: ProviderIdentity }> {
     const stored = await readProviderSession(ctx, sessionToken)
     const identity = await verifyProvider(stored.accessToken)
     if (identity.user.id !== stored.userId || !identity.servers.some((server) => server.id === serverId)) {
@@ -125,11 +176,11 @@ export async function verifiedManager(
 }
 export async function tokenHash(token: string) {
     if (!/^[a-f0-9]{64}$/.test(token)) fail(401, "Sign in again")
-    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
+    const hash = await crypto.subtle.digest("SHA-256", encoder.encode(token))
     return Array.from(new Uint8Array(hash), (value) => value.toString(16).padStart(2, "0")).join("")
 }
-// The signed-in session, whether or not its read access ran out. Only callers that check the user with Fluxer first may use it
-async function storedSession(ctx: QueryCtx | MutationCtx, token: string) {
+// Server-only cookie session token lookup. Rejects short-lived browser client tokens
+async function storedCookieSession(ctx: QueryCtx | MutationCtx, token: string) {
     const hash = await tokenHash(token)
     const found = await ctx.db
         .query("dashboardSessions")
@@ -137,6 +188,45 @@ async function storedSession(ctx: QueryCtx | MutationCtx, token: string) {
         .unique()
     if (!found || !usable(found, Date.now())) fail(401, "Sign in again")
     return found
+}
+// Short-lived browser capability lookup: "<sessionId>.<window>.<hmac>". Valid across current and previous window only
+async function verifyClientToken(ctx: QueryCtx | MutationCtx, token: string) {
+    const parts = token.split(".")
+    if (parts.length !== 3) fail(401, "Sign in again")
+    const [rawId, windowText, mac] = parts as [string, string, string]
+    if (!rawId || !/^\d+$/.test(windowText) || !/^[a-f0-9]{64}$/.test(mac)) fail(401, "Sign in again")
+    const windowIndex = Number(windowText),
+        now = Date.now(),
+        currentWindow = Math.floor(now / CLIENT_TOKEN_WINDOW_MS)
+    if (!Number.isSafeInteger(windowIndex) || windowIndex > currentWindow || currentWindow - windowIndex > 1)
+        fail(401, "Sign in again")
+    const id = ctx.db.normalizeId("dashboardSessions", rawId)
+    const found = id ? await ctx.db.get(id) : null
+    if (!found || !usable(found, now)) fail(401, "Sign in again")
+    const expected = await clientTokenMac(found._id, found.tokenHash, windowIndex)
+    if (!constantTimeEqual(encoder.encode(expected), encoder.encode(mac))) fail(401, "Sign in again")
+    return found
+}
+// The signed-in session, whether or not its read access ran out. Accepts browser client tokens and cookie tokens
+async function storedSession(ctx: QueryCtx | MutationCtx, token: string) {
+    return token.includes(".") ? verifyClientToken(ctx, token) : storedCookieSession(ctx, token)
+}
+async function readStoredAccessToken(ctx: QueryCtx | MutationCtx, session: Doc<"dashboardSessions">) {
+    const secret = await ctx.db
+        .query("dashboardSessionSecrets")
+        .withIndex("by_session", (q) => q.eq("sessionId", session._id))
+        .unique()
+    if (secret) return { session, accessToken: secret.accessToken, legacy: false }
+    if (session.accessToken !== undefined) return { session, accessToken: session.accessToken, legacy: true }
+    fail(401, "Sign in again")
+}
+async function deleteSessionRow(ctx: MutationCtx, sessionId: Doc<"dashboardSessions">["_id"]) {
+    const secret = await ctx.db
+        .query("dashboardSessionSecrets")
+        .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+        .unique()
+    if (secret) await ctx.db.delete(secret._id)
+    await ctx.db.delete(sessionId)
 }
 export async function dashboardSession(ctx: QueryCtx | MutationCtx, token: string, serverId?: string) {
     const found = await storedSession(ctx, token)
@@ -223,7 +313,45 @@ export async function privateSession(ctx: QueryCtx | MutationCtx, token: string,
 // Every caller checks the stored token with Fluxer before it uses the session, so a returning tab regains read access
 export const secret = internalQuery({
     args: { sessionToken: v.string() },
-    handler: (ctx, args) => storedSession(ctx, args.sessionToken),
+    handler: async (ctx, args) => readStoredAccessToken(ctx, await storedSession(ctx, args.sessionToken)),
+})
+export const secretCookie = internalQuery({
+    args: { sessionToken: v.string() },
+    handler: async (ctx, args) => readStoredAccessToken(ctx, await storedCookieSession(ctx, args.sessionToken)),
+})
+// Atomically checks the server-only cookie session and per-session verification rate limit before any external Fluxer or Turnstile call
+export const consumeVerificationQuota = internalMutation({
+    args: { sessionToken: v.string() },
+    handler: async (ctx, args) => {
+        const session = await storedCookieSession(ctx, args.sessionToken)
+        const now = Date.now()
+        const existing = await ctx.db
+            .query("dashboardSessionSecrets")
+            .withIndex("by_session", (q) => q.eq("sessionId", session._id))
+            .unique()
+        const accessToken = existing?.accessToken ?? session.accessToken
+        if (accessToken === undefined) fail(401, "Sign in again")
+        const inWindow =
+            existing?.verificationWindowStart !== undefined &&
+            now - existing.verificationWindowStart < VERIFICATION_RATE_WINDOW_MS
+        const nextCount = inWindow ? (existing.verificationCount ?? 0) + 1 : 1
+        if (nextCount > VERIFICATION_RATE_LIMIT) fail(429, "Too many verification requests")
+        const windowStart = inWindow ? existing.verificationWindowStart! : now
+        if (existing) {
+            await ctx.db.patch(existing._id, {
+                verificationWindowStart: windowStart,
+                verificationCount: nextCount,
+            })
+            return { session, accessToken, legacy: false }
+        }
+        await ctx.db.insert("dashboardSessionSecrets", {
+            sessionId: session._id,
+            accessToken,
+            verificationWindowStart: windowStart,
+            verificationCount: nextCount,
+        })
+        return { session, accessToken, legacy: true }
+    },
 })
 export const store = internalMutation({
     args: {
@@ -245,14 +373,13 @@ export const store = internalMutation({
             ...previous.filter((old) => !usable(old, now)),
             ...live.slice(0, Math.max(0, live.length - SESSIONS_PER_USER + 1)),
         ])
-            await ctx.db.delete(old._id)
+            await deleteSessionRow(ctx, old._id)
         const expiresAt = now + ADMISSION_MS,
             idle = now + IDLE_MS,
             servers = await installedServers(ctx, args.servers),
             memberServers = await memberFeatureServers(ctx, args.memberServers ?? [])
-        await ctx.db.insert("dashboardSessions", {
+        const sessionId = await ctx.db.insert("dashboardSessions", {
             tokenHash: args.tokenHash,
-            accessToken: args.accessToken,
             userId: args.user.id,
             userName: args.user.name,
             servers: storedServers(servers),
@@ -261,7 +388,11 @@ export const store = internalMutation({
             idleAt: idle,
             lifetimeAt: now + LIFETIME_MS,
         })
-        return { expiresAt, servers, memberServers }
+        await ctx.db.insert("dashboardSessionSecrets", {
+            sessionId,
+            accessToken: args.accessToken,
+        })
+        return { sessionId, expiresAt, servers, memberServers }
     },
 })
 // The retention chain deletes sessions past their idle end, which never lies past the absolute end, in batches
@@ -270,7 +401,7 @@ export async function cleanupDashboardSessions(ctx: MutationCtx, now: number) {
         .query("dashboardSessions")
         .withIndex("by_idle", (q) => q.lte("idleAt", now))
         .take(256)
-    for (const row of rows) await ctx.db.delete(row._id)
+    for (const row of rows) await deleteSessionRow(ctx, row._id)
     return { more: rows.length === 256 }
 }
 // The public settings the web server adopts once at startup, so the deployment owns the website origin and the OAuth application
@@ -281,27 +412,33 @@ export const webConfig = query({
 export const admit = action({
     args: { accessToken: v.string() },
     handler: async (ctx, { accessToken }): Promise<DashboardSession> => {
+        const key = await sessionEncryptionKey()
         const identity = await verifyProvider(accessToken)
         const sessionToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) =>
             value.toString(16).padStart(2, "0"),
         ).join("")
         const hash = await tokenHash(sessionToken)
         const {
+            sessionId,
             expiresAt,
             servers,
             memberServers,
-        }: { expiresAt: number; servers: Server[]; memberServers: MemberServer[] } = await ctx.runMutation(
-            internal.dashboard.store,
-            {
-                tokenHash: hash,
-                accessToken: await sealAccessToken(accessToken, hash, await sessionEncryptionKey()),
-                user: identity.user,
-                servers: identity.servers,
-                memberServers: identity.memberServers,
-            },
-        )
+        }: {
+            sessionId: Doc<"dashboardSessions">["_id"]
+            expiresAt: number
+            servers: Server[]
+            memberServers: MemberServer[]
+        } = await ctx.runMutation(internal.dashboard.store, {
+            tokenHash: hash,
+            accessToken: await sealAccessToken(accessToken, hash, key),
+            user: identity.user,
+            servers: identity.servers,
+            memberServers: identity.memberServers,
+        })
+        const clientToken = await mintClientToken(sessionId, hash, Date.now())
         return {
             sessionToken,
+            clientToken,
             user: identity.user,
             mode: configuredServerScope().mode,
             servers,
@@ -352,7 +489,7 @@ export const renew = internalMutation({
 export const refresh = action({
     args: { sessionToken: v.string() },
     handler: async (ctx, { sessionToken }): Promise<DashboardSession> => {
-        const stored = await readProviderSession(ctx, sessionToken)
+        const stored = await readProviderSession(ctx, sessionToken, true)
         try {
             const identity = await verifyProvider(stored.accessToken)
             const {
@@ -363,8 +500,10 @@ export const refresh = action({
                 internal.dashboard.renew,
                 { sessionToken, user: identity.user, servers: identity.servers, memberServers: identity.memberServers },
             )
+            const clientToken = await mintClientToken(stored._id, stored.tokenHash, Date.now())
             return {
-                sessionToken,
+                sessionToken: clientToken,
+                clientToken,
                 user: identity.user,
                 mode: configuredServerScope().mode,
                 servers,
@@ -381,13 +520,14 @@ export const refresh = action({
 export const rotate = action({
     args: { sessionToken: v.string(), accessToken: v.string() },
     handler: async (ctx, { sessionToken, accessToken }): Promise<null> => {
-        const stored = await ctx.runQuery(internal.dashboard.secret, { sessionToken })
+        const key = await sessionEncryptionKey()
+        const { session: stored } = await ctx.runQuery(internal.dashboard.secretCookie, { sessionToken })
         const identity = await verifyProvider(accessToken)
         if (identity.user.id !== stored.userId) fail(403, "Identity changed")
         await ctx.runMutation(internal.dashboard.replaceToken, {
             sessionToken,
             userId: stored.userId,
-            accessToken: await sealAccessToken(accessToken, stored.tokenHash, await sessionEncryptionKey()),
+            accessToken: await sealAccessToken(accessToken, stored.tokenHash, key),
         })
         return null
     },
@@ -395,9 +535,15 @@ export const rotate = action({
 export const replaceToken = internalMutation({
     args: { sessionToken: v.string(), userId: v.string(), accessToken: v.string() },
     handler: async (ctx, { sessionToken, userId, accessToken }) => {
-        const row = await storedSession(ctx, sessionToken)
+        const row = await storedCookieSession(ctx, sessionToken)
         if (row.userId !== userId) fail(403, "Identity changed")
-        await ctx.db.patch(row._id, { accessToken })
+        const existing = await ctx.db
+            .query("dashboardSessionSecrets")
+            .withIndex("by_session", (q) => q.eq("sessionId", row._id))
+            .unique()
+        if (existing) await ctx.db.patch(existing._id, { accessToken })
+        else await ctx.db.insert("dashboardSessionSecrets", { sessionId: row._id, accessToken })
+        if (row.accessToken !== undefined) await ctx.db.patch(row._id, { accessToken: undefined })
         return null
     },
 })
@@ -406,26 +552,50 @@ export const migrateAccessToken = internalMutation({
     args: { sessionId: v.id("dashboardSessions"), previous: v.string(), sealed: v.string() },
     handler: async (ctx, { sessionId, previous, sealed }) => {
         const row = await ctx.db.get(sessionId)
-        if (row?.accessToken === previous) await ctx.db.patch(sessionId, { accessToken: sealed })
+        if (!row) return null
+        const existing = await ctx.db
+            .query("dashboardSessionSecrets")
+            .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+            .unique()
+        if (existing) {
+            if (existing.accessToken === previous) await ctx.db.patch(existing._id, { accessToken: sealed })
+            if (row.accessToken !== undefined) await ctx.db.patch(sessionId, { accessToken: undefined })
+            return null
+        }
+        if (row.accessToken === previous) {
+            await ctx.db.insert("dashboardSessionSecrets", { sessionId, accessToken: sealed })
+            await ctx.db.patch(sessionId, { accessToken: undefined })
+        }
         return null
     },
 })
-async function deleteSession(ctx: MutationCtx, sessionToken: string) {
+async function deleteCookieSession(ctx: MutationCtx, sessionToken: string) {
     const hash = await tokenHash(sessionToken),
         row = await ctx.db
             .query("dashboardSessions")
             .withIndex("by_token", (q) => q.eq("tokenHash", hash))
             .unique()
-    if (row) await ctx.db.delete(row._id)
+    if (row) await deleteSessionRow(ctx, row._id)
     return null
 }
 export const revoke = internalMutation({
     args: { sessionToken: v.string() },
-    handler: (ctx, { sessionToken }) => deleteSession(ctx, sessionToken),
+    handler: async (ctx, { sessionToken }) => {
+        if (sessionToken.includes(".")) {
+            try {
+                const row = await verifyClientToken(ctx, sessionToken)
+                await deleteSessionRow(ctx, row._id)
+            } catch {
+                // Already expired or revoked
+            }
+            return null
+        }
+        return deleteCookieSession(ctx, sessionToken)
+    },
 })
 export const logout = mutation({
     args: { sessionToken: v.string() },
-    handler: (ctx, { sessionToken }) => deleteSession(ctx, sessionToken),
+    handler: (ctx, { sessionToken }) => deleteCookieSession(ctx, sessionToken),
 })
 export const catalog = action({
     args: { sessionToken: v.string(), serverId: v.string() },

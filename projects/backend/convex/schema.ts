@@ -271,7 +271,8 @@ export default defineSchema({
         .index("by_global_ready", ["status", "deliveryOutcome", "createdAt"]),
     dashboardSessions: defineTable({
         tokenHash: v.string(),
-        accessToken: v.string(),
+        // Legacy sessions created before secret isolation may still carry accessToken until read and migrated
+        accessToken: v.optional(v.string()),
         userId: v.string(),
         userName: v.string(),
         servers: v.array(v.object({ id: v.string(), name: v.string() })),
@@ -283,6 +284,14 @@ export default defineSchema({
         .index("by_token", ["tokenHash"])
         .index("by_user", ["userId"])
         .index("by_idle", ["idleAt"]),
+    // Encrypted Fluxer access tokens and verification rate-limit counters stay off dashboardSessions so token rotations
+    // and verification checks never invalidate live dashboard queries or leak secrets into session reads
+    dashboardSessionSecrets: defineTable({
+        sessionId: v.id("dashboardSessions"),
+        accessToken: v.string(),
+        verificationWindowStart: v.optional(v.number()),
+        verificationCount: v.optional(v.number()),
+    }).index("by_session", ["sessionId"]),
     dashboardMessageJobs: defineTable({
         serverId: v.string(),
         actorId: v.string(),

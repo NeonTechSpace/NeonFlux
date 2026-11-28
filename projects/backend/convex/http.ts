@@ -26,7 +26,14 @@ http.route({
             challenge = params.get("hub.challenge"),
             leaseSeconds = params.get("hub.lease_seconds"),
             reason = params.get("hub.reason")
-        if (!youtubeChannelId || !token || !mode || !topic || (mode !== "denied" && !challenge)) return status(404)
+        if (
+            !youtubeChannelId ||
+            !token ||
+            !mode ||
+            !topic ||
+            (mode !== "denied" && (!challenge || challenge.length > 4096))
+        )
+            return status(404)
         const accepted = await ctx.runMutation(internal.youtubeHub.verify, {
             youtubeChannelId,
             token,
@@ -38,7 +45,7 @@ http.route({
         if (!accepted) return status(404)
         return new Response(mode === "denied" ? "" : challenge, {
             status: 200,
-            headers: { "Content-Type": "text/plain" },
+            headers: { "Content-Type": "text/plain", "X-Content-Type-Options": "nosniff" },
         })
     }),
 })
@@ -82,7 +89,9 @@ http.route({
         })
         return new Response(result.challenge ?? null, {
             status: result.status,
-            ...(result.challenge ? { headers: { "Content-Type": "text/plain" } } : {}),
+            ...(result.challenge
+                ? { headers: { "Content-Type": "text/plain", "X-Content-Type-Options": "nosniff" } }
+                : {}),
         })
     }),
 })

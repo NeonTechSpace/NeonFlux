@@ -994,3 +994,34 @@ test("pending Turnstile success cannot override changed account, session, policy
             assert.equal(row.motionSeed, undefined)
         })
 })
+
+test("verification actions reject browser client tokens and enforce Convex-side per-session throttling before provider calls", async (test) => {
+    const f = await fixture(test)
+    await f.issue()
+    // Browser clientToken format is rejected with 401 before touching external providers
+    await assert.rejects(
+        f.t.action(api.verification.inspect, {
+            sessionToken: `synthetic_id.1.${"c".repeat(64)}`,
+            linkToken: f.linkToken,
+        }),
+        (error: { data?: { status?: unknown } }) => error.data?.status === 401,
+    )
+    // Direct Convex calls past 30 per minute fail with 429 before invoking Turnstile or Fluxer
+    for (let index = 0; index < 30; index++)
+        await f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken })
+    await assert.rejects(
+        f.t.action(api.verification.start, {
+            sessionToken: f.sessionToken,
+            linkToken: f.linkToken,
+            turnstileToken: "synthetic-turnstile-token-after-limit",
+        }),
+        (error: { data?: { status?: unknown } }) => error.data?.status === 429,
+    )
+    assert.equal(f.turnstileCalls(), 0)
+    // Advancing past the 60-second window resets the throttle
+    f.advance(60_000)
+    assert.equal(
+        (await f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken })).status,
+        "issued",
+    )
+})

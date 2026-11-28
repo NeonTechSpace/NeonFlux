@@ -654,6 +654,8 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
     auditLogEntries: "Server audit log entries kept for 180 days so staff can review settings changes and data actions",
     dashboardSessions:
         "A website sign-in, not server data. It ends at sign-out, after 30 days without use and at most 90 days after sign-in",
+    dashboardSessionSecrets:
+        "Encrypted Fluxer OAuth token and verification throttle for a website sign-in, removed with its dashboard session",
     dashboardPrivateAccessJobs:
         "A website check of the member's own access to private cases. It is deleted within three minutes",
     dashboardConfigurationJobs: DASHBOARD_JOB,
