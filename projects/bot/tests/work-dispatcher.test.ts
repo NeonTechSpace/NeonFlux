@@ -571,9 +571,10 @@ test("a wake for a server that is still starting reaches its worker once setup f
     )
 })
 
-test("a silent WebSocket disconnect drops safety polling to two minutes and reconnect restores ten minutes", () =>
+test("a silent WebSocket disconnect drops safety polling to 30 seconds and reconnect restores ten minutes", () =>
     run(
         Effect.gen(function* () {
+            assert.equal(workDegradedPollMs < 60000, true)
             const backend = yield* scripted([])
             yield* startWorkDispatcher(backend.backend, () => Effect.void)
             assert.equal(sentAt(yield* backend.next), 0)
@@ -590,7 +591,7 @@ test("a silent WebSocket disconnect drops safety polling to two minutes and reco
         }),
     ))
 
-test("when the WebSocket never connects at startup, polling stays at two minutes until it connects", () =>
+test("when the WebSocket never connects at startup, polling stays at 30 seconds until it connects", () =>
     run(
         Effect.gen(function* () {
             const backend = yield* scripted([])

@@ -17,8 +17,8 @@ import { warnFailure } from "./contained.ts"
 export const workKinds = ServiceWorkKind.literals
 /** Without any other trigger while push is healthy, the dispatcher runs a safety pass this often */
 export const workSafetyPollMs = 600000
-/** Fallback safety interval when the real-time work signal subscription is unavailable */
-export const workDegradedPollMs = 120000
+/** Fallback safety interval when the real-time work signal subscription is unavailable (below the 60-second dashboard check expiry) */
+export const workDegradedPollMs = 30000
 // Passes start at least this far apart, so a stream of new work costs at most one dispatch call every three seconds
 export const workMinGapMs = 3000
 /** Full pages are read back to back, up to this many per pass */
@@ -54,7 +54,7 @@ type WorkWake = (
 // The one dispatcher for the whole process. It asks the backend which servers have due work and wakes those servers'
 // workers, so a server without due work causes no backend requests. A pass runs at once when the work signal changes,
 // when a time reported by a dispatch or a mutation answer arrives, every ten minutes while push is connected, and every
-// two minutes until push connects or whenever it drops. Wakes only signal a worker's queue, so every wake is delivered
+// 30 seconds until push connects or whenever it drops. Wakes only signal a worker's queue, so every wake is delivered
 // before the next page and a busy worker never holds the dispatcher
 export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, notices?: WorkNotices) {
     const post = createBackendRequest(backend),
@@ -161,7 +161,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 if (degraded !== warned) {
                     warned = degraded
                     const unavailable =
-                        "Background work push is unavailable. Work still runs at its due times and at least every two minutes"
+                        "Background work push is unavailable. Work still runs at its due times and at least every 30 seconds"
                     if (degraded)
                         yield* pushFailure === undefined
                             ? Effect.logWarning(unavailable)
