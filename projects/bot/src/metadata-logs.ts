@@ -1,6 +1,6 @@
 import type { MetadataLogsEmbed, MetadataLogsRecord, MetadataLogsObservation } from "@neonflux/contracts/metadata-logs"
 import { randomBytes } from "node:crypto"
-import { errors, snowflakes, type Client } from "@neontechspace/fluxerly/effect"
+import { errors, snowflakes, type Client, type Message } from "@neontechspace/fluxerly/effect"
 import { Clock, Data, Effect, Exit } from "effect"
 import { object } from "./metadata-log-projector.ts"
 import {
@@ -13,17 +13,42 @@ import { metadataLogBinding, type MetadataLogsStore } from "./metadata-log-store
 export class MetadataLogHandlingError extends Data.TaggedError("MetadataLogHandlingError")<{
     readonly stage: "response" | "authority" | "expired" | "private"
 }> {}
-export function matchesMetadataLogSnapshot(
-    raw: unknown,
-    expected: {
-        messageId: string
-        channelId: string
-        botId: string
-        content: string
-        embed: MetadataLogsEmbed
-        serverId: string
-    },
-) {
+
+interface ExpectedMetadataLogMessage {
+    readonly messageId: string
+    readonly channelId: string
+    readonly botId: string
+    readonly content: string
+    readonly embed: MetadataLogsEmbed
+    readonly serverId: string
+}
+
+export function matchesMetadataLogMessage(message: Message, expected: ExpectedMetadataLogMessage) {
+    const embed = message.embeds.length === 1 ? message.embeds[0] : undefined
+    const matchesEmbed =
+        !!embed &&
+        (embed.type === undefined || embed.type === "rich") &&
+        Object.entries(embed).every(
+            ([key, value]) => value === undefined || ["type", "title", "description", "color"].includes(key),
+        ) &&
+        embed.title === expected.embed.title &&
+        embed.description === expected.embed.description &&
+        embed.color === expected.embed.color
+    return (
+        message.id === expected.messageId &&
+        message.channelId === expected.channelId &&
+        message.author.id === expected.botId &&
+        message.author.isBot === true &&
+        (message.author.isSystem === undefined || message.author.isSystem === false) &&
+        (message.guildId === undefined || message.guildId === expected.serverId) &&
+        message.content === expected.content &&
+        matchesEmbed &&
+        message.attachments.length === 0 &&
+        message.webhookId === undefined
+    )
+}
+
+export function matchesMetadataLogSnapshot(raw: unknown, expected: ExpectedMetadataLogMessage) {
     const v = object(raw),
         author = object(v?.author)
     const embeds = v?.embeds
@@ -154,29 +179,27 @@ export function observeMetadataLogRecord(
         const response = yield* client.messages
             .fetch({ channelId: d.channelId, id: d.messageId }, { timeoutMs: 5000 })
             .pipe(
-                Effect.map(() => "present" as const),
+                Effect.map((message) => ({ kind: "present" as const, message })),
                 Effect.catch((error) =>
-                    Effect.succeed(errors.isNotFound(error) ? ("absent" as const) : ("unknown" as const)),
+                    Effect.succeed({
+                        kind: errors.isNotFound(error) ? ("absent" as const) : ("unknown" as const),
+                    }),
                 ),
             )
-        if (response === "absent") {
+        if (response.kind === "absent") {
             const fresh = yield* readMetadataLogContext(client, serverId, actorId, d.channelId)
             if (fresh.context.botAuthorized) status = "absent"
-        } else if (response === "present") {
-            const raw = yield* client.rest
-                .request({ method: "GET", path: `/channels/${d.channelId}/messages/${d.messageId}`, timeoutMs: 5000 })
-                .pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (raw?.status === 200)
-                status = matchesMetadataLogSnapshot(raw.body, {
-                    messageId: d.messageId,
-                    channelId: d.channelId,
-                    botId: d.grant.botId,
-                    content: d.grant.content,
-                    embed: d.grant.embed,
-                    serverId,
-                })
-                    ? "match"
-                    : "conflict"
+        } else if (response.kind === "present") {
+            status = matchesMetadataLogMessage(response.message, {
+                messageId: d.messageId,
+                channelId: d.channelId,
+                botId: d.grant.botId,
+                content: d.grant.content,
+                embed: d.grant.embed,
+                serverId,
+            })
+                ? "match"
+                : "conflict"
         }
         return {
             originServerId: authority.authority.guild.id,

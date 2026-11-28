@@ -25,7 +25,6 @@ import { Deferred, Effect, Exit, Fiber, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { readChannelParent } from "../src/channel-parents.ts"
-import { forgetServerThreads } from "../src/thread-memory.ts"
 import { projectMetadataEvent } from "../src/metadata-log-projector.ts"
 import {
     createMetadataLogsStore,
@@ -33,7 +32,12 @@ import {
     metadataLogBinding,
     type MetadataLogsStore,
 } from "../src/metadata-log-store.ts"
-import { executeMetadataLogRecord, matchesMetadataLogSnapshot, observeMetadataLogRecord } from "../src/metadata-logs.ts"
+import {
+    executeMetadataLogRecord,
+    matchesMetadataLogMessage,
+    matchesMetadataLogSnapshot,
+    observeMetadataLogRecord,
+} from "../src/metadata-logs.ts"
 import { readMetadataLogContext } from "../src/metadata-log-permissions.ts"
 import { metadataLogCategories, metadataLogEventSelectors } from "../src/metadata-log-command.ts"
 import { processMetadataLogsPass } from "../src/metadata-log-worker.ts"
@@ -104,8 +108,8 @@ function nativeSetup(bot: Effect.Success<ReturnType<typeof createTestBot>>, cont
     bot.rest.respond(`GET /users/${f.ids.bot}`, { body: f.botUser() })
     const message = f.message({ author: f.botUser(), content, attachments: [], embeds: [{ type: "rich", ...embed }] })
     const sends = bot.rest.respond("POST /channels/:id/messages", { body: message })
-    bot.rest.respond(`GET /channels/${f.ids.channel}/messages/${message.id}`, { body: message })
-    return { p, message, sends }
+    const fetches = bot.rest.respond(`GET /channels/${f.ids.channel}/messages/${message.id}`, { body: message })
+    return { p, message, sends, fetches }
 }
 
 test("Frozen backend embeds dispatch unchanged and suppress mentions", async () => {
@@ -186,6 +190,26 @@ test("Embed snapshot comparison refuses changed colors, extra media, fields, att
         { author: { id: f.ids.bot, bot: true, system: "false" } },
     ])
         assert.equal(matchesMetadataLogSnapshot({ ...raw, ...patch }, expected), false)
+    const typed = {
+        id: messageId,
+        guildId: f.ids.guild,
+        channelId: f.ids.channel,
+        author: { id: f.ids.bot, username: "neonflux", isBot: true },
+        content: "",
+        embeds: [{ type: "rich", ...embed }],
+        attachments: [],
+        stickers: [],
+    } as unknown as Message
+    assert.equal(matchesMetadataLogMessage(typed, expected), true)
+    assert.equal(
+        matchesMetadataLogMessage(
+            { ...typed, embeds: [{ type: "rich", ...embed, url: "https://synthetic.invalid" }] },
+            expected,
+        ),
+        false,
+    )
+    assert.equal(matchesMetadataLogMessage({ ...typed, webhookId: f.nextId() }, expected), false)
+    assert.equal(matchesMetadataLogMessage({ ...typed, author: { ...typed.author, isSystem: true } }, expected), false)
 })
 
 test("Exact known embed reconciliation carries its original payload without sending again", async () => {
@@ -210,6 +234,7 @@ test("Exact known embed reconciliation carries its original payload without send
                 assert.equal(observation.content, "")
                 assert.deepEqual(observation.embed, embed)
                 assert.equal(p.sends.requests().length, 0)
+                assert.equal(p.fetches.requests().length, 1)
             }),
         ),
     )
@@ -1587,7 +1612,7 @@ test("a thread read that overlapped a forget is used but not remembered", async 
                 yield* bot.ready()
                 const read = yield* Effect.forkChild(readChannelParent(bot.client, post.id))
                 yield* route.next()
-                forgetServerThreads(bot.client, f.ids.guild)
+                yield* bot.emit("GUILD_DELETE", { id: f.ids.guild, unavailable: true })
                 release()
                 assert.equal(yield* Fiber.join(read), forum.id)
                 yield* bot.emit("THREAD_UPDATE", { ...post, name: "renamed" })

@@ -4,6 +4,7 @@ import type { Client, GuildThreadChannel } from "@neontechspace/fluxerly/effect"
 import {
     forgetServerThreads,
     forgetShardThreads,
+    forgetThread,
     forgetThreadsOf,
     noticeThread,
     rememberThread,
@@ -17,38 +18,41 @@ const thread = (id: string, guildId: string, parentId = "900") =>
 
 test("a shard that loses its connection makes the bot forget only the threads of its servers", () => {
     const own = new FakeClient()
-    for (const [id, guildId] of [
-        ["1", "10"],
-        ["2", "11"],
-        ["3", "12"],
+    for (const [id, guildId, parentId] of [
+        ["1", "10", "900"],
+        ["2", "11", "901"],
+        ["3", "12", "902"],
     ] as const)
-        rememberThread(own.client, thread(id, guildId))
+        rememberThread(own.client, thread(id, guildId, parentId))
     forgetShardThreads(own.client, 0)
-    assert.deepEqual(
-        [
-            rememberThread(own.client, thread("1", "10")),
-            rememberThread(own.client, thread("2", "11")),
-            rememberThread(own.client, thread("3", "12")),
-        ].map((previous) => previous?.id),
-        [undefined, "2", undefined],
-    )
+    assert.deepEqual(forgetThreadsOf(own.client, "900"), [])
+    assert.deepEqual(forgetThreadsOf(own.client, "901"), ["2"])
+    assert.deepEqual(forgetThreadsOf(own.client, "902"), [])
 })
 
 test("a read teaches a thread only when no event did and nothing was forgotten since the read began", () => {
     const own = new FakeClient()
     const before = threadForgets(own.client)
-    noticeThread(own.client, thread("1", "10"), before)
-    assert.equal(rememberThread(own.client, thread("1", "10"))?.id, "1")
+    noticeThread(own.client, thread("1", "10", "900"), before)
     const stale = threadForgets(own.client)
     forgetServerThreads(own.client, "10")
-    noticeThread(own.client, thread("2", "10"), stale)
-    assert.equal(rememberThread(own.client, thread("2", "10")), undefined)
-    // A thread an event taught keeps the event's copy
-    const event = thread("3", "10")
-    rememberThread(own.client, event)
-    noticeThread(own.client, { ...event, name: "read" } as GuildThreadChannel, threadForgets(own.client))
-    assert.equal(rememberThread(own.client, event)?.name, "3")
-    assert.deepEqual(forgetThreadsOf(own.client, "900").sort(), ["2", "3"])
+    noticeThread(own.client, thread("2", "10", "900"), stale)
+    assert.deepEqual(forgetThreadsOf(own.client, "900"), [])
+    // An event keeps its parent even if a later stale read reports a different one
+    rememberThread(own.client, thread("3", "10", "900"))
+    noticeThread(own.client, thread("3", "10", "999"), threadForgets(own.client))
+    assert.deepEqual(forgetThreadsOf(own.client, "999"), [])
+    assert.deepEqual(forgetThreadsOf(own.client, "900"), ["3"])
+})
+
+test("parent deletion and single-thread forget update indexes without touching other parents", () => {
+    const own = new FakeClient()
+    rememberThread(own.client, thread("1", "10", "900"))
+    rememberThread(own.client, thread("2", "10", "900"))
+    rememberThread(own.client, thread("3", "10", "901"))
+    forgetThread(own.client, "1")
+    assert.deepEqual(forgetThreadsOf(own.client, "900"), ["2"])
+    assert.deepEqual(forgetThreadsOf(own.client, "901"), ["3"])
 })
 
 // Each test takes its own client, because the memory belongs to the client

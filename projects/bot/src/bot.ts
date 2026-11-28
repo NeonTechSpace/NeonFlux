@@ -213,18 +213,6 @@ import { processProfilePass } from "./profile-worker.ts"
 import { observeCosts, startCostSummary } from "./costs.ts"
 import { carryEarlierMessage, earlierMessageOf, messageRevisionsOf } from "./message-revisions.ts"
 import {
-    forgetChannel,
-    forgetMember,
-    forgetRole,
-    forgetServerChannels,
-    forgetServerResources,
-    rememberChannel,
-    rememberGuild,
-    rememberMember,
-    rememberRole,
-    seedServerResources,
-} from "./resource-memory.ts"
-import {
     forgetShardThreads,
     forgetServerThreads,
     forgetThread,
@@ -498,8 +486,6 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                         ? revisions.changed((context as BotEventContext<"messageUpdate">).event)
                         : undefined
                 if (edit && !edit.needed) return
-                // Metadata logs compare a member's changes with the member a message last carried
-                if (posted?.member && guildId !== undefined) rememberMember(context.client, posted.member)
                 if (posted && checked) {
                     if (name === "messageCreate") revisions.created(posted)
                     yield* checked.options.botMessages.handle(
@@ -538,30 +524,44 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                     }
                 }
                 // A message event reports its channel's type. A DM (1) needs no channel read and a group DM (3) is
-                // ignored. Any other event and a message without a type read the channel
+                // ignored. Cached guild channels avoid a REST read; uncached channels and DMs without a type read the channel
                 const channelType = name === "messageCreate" ? payload.channelType : undefined
                 if (guildId === undefined && channelType === 3) return
                 if (guildId === undefined && payload.channelId && channelType !== 1) {
-                    const response = yield* context.client.rest
-                        .request({ method: "GET", path: `/channels/${payload.channelId}`, timeoutMs: 5000 })
-                        .pipe(Effect.catch(() => Effect.succeed(undefined)))
-                    const channel =
-                        response?.status === 200 &&
-                        response.body !== null &&
-                        typeof response.body === "object" &&
-                        !Array.isArray(response.body)
-                            ? (response.body as Record<string, unknown>)
-                            : undefined
-                    if (!channel || channel.id !== payload.channelId) return
-                    if (channel.guild_id !== undefined) {
-                        if (!validServerId(channel.guild_id)) return
-                        // The channel read names the server, so the joins of it received before this message are
-                        // awaited here
-                        yield* runtimes.joinedBefore(channel.guild_id, receipt)
-                        if (!served(channel.guild_id) || ![0, 2, 4, 5, 10, 11, 12].includes(channel.type as number))
+                    const cached = context.client.channels
+                        ? yield* context.client.channels.get(payload.channelId)
+                        : undefined
+                    if (cached && cached.id === payload.channelId) {
+                        yield* runtimes.joinedBefore(cached.guildId, receipt)
+                        if (
+                            !served(cached.guildId) ||
+                            typeof cached.type !== "number" ||
+                            ![0, 2, 4, 5, 10, 11, 12].includes(cached.type)
+                        )
                             return
-                        guildId = channel.guild_id
-                    } else if (name !== "messageCreate" || channel.type !== 1) return
+                        guildId = cached.guildId
+                    } else {
+                        const response = yield* context.client.rest
+                            .request({ method: "GET", path: `/channels/${payload.channelId}`, timeoutMs: 5000 })
+                            .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                        const channel =
+                            response?.status === 200 &&
+                            response.body !== null &&
+                            typeof response.body === "object" &&
+                            !Array.isArray(response.body)
+                                ? (response.body as Record<string, unknown>)
+                                : undefined
+                        if (!channel || channel.id !== payload.channelId) return
+                        if (channel.guild_id !== undefined) {
+                            if (!validServerId(channel.guild_id)) return
+                            // The channel read names the server, so the joins of it received before this message are
+                            // awaited here
+                            yield* runtimes.joinedBefore(channel.guild_id, receipt)
+                            if (!served(channel.guild_id) || ![0, 2, 4, 5, 10, 11, 12].includes(channel.type as number))
+                                return
+                            guildId = channel.guild_id
+                        } else if (name !== "messageCreate" || channel.type !== 1) return
+                    }
                 }
                 // A member's own data spans every server, so !mydata in a DM selects none
                 if (name === "messageCreate" && guildId === undefined && isMemberDataCommand(payload.content ?? ""))
@@ -680,12 +680,11 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                       maxPendingMessages: MULTI_EVENT_QUEUE,
                   }
                 : {}),
-            // The roles the SDK holds and the server itself start its resource memory again, and its messages are forgotten
+            // A server becoming available forgets its threads and remembered messages
             handler: ({ event, client }: BotEventContext<"guildCreate">) =>
-                Effect.gen(function* () {
+                Effect.sync(() => {
                     forgetServerThreads(client, event.id)
                     messageRevisionsOf(client).forgetServer(event.id)
-                    seedServerResources(client, event, yield* client.roles.getAll(event.id))
                 }),
         },
         // A temporarily unavailable server keeps its runtime. Any other deletion in multi mode means the bot no longer sees the server
@@ -707,7 +706,6 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
             handler: (context: BotEventContext<"guildDelete">) =>
                 Effect.suspend(() => {
                     forgetServerThreads(context.client, context.event.id)
-                    forgetServerResources(context.client, context.event.id)
                     messageRevisionsOf(context.client).forgetServer(context.event.id)
                     return multi && !context.event.unavailable ? Effect.void : routedDelete(context)
                 }),
@@ -2808,10 +2806,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             guildMemberAdd: {
                 handler: (context) =>
                     Effect.gen(function* () {
-                        if (admitMetadata) {
-                            rememberMember(context.client, context.event)
-                            yield* admitMetadata("guildMemberAdd", context.event, context.client)
-                        }
+                        if (admitMetadata) yield* admitMetadata("guildMemberAdd", context.event, context.client)
                         if (context.event.guildId !== config.serverId) return
                         // A jailed member who came back goes straight to the jail role, before anything can give them another. Memory answers
                         // for everyone else, so an ordinary join costs nothing here
@@ -2921,10 +2916,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             guildMemberRemove: {
                 handler: ({ event, client }) =>
                     Effect.gen(function* () {
-                        if (admitMetadata) {
-                            forgetMember(client, event.guildId, event.userId)
-                            yield* admitMetadata("guildMemberRemove", event, client)
-                        }
+                        if (admitMetadata) yield* admitMetadata("guildMemberRemove", event, client)
                         if (event.guildId !== config.serverId) return
                         if (analyticsWorker && (yield* optional("analytics"))) yield* analyticsWorker.leave()
                         if (eventWorker) yield* eventWorker.notifyMember(event.userId)
@@ -2940,10 +2932,9 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     }),
             },
             guildMemberUpdate: {
-                handler: ({ event, client }) =>
+                handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
-                        if (admitMetadata)
-                            yield* admitMetadata("guildMemberUpdate", event, client, rememberMember(client, event))
+                        if (admitMetadata) yield* admitMetadata("guildMemberUpdate", event, client, context.previous)
                         if (event.guildId !== config.serverId) return
                         if (jail) yield* jail.memberUpdated(event, client)
                         if (securityAlerts) yield* securityAlerts.memberUpdate(event, client)
@@ -2973,63 +2964,41 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         return admitMetadata?.("messageDeleteBulk", event, client, previous) ?? Effect.void
                     }).pipe(Effect.ensuring(boards?.messagesDeleted(event.ids) ?? Effect.void)),
             },
-            // Resource changes are compared with what the bot last saw, kept only while metadata logs can use it
+            // Resource changes compare against Fluxerly's cached prior snapshot delivered on context.previous
             guildRoleCreate: {
-                handler: ({ event, client }) =>
-                    Effect.suspend(() => {
-                        if (!admitMetadata) return Effect.void
-                        rememberRole(client, event)
-                        return admitMetadata("guildRoleCreate", event, client)
-                    }),
+                handler: ({ event, client }) => admitMetadata?.("guildRoleCreate", event, client) ?? Effect.void,
             },
             guildRoleUpdate: {
-                handler: ({ event, client }) =>
-                    admitMetadata?.("guildRoleUpdate", event, client, rememberRole(client, event)) ?? Effect.void,
+                handler: ({ event, client, context }) =>
+                    admitMetadata?.("guildRoleUpdate", event, client, context.previous) ?? Effect.void,
             },
             guildRoleDelete: {
-                handler: ({ event, client }) =>
-                    Effect.suspend(() => {
-                        forgetRole(client, event.id)
-                        return admitMetadata?.("guildRoleDelete", event, client) ?? Effect.void
-                    }),
+                handler: ({ event, client }) => admitMetadata?.("guildRoleDelete", event, client) ?? Effect.void,
             },
             guildRoleUpdateBulk: {
-                handler: ({ event, client }) =>
-                    Effect.suspend(() => {
-                        if (!admitMetadata) return Effect.void
-                        for (const role of event.roles) rememberRole(client, role)
-                        return admitMetadata("guildRoleUpdateBulk", event, client)
-                    }),
+                handler: ({ event, client }) => admitMetadata?.("guildRoleUpdateBulk", event, client) ?? Effect.void,
             },
             guildChannelCreate: {
                 handler: ({ event, client }) =>
-                    Effect.suspend(() => {
-                        if (admitMetadata) rememberChannel(client, event)
-                        return Effect.andThen(
-                            structureChanged,
-                            admitMetadata?.("guildChannelCreate", event, client) ?? Effect.void,
-                        ).pipe(
-                            Effect.andThen(
-                                jail && event.guildId === config.serverId
-                                    ? jail.channelSeen(event, client)
-                                    : Effect.void,
-                            ),
-                        )
-                    }),
+                    Effect.andThen(
+                        structureChanged,
+                        admitMetadata?.("guildChannelCreate", event, client) ?? Effect.void,
+                    ).pipe(
+                        Effect.andThen(
+                            jail && event.guildId === config.serverId ? jail.channelSeen(event, client) : Effect.void,
+                        ),
+                    ),
             },
-            // A changed category can move its channels or change their permissions, so the threads and channels kept for
+            // A changed category can move its channels or change their permissions, so the threads kept for
             // the server are forgotten
             guildChannelUpdate: {
-                handler: ({ event, client }) =>
+                handler: ({ event, client, context }) =>
                     Effect.suspend(() => {
                         // A counter's own rename moves nothing, so it wipes no memory, leaves the structure editor's read
                         // current and stays out of logs. Each rename answers once, so staff restoring that name are logged
                         const own = !!event.name && !!counters?.takeRename(event.id, event.name)
-                        if (!own && event.type === ChannelType.Category) {
-                            forgetServerThreads(client, event.guildId)
-                            forgetServerChannels(client, event.guildId)
-                        }
-                        const previous = admitMetadata ? rememberChannel(client, event) : undefined
+                        if (!own && event.type === ChannelType.Category) forgetServerThreads(client, event.guildId)
+                        const previous = admitMetadata ? context.previous : undefined
                         if (own && (!previous || channelChanges(previous, event).every((c) => c.field === "name")))
                             return Effect.void
                         return Effect.andThen(
@@ -3048,12 +3017,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             guildChannelDelete: {
                 handler: ({ event, client }) =>
                     Effect.gen(function* () {
-                        forgetChannel(client, event.id)
                         // Fluxer deletes a channel's threads with it and sends no thread events for them
-                        if (event.type === ChannelType.Category) {
-                            forgetServerThreads(client, event.guildId)
-                            forgetServerChannels(client, event.guildId)
-                        }
+                        if (event.type === ChannelType.Category) forgetServerThreads(client, event.guildId)
                         const threadIds = event.type === ChannelType.Category ? [] : forgetThreadsOf(client, event.id)
                         if (voiceRooms && event.guildId === config.serverId) yield* voiceRooms.channelDeleted(event.id)
                         if (boards && event.guildId === config.serverId) yield* boards.channelDeleted(event.id, false)
@@ -3080,9 +3045,9 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     }),
             },
             threadUpdate: {
-                handler: ({ event, client }) => {
-                    const previous = rememberThread(client, event)
-                    return admitMetadata?.("threadUpdate", event, client, previous) ?? Effect.void
+                handler: ({ event, client, context }) => {
+                    rememberThread(client, event)
+                    return admitMetadata?.("threadUpdate", event, client, context.previous) ?? Effect.void
                 },
             },
             threadDelete: {
@@ -3114,7 +3079,6 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                 handler: ({ event, client }) =>
                     Effect.suspend(() => {
                         forgetServerThreads(client, event.guildId)
-                        forgetServerChannels(client, event.guildId)
                         return Effect.andThen(
                             structureChanged,
                             admitMetadata?.("guildChannelUpdateBulk", event, client) ?? Effect.void,
@@ -3122,8 +3086,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     }),
             },
             guildUpdate: {
-                handler: ({ event, client }) =>
-                    admitMetadata?.("guildUpdate", event, client, rememberGuild(client, event)) ?? Effect.void,
+                handler: ({ event, client, context }) =>
+                    admitMetadata?.("guildUpdate", event, client, context.previous) ?? Effect.void,
             },
             guildAuditLogEntryCreate: {
                 handler: ({ event, client }) =>

@@ -545,7 +545,7 @@ test("a counter's rename with logs off is still spent, so a later rename to that
         }),
     ))
 
-test("a category counter's rename leaves the structure editor's read current and forgets no channel", () =>
+test("a category counter's rename leaves the structure editor's read current, stays out of logs and keeps thread parent memory", () =>
     run(
         Effect.gen(function* () {
             let changes = 0
@@ -558,15 +558,19 @@ test("a category counter's rename leaves the structure editor's read current and
                 logs = metadataStore(),
                 { bot, serverId, raw } = yield* renamedOnce(4, { structure, metadata: logs.store })
             const other = (topic: string) => bot.fixtures.channel({ id: "5002", name: "general", type: 0, topic })
+            const post = bot.fixtures.thread({ id: "5003", parent_id: "5002" })
+            yield* bot.emit("THREAD_CREATE", post)
+            yield* bot.idle()
             yield* channelUpdate(bot, serverId, other("First"))
-            const before = changes
+            const beforeChanges = changes,
+                beforeLogs = logs.details.length
             yield* channelUpdate(bot, serverId, raw("Members: 40"))
-            assert.equal(changes, before, "no changed-server signal")
-            yield* channelUpdate(bot, serverId, other("Second"))
-            // The channel kept in memory is still compared
-            assert.deepEqual(logs.details.at(-1), {
-                changes: [{ field: "topic", before: "First", after: "Second" }],
-            })
+            assert.equal(changes, beforeChanges, "no changed-server signal")
+            assert.equal(logs.details.length, beforeLogs, "counter rename stays out of logs")
+            // Deleting the parent still reports the thread because the category counter rename did not wipe thread memory
+            yield* bot.emit("CHANNEL_DELETE", other("First"))
+            yield* bot.idle()
+            assert.equal(logs.details.length, beforeLogs + 2)
         }),
     ))
 
