@@ -1,6 +1,7 @@
 import type { ConvexReactClient } from "convex/react"
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server"
 import { useEffect, useState } from "react"
+import { sessionIdentity } from "./dashboard-api"
 
 const LIVE_CACHE_TTL_MS = 2 * 60 * 1000
 const MAX_CACHED_QUERIES_PER_CLIENT = 64
@@ -53,13 +54,20 @@ export function clearLiveQueryCache(client: ConvexReactClient): void {
 function sessionScopeOf(args: unknown): string {
     if (!args || typeof args !== "object") return ""
     const token = (args as { sessionToken?: unknown }).sessionToken
-    return typeof token === "string" ? token : ""
+    return typeof token === "string" ? sessionIdentity(token) : ""
+}
+
+function cacheArgsKey(args: unknown): string {
+    if (!args || typeof args !== "object") return JSON.stringify(args)
+    const record = args as Record<string, unknown>
+    if (typeof record.sessionToken !== "string") return JSON.stringify(args)
+    return JSON.stringify({ ...record, sessionToken: sessionIdentity(record.sessionToken) })
 }
 
 /** One live Convex subscription for as long as the component is mounted and args is set. Passing undefined subscribes to nothing.
  *  Recently received snapshots stay warm in a client-scoped SWR cache so switching sections paints immediately without waiting.
  *  When args change within the same signed-in session, the previous result stays until the new one arrives, and current reports whether data matches args.
- *  Changing or clearing sessionToken drops previous data immediately so another account's rows are never shown */
+ *  Changing or clearing session identity drops previous data immediately so another account's rows are never shown */
 export function useLiveQuery<Query extends FunctionReference<"query">>(
     client: ConvexReactClient,
     query: Query,
@@ -67,7 +75,7 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
 ) {
     const key = args === undefined ? "" : JSON.stringify(args)
     const sessionScope = args === undefined ? "" : sessionScopeOf(args)
-    const cacheKey = args === undefined ? undefined : queryCacheKey(query, key)
+    const cacheKey = args === undefined ? undefined : queryCacheKey(query, cacheArgsKey(args))
     const [state, setState] = useState<{
         key: string
         sessionScope: string

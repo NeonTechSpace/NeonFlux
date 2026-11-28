@@ -65,6 +65,8 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
             dueAt: number | undefined,
             version: number | undefined,
             pushFailed = false,
+            socketSeenConnected = false,
+            socketLost = false,
             // The failure of the subscription, when it failed rather than sent a signal NeonFlux cannot read
             pushFailure: unknown,
             // Set while the next pass only continues the pages of a pass that woke servers
@@ -81,6 +83,10 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     const next = signalVersion(value)
                     pushFailed = next === undefined
                     pushFailure = undefined
+                    if (next !== undefined) {
+                        socketSeenConnected = true
+                        socketLost = false
+                    }
                     if (next !== undefined && next !== version) {
                         version = next
                         pending = true
@@ -92,6 +98,21 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     pushFailed = true
                     pushFailure = error
                     poke()
+                },
+                (connected) => {
+                    if (connected) {
+                        const recovered = socketLost
+                        socketSeenConnected = true
+                        socketLost = false
+                        if (recovered) {
+                            pending = true
+                            resume = false
+                        }
+                        poke()
+                    } else if (socketSeenConnected) {
+                        socketLost = true
+                        poke()
+                    }
                 },
             ),
         )
@@ -128,11 +149,12 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 probed: number | undefined
             for (;;) {
                 const now = yield* Clock.currentTimeMillis
-                if (pushFailed !== warned) {
-                    warned = pushFailed
+                const degraded = pushFailed || socketLost
+                if (degraded !== warned) {
+                    warned = degraded
                     const unavailable =
                         "Background work push is unavailable. Work still runs at its due times and at least every two minutes"
-                    if (pushFailed)
+                    if (degraded)
                         yield* pushFailure === undefined
                             ? Effect.logWarning(unavailable)
                             : warnFailure(unavailable, pushFailure)
@@ -141,7 +163,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 // expires after two minutes, does not wait out a five-minute backoff when the backend is back
                 const retry = lastPass === undefined ? now : lastPass + workDelay(failures)
                 const probe = failures > 0 && pending && probed !== lastPass
-                const safetyPollMs = pushFailed ? workDegradedPollMs : workSafetyPollMs
+                const safetyPollMs = degraded ? workDegradedPollMs : workSafetyPollMs
                 const target =
                     lastPass === undefined
                         ? now

@@ -2388,3 +2388,51 @@ test("Content-only automod skips unused window writes, staff skips receipts, and
         "delete",
     )
 })
+
+test("An earlier rate rule scanning heavy noise never starves later channel-scoped or same-kind rules", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    // Priority 10 unscoped rule exempting channel 99 requires 10 messages (hits 300 noise rows and returns false)
+    await f.manage({
+        type: "rule-create",
+        rule: rule("spam", {
+            name: "global-spam",
+            action: "warn",
+            priority: 10,
+            threshold: 10,
+            windowSeconds: 60,
+            exemptChannelIds: ["99"],
+        }),
+    })
+    // Priority 20 multi-channel rule on channels 30 and 31 must still trigger at threshold=3
+    await f.manage({
+        type: "rule-create",
+        rule: rule("spam", {
+            name: "scoped-spam",
+            action: "delete",
+            priority: 20,
+            threshold: 3,
+            windowSeconds: 60,
+            channelIds: ["30", "31"],
+        }),
+    })
+    await f.t.run(async (c) => {
+        for (let index = 0; index < 300; index++) {
+            await c.db.insert("automodWindows", {
+                serverId: "1",
+                userId: "20",
+                channelId: "99",
+                kind: "message",
+                contentHash: "b".repeat(64),
+                timestamp: f.now() - 2000 + index,
+                expiresAt: f.now() + 300000,
+            })
+        }
+    })
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("a1", { channelId: "30" }))).grant, undefined)
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("a2", { channelId: "31" }))).grant, undefined)
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("a3", { channelId: "30" }))).grant?.action,
+        "delete",
+    )
+})

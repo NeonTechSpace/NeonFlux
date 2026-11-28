@@ -11,6 +11,7 @@ import { reserveAction } from "./moderationActions.ts"
 import { domains, domainMatches, foldWords, gateFor, wordMatches } from "./moderationDomain.ts"
 import { deceptiveLink, protectedDomains } from "./moderationLinks.ts"
 import { config, readSettings, receipt, state } from "./moderationStore.ts"
+import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { decode, fresh, listsChannel } from "./validation.ts"
 import { metadataSettingsEvent } from "./metadataLogsStore.ts"
@@ -152,9 +153,32 @@ export const evaluate = serviceMutation({
             if (links && counted("link-rate"))
                 await ctx.db.insert("automodWindows", { ...where, kind: "link", count: links })
         }
-        // Adds up qualifying rows with a strict shared per-event read budget so skipped channels never stall evaluation
-        // or hit Convex read limits. Single-channel rules read their channel and parent-thread indexes directly
-        let windowReadsRemaining = 256
+        // Evaluates rate rules with bounded reads and zero cross-rule starvation. Channel-scoped rules (up to 8 channels)
+        // read their channel and parent-thread indexes directly; unscoped or content-hash rules share one cached bounded scan
+        // per window kind within this event so earlier rules never exhaust or duplicate reads for later rules
+        const MAX_SHARED_WINDOW_SCAN = 256
+        const MAX_INDEXED_CHANNELS = 8
+        const sharedWindowCache = new Map<string, Promise<Doc<"automodWindows">[]>>()
+        const readSharedWindows = (kind: "message" | "mention" | "link", sameContent: boolean) => {
+            const cacheKey = `${kind}:${sameContent ? "hash" : "all"}`
+            let pending = sharedWindowCache.get(cacheKey)
+            if (!pending) {
+                const query = sameContent
+                    ? ctx.db
+                          .query("automodWindows")
+                          .withIndex("by_server_user_hash_time", (q) =>
+                              q.eq("serverId", serverId).eq("userId", userId).eq("contentHash", hash),
+                          )
+                    : ctx.db
+                          .query("automodWindows")
+                          .withIndex("by_server_user_kind_time", (q) =>
+                              q.eq("serverId", serverId).eq("userId", userId).eq("kind", kind),
+                          )
+                pending = query.order("desc").take(MAX_SHARED_WINDOW_SCAN)
+                sharedWindowCache.set(cacheKey, pending)
+            }
+            return pending
+        }
         const reaches = async (candidate: AutomodRule, kind: "message" | "mention" | "link", sameContent = false) => {
             let count = 0
             const since = now - candidate.windowSeconds * 1000
@@ -169,60 +193,48 @@ export const evaluate = serviceMutation({
                 (!candidate.channelIds.length || listsChannel(candidate.channelIds, w.channelId, w.parentChannelId)) &&
                 !listsChannel(candidate.exemptChannelIds, w.channelId, w.parentChannelId) &&
                 (!sameContent || w.contentHash === hash)
-            const singleChannel =
-                !sameContent && candidate.channelIds.length === 1 && candidate.exemptChannelIds.length === 0
-                    ? candidate.channelIds[0]!
+            const scopedChannels =
+                !sameContent && candidate.channelIds.length > 0 && candidate.channelIds.length <= MAX_INDEXED_CHANNELS
+                    ? candidate.channelIds.filter((cid) => !candidate.exemptChannelIds.includes(cid))
                     : undefined
-            const sources = singleChannel
-                ? [
-                      ctx.db
-                          .query("automodWindows")
-                          .withIndex("by_server_user_kind_channel_time", (q) =>
-                              q
-                                  .eq("serverId", serverId)
-                                  .eq("userId", userId)
-                                  .eq("kind", kind)
-                                  .eq("channelId", singleChannel)
-                                  .gte("timestamp", since),
-                          ),
-                      ctx.db
-                          .query("automodWindows")
-                          .withIndex("by_server_user_kind_parent_time", (q) =>
-                              q
-                                  .eq("serverId", serverId)
-                                  .eq("userId", userId)
-                                  .eq("kind", kind)
-                                  .eq("parentChannelId", singleChannel)
-                                  .gte("timestamp", since),
-                          ),
-                  ]
-                : [
-                      sameContent
-                          ? ctx.db
-                                .query("automodWindows")
-                                .withIndex("by_server_user_hash_time", (q) =>
-                                    q
-                                        .eq("serverId", serverId)
-                                        .eq("userId", userId)
-                                        .eq("contentHash", hash)
-                                        .gte("timestamp", since),
-                                )
-                          : ctx.db
-                                .query("automodWindows")
-                                .withIndex("by_server_user_kind_time", (q) =>
-                                    q
-                                        .eq("serverId", serverId)
-                                        .eq("userId", userId)
-                                        .eq("kind", kind)
-                                        .gte("timestamp", since),
-                                ),
-                  ]
-            for (const source of sources) {
-                for await (const w of source.order("desc")) {
-                    if (windowReadsRemaining <= 0) return false
-                    windowReadsRemaining--
-                    if (matches(w) && (count += w.count ?? 1) >= candidate.threshold) return true
+            if (scopedChannels) {
+                let remaining = Math.max(candidate.threshold * 2, 128)
+                for (const scopedChannel of scopedChannels) {
+                    const sources = [
+                        ctx.db
+                            .query("automodWindows")
+                            .withIndex("by_server_user_kind_channel_time", (q) =>
+                                q
+                                    .eq("serverId", serverId)
+                                    .eq("userId", userId)
+                                    .eq("kind", kind)
+                                    .eq("channelId", scopedChannel)
+                                    .gte("timestamp", since),
+                            ),
+                        ctx.db
+                            .query("automodWindows")
+                            .withIndex("by_server_user_kind_parent_time", (q) =>
+                                q
+                                    .eq("serverId", serverId)
+                                    .eq("userId", userId)
+                                    .eq("kind", kind)
+                                    .eq("parentChannelId", scopedChannel)
+                                    .gte("timestamp", since),
+                            ),
+                    ]
+                    for (const source of sources) {
+                        for await (const w of source.order("desc")) {
+                            if (remaining <= 0) return false
+                            remaining--
+                            if (matches(w) && (count += w.count ?? 1) >= candidate.threshold) return true
+                        }
+                    }
                 }
+                return false
+            }
+            for (const w of await readSharedWindows(kind, sameContent)) {
+                if (w.timestamp < since) break
+                if (matches(w) && (count += w.count ?? 1) >= candidate.threshold) return true
             }
             return false
         }

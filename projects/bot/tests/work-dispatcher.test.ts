@@ -38,13 +38,17 @@ function scripted(answers: unknown[]) {
     return Effect.gen(function* () {
         const calls = yield* Queue.unbounded<BackendCall>(),
             subscriptions: Record<string, unknown>[] = []
-        let emit: ((value: unknown) => void) | undefined, fail: ((error: unknown) => void) | undefined
-        const subscribe: BackendClient["subscribe"] = (_name, args, onValue, onError) => {
+        let emit: ((value: unknown) => void) | undefined,
+            fail: ((error: unknown) => void) | undefined,
+            connection: ((connected: boolean) => void) | undefined
+        const subscribe: BackendClient["subscribe"] = (_name, args, onValue, onError, onConnectionChange) => {
             subscriptions.push(args)
             emit = onValue
             fail = onError
+            connection = onConnectionChange
             return () => {
                 emit = undefined
+                connection = undefined
             }
         }
         const client = fakeClient((call) => {
@@ -58,6 +62,7 @@ function scripted(answers: unknown[]) {
             next: Queue.take(calls),
             signal: (version: number) => Effect.sync(() => emit?.({ version })),
             signalFails: Effect.sync(() => fail?.(new Error("Synthetic subscription error"))),
+            connected: (value: boolean) => Effect.sync(() => connection?.(value)),
         }
     })
 }
@@ -563,3 +568,22 @@ test("a wake for a server that is still starting reaches its worker once setup f
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("a silent WebSocket disconnect drops safety polling to two minutes and reconnect restores ten minutes", () =>
+    run(
+        Effect.gen(function* () {
+            const backend = yield* scripted([])
+            yield* startWorkDispatcher(backend.backend, () => Effect.void)
+            assert.equal(sentAt(yield* backend.next), 0)
+            yield* backend.connected(true)
+            yield* backend.connected(false)
+            yield* TestClock.adjust(workDegradedPollMs)
+            assert.equal(sentAt(yield* backend.next), workDegradedPollMs)
+            // Reconnecting triggers a catch-up pass after the minimum gap, then returns to the healthy 10-minute interval
+            yield* backend.connected(true)
+            yield* TestClock.adjust(workMinGapMs)
+            assert.equal(sentAt(yield* backend.next), workDegradedPollMs + workMinGapMs)
+            yield* TestClock.adjust(workSafetyPollMs)
+            assert.equal(sentAt(yield* backend.next), workDegradedPollMs + workMinGapMs + workSafetyPollMs)
+        }),
+    ))

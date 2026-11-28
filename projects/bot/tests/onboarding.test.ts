@@ -23,6 +23,10 @@ import { createOnboardingRuntime } from "../src/onboarding.ts"
 import { withRoleMember } from "../src/roles.ts"
 import { parsePresetCommand } from "../src/preset-command.ts"
 import type { PresetStore } from "../src/preset-store.ts"
+import { moderationRechecks } from "../src/protections.ts"
+import { responsesRechecks } from "../src/responses.ts"
+import type { ModerationStore } from "../src/moderation-store.ts"
+import type { ResponseStore } from "../src/response-store.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { rolesBoundary } from "./roles-fixture.ts"
 import { nativeRoles } from "./roles-native-fixture.ts"
@@ -641,4 +645,95 @@ test("A preset preview counts its changes, and all lists each one ten to a page"
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
+})
+
+test("Applying a preset in chat invalidates cached protection and autoresponder hints, and shutdown frees recheck hooks", async () => {
+    const serverId = createFixtures().ids.guild
+    let gateCalls = 0,
+        modEvaluateCalls = 0,
+        responseEvaluateCalls = 0,
+        presetApplied = false
+    const moderation = {
+        gate: () =>
+            Effect.sync(() => {
+                gateCalls++
+                return {
+                    allowed: true,
+                    defcon: 3 as const,
+                    messageProtection: presetApplied,
+                    joinProtection: false,
+                    botMessages: false,
+                }
+            }),
+        evaluate: () =>
+            Effect.sync(() => {
+                modEvaluateCalls++
+                return {
+                    duplicate: false,
+                    defcon: 3 as const,
+                    messageProtection: presetApplied,
+                    joinProtection: false,
+                    botMessages: false,
+                }
+            }),
+    } as unknown as ModerationStore
+    const responses = {
+        evaluate: () =>
+            Effect.sync(() => {
+                responseEvaluateCalls++
+                return presetApplied ? { send: false as const } : { send: false as const, autoIdle: true as const }
+            }),
+    } as unknown as ResponseStore
+    const plan: PresetPlan = {
+        name: "strict",
+        kind: "security",
+        description: "Strong protection",
+        token: "0a1b2c3d",
+        changes: [{ family: "moderation", setting: "automod", from: "off", to: "on" }],
+    }
+    const presets: PresetStore = {
+        plans: () => Effect.succeed({ presets: [plan] }),
+        apply: () =>
+            Effect.sync(() => {
+                presetApplied = true
+                return { plan }
+            }),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId }, { presets, moderation, responses }),
+                    ),
+                    f = bot.fixtures
+                platform(bot)
+                yield* bot.ready()
+                assert.equal(moderationRechecks.has(serverId), true)
+                assert.equal(responsesRechecks.has(serverId), true)
+                // First message learns protection-off and autoresponder-idle
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: "ordinary one" }))
+                yield* bot.idle()
+                assert.equal(gateCalls, 1)
+                assert.equal(responseEvaluateCalls, 1)
+                // Second message uses both caches (0 backend calls)
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: "ordinary two" }))
+                yield* bot.idle()
+                assert.equal(gateCalls, 1)
+                assert.equal(responseEvaluateCalls, 1)
+                // Applying a preset in chat invalidates both caches immediately
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: "!preset apply strict 0a1b2c3d" }))
+                yield* bot.idle()
+                const gatesBefore = gateCalls,
+                    evalsBefore = modEvaluateCalls,
+                    respBefore = responseEvaluateCalls
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: "ordinary three" }))
+                yield* bot.idle()
+                assert.equal(gateCalls + modEvaluateCalls > gatesBefore + evalsBefore, true)
+                assert.equal(responseEvaluateCalls, respBefore + 1)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+    // Runtime scope finalizers release both maps to prevent multi-server leaks
+    assert.equal(moderationRechecks.has(serverId), false)
+    assert.equal(responsesRechecks.has(serverId), false)
 })

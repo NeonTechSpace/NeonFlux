@@ -46,6 +46,7 @@ export interface BackendClient {
         args: Record<string, unknown>,
         onValue: (value: unknown) => void,
         onError: (error: unknown) => void,
+        onConnectionChange?: (connected: boolean) => void,
     ): () => void
 }
 

@@ -54,5 +54,11 @@ export const dashboardApi = {
     exportPage: api.serverExport.page,
 }
 
+/** Stable per-session identity across rotating browser capability windows (`<sessionId>.<window>.<mac>`) */
+export function sessionIdentity(sessionToken: string): string {
+    const parts = sessionToken.split(".")
+    return parts.length === 3 && parts[0] ? parts[0] : sessionToken
+}
+
 /** inviteUrl adds NeonFlux to another server and is present only in multi-server mode */
 export type WebSession = DashboardSession & { convexUrl: string; inviteUrl?: string }

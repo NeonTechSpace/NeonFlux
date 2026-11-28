@@ -15,10 +15,20 @@ export function convexBackendClient(url: string): BackendClient {
         query: (name, args, signal) => http(signal).query(makeFunctionReference<"query">(name), args),
         mutation: (name, args, signal) =>
             http(signal).mutation(makeFunctionReference<"mutation">(name), args, { skipQueue: true }),
-        subscribe: (name, args, onValue, onError) => {
+        subscribe: (name, args, onValue, onError, onConnectionChange) => {
             const client = new ConvexClient(url, { logger: false, unsavedChangesWarning: false })
             const stop = client.onUpdate(makeFunctionReference<"query">(name), args, onValue, onError)
+            let lastConnected: boolean | undefined
+            const stopConnection = onConnectionChange
+                ? client.subscribeToConnectionState((state) => {
+                      if (state.isWebSocketConnected !== lastConnected) {
+                          lastConnected = state.isWebSocketConnected
+                          onConnectionChange(state.isWebSocketConnected)
+                      }
+                  })
+                : undefined
             return () => {
+                stopConnection?.()
                 stop()
                 void client.close()
             }

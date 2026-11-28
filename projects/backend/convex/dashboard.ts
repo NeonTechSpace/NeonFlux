@@ -55,14 +55,32 @@ function sessionEncryptionKeyBytes(): Uint8Array<ArrayBuffer> {
     return bytes
 }
 
+const hkdfSalt = new Uint8Array(new ArrayBuffer(32))
+
+async function deriveSessionMasterKey() {
+    return crypto.subtle.importKey("raw", sessionEncryptionKeyBytes(), "HKDF", false, ["deriveKey"])
+}
+
 async function sessionEncryptionKey() {
-    return crypto.subtle.importKey("raw", sessionEncryptionKeyBytes(), "AES-GCM", false, ["encrypt", "decrypt"])
+    const master = await deriveSessionMasterKey()
+    return crypto.subtle.deriveKey(
+        { name: "HKDF", hash: "SHA-256", salt: hkdfSalt, info: encoder.encode("neonflux-session-access-token-v1") },
+        master,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"],
+    )
 }
 
 async function clientTokenSigningKey() {
-    return crypto.subtle.importKey("raw", sessionEncryptionKeyBytes(), { name: "HMAC", hash: "SHA-256" }, false, [
-        "sign",
-    ])
+    const master = await deriveSessionMasterKey()
+    return crypto.subtle.deriveKey(
+        { name: "HKDF", hash: "SHA-256", salt: hkdfSalt, info: encoder.encode("neonflux-session-client-token-v1") },
+        master,
+        { name: "HMAC", hash: "SHA-256", length: 256 },
+        false,
+        ["sign"],
+    )
 }
 
 async function clientTokenMac(sessionId: string, hash: string, windowIndex: number): Promise<string> {

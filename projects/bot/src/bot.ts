@@ -1184,8 +1184,6 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     const clearResponsesAutoIdle = () => {
         responsesAutoIdle = false
     }
-    if (moderationHints) moderationRechecks.set(config.serverId, moderationHints.recheck)
-    responsesRechecks.set(config.serverId, clearResponsesAutoIdle)
     const {
         responses,
         publishing,
@@ -1511,6 +1509,23 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         config.serverId,
                         client,
                     )).notify
+                if (moderationHints) {
+                    const recheck = moderationHints.recheck
+                    moderationRechecks.set(config.serverId, recheck)
+                    yield* Effect.addFinalizer(() =>
+                        Effect.sync(() => {
+                            if (moderationRechecks.get(config.serverId) === recheck)
+                                moderationRechecks.delete(config.serverId)
+                        }),
+                    )
+                }
+                responsesRechecks.set(config.serverId, clearResponsesAutoIdle)
+                yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                        if (responsesRechecks.get(config.serverId) === clearResponsesAutoIdle)
+                            responsesRechecks.delete(config.serverId)
+                    }),
+                )
                 if (admitMetadata) {
                     yield* admitMetadata.start(client)
                     const recheck = admitMetadata.recheck
@@ -2240,7 +2255,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                             return
                                         }
                                         if (!privateInvocation && name === "preset") {
-                                            // A preset can turn leveling on
+                                            // A preset can enable moderation, autoresponders or leveling
                                             yield* handlePresetCommand(
                                                 stores.presets,
                                                 config,
@@ -2248,7 +2263,14 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                     ? usage(parsePresetCommand(command.args))
                                                     : quotingError("preset help"),
                                                 context,
-                                            ).pipe(Effect.ensuring(levelCredits?.recheck() ?? Effect.void))
+                                            ).pipe(
+                                                Effect.ensuring(
+                                                    Effect.sync(() => {
+                                                        moderationHints?.recheck()
+                                                        clearResponsesAutoIdle()
+                                                    }).pipe(Effect.andThen(levelCredits?.recheck() ?? Effect.void)),
+                                                ),
+                                            )
                                             return
                                         }
                                         if (!privateInvocation && name === "memberlist") {

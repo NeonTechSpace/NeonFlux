@@ -11,7 +11,7 @@ import type {
 } from "@neonflux/backend/dashboard-contracts"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { DragEvent } from "react"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useStoredDraft } from "./drafts"
 import { useLiveQuery } from "./live-query"
@@ -92,14 +92,17 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
         [dragged, setDragged] = useState<string>()
     const [sent, setSent] = useState<number>(),
         [kept, setKept] = useState<ReadonlySet<string>>()
+    const sessionTokenRef = useRef(sessionToken)
+    sessionTokenRef.current = sessionToken
+    const sessionKey = sessionIdentity(sessionToken)
     const request = useCallback(() => {
         setProblem("")
         client
-            .mutation(dashboardApi.requestStructure, { sessionToken, serverId })
+            .mutation(dashboardApi.requestStructure, { sessionToken: sessionTokenRef.current, serverId })
             .catch(() =>
                 setProblem("NeonFlux could not be asked to read the server. Refresh your sign-in or try again"),
             )
-    }, [client, sessionToken, serverId])
+    }, [client, sessionKey, serverId])
     useEffect(request, [request])
     const read = data?.read ?? null,
         busy = data?.state === "queued" || data?.state === "applying"

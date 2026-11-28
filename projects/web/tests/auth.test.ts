@@ -21,6 +21,7 @@ import type { AuthDependencies } from "../src/server/auth.ts"
 const origin = "http://localhost:3000"
 const session = {
     sessionToken: "synthetic-session-capability",
+    clientToken: "synthetic-client-capability",
     user: { id: "1", name: "Test user" },
     mode: "single" as const,
     servers: [{ id: "2", name: "Test server", icon: null }],
@@ -116,7 +117,8 @@ test("OAuth uses bound state, S256 PKCE and exact callback, and keeps provider c
     assert.equal(exposed.headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=()")
     assert.equal(exposed.headers.get("strict-transport-security"), null)
     const data = await exposed.json()
-    assert.equal(data.sessionToken, session.sessionToken)
+    assert.equal(data.sessionToken, session.clientToken)
+    assert.notEqual(data.sessionToken, session.sessionToken)
     assert.equal(JSON.stringify(data).includes("synthetic-provider-token"), false)
     assert.equal(JSON.stringify(data).includes("synthetic-client-secret"), false)
 })
@@ -1172,4 +1174,22 @@ test("Session endpoint exposes only the scoped browser clientToken and never ech
     assert.equal(body.sessionToken, "synthetic-client-token")
     assert.equal("clientToken" in body, false)
     assert.equal(JSON.stringify(body).includes("synthetic-cookie-secret"), false)
+
+    // Missing or echoed cookie tokens fail closed instead of falling back to the HttpOnly bearer
+    const { clientToken: _omitted, ...withoutClient } = session
+    for (const broken of [withoutClient, { ...session, clientToken: "synthetic-cookie-secret" }]) {
+        const failClosed = fixture({ refresh: async () => broken })
+        const denied = await failClosed.handlers.session(
+            new Request(`${origin}/api/session`, {
+                method: "POST",
+                headers: {
+                    origin,
+                    "sec-fetch-site": "same-origin",
+                    cookie: "neonflux_session=synthetic-cookie-secret",
+                },
+            }),
+        )
+        assert.equal(denied.status, 503)
+        assert.equal((await denied.text()).includes("synthetic-cookie-secret"), false)
+    }
 })

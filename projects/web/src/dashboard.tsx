@@ -12,7 +12,7 @@ import {
 } from "./catalog"
 import type { CatalogClock } from "./catalog"
 import { CommandPalette } from "./command-palette"
-import type { WebSession } from "./dashboard-api"
+import { sessionIdentity, type WebSession } from "./dashboard-api"
 import { SessionProvider, SignIn, useSession } from "./session"
 import { useLiveClient } from "./live-client"
 import { clearLiveQueryCache } from "./live-query"
@@ -150,7 +150,9 @@ function DashboardSession({
     const verifyingReturn = awaitingTabCheck || (staleSession && session.isFetching)
     const activeSession =
         session.data && !verifyingReturn && !(session.isError && staleSession) ? session.data : undefined
-    const activeAccount = activeSession ? `${activeSession.user.id}:${activeSession.sessionToken}` : undefined
+    const activeAccount = activeSession
+        ? `${activeSession.user.id}:${sessionIdentity(activeSession.sessionToken)}`
+        : undefined
     const lastAccountRef = useRef<string | undefined>(activeAccount)
     const [readyAccount, setReadyAccount] = useState<string | undefined>(activeAccount)
 
@@ -410,7 +412,7 @@ export function ManagedDashboard({
     catalogClock?: CatalogClock | undefined
 } & Navigation) {
     const client = useLiveClient(session.convexUrl, clientFactory)
-    const account = `${session.user.id}:${session.sessionToken}`
+    const account = `${session.user.id}:${sessionIdentity(session.sessionToken)}`
     const [readyAccount, setReadyAccount] = useState(account)
     useEffect(() => {
         if (!client || readyAccount === account) return

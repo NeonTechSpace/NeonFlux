@@ -1,7 +1,7 @@
 import type { ConvexReactClient } from "convex/react"
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 
 // Each catalog call reads the server from Fluxer with the manager's sign-in, so refreshes wait at least this long after the previous call
 export const CATALOG_REFRESH_MS = 10000
@@ -65,13 +65,15 @@ function catalogStorage(): Storage | undefined {
         return undefined
     }
 }
-// Synchronous FNV-1a 64-bit fingerprint so sessionStorage keys isolate sessions without writing raw session tokens
+// Synchronous FNV-1a 64-bit fingerprint on the stable session identity so rotating capability windows keep the cache
+// warm while isolating distinct sessions without writing raw tokens into sessionStorage keys
 function sessionFingerprint(sessionToken: string): string {
+    const identity = sessionIdentity(sessionToken)
     let hash = 0xcbf29ce484222325n
     const prime = 0x100000001b3n
     const mask = 0xffffffffffffffffn
-    for (let index = 0; index < sessionToken.length; index++) {
-        hash ^= BigInt(sessionToken.charCodeAt(index))
+    for (let index = 0; index < identity.length; index++) {
+        hash ^= BigInt(identity.charCodeAt(index))
         hash = (hash * prime) & mask
     }
     return hash.toString(16).padStart(16, "0")
@@ -188,9 +190,10 @@ export function useCatalog(
     accessAvailable: boolean,
     clock: CatalogClock = systemClock,
 ): CatalogState {
+    const sessionKey = sessionIdentity(sessionToken)
     const [state, setState] = useState<{
         serverId: string
-        sessionToken: string
+        sessionKey: string
         catalog?: DashboardCatalog | undefined
         loading: boolean
         refreshing: boolean
@@ -199,35 +202,35 @@ export function useCatalog(
         waiting: boolean
     }>({
         serverId: "",
-        sessionToken: "",
+        sessionKey: "",
         loading: false,
         refreshing: false,
         error: false,
         refreshed: false,
         waiting: false,
     })
-    const call = useRef<{ serverId: string; sessionToken: string; id: number; startedAt: number; inFlight: boolean }>({
+    const call = useRef<{ serverId: string; sessionKey: string; id: number; startedAt: number; inFlight: boolean }>({
         serverId: "",
-        sessionToken: "",
+        sessionKey: "",
         id: 0,
         startedAt: -Infinity,
         inFlight: false,
     })
     const timer = useRef<unknown>(undefined)
-    const scope = useRef({ client, sessionToken, serverId, accessAvailable })
-    scope.current = { client, sessionToken, serverId, accessAvailable }
+    const scope = useRef({ client, sessionToken, sessionKey, serverId, accessAvailable })
+    scope.current = { client, sessionToken, sessionKey, serverId, accessAvailable }
     const load = useCallback(
         (refresh: boolean) => {
-            const { client, sessionToken, serverId } = scope.current
+            const { client, sessionToken, sessionKey, serverId } = scope.current
             const id = call.current.id + 1
             const clearGeneration = catalogCacheGeneration
-            call.current = { serverId, sessionToken, id, startedAt: clock.now(), inFlight: true }
+            call.current = { serverId, sessionKey, id, startedAt: clock.now(), inFlight: true }
             setState((current) =>
-                current.serverId === serverId && current.sessionToken === sessionToken
+                current.serverId === serverId && current.sessionKey === sessionKey
                     ? { ...current, loading: !current.catalog, refreshing: refresh, refreshed: false, waiting: false }
                     : {
                           serverId,
-                          sessionToken,
+                          sessionKey,
                           loading: true,
                           refreshing: false,
                           error: false,
@@ -241,7 +244,7 @@ export function useCatalog(
                     call.current.inFlight = false
                     if (catalogCacheGeneration !== clearGeneration) {
                         setState((current) =>
-                            current.serverId === serverId && current.sessionToken === sessionToken
+                            current.serverId === serverId && current.sessionKey === sessionKey
                                 ? { ...current, loading: false, refreshing: false }
                                 : current,
                         )
@@ -250,7 +253,7 @@ export function useCatalog(
                     writeCachedCatalog(sessionToken, serverId, result, clock.now())
                     setState({
                         serverId,
-                        sessionToken,
+                        sessionKey,
                         catalog: result,
                         loading: false,
                         refreshing: false,
@@ -264,7 +267,7 @@ export function useCatalog(
                     call.current.inFlight = false
                     if (catalogCacheGeneration !== clearGeneration) {
                         setState((current) =>
-                            current.serverId === serverId && current.sessionToken === sessionToken
+                            current.serverId === serverId && current.sessionKey === sessionKey
                                 ? { ...current, loading: false, refreshing: false }
                                 : current,
                         )
@@ -287,20 +290,20 @@ export function useCatalog(
         timer.current = undefined
         let freshHit = false
         // A new server or session checks sessionStorage first: fresh hits skip Convex, stale hits revalidate once
-        if (call.current.serverId !== serverId || call.current.sessionToken !== sessionToken) {
+        if (call.current.serverId !== serverId || call.current.sessionKey !== sessionKey) {
             const cached =
-                serverId && accessAvailable ? readCachedCatalog(sessionToken, serverId, clock.now()) : undefined
+                serverId && accessAvailable ? readCachedCatalog(sessionKey, serverId, clock.now()) : undefined
             freshHit = Boolean(cached?.fresh)
             call.current = {
                 serverId,
-                sessionToken,
+                sessionKey,
                 id: call.current.id + 1,
                 startedAt: freshHit && cached ? cached.at : -Infinity,
                 inFlight: false,
             }
             setState({
                 serverId,
-                sessionToken,
+                sessionKey,
                 catalog: cached?.catalog,
                 loading: Boolean(serverId && accessAvailable && !cached),
                 refreshing: false,
@@ -311,15 +314,15 @@ export function useCatalog(
         }
         if (!serverId || !accessAvailable || freshHit || call.current.startedAt !== -Infinity) return
         load(false)
-    }, [client, sessionToken, serverId, accessAvailable, load, clock])
+    }, [client, sessionKey, serverId, accessAvailable, load, clock])
     useEffect(() => () => clock.clearTimeout(timer.current), [clock])
     const refresh = useCallback(() => {
-        const { sessionToken, serverId, accessAvailable } = scope.current
+        const { sessionKey, serverId, accessAvailable } = scope.current
         if (
             !serverId ||
             !accessAvailable ||
             call.current.serverId !== serverId ||
-            call.current.sessionToken !== sessionToken ||
+            call.current.sessionKey !== sessionKey ||
             call.current.inFlight ||
             timer.current !== undefined
         )
@@ -334,14 +337,14 @@ export function useCatalog(
             timer.current = undefined
             if (
                 scope.current.serverId === serverId &&
-                scope.current.sessionToken === sessionToken &&
+                scope.current.sessionKey === sessionKey &&
                 scope.current.accessAvailable
             )
                 load(true)
             else setState((current) => ({ ...current, waiting: false }))
         }, wait)
     }, [load, clock])
-    const current = state.serverId === serverId && state.sessionToken === sessionToken ? state : undefined
+    const current = state.serverId === serverId && state.sessionKey === sessionKey ? state : undefined
     return {
         catalog: current?.catalog,
         loading: current?.loading ?? Boolean(serverId && accessAvailable),
