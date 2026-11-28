@@ -51,6 +51,10 @@ export function CommandPalette({
     const [activeIndex, setActiveIndex] = useState(0)
     const inputRef = useRef<HTMLInputElement>(null)
     const dialogRef = useRef<HTMLDivElement>(null)
+    const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
+    const keyboardNavRef = useRef(false)
+    const pointerCoordsRef = useRef<{ x: number; y: number } | null>(null)
+    const ignorePointerUntilMoveRef = useRef(false)
     const previousFocusRef = useRef<HTMLElement | null>(null)
     const onCloseRef = useRef(onClose)
     onCloseRef.current = onClose
@@ -64,6 +68,8 @@ export function CommandPalette({
             document.activeElement instanceof HTMLElement
                 ? document.activeElement
                 : null
+        pointerCoordsRef.current = null
+        ignorePointerUntilMoveRef.current = false
         setQuery("")
         setActiveIndex(0)
         inputRef.current?.focus()
@@ -155,13 +161,27 @@ export function CommandPalette({
         setActiveIndex(0)
     }, [query, open])
 
+    const clampedIndex = matches.length ? Math.min(activeIndex, matches.length - 1) : -1
+
+    useEffect(() => {
+        if (!open || !keyboardNavRef.current || clampedIndex < 0) return
+        keyboardNavRef.current = false
+        optionRefs.current[clampedIndex]?.scrollIntoView?.({ block: "nearest" })
+    }, [open, clampedIndex])
+
     if (!open) return null
 
-    const clampedIndex = matches.length ? Math.min(activeIndex, matches.length - 1) : -1
     const sectionMatches = matches.filter((item) => item.kind === "section")
     const serverMatches = matches.filter((item) => item.kind === "server")
     const ordered = [...sectionMatches, ...serverMatches]
+    optionRefs.current.length = ordered.length
     const activeOptionId = clampedIndex >= 0 && ordered[clampedIndex] ? `${listId}-opt-${clampedIndex}` : undefined
+
+    const moveSelection = (nextIndex: number) => {
+        keyboardNavRef.current = true
+        ignorePointerUntilMoveRef.current = true
+        setActiveIndex(nextIndex)
+    }
 
     const renderGroup = (heading: string, groupItems: CommandItem[], offset: number) => {
         if (!groupItems.length) return null
@@ -174,12 +194,26 @@ export function CommandPalette({
                     return (
                         <button
                             key={item.id}
+                            ref={(element) => {
+                                optionRefs.current[index] = element
+                            }}
                             id={`${listId}-opt-${index}`}
                             type="button"
+                            tabIndex={-1}
                             role="option"
                             aria-selected={selected}
                             className={`palette-item${selected ? " is-selected" : ""}`}
-                            onMouseEnter={() => setActiveIndex(index)}
+                            onPointerMove={(event) => {
+                                const prev = pointerCoordsRef.current
+                                const moved = !prev || prev.x !== event.clientX || prev.y !== event.clientY
+                                pointerCoordsRef.current = { x: event.clientX, y: event.clientY }
+                                if (!moved) return
+                                if (ignorePointerUntilMoveRef.current) {
+                                    ignorePointerUntilMoveRef.current = false
+                                    if (!prev) return
+                                }
+                                if (activeIndex !== index) setActiveIndex(index)
+                            }}
                             onClick={item.run}
                         >
                             {item.iconPath ? (
@@ -218,7 +252,7 @@ export function CommandPalette({
                     } else if (event.key === "Tab" && dialogRef.current) {
                         const focusable = Array.from(
                             dialogRef.current.querySelectorAll<HTMLElement>(
-                                'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
+                                'button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), [href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
                             ),
                         )
                         if (focusable.length) {
@@ -234,10 +268,16 @@ export function CommandPalette({
                         }
                     } else if (event.key === "ArrowDown" && ordered.length) {
                         event.preventDefault()
-                        setActiveIndex((current) => (current + 1) % ordered.length)
+                        moveSelection((clampedIndex + 1) % ordered.length)
                     } else if (event.key === "ArrowUp" && ordered.length) {
                         event.preventDefault()
-                        setActiveIndex((current) => (current - 1 + ordered.length) % ordered.length)
+                        moveSelection((clampedIndex - 1 + ordered.length) % ordered.length)
+                    } else if (event.key === "Home" && !query && ordered.length) {
+                        event.preventDefault()
+                        moveSelection(0)
+                    } else if (event.key === "End" && !query && ordered.length) {
+                        event.preventDefault()
+                        moveSelection(ordered.length - 1)
                     } else if (
                         event.key === "Enter" &&
                         ((event.target as { tagName?: string } | null)?.tagName ?? "").toUpperCase() !== "BUTTON" &&

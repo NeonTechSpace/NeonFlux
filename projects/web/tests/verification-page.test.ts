@@ -354,3 +354,94 @@ test("A final answer rejection stops play", async (context) => {
     assert.ok(ui.queryByRole("application") === null)
     assert.equal(motion.pending(), 0)
 })
+
+test("Role delivery failure shows a warning state instead of a green completion, failed shows an error mark, and Copy copies the reference", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    motionCanvas(context)
+    const copied: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+            writeText: async (text: string) => {
+                copied.push(text)
+            },
+        },
+    })
+    const { motionFrames: _frames, ...baseView } = activeView()
+    let view: VerificationView = { ...baseView, status: "solved", deliveryOutcome: "failed" }
+    context.mock.method(globalThis, "fetch", async () => Response.json(view))
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    const warning = ui.getByRole("alert")
+    assert.equal(warning.classList.contains("warning"), true)
+    assert.equal(warning.querySelector(".result-mark")?.textContent, "!")
+    assert.ok(ui.getByRole("heading", { name: "Role delivery failed" }))
+    assert.equal(ui.queryByText("Verification complete"), null)
+    cleanup()
+    view = { ...baseView, status: "failed", attemptsRemaining: 0 }
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    const failed = ui.getByRole("alert")
+    assert.equal(failed.classList.contains("failed"), true)
+    assert.equal(failed.querySelector(".result-mark")?.textContent, "×")
+    const copyRef = ui.getByRole("button", { name: "Copy request reference" })
+    await act(async () => {
+        fireEvent.click(copyRef)
+    })
+    assert.deepEqual(copied, ["spark1"])
+    assert.equal(copyRef.textContent, "Copied")
+})
+
+test("CopyButton shows Select to copy when clipboard write fails or is unavailable", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    motionCanvas(context)
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    context.after(() => {
+        if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard)
+        else Reflect.deleteProperty(navigator, "clipboard")
+    })
+    const { motionFrames: _frames, ...baseView } = activeView()
+    const failedView: VerificationView = { ...baseView, status: "failed", attemptsRemaining: 0 }
+    context.mock.method(globalThis, "fetch", async () => Response.json(failedView))
+
+    // Rejecting clipboard.writeText switches button to Select to copy with is-failed state
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+            writeText: async () => {
+                throw new Error("Permission denied")
+            },
+        },
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    const copyRef = ui.getByRole("button", { name: "Copy request reference" })
+    await act(async () => {
+        fireEvent.click(copyRef)
+    })
+    assert.equal(copyRef.textContent, "Select to copy")
+    assert.equal(copyRef.getAttribute("aria-label"), "Select request reference to copy")
+    assert.equal(copyRef.classList.contains("is-failed"), true)
+    cleanup()
+
+    // Missing navigator.clipboard also gives immediate Select to copy feedback
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: undefined,
+    })
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    const copyCmd = ui.getByRole("button", { name: "Copy review command" })
+    await act(async () => {
+        fireEvent.click(copyCmd)
+    })
+    assert.equal(copyCmd.textContent, "Select to copy")
+    assert.equal(copyCmd.getAttribute("aria-label"), "Select review command to copy")
+    assert.equal(copyCmd.classList.contains("is-failed"), true)
+})

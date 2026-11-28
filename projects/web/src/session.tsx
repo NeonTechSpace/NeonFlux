@@ -69,7 +69,11 @@ export function SignIn({ returnTo = "/" }: { returnTo?: string }) {
             )}
             <div className="status-card-actions">
                 <a className="button button-primary" href={`/auth/fluxer?returnTo=${encodeURIComponent(returnTo)}`}>
-                    Sign in with Fluxer
+                    <span>Sign in with Fluxer</span>
+                    <svg className="icon button-arrow" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M5 12h14" />
+                        <path d="M13 6l6 6-6 6" />
+                    </svg>
                 </a>
             </div>
         </section>

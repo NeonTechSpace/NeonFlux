@@ -310,17 +310,24 @@ function PasteRewards({
                 Add several rewards, a level and a role ID or mention each, split by commas or lines
                 <textarea value={text} rows={4} disabled={disabled} onChange={(event) => setText(event.target.value)} />
             </label>
-            <button
-                type="button"
-                className="secondary"
-                disabled={disabled || !text.trim()}
-                onClick={() => apply(false)}
-            >
-                Add rewards
-            </button>
-            <button type="button" className="secondary" disabled={disabled || !text.trim()} onClick={() => apply(true)}>
-                Replace the rewards with these
-            </button>
+            <div className="paste-rows-actions">
+                <button
+                    type="button"
+                    className="secondary"
+                    disabled={disabled || !text.trim()}
+                    onClick={() => apply(false)}
+                >
+                    Add rewards
+                </button>
+                <button
+                    type="button"
+                    className="secondary"
+                    disabled={disabled || !text.trim()}
+                    onClick={() => apply(true)}
+                >
+                    Replace the rewards with these
+                </button>
+            </div>
             {note && (
                 <p role="status" className="field-help">
                     {note}

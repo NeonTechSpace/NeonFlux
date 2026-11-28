@@ -180,7 +180,9 @@ export function Messages({
                 </form>
                 {compose.restored && (
                     <p className="notice draft-note" role="status">
-                        <strong>Unsaved draft.</strong> Your earlier message draft was restored{" "}
+                        <span>
+                            <strong>Unsaved draft.</strong> Your earlier message draft was restored
+                        </span>
                         <button
                             type="button"
                             className="secondary"

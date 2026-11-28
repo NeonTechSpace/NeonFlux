@@ -461,7 +461,12 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                 listed first
                             </p>
                             <div className="actions">
-                                <button type="button" disabled={blocker !== null || confirming} onClick={confirm}>
+                                <button
+                                    type="button"
+                                    className={deletes > 0 ? "danger-button" : undefined}
+                                    disabled={blocker !== null || confirming}
+                                    onClick={confirm}
+                                >
                                     {changes + deletes === 0
                                         ? "Nothing to restore"
                                         : `${[

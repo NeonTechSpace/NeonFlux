@@ -461,11 +461,15 @@ export function AmbientLava({ enabled }: { enabled: boolean }) {
 
         const syncSize = () => {
             if (!renderer || contextLost) return
-            renderer.resize(window.innerWidth || 1280, window.innerHeight || 800)
+            const width = canvas.clientWidth || document.documentElement.clientWidth || window.innerWidth || 1280
+            const height = canvas.clientHeight || document.documentElement.clientHeight || window.innerHeight || 800
+            renderer.resize(width, height)
             renderer.draw(elapsedRef.current)
         }
         syncSize()
         window.addEventListener("resize", syncSize)
+        const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncSize) : null
+        observer?.observe(canvas)
 
         const stopLoop = () => {
             if (raf) {
@@ -533,6 +537,7 @@ export function AmbientLava({ enabled }: { enabled: boolean }) {
             stopLoop()
             document.removeEventListener("visibilitychange", onVisibility)
             window.removeEventListener("resize", syncSize)
+            observer?.disconnect()
             if (rendererMode === "webgl") {
                 canvas.removeEventListener("webglcontextlost", onContextLost)
                 canvas.removeEventListener("webglcontextrestored", onContextRestored)

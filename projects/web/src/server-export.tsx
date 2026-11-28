@@ -136,7 +136,7 @@ export function ServerExportSection({
             )}
             {state.phase === "ready" && (
                 <p role="status">
-                    The export is ready with {state.records} {state.records === 1 ? "record" : "records"}.{" "}
+                    The export is ready with {state.records} {state.records === 1 ? "record" : "records"}{" "}
                     <a className="button" href={state.url} download={state.name}>
                         Save {state.name}
                     </a>

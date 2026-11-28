@@ -27,6 +27,27 @@ const decode = (payload: string) => {
 }
 const edge = (center: number, scale: number) => Math.round((center + 0.5 - MOTION_CAPTCHA_DOT_SIZE / 2) * scale)
 
+type ReducedMotionSource = false | "system" | "setting"
+
+function readReducedMotionSource(): ReducedMotionSource {
+    const systemReduced =
+        typeof window !== "undefined" && typeof window.matchMedia === "function"
+            ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            : false
+    if (typeof document !== "undefined") {
+        const root = document.documentElement
+        if (root.dataset.motion === "on") return false
+        if (root.hasAttribute("data-still") || root.dataset.motion === "off")
+            return systemReduced ? "system" : "setting"
+    }
+    try {
+        const stored = typeof window !== "undefined" ? window.localStorage.getItem("nf.motion") : null
+        if (stored === "on") return false
+        if (stored === "off") return systemReduced ? "system" : "setting"
+    } catch {}
+    return systemReduced ? "system" : false
+}
+
 export function MotionCanvas({
     frames: payload,
     paused = false,
@@ -58,9 +79,24 @@ export function MotionCanvas({
         [payload, resetKey],
     )
     const [unavailable, setUnavailable] = useState(false),
-        [reducedMotion, setReducedMotion] = useState(false)
+        [reducedMotion, setReducedMotion] = useState<ReducedMotionSource>(false)
     useEffect(() => {
-        setReducedMotion(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false)
+        const sync = () => setReducedMotion(readReducedMotionSource())
+        sync()
+        const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null
+        if (typeof document !== "undefined")
+            observer?.observe(document.documentElement, {
+                attributes: true,
+                attributeFilter: ["data-still", "data-motion"],
+            })
+        const onStorage = (event: StorageEvent) => {
+            if (event.key === "nf.motion") sync()
+        }
+        window.addEventListener("storage", onStorage)
+        return () => {
+            observer?.disconnect()
+            window.removeEventListener("storage", onStorage)
+        }
     }, [])
     useEffect(() => {
         const element = canvas.current
@@ -278,8 +314,9 @@ export function MotionCanvas({
             </div>
             {reducedMotion && (
                 <p className="muted">
-                    Your device prefers reduced motion, but this challenge needs moving particles. If the motion is
-                    uncomfortable, request staff assistance below
+                    {reducedMotion === "setting"
+                        ? "Animations are off, but this challenge needs moving particles. If the motion is uncomfortable, request staff assistance below"
+                        : "Your device prefers reduced motion, but this challenge needs moving particles. If the motion is uncomfortable, request staff assistance below"}
                 </p>
             )}
         </>

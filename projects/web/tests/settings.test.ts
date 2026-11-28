@@ -227,3 +227,27 @@ test("A draft the server now matches is up to date instead of conflicting", () =
     assert.ok(!ui.queryByText("Changed elsewhere"), "a matching server value is no conflict")
     assert.ok(ui.getByText("Up to date"))
 })
+test("Destructive confirmation forms style their submit button as danger-button while Apply preset stays primary", () => {
+    const confirmForm = (submitLabel: string) =>
+        props({
+            submitLabel,
+            snapshot: { revision: 0, values: { confirm: false } },
+            fields: (values, edit, disabled) =>
+                createElement(
+                    "label",
+                    {},
+                    "Confirm",
+                    createElement("input", {
+                        type: "checkbox",
+                        checked: Boolean(values.confirm),
+                        disabled,
+                        onChange: (event: { target: { checked: boolean } }) => edit("confirm", event.target.checked),
+                    }),
+                ),
+        })
+    const remove = render(createElement(SettingsForm, confirmForm("Remove sticky")))
+    assert.equal(remove.getByRole("button", { name: "Remove sticky" }).classList.contains("danger-button"), true)
+    cleanup()
+    const apply = render(createElement(SettingsForm, confirmForm("Apply preset")))
+    assert.equal(apply.getByRole("button", { name: "Apply preset" }).classList.contains("danger-button"), false)
+})

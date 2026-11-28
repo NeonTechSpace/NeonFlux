@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { VerificationView } from "@neonflux/backend/verification-contracts"
 import { VERIFICATION_SOLVE_TTL, type SparkSample } from "@neonflux/contracts/motion-captcha"
+import { AmbientLava, MotionToggle, useMotionPreference } from "./ambient-lava"
 import { SessionProvider, SignIn, useSession } from "./session"
 import { BrandMark } from "./brand-mark"
 import { MotionCanvas } from "./motion-canvas"
@@ -9,6 +10,56 @@ import { Turnstile } from "./turnstile"
 type VerificationPageView = VerificationView & { turnstileSiteKey?: string }
 const solveSeconds = VERIFICATION_SOLVE_TTL / 1000
 const attemptsText = (count: number) => count + (count === 1 ? " attempt" : " attempts")
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+    const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
+    const timerRef = useRef<number | undefined>(undefined)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
+        }
+    }, [])
+    const setTemporaryState = (next: "copied" | "failed") => {
+        if (!mountedRef.current) return
+        setCopyState(next)
+        if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
+        timerRef.current = window.setTimeout(() => setCopyState("idle"), 2000)
+    }
+    return (
+        <button
+            type="button"
+            className={
+                "secondary copy-button" +
+                (copyState === "copied" ? " is-copied" : copyState === "failed" ? " is-failed" : "")
+            }
+            aria-label={
+                copyState === "copied"
+                    ? `${label} copied`
+                    : copyState === "failed"
+                      ? `Select ${label} to copy`
+                      : `Copy ${label}`
+            }
+            onClick={async () => {
+                if (!navigator.clipboard?.writeText) {
+                    setTemporaryState("failed")
+                    return
+                }
+                try {
+                    await navigator.clipboard.writeText(value)
+                    setTemporaryState("copied")
+                } catch {
+                    setTemporaryState("failed")
+                }
+            }}
+        >
+            {copyState === "copied" ? "Copied" : copyState === "failed" ? "Select to copy" : "Copy"}
+        </button>
+    )
+}
+
 export function VerificationPage({ token }: { token: string }) {
     return (
         <SessionProvider>
@@ -18,39 +69,59 @@ export function VerificationPage({ token }: { token: string }) {
 }
 function VerificationSession({ token }: { token: string }) {
     const session = useSession()
+    const motion = useMotionPreference()
     return (
-        <main className="verification-main">
-            <header className="verification-brand">
-                <a className="verification-brand-link" href="/">
-                    <BrandMark size="sm" />
-                    <span>
-                        Neon<span className="brand-flux">Flux</span>
-                    </span>
-                </a>
-                <span>Server access</span>
-            </header>
-            {!token ? (
-                <section className="panel verification-card">
-                    <h1>Server verification</h1>
-                    <p className="notice error" role="alert">
-                        This verification link is invalid. Return to the server and react to the verification panel for
-                        a new link
-                    </p>
-                </section>
-            ) : (
-                <>
-                    {session.isPending && <p role="status">Checking sign-in…</p>}
-                    {session.isError && (
+        <>
+            <AmbientLava enabled={motion.enabled} />
+            <main className="verification-main">
+                <header className="verification-brand">
+                    <a className="verification-brand-link" href="/">
+                        <BrandMark size="sm" />
+                        <span>
+                            Neon<span className="brand-flux">Flux</span>
+                        </span>
+                    </a>
+                    <div className="verification-brand-actions">
+                        <span>Server access</span>
+                        <MotionToggle enabled={motion.enabled} onToggle={motion.toggle} />
+                    </div>
+                </header>
+                {!token ? (
+                    <section className="panel verification-card">
+                        <h1>Server verification</h1>
                         <p className="notice error" role="alert">
-                            Sign-in is temporarily unavailable{" "}
-                            <button onClick={() => session.refetch()}>Try again</button>
+                            This verification link is invalid. Return to the server and react to the verification panel
+                            for a new link
                         </p>
-                    )}
-                    {session.data === null && <SignIn returnTo={"/verify?token=" + token} />}
-                    {session.data && <VerificationChallenge token={token} userName={session.data.user.name} />}
-                </>
-            )}
-        </main>
+                    </section>
+                ) : (
+                    <>
+                        {session.isPending && (
+                            <section className="panel verification-card loading-panel" aria-busy="true">
+                                <p role="status" className="loading-label">
+                                    Checking sign-in…
+                                </p>
+                                <div className="loading-skeleton" aria-hidden="true">
+                                    <span className="skeleton-bar wide" />
+                                    <span className="skeleton-bar medium" />
+                                    <span className="skeleton-bar short" />
+                                </div>
+                            </section>
+                        )}
+                        {session.isError && (
+                            <p className="notice error" role="alert">
+                                <span>Sign-in is temporarily unavailable</span>
+                                <button type="button" className="secondary" onClick={() => void session.refetch()}>
+                                    Try again
+                                </button>
+                            </p>
+                        )}
+                        {session.data === null && <SignIn returnTo={"/verify?token=" + token} />}
+                        {session.data && <VerificationChallenge token={token} userName={session.data.user.name} />}
+                    </>
+                )}
+            </main>
+        </>
     )
 }
 export function VerificationChallenge({ token, userName }: { token: string; userName: string }) {
@@ -162,7 +233,18 @@ export function VerificationChallenge({ token, userName }: { token: string; user
                     {final}
                 </p>
             )}
-            {!view && !error && !final && <p role="status">Loading your verification request…</p>}
+            {!view && !error && !final && (
+                <div className="loading-block" aria-busy="true">
+                    <p role="status" className="loading-label">
+                        Loading your verification request…
+                    </p>
+                    <div className="loading-skeleton" aria-hidden="true">
+                        <span className="skeleton-bar wide" />
+                        <span className="skeleton-bar medium" />
+                        <span className="skeleton-bar short" />
+                    </div>
+                </div>
+            )}
             {view?.status === "issued" && !expired && !final && (
                 <>
                     <h2>Guide the spark</h2>
@@ -228,13 +310,21 @@ export function VerificationChallenge({ token, userName }: { token: string; user
             )}
             {expired && !final && (
                 <div className="verification-result expired" role="alert">
-                    <span className="result-mark" aria-hidden="true" />
+                    <span className="result-mark" aria-hidden="true">
+                        <svg className="result-icon" viewBox="0 0 24 24">
+                            <circle cx="12" cy="12" r="9" />
+                            <path d="M12 7v5l3 2" />
+                        </svg>
+                    </span>
                     <h2>Time's up</h2>
                     <p>Return to the server and react to the verification panel for a new link</p>
                 </div>
             )}
             {view?.status === "failed" && !final && (
-                <div className="verification-result" role="alert">
+                <div className="verification-result failed" role="alert">
+                    <span className="result-mark" aria-hidden="true">
+                        ×
+                    </span>
                     <h2>No attempts remaining</h2>
                     <p>
                         Return to the server and react to the verification panel for a new link, or request staff
@@ -243,11 +333,14 @@ export function VerificationChallenge({ token, userName }: { token: string; user
                 </div>
             )}
             {solved && !final && (
-                <div className="verification-result success" role="status">
+                <div
+                    className={"verification-result " + (view.deliveryOutcome === "failed" ? "warning" : "success")}
+                    role={view.deliveryOutcome === "failed" ? "alert" : "status"}
+                >
                     <span className="result-mark" aria-hidden="true">
-                        ✓
+                        {view.deliveryOutcome === "failed" ? "!" : "✓"}
                     </span>
-                    <h2>Verification complete</h2>
+                    <h2>{view.deliveryOutcome === "failed" ? "Role delivery failed" : "Verification complete"}</h2>
                     <p>
                         {view.deliveryOutcome === "succeeded"
                             ? "Your access role was applied"
@@ -258,14 +351,19 @@ export function VerificationChallenge({ token, userName }: { token: string; user
                 </div>
             )}
             {solved && !view.deliveryOutcome && (
-                <button disabled={busy} className="secondary verification-action" onClick={() => request("inspect")}>
+                <button
+                    type="button"
+                    disabled={busy}
+                    className="secondary verification-action"
+                    onClick={() => request("inspect")}
+                >
                     Check access status
                 </button>
             )}
             {error && !final && (
                 <p className="notice error" role="alert">
-                    {error}{" "}
-                    <button className="secondary" disabled={busy} onClick={() => request("inspect")}>
+                    <span>{error}</span>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
                         Try again
                     </button>
                 </p>
@@ -281,13 +379,19 @@ export function VerificationChallenge({ token, userName }: { token: string; user
                 </p>
                 {view && !solved && !final && (
                     <>
-                        <p>
-                            Your request reference: <code>{view.challengeId}</code>
+                        <p className="verification-ref-row">
+                            <span>
+                                Your request reference: <code>{view.challengeId}</code>
+                            </span>
+                            <CopyButton value={view.challengeId} label="request reference" />
                         </p>
-                        <p>
-                            If you ask the server's staff for help, give them this reference. The server owner or an
-                            Administrator can review it with <code>!verify review {view.challengeId}</code>. The prefix
-                            may differ if the server changed it
+                        <p className="verification-ref-row">
+                            <span>
+                                If you ask the server's staff for help, give them this reference. The server owner or an
+                                Administrator can review it with <code>!verify review {view.challengeId}</code>. The
+                                prefix may differ if the server changed it
+                            </span>
+                            <CopyButton value={`!verify review ${view.challengeId}`} label="review command" />
                         </p>
                     </>
                 )}

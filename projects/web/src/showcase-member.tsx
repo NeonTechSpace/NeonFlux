@@ -178,7 +178,7 @@ export function ShowcaseMember({
                         ? "the server's showcase channel"
                         : "the showcase channel once staff choose one"}
                     , with your name. The server's automod rules check the text and links, and mentions never notify
-                    anyone.{limits ? ` This server allows ${limits}` : ""}
+                    anyone{limits ? `. This server allows ${limits}` : ""}
                 </p>
                 <ShowcaseForm
                     key={creating}
@@ -247,7 +247,7 @@ export function ShowcaseMember({
                                     </button>
                                     <button
                                         type="button"
-                                        className="secondary"
+                                        className="secondary danger-secondary"
                                         disabled={!connected || sending || pending(row.showcaseNo)}
                                         aria-label={`Delete ${row.title}`}
                                         onClick={() => void send({ type: "delete", showcaseNo: row.showcaseNo })}

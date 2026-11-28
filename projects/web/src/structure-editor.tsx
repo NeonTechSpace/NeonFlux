@@ -440,10 +440,10 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                         )}
                         {data?.changedAt !== undefined && !busy && (
                             <p className="notice" role="status">
-                                The server changed after this read.{" "}
+                                The server changed after this read
                                 {draft.value
-                                    ? "Your draft keeps the structure it started from, and the review shows which of your changes still apply. "
-                                    : ""}
+                                    ? ". Your draft keeps the structure it started from, and the review shows which of your changes still apply"
+                                    : ""}{" "}
                                 <button type="button" className="secondary" disabled={!connected} onClick={request}>
                                     Load the current structure
                                 </button>

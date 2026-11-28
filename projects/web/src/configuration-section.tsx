@@ -404,8 +404,15 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 </section>
             ) : (
                 (!remote || !Form) && (
-                    <section className="panel">
-                        <p role="status">Loading {configurationSections[section].title.toLowerCase()}…</p>
+                    <section className="panel loading-panel" aria-busy="true">
+                        <p role="status" className="loading-label">
+                            Loading {configurationSections[section].title.toLowerCase()}…
+                        </p>
+                        <div className="loading-skeleton" aria-hidden="true">
+                            <span className="skeleton-bar wide" />
+                            <span className="skeleton-bar medium" />
+                            <span className="skeleton-bar short" />
+                        </div>
                     </section>
                 )
             )}
@@ -443,8 +450,10 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
             ) : null}
             {state.skipped.map((collection) => (
                 <p className="notice" role="status" key={collection}>
-                    Earlier pages of {collection} are hidden, so only {PAGE_WINDOW} later pages stay loaded and live.
-                    Drafts on hidden pages are kept{" "}
+                    <span>
+                        Earlier pages of {collection} are hidden, so only {PAGE_WINDOW} later pages stay loaded and
+                        live. Drafts on hidden pages are kept
+                    </span>
                     <button
                         type="button"
                         className="secondary"

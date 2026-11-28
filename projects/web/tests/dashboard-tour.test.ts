@@ -101,3 +101,40 @@ test("Escape dismisses the tour for good, another account still sees it, and the
     cleanup()
     assert.ok(show("7").getByRole("dialog"))
 })
+
+test("Arrow keys navigate tour steps and the close button dismisses it", async () => {
+    const ui = show("8")
+    const dialog = () => ui.getByRole("dialog")
+    await act(async () => {
+        fireEvent.keyDown(dialog(), { key: "ArrowRight" })
+    })
+    assert.ok(within(dialog()).getByText("Dashboard tour, step 2 of 5"))
+    await act(async () => {
+        fireEvent.keyDown(dialog(), { key: "ArrowLeft" })
+    })
+    assert.ok(within(dialog()).getByText("Dashboard tour, step 1 of 5"))
+    await act(async () => {
+        fireEvent.click(within(dialog()).getByRole("button", { name: "Close dashboard tour" }))
+    })
+    assert.equal(ui.queryByRole("dialog"), null)
+})
+
+test("Tour progress buttons are accessible, focusable, mark the active step with aria-current, and jump when clicked", async () => {
+    const ui = show("9")
+    const dialog = ui.getByRole("dialog")
+    const progress = within(dialog).getByRole("group", { name: "Tour steps" })
+    assert.equal(progress.closest('[aria-hidden="true"]'), null)
+    const dots = within(progress).getAllByRole("button")
+    assert.equal(dots.length, tourSteps.length)
+    assert.equal(dots[0]!.getAttribute("tabindex"), null)
+    assert.equal(dots[0]!.getAttribute("aria-label"), `Step 1 of ${tourSteps.length}: ${tourSteps[0]!.title}`)
+    assert.equal(dots[0]!.getAttribute("aria-current"), "step")
+    assert.equal(dots[2]!.getAttribute("aria-current"), null)
+    await act(async () => {
+        fireEvent.click(dots[2]!)
+    })
+    assert.equal(dots[0]!.getAttribute("aria-current"), null)
+    assert.equal(dots[2]!.getAttribute("aria-current"), "step")
+    assert.ok(within(dialog).getByText(`Dashboard tour, step 3 of ${tourSteps.length}`))
+    assert.equal(document.activeElement, ui.getByRole("heading", { name: tourSteps[2]!.title }))
+})

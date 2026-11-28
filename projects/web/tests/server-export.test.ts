@@ -116,7 +116,7 @@ test("The owner exports after the live check, the export continues after a new c
     assert.deepEqual(live.cursors, [null, "a", "a", "b"])
     const link = ui.getByRole("link", { name: "Save neonflux-server-export-2.json" })
     assert.equal(link.getAttribute("download"), "neonflux-server-export-2.json")
-    assert.match(ui.getByRole("status").textContent!, /ready with 1 record. /)
+    assert.match(ui.getByRole("status").textContent!, /ready with 1 record /)
     const file = JSON.parse(await blobs[0]!.text()) as ServerExportFile
     assert.deepEqual(
         [file.format, file.version, file.serverId, file.part, file.lastPart],
@@ -173,7 +173,7 @@ test("The export reads its pages under StrictMode, which mounts the section twic
     })
     await act(async () => {})
     assert.deepEqual(live.cursors, [null])
-    assert.match(ui.getByRole("status").textContent!, /ready with 1 record. /)
+    assert.match(ui.getByRole("status").textContent!, /ready with 1 record /)
 })
 
 test("The export page prints the DM command, with the server selector only when the bot serves several", () => {

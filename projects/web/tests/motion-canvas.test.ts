@@ -280,6 +280,19 @@ test("Motion canvas keeps animating under reduced motion and points to staff ass
     assert.equal(motion.pending(), 1)
 })
 
+test("Motion canvas honors data-still and nf.motion preference", (context) => {
+    animation(context, { reducedMotion: false })
+    document.documentElement.setAttribute("data-still", "")
+    document.documentElement.dataset.motion = "off"
+    try {
+        const ui = render(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]]]) }))
+        assert.ok(ui.getByText(/Animations are off.*request staff assistance/))
+    } finally {
+        document.documentElement.removeAttribute("data-still")
+        delete document.documentElement.dataset.motion
+    }
+})
+
 test("Motion canvas reports malformed payloads and missing canvas support instead of animating", (context) => {
     const motion = animation(context)
     const valid = Buffer.from(payload([[[1, 1, 0]]]), "base64")

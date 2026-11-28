@@ -54,7 +54,7 @@ export function DashboardTour({ onClose }: { onClose: () => void }) {
     const [index, setIndex] = useState(0),
         heading = useRef<HTMLHeadingElement>(null)
     useEffect(() => {
-        heading.current?.focus()
+        heading.current?.focus({ preventScroll: true })
     }, [index])
     const step = tourSteps[index]!,
         last = index === tourSteps.length - 1
@@ -66,16 +66,47 @@ export function DashboardTour({ onClose }: { onClose: () => void }) {
             aria-labelledby="tour-title"
             aria-describedby="tour-text"
             onKeyDown={(event) => {
-                if (event.key === "Escape") onClose()
+                if (event.key === "Escape") {
+                    event.preventDefault()
+                    onClose()
+                } else if (event.key === "ArrowRight" && !last) {
+                    event.preventDefault()
+                    setIndex((current) => Math.min(tourSteps.length - 1, current + 1))
+                } else if (event.key === "ArrowLeft" && index > 0) {
+                    event.preventDefault()
+                    setIndex((current) => Math.max(0, current - 1))
+                }
             }}
         >
             <div className="tour-head">
                 <h2 id="tour-title" tabIndex={-1} ref={heading}>
                     {step.title}
                 </h2>
-                <p className="tour-step">
-                    Dashboard tour, step {index + 1} of {tourSteps.length}
-                </p>
+                <div className="tour-head-meta">
+                    <p className="tour-step">
+                        Dashboard tour, step {index + 1} of {tourSteps.length}
+                    </p>
+                    <button
+                        type="button"
+                        className="ghost-action tour-close"
+                        aria-label="Close dashboard tour"
+                        onClick={onClose}
+                    >
+                        ×
+                    </button>
+                </div>
+            </div>
+            <div className="tour-progress" role="group" aria-label="Tour steps">
+                {tourSteps.map((entry, stepIndex) => (
+                    <button
+                        key={entry.title}
+                        type="button"
+                        className={`tour-dot${stepIndex === index ? " is-active" : stepIndex < index ? " is-done" : ""}`}
+                        aria-label={`Step ${stepIndex + 1} of ${tourSteps.length}: ${entry.title}`}
+                        aria-current={stepIndex === index ? "step" : undefined}
+                        onClick={() => setIndex(stepIndex)}
+                    />
+                ))}
             </div>
             <p id="tour-text">{step.text}</p>
             <div className="actions tour-actions">
@@ -85,7 +116,7 @@ export function DashboardTour({ onClose }: { onClose: () => void }) {
                 <button type="button" onClick={() => (last ? onClose() : setIndex(index + 1))}>
                     {last ? "Finish tour" : "Next step"}
                 </button>
-                <button type="button" className="ghost-action" onClick={onClose}>
+                <button type="button" className="ghost-action tour-skip" onClick={onClose}>
                     Skip tour
                 </button>
             </div>

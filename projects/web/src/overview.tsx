@@ -141,6 +141,28 @@ export function OverviewSection({ client, sessionToken, serverId, userId, sectio
     const { data, error } = useLiveQuery(client, dashboardApi.overview, { sessionToken, serverId })
     const drafts = useDraftSections(userId, serverId)
     const [filter, setFilter] = useState<OverviewFilter>("all")
+    const filtersRef = useRef<HTMLDivElement>(null)
+    const [filterFade, setFilterFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false })
+    const syncFilterFade = useCallback(() => {
+        const node = filtersRef.current
+        if (!node) return
+        const maxScroll = node.scrollWidth - node.clientWidth
+        const left = node.scrollLeft > 2
+        const right = maxScroll > 2 && node.scrollLeft < maxScroll - 2
+        setFilterFade((current) => (current.left === left && current.right === right ? current : { left, right }))
+    }, [])
+    useEffect(() => {
+        syncFilterFade()
+        const node = filtersRef.current
+        if (!node) return
+        const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncFilterFade) : null
+        observer?.observe(node)
+        window.addEventListener("resize", syncFilterFade)
+        return () => {
+            observer?.disconnect()
+            window.removeEventListener("resize", syncFilterFade)
+        }
+    }, [data, drafts.size, syncFilterFade])
     const states = new Map(data?.sections.map((row) => [row.id as string, row.state]))
     const total = data?.sections.length ?? 0,
         on = data?.sections.filter((row) => row.state === "on").length ?? 0,
@@ -183,7 +205,15 @@ export function OverviewSection({ client, sessionToken, serverId, userId, sectio
                 </progress>
                 <div className="overview-filters-slot">
                     {data && (
-                        <div className="overview-filters" role="group" aria-label="Filter features by state">
+                        <div
+                            ref={filtersRef}
+                            className="overview-filters"
+                            data-fade-left={filterFade.left ? "true" : undefined}
+                            data-fade-right={filterFade.right ? "true" : undefined}
+                            role="group"
+                            aria-label="Filter features by state"
+                            onScroll={syncFilterFade}
+                        >
                             <button
                                 type="button"
                                 className={`filter-tab${activeFilter === "all" ? " is-active" : ""}`}
@@ -230,8 +260,8 @@ export function OverviewSection({ client, sessionToken, serverId, userId, sectio
                     )}
                 </div>
                 {drafts.size > 0 && (
-                    <p className="draft-inline-note" role="status">
-                        <strong>Unsaved drafts</strong> in{" "}
+                    <p className="visually-hidden" role="status">
+                        Unsaved drafts in{" "}
                         {[...drafts].map((id) => sectionNames[id as keyof typeof sectionNames] ?? id).join(", ")}. They
                         stay in this tab until you save or discard them
                     </p>

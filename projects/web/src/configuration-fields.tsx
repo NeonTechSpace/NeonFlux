@@ -213,17 +213,24 @@ function PasteRows({
                 Add several {name}, {ids ? "apart or split by commas or lines" : "one per line"}
                 <textarea value={text} rows={4} disabled={disabled} onChange={(event) => setText(event.target.value)} />
             </label>
-            <button
-                type="button"
-                className="secondary"
-                disabled={disabled || !text.trim()}
-                onClick={() => apply(false)}
-            >
-                Add {unit}
-            </button>
-            <button type="button" className="secondary" disabled={disabled || !text.trim()} onClick={() => apply(true)}>
-                Replace the list with these {unit}
-            </button>
+            <div className="paste-rows-actions">
+                <button
+                    type="button"
+                    className="secondary"
+                    disabled={disabled || !text.trim()}
+                    onClick={() => apply(false)}
+                >
+                    Add {unit}
+                </button>
+                <button
+                    type="button"
+                    className="secondary"
+                    disabled={disabled || !text.trim()}
+                    onClick={() => apply(true)}
+                >
+                    Replace the list with these {unit}
+                </button>
+            </div>
             {note && (
                 <p role="status" className="field-help">
                     {note}

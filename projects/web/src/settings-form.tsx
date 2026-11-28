@@ -122,7 +122,8 @@ export function SettingsForm({
     const scope = useDraftScope(),
         key = row ? rowForm(row, draftKey) : draftKey,
         // A form that only asks to confirm a removal keeps no draft, so a ticked box is never restored
-        keepsDraft = Object.keys(snapshot.values).join() !== "confirm"
+        keepsDraft = Object.keys(snapshot.values).join() !== "confirm",
+        destructiveConfirm = !keepsDraft && !/^apply\b/i.test(submitLabel)
     const [stored] = useState(() => (scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined))
     const [restored, setRestored] = useState(Boolean(stored))
     const [draft, dispatch] = useReducer(reducer, undefined, () =>
@@ -201,8 +202,10 @@ export function SettingsForm({
             <p className="muted">{description}</p>
             {restored && dirty && (
                 <p className="notice draft-note" role="status">
-                    <strong>Unsaved draft.</strong> Your earlier changes to this form were restored. Save them, or
-                    discard them to load the current settings{" "}
+                    <span>
+                        <strong>Unsaved draft.</strong> Your earlier changes to this form were restored. Save them, or
+                        discard them to load the current settings
+                    </span>
                     <button
                         type="button"
                         className="secondary"
@@ -313,7 +316,11 @@ export function SettingsForm({
             >
                 {fields(draft.values, edit, saving || Boolean(queued))}
                 <div className="actions">
-                    <button type="submit" disabled={!submittable || changed || saving || awaitingBot || !connected}>
+                    <button
+                        type="submit"
+                        className={destructiveConfirm ? "danger-button" : undefined}
+                        disabled={!submittable || changed || saving || awaitingBot || !connected}
+                    >
                         {saving ? "Saving…" : awaitingBot ? "Waiting for bot…" : submitLabel}
                     </button>
                     <span className="muted">{dirty ? "Unsaved changes" : "Up to date"}</span>

@@ -1013,3 +1013,226 @@ test("AmbientLava falls back to a fresh 2D canvas when WebGL shader compilation 
         proto.getContext = originalGetContext
     }
 })
+
+test("Command palette keeps options untabbable, navigates with Home/End, and scrolls active options into view", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    const scrolled: string[] = []
+    const originalScroll = window.HTMLElement.prototype.scrollIntoView
+    window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+        scrolled.push(this.textContent ?? "")
+    }
+    try {
+        await act(async () => {
+            fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+        })
+        const dialog = ui.getByRole("dialog", { name: "Command palette" })
+        const options = within(dialog).getAllByRole("option")
+        assert.ok(options.length > 5)
+        assert.equal(options[0]!.getAttribute("tabindex"), "-1")
+        await act(async () => {
+            fireEvent.keyDown(dialog, { key: "End" })
+        })
+        assert.equal(options.at(-1)!.getAttribute("aria-selected"), "true")
+        await act(async () => {
+            fireEvent.keyDown(dialog, { key: "Home" })
+        })
+        assert.equal(options[0]!.getAttribute("aria-selected"), "true")
+        assert.ok(scrolled.length >= 2)
+    } finally {
+        window.HTMLElement.prototype.scrollIntoView = originalScroll
+    }
+})
+
+test("Mobile drawer locks body scroll, clears search on Escape without closing, and restores trigger focus on close", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    const trigger = ui.container.querySelector(".section-menu") as HTMLButtonElement
+    await act(async () => {
+        fireEvent.click(trigger)
+    })
+    assert.equal(trigger.getAttribute("aria-expanded"), "true")
+    assert.equal(document.body.style.overflow, "hidden")
+    const search = within(ui.getByRole("navigation", { name: "Configuration sections" })).getByRole("searchbox", {
+        name: "Find a section",
+    }) as HTMLInputElement
+    fireEvent.change(search, { target: { value: "gen" } })
+    await act(async () => {
+        fireEvent.keyDown(search, { key: "Escape" })
+    })
+    assert.equal(search.value, "")
+    assert.equal(trigger.getAttribute("aria-expanded"), "true", "first Escape clears search without closing drawer")
+    await act(async () => {
+        fireEvent.keyDown(window, { key: "Escape" })
+    })
+    assert.equal(trigger.getAttribute("aria-expanded"), "false")
+    assert.equal(document.body.style.overflow, "")
+    assert.equal(document.activeElement, trigger)
+})
+
+test("Mobile drawer section selection focuses content without stealing focus back to the trigger, traps Tab, and unlocks scroll on desktop resize", async () => {
+    const originalMatchMedia = window.matchMedia
+    let mediaListener: ((event: MediaQueryListEvent) => void) | undefined
+    const mediaQuery = {
+        matches: true,
+        media: "(max-width: 760px)",
+        addEventListener: (type: string, listener: (event: MediaQueryListEvent) => void) => {
+            if (type === "change") mediaListener = listener
+        },
+        removeEventListener: (type: string, listener: (event: MediaQueryListEvent) => void) => {
+            if (type === "change" && mediaListener === listener) mediaListener = undefined
+        },
+    }
+    window.matchMedia = ((query: string) =>
+        query === "(max-width: 760px)"
+            ? mediaQuery
+            : {
+                  matches: false,
+                  media: query,
+                  addEventListener: () => {},
+                  removeEventListener: () => {},
+              }) as typeof window.matchMedia
+    try {
+        const { ui } = harness("single", servers.slice(0, 1))
+        const trigger = ui.container.querySelector(".section-menu") as HTMLButtonElement
+        const content = ui.container.querySelector(".content") as HTMLDivElement
+        const drawerNav = ui.getByRole("navigation", { name: "Configuration sections" })
+
+        // Choosing a section from the open drawer moves focus to content instead of returning to trigger
+        await act(async () => {
+            fireEvent.click(trigger)
+        })
+        assert.equal(trigger.getAttribute("aria-expanded"), "true")
+        assert.equal(document.body.style.overflow, "hidden")
+        await act(async () => {
+            fireEvent.click(nav(ui, "General"))
+        })
+        assert.equal(trigger.getAttribute("aria-expanded"), "false")
+        assert.equal(document.body.style.overflow, "")
+        assert.equal(document.activeElement, content)
+
+        // Reopen drawer and verify Shift+Tab and Tab wrap inside drawer focusable elements
+        await act(async () => {
+            fireEvent.click(trigger)
+        })
+        const closeBtn = within(drawerNav).getByRole("button", { name: "Close sections menu" })
+        const links = within(drawerNav).getAllByRole("link")
+        const lastLink = links.at(-1)!
+        assert.equal(document.activeElement, closeBtn)
+        const shiftTab = new window.KeyboardEvent("keydown", {
+            key: "Tab",
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+        })
+        fireEvent(closeBtn, shiftTab)
+        assert.equal(shiftTab.defaultPrevented, true)
+        assert.equal(document.activeElement, lastLink)
+        const forwardTab = new window.KeyboardEvent("keydown", {
+            key: "Tab",
+            bubbles: true,
+            cancelable: true,
+        })
+        fireEvent(lastLink, forwardTab)
+        assert.equal(forwardTab.defaultPrevented, true)
+        assert.equal(document.activeElement, closeBtn)
+
+        // Widening the viewport past 760px closes the drawer and restores body overflow
+        assert.ok(mediaListener)
+        mediaQuery.matches = false
+        await act(async () => {
+            mediaListener!({ matches: false } as MediaQueryListEvent)
+        })
+        assert.equal(trigger.getAttribute("aria-expanded"), "false")
+        assert.equal(document.body.style.overflow, "")
+        assert.equal(mediaListener, undefined)
+    } finally {
+        window.matchMedia = originalMatchMedia
+    }
+})
+
+test("Collapsed rail tooltip clears immediately when clicking a rail section link", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    try {
+        fireEvent.click(ui.getByRole("button", { name: "Collapse sidebar" }))
+        const generalLink = nav(ui, "General")
+        generalLink.getBoundingClientRect = () =>
+            ({
+                top: 100,
+                left: 0,
+                right: 48,
+                bottom: 132,
+                width: 48,
+                height: 32,
+                x: 0,
+                y: 100,
+                toJSON: () => {},
+            }) as DOMRect
+        fireEvent.focus(generalLink)
+        assert.ok(ui.container.querySelector(".sidebar-rail-tooltip"))
+        await act(async () => {
+            fireEvent.click(generalLink)
+        })
+        assert.equal(ui.container.querySelector(".sidebar-rail-tooltip"), null)
+    } finally {
+        window.localStorage.removeItem("neonflux:sidebar-collapsed")
+    }
+})
+
+test("CommandPalette and SearchPicker preserve native Home/End caret movement when query is non-empty", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    await act(async () => {
+        fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    })
+    const dialog = ui.getByRole("dialog", { name: "Command palette" })
+    const paletteInput = within(dialog).getByRole("searchbox", { name: "Jump to a section or server" })
+    fireEvent.change(paletteInput, { target: { value: "g" } })
+    const paletteOptions = within(dialog).getAllByRole("option")
+    assert.ok(paletteOptions.length >= 3)
+    await act(async () => {
+        fireEvent.keyDown(paletteInput, { key: "ArrowDown" })
+    })
+    assert.equal(paletteOptions[1]!.getAttribute("aria-selected"), "true")
+    const paletteEnd = new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true })
+    fireEvent(paletteInput, paletteEnd)
+    assert.equal(paletteEnd.defaultPrevented, false)
+    assert.equal(paletteOptions[1]!.getAttribute("aria-selected"), "true")
+    const paletteHome = new window.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true })
+    fireEvent(paletteInput, paletteHome)
+    assert.equal(paletteHome.defaultPrevented, false)
+    assert.equal(paletteOptions[1]!.getAttribute("aria-selected"), "true")
+    cleanup()
+
+    const picker = render(
+        createElement(SearchPicker, {
+            label: "Channel",
+            options: [
+                { id: "1", name: "general" },
+                { id: "2", name: "gaming" },
+                { id: "3", name: "guides" },
+            ],
+            value: [],
+            onChange: () => {},
+        }),
+    )
+    const combobox = picker.getByRole("combobox")
+    fireEvent.focus(combobox)
+    const emptyEnd = new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true })
+    fireEvent(combobox, emptyEnd)
+    assert.equal(emptyEnd.defaultPrevented, true)
+    assert.equal(picker.getAllByRole("option")[2]!.getAttribute("aria-selected"), "true")
+    const emptyHome = new window.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true })
+    fireEvent(combobox, emptyHome)
+    assert.equal(emptyHome.defaultPrevented, true)
+    assert.equal(picker.getAllByRole("option")[0]!.getAttribute("aria-selected"), "true")
+
+    fireEvent.change(combobox, { target: { value: "g" } })
+    fireEvent.keyDown(combobox, { key: "ArrowDown" })
+    assert.equal(picker.getAllByRole("option")[1]!.getAttribute("aria-selected"), "true")
+    const queryEnd = new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true })
+    fireEvent(combobox, queryEnd)
+    assert.equal(queryEnd.defaultPrevented, false)
+    assert.equal(picker.getAllByRole("option")[1]!.getAttribute("aria-selected"), "true")
+    const queryHome = new window.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true })
+    fireEvent(combobox, queryHome)
+    assert.equal(queryHome.defaultPrevented, false)
+    assert.equal(picker.getAllByRole("option")[1]!.getAttribute("aria-selected"), "true")
+})

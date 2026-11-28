@@ -1,5 +1,5 @@
 import { isId } from "@neonflux/contracts/common"
-import { useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { useCatalogRefresh } from "./catalog"
 import { fuzzyOptions, type PickerOption } from "./fuzzy"
 
@@ -31,6 +31,8 @@ export function SearchPicker({
         [query, setQuery] = useState(""),
         [opened, setOpen] = useState(false),
         [active, setActive] = useState(0)
+    const optionRefs = useRef<Array<HTMLButtonElement | null>>([]),
+        keyboardNavRef = useRef(false)
     const refresh = useCatalogRefresh()
     const open = opened && !disabled && !loading
     const results = fuzzyOptions(options, query).filter((option) => !multiple || !value.includes(option.id))
@@ -41,6 +43,13 @@ export function SearchPicker({
         !value.includes(query.trim())
     )
         results.push({ id: query.trim(), name: `Use ID ${query.trim()}` })
+    const clampedActive = results.length ? Math.min(active, results.length - 1) : -1
+    optionRefs.current.length = results.length
+    useEffect(() => {
+        if (!open || !keyboardNavRef.current || clampedActive < 0) return
+        keyboardNavRef.current = false
+        optionRefs.current[clampedActive]?.scrollIntoView?.({ block: "nearest" })
+    }, [open, clampedActive])
     const select = (option: PickerOption) => {
         onChange(multiple ? [...value, option.id] : [option.id])
         setQuery("")
@@ -94,7 +103,7 @@ export function SearchPicker({
                 aria-autocomplete="list"
                 aria-expanded={open}
                 aria-controls={`${id}-list`}
-                aria-activedescendant={open && results[active] ? `${id}-option-${active}` : undefined}
+                aria-activedescendant={open && clampedActive >= 0 ? `${id}-option-${clampedActive}` : undefined}
                 autoComplete="off"
                 value={query}
                 disabled={disabled || loading}
@@ -129,13 +138,24 @@ export function SearchPicker({
                     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                         event.preventDefault()
                         setOpen(true)
-                        setActive((current) =>
-                            Math.max(0, Math.min(results.length - 1, current + (event.key === "ArrowDown" ? 1 : -1))),
-                        )
+                        if (results.length) {
+                            keyboardNavRef.current = true
+                            setActive((current) =>
+                                Math.max(
+                                    0,
+                                    Math.min(results.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)),
+                                ),
+                            )
+                        }
+                    }
+                    if (open && !query && results.length && (event.key === "Home" || event.key === "End")) {
+                        event.preventDefault()
+                        keyboardNavRef.current = true
+                        setActive(event.key === "Home" ? 0 : results.length - 1)
                     }
                     if (event.key === "Enter" && open) {
                         event.preventDefault()
-                        if (results[active]) select(results[active])
+                        if (clampedActive >= 0 && results[clampedActive]) select(results[clampedActive])
                     }
                 }}
             />
@@ -147,10 +167,13 @@ export function SearchPicker({
                             const hint = isId(option.id) && option.name !== option.id ? option.id : undefined
                             return (
                                 <button
+                                    ref={(element) => {
+                                        optionRefs.current[index] = element
+                                    }}
                                     id={`${id}-option-${index}`}
                                     role="option"
                                     aria-label={hint ? `${option.name} ${hint}` : option.name}
-                                    aria-selected={active === index}
+                                    aria-selected={clampedActive === index}
                                     key={option.id}
                                     type="button"
                                     onMouseDown={(event) => event.preventDefault()}
