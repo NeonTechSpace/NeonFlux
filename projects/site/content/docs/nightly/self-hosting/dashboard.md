@@ -11,14 +11,17 @@ Try it on the local machine first, then move it to a public address
 
 ```sh
 cp web/.env.example web/.env
+node -e 'console.log("WEB_SESSION_SECRET=" + crypto.randomBytes(32).toString("hex"))'
 ```
 
-| Variable               | Value                                                                              |
-| ---------------------- | ---------------------------------------------------------------------------------- |
-| `CONVEX_URL`           | The deployment URL, the same one the bot uses                                      |
-| `FLUXER_CLIENT_SECRET` | The Fluxer application's client secret, from the same application as the bot       |
-| `WEB_SESSION_SECRET`   | At least 32 random bytes                                                           |
-| `TURNSTILE_SITE_KEY`   | The public widget key, needed only for [advanced verification](#turn-on-turnstile) |
+| Variable               | Value                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `CONVEX_URL`           | The deployment URL, the same one the bot uses                                                            |
+| `FLUXER_CLIENT_SECRET` | The Fluxer application's client secret, from the same application as the bot                             |
+| `WEB_SESSION_SECRET`   | At least 32 random bytes, used to sign the OAuth handshake and encrypt the refresh cookie                |
+| `TURNSTILE_SITE_KEY`   | The public widget key, needed only for [advanced verification](#turn-on-turnstile)                       |
+| `TRUST_PROXY`          | Optional on public deployments: `cloudflare` on Cloudflare Workers, or `forwarded` behind an HTTPS proxy |
+| `NEONFLUX_WEBSITE_URL` | Optional public HTTPS origin fallback so HSTS applies on the first response before Convex is queried     |
 
 Keep private values out of `VITE_` variables and out of version control
 
@@ -34,9 +37,10 @@ In the Fluxer application's OAuth settings, register the callback for the addres
 ## Set the website origin in Convex
 
 1. In the Convex deployment, set `FLUXER_CLIENT_ID` to the application ID
-2. Set `NEONFLUX_WEBSITE_URL` to `http://localhost:3000` or to the public origin, with no path
-3. Publish the backend with `pnpm run deploy:dev`
-4. Restart the bot, which reads the website origin from the deployment
+2. Set `NEONFLUX_SESSION_ENCRYPTION_KEY` to a random 64-character hex key (from [Backend](./backend.md#generate-required-secrets))
+3. Set `NEONFLUX_WEBSITE_URL` to `http://localhost:3000` or to the public origin, with no path
+4. Publish the backend with `pnpm run deploy:dev` (or `pnpm --filter @neonflux/backend exec convex deploy` for production)
+5. Restart the bot, which reads the website origin from the deployment
 
 The bot uses this origin for verification links, the install note and the dashboard link
 

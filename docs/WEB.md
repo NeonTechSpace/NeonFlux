@@ -7,7 +7,7 @@ This guide is for operators running NeonFlux's website next to an existing bot a
 1. Use the Node version in [the Node version file](../projects/.node-version) and the pnpm version in [the workspace manifest](../projects/package.json), then run `pnpm install --frozen-lockfile` from `projects/`
 2. Copy [the web environment example](../projects/web/.env.example) to `projects/web/.env`. Set the Fluxer application's client secret, the Convex deployment URL, a random `WEB_SESSION_SECRET` of at least 32 bytes and the public `TURNSTILE_SITE_KEY`
 3. Register `http://localhost:3000/auth/fluxer/callback` in the application's OAuth settings
-4. In the Convex environment, set `FLUXER_CLIENT_ID` to the application ID, `NEONFLUX_WEBSITE_URL=http://localhost:3000` and `TURNSTILE_SECRET_KEY`. Then deploy the backend as described in [the backend guide](BACKEND.md). Local environment files do not set Convex variables
+4. In the Convex environment, set `FLUXER_CLIENT_ID` to the application ID, `NEONFLUX_WEBSITE_URL=http://localhost:3000`, a random 64-character hex `NEONFLUX_SESSION_ENCRYPTION_KEY` and `TURNSTILE_SECRET_KEY` (when using advanced verification). Then deploy the backend as described in [the backend guide](BACKEND.md). Local environment files do not set Convex variables
 5. Restart the bot, which reads the website origin from the deployment
 6. From `projects/`, run `pnpm run dev:web` and open [the local dashboard](http://localhost:3000)
 

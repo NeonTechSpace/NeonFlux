@@ -38,14 +38,15 @@ These logs never hold secret values, and bot warnings hold no message text or na
 
 Keep a private copy of each of these outside the checkout. Environment files stay out of version control
 
-| Secret                    | Lives in              | Worth knowing                                                     |
-| ------------------------- | --------------------- | ----------------------------------------------------------------- |
-| `FLUXER_BOT_TOKEN`        | `bot/.env`            | Keep it apart from the backend credential                         |
-| `NEONFLUX_BOT_API_SECRET` | Convex and `bot/.env` | Change both together                                              |
-| `CONVEX_DEPLOY_KEY`       | `backend/.env.local`  | Never upload it into the deployment's variables                   |
-| `FLUXER_CLIENT_SECRET`    | `web/.env`            | Must belong to the application in `FLUXER_CLIENT_ID`              |
-| `WEB_SESSION_SECRET`      | `web/.env`            | Changing it stops sign-in renewal                                 |
-| `NEONFLUX_BACKUP_KEY`     | `bot/.env`            | A lost key makes its archives unreadable, so keep an offline copy |
+| Secret                            | Lives in              | Worth knowing                                                                       |
+| --------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
+| `FLUXER_BOT_TOKEN`                | `bot/.env`            | Keep it apart from the backend credential                                           |
+| `NEONFLUX_BOT_API_SECRET`         | Convex and `bot/.env` | Change both together                                                                |
+| `NEONFLUX_SESSION_ENCRYPTION_KEY` | Convex                | 64-character hex key. Rotating it invalidates active dashboard sessions immediately |
+| `CONVEX_DEPLOY_KEY`               | `backend/.env.local`  | Never upload it into the deployment's variables                                     |
+| `FLUXER_CLIENT_SECRET`            | `web/.env`            | Must belong to the application in `FLUXER_CLIENT_ID`                                |
+| `WEB_SESSION_SECRET`              | `web/.env`            | Changing it stops sign-in renewal                                                   |
+| `NEONFLUX_BACKUP_KEY`             | `bot/.env`            | A lost key makes its archives unreadable, so keep an offline copy                   |
 
 Also save the variables set in the Convex dashboard, including `TURNSTILE_SECRET_KEY` and the Twitch credentials
 
@@ -67,8 +68,8 @@ In multi mode, servers start a few at a time. Events wait until their server has
 
 ## What does not exist yet
 
-There are no production deployment or container commands. The setup in these pages is the only documented path, and it publishes to a Convex development deployment
+There are no published bot container images or packaged Node installers yet. The bot runs from a source checkout, while the dashboard supports Cloudflare Workers (`pnpm --filter @neonflux/web run build:cloudflare`) or a source-checkout Node server behind an HTTPS reverse proxy
 
 > **Planned:** One bot Docker image on GitHub Container Registry, with build and release automation
 
-> **Planned:** Website hosting and packaging, which are not selected yet
+> **Planned:** Packaged Node distribution for self-hosted dashboard deployments without a source checkout

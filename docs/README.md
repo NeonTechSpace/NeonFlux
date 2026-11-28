@@ -22,6 +22,7 @@
 
 ## Documentation
 
+- [Self-hosting guide](SELF_HOSTING.md): Step-by-step setup from checkout to running backend, bot and optional dashboard, plus operator reference tables
 - [Run and develop the bot](BOT.md): Setup, commands and limits for each feature, and multi-server mode
 - [Configure the backend](BACKEND.md): Convex setup, stored data, retention and the bot's backend functions
 - [Run the dashboard](WEB.md): Fluxer sign-in, server settings and web verification

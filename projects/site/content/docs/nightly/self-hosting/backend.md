@@ -20,21 +20,31 @@ This walkthrough uses a Convex cloud development deployment, reached with a key 
 
 The deploy key belongs only in this file
 
+## Generate required secrets
+
+Run these commands once to create independent random secrets:
+
+```sh
+node -e 'console.log("NEONFLUX_BOT_API_SECRET=" + crypto.randomBytes(32).toString("hex"))'
+node -e 'console.log("NEONFLUX_SESSION_ENCRYPTION_KEY=" + crypto.randomBytes(32).toString("hex"))'
+```
+
 ## Set the deployment's variables
 
 Set these in the Convex dashboard, on the deployment. Values in `.env.local` never reach the deployed functions
 
-| Variable                  | Value                                                                                              | When                                       |
-| ------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `NEONFLUX_BOT_API_SECRET` | A random secret of at least 32 characters, without surrounding spaces. The bot needs the same text | Always                                     |
-| `NEONFLUX_SERVER_ID`      | The decimal ID of the one server to serve                                                          | Single mode. Leave it absent in multi mode |
-| `NEONFLUX_SERVER_MODE`    | `single` or `multi`. Unset means `single`                                                          | Multi mode                                 |
-| `FLUXER_CLIENT_ID`        | The Fluxer application's ID                                                                        | With the [dashboard](./dashboard.md)       |
-| `NEONFLUX_WEBSITE_URL`    | The website origin, such as `https://dashboard.example.com`                                        | With the [dashboard](./dashboard.md)       |
+| Variable                          | Value                                                                                              | When                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `NEONFLUX_BOT_API_SECRET`         | A random secret of at least 32 characters, without surrounding spaces. The bot needs the same text | Always                                     |
+| `NEONFLUX_SERVER_ID`              | The decimal ID of the one server to serve                                                          | Single mode. Leave it absent in multi mode |
+| `NEONFLUX_SERVER_MODE`            | `single` or `multi`. Unset means `single`                                                          | Multi mode                                 |
+| `NEONFLUX_SESSION_ENCRYPTION_KEY` | A 64-character hex key used to encrypt stored dashboard sessions and sign browser session tokens   | With the [dashboard](./dashboard.md)       |
+| `FLUXER_CLIENT_ID`                | The Fluxer application's ID                                                                        | With the [dashboard](./dashboard.md)       |
+| `NEONFLUX_WEBSITE_URL`            | The website origin, such as `https://dashboard.example.com`                                        | With the [dashboard](./dashboard.md)       |
 
 The [optional services](./optional-services.md) add a few more
 
-Keep the bot API secret separate from the Fluxer bot token, the OAuth client secret and the deploy key
+Keep the bot API secret and the session encryption key separate from each other and from the Fluxer bot token, the OAuth client secret and the deploy key
 
 > **Warning:** Never load `.env.local` with `convex env set --from-file`. That uploads the deploy key into the application's environment
 
@@ -46,7 +56,7 @@ From `projects/`:
 pnpm run deploy:dev
 ```
 
-This publishes one update to the deployment and exits. Run it again after any update to the code
+This publishes one update to a development deployment and exits. For a production deployment key, run `pnpm --filter @neonflux/backend exec convex deploy` instead. Run the deploy command again after any backend code update
 
 ## Use the right URL
 

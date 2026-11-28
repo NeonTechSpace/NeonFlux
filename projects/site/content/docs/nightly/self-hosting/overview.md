@@ -44,10 +44,17 @@ To confirm the checkout is healthy, run `pnpm run check`. It needs no token or n
 
 ## Set it up in this order
 
-1. [Backend](./backend.md): Create the deployment, set its variables and publish the functions
-2. [Bot](./bot.md): Create the Fluxer application, configure the bot, start it and check it with `!ping`
-3. [Dashboard](./dashboard.md): Connect the website to the same application and backend
-4. [Optional services](./optional-services.md): Turn on only what the server will use
+1. [Backend](./backend.md): Create the deployment, generate secrets, set Convex variables and publish the functions
+2. [Bot](./bot.md): Create the Fluxer application, configure `bot/.env`, build, start and confirm with `!ping`
+3. [Dashboard](./dashboard.md): Connect the browser dashboard locally, on Cloudflare Workers or behind an HTTPS reverse proxy
+4. [Optional services](./optional-services.md): Turn on Turnstile, stream alerts, feeds, encrypted backups or a monthly call budget
+
+## For experienced operators
+
+- **Backend owns scope and origin:** Set `NEONFLUX_SERVER_MODE`, `NEONFLUX_SERVER_ID`, `NEONFLUX_WEBSITE_URL`, `FLUXER_CLIENT_ID` and `NEONFLUX_SESSION_ENCRYPTION_KEY` in Convex rather than duplicating them into `bot/.env`
+- **Production builds:** Use `pnpm --filter @neonflux/backend exec convex deploy` for production Convex deployments, `pnpm --filter @neonflux/bot run build` for the bot, and `pnpm --filter @neonflux/web run build:cloudflare` for Cloudflare Workers
+- **Cost protection:** Set `NEONFLUX_MONTHLY_CALL_BUDGET` in Convex so [the bill guard](./optional-services.md#bill-guard-budget) pauses optional work at 90% before hard provider limits stop moderation
+- **Safe update order:** Publish backend updates before restarting the bot and dashboard, as [Keeping it running](./keeping-it-running.md#update) describes
 
 ## One server or many
 
@@ -56,4 +63,4 @@ To confirm the checkout is healthy, run `pnpm run check`. It needs no token or n
 
 [Server modes](./server-modes.md) explains how to choose and what differs
 
-> **Planned:** Packaged hosting. Today everything runs from a source checkout, as [Keeping it running](./keeping-it-running.md#what-does-not-exist-yet) explains
+> **Planned:** Packaged bot container images on GitHub Container Registry. Today the bot runs from a source checkout, while the dashboard supports Cloudflare Workers or a source-checkout Node server, as [Keeping it running](./keeping-it-running.md#what-does-not-exist-yet) explains
