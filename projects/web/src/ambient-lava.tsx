@@ -429,6 +429,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
     return t * t * (3 - 2 * t)
 }
 
+const WEBGL_FRAME_INTERVAL_MS = 33
 const SOFTWARE_FRAME_INTERVAL_MS = 50
 
 /** Full-viewport ambient lava-lamp metaball backdrop behind Midnight Glass panels.
@@ -453,7 +454,7 @@ export function AmbientLava({ enabled }: { enabled: boolean }) {
             return
         }
 
-        const minFrameInterval = rendererMode === "2d" ? SOFTWARE_FRAME_INTERVAL_MS : 0
+        const minFrameInterval = rendererMode === "2d" ? SOFTWARE_FRAME_INTERVAL_MS : WEBGL_FRAME_INTERVAL_MS
         let contextLost = false
         let raf = 0
         let lastFrame = performance.now()

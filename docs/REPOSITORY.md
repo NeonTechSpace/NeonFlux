@@ -94,7 +94,7 @@ The [Node version file](../projects/.node-version) owns the exact development ru
 ## Site package
 
 - [src/layouts/Home.astro](../projects/site/src/layouts/Home.astro) holds the homepage markup, which the homepage and each feature page under `/features/` share. [src/scripts/home.js](../projects/site/src/scripts/home.js) draws the WebGL2 animation and fills in each feature page, [src/features.js](../projects/site/src/features.js) holds their facts and [src/styles/home.css](../projects/site/src/styles/home.css) holds the styles
-- [src/components/Seo.astro](../projects/site/src/components/Seo.astro) and [src/seo.js](../projects/site/src/seo.js) write what search engines and link previews read, and [src/search-files.mjs](../projects/site/src/search-files.mjs) writes `sitemap.xml` and `robots.txt` after each build
+- [src/components/Seo.astro](../projects/site/src/components/Seo.astro) and [src/seo.js](../projects/site/src/seo.js) write what search engines and link previews read, and [src/search-files.mjs](../projects/site/src/search-files.mjs) writes `sitemap.xml`, `robots.txt` and the hashed CSP `_headers` after each build
 - [src/dashboard-url.js](../projects/site/src/dashboard-url.js) holds the dashboard address that the site's buttons open
 - `public/` holds the art, fonts, icons and share picture. Astro builds the site into `dist/`, which stays ignored
 - `content/docs/<version>/` holds each docs version's Markdown pages, with `meta.json` listing the sidebar. [src/docs/versions.js](../projects/site/src/docs/versions.js) lists the versions and decides each one's address

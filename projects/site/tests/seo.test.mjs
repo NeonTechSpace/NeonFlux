@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -51,11 +52,12 @@ test("The icons and preview files the pages name are in the build", () => {
     }
 })
 
-test("A feature page has its words in its first HTML, so a search engine reads them without running the script", () => {
+test("A feature page has its words in its first HTML, omits hidden homepage DOM, and links its docs", () => {
     for (const feature of FE) {
         const html = pageOf(new URL(featurePath(feature), site).href)
         assert.ok(html.includes(`<h1>${feature.n}</h1>`), `${feature.n} has no heading`)
         assert.ok(html.includes(feature.f[0].replaceAll("'", "&#39;")), `${feature.n} is missing its facts`)
+        assert.ok(!html.includes('id="v-home"'), `${feature.n} embeds hidden homepage markup`)
         for (const [href] of featureDocs(feature)) {
             assert.ok(html.includes(`href="${href}"`), `${feature.n} does not link ${href}`)
             assert.ok(existsSync(join(dist, href, "index.html")), `${href} is not a page`)
@@ -93,14 +95,34 @@ test("LLM text endpoints are generated from features and docs, linked from layou
     }
 })
 
-test("Cloudflare Pages headers set security, caching and noindex rules", () => {
+test("Cloudflare Pages headers set strict hashed CSP, HSTS, caching and noindex rules", () => {
     const headersPath = join(dist, "_headers")
     assert.ok(existsSync(headersPath), "_headers is missing from dist")
     const headers = readFileSync(headersPath, "utf8")
+    assert.match(headers, /^\/\*\n[\s\S]*Strict-Transport-Security: max-age=31536000; includeSubDomains/m)
     assert.match(headers, /^\/\*\n[\s\S]*X-Content-Type-Options: nosniff/m)
     assert.match(headers, /Referrer-Policy: strict-origin-when-cross-origin/)
     assert.match(headers, /X-Frame-Options: DENY/)
-    assert.match(headers, /Content-Security-Policy: .*script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'/)
+    const scriptSrc = /script-src ([^;\n]+)/.exec(headers)?.[1]
+    assert.ok(scriptSrc, "script-src directive is missing")
+    assert.ok(!scriptSrc.includes("'unsafe-inline'"), "script-src must not allow unsafe-inline")
+    assert.ok(!scriptSrc.includes("__INLINE_SCRIPT_HASHES__"), "script-src placeholder was not expanded")
+    assert.ok(scriptSrc.includes("'wasm-unsafe-eval'"), "script-src must retain wasm-unsafe-eval for Pagefind")
+    assert.match(headers, /Content-Security-Policy: .*upgrade-insecure-requests/)
+    for (const html of [
+        pageOf(`${site}/`),
+        pageOf(`${site}/docs/`),
+        readFileSync(join(dist, "404.html"), "utf8"),
+        ...FE.map((feature) => pageOf(new URL(featurePath(feature), site).href)),
+    ]) {
+        for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+            const attrs = match[1] ?? "",
+                body = match[2] ?? ""
+            if (/\bsrc\s*=/i.test(attrs) || /type\s*=\s*["']?application\/ld\+json/i.test(attrs)) continue
+            const digest = `'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`
+            assert.ok(scriptSrc.includes(digest), `Missing CSP hash ${digest} for inline script`)
+        }
+    }
     assert.match(headers, /\/_astro\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/)
     assert.match(headers, /\/fonts\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/)
     assert.match(headers, /\/art\/\*\n\s+Cache-Control: [^\n]*stale-while-revalidate/)

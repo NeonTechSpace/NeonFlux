@@ -76,7 +76,8 @@ const { title, description, graph, feature = false } = Astro.props
                 <i class="dust-a" id="dusta"></i><i class="dust-b" id="dustb"></i>
             </div>
             <main id="main" tabindex="-1">
-            <div class:list={["view", { on: !feature }]} id="v-home">
+            {!feature && (
+            <div class="view on" id="v-home">
                 <section class="calm pad">
                     <div>
                         <h2 class="calm-h">Neon<span class="g">Flux</span></h2>
@@ -702,8 +703,8 @@ pnpm run start</code></pre>
                             <details>
                                 <summary>Can I invite this bot to my server?</summary>
                                 <p>
-                                    Not this copy, because it runs for one community. You can host your own for one
-                                    server, or as a public bot for many
+                                    Yes once public hosting opens. You can also self-host your own copy for one
+                                    community or run it as a public bot for many
                                 </p>
                             </details>
                             <details>
@@ -774,6 +775,7 @@ pnpm run start</code></pre>
                     </footer>
                 </div>
             </div>
+            )}
 
             <div class:list={["view", { on: feature }]} id="v-f">
                 <slot />

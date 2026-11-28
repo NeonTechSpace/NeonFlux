@@ -343,11 +343,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         "It really is just for its own server",
         "You've got persistence. Maybe run your own?",
     ]
+    const vHome = $("v-home"),
+        hasHome = !!vHome,
+        homeOn = () => !!vHome?.classList.contains("on")
     const stick = $("stick"),
         canvas = $("gl"),
         claim = $("claim"),
         sub = $("sub"),
-        ticks = [...$("ticks").children],
+        ticks = $("ticks") ? [...$("ticks").children] : [],
         hits = $("hits")
     let pinTop = 0,
         restTop = 0,
@@ -356,22 +359,24 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         bgMetrics = { left: 0, topDoc: 0, width: 0, height: 0 },
         endMetrics = { left: 0, topDoc: 0, width: 0, height: 0 }
     function measureLayout() {
-        const y = scrollY,
-            pinRect = $("pin").getBoundingClientRect(),
-            restRect = $("rest").getBoundingClientRect(),
-            stRect = stick.getBoundingClientRect(),
-            endRect = $("end").getBoundingClientRect()
-        pinTop = pinRect.top + y
-        restTop = restRect.top + y
-        stickMetrics.left = stRect.left
-        stickMetrics.width = stRect.width
-        stickMetrics.height = stRect.height
-        const travel = restTop - pinTop - stickMetrics.height
-        pinStep = travel > 0 ? travel / 3 : stickMetrics.height
-        endMetrics.left = endRect.left
-        endMetrics.topDoc = endRect.top + y
-        endMetrics.width = endRect.width
-        endMetrics.height = endRect.height
+        const y = scrollY
+        if (hasHome) {
+            const pinRect = $("pin").getBoundingClientRect(),
+                restRect = $("rest").getBoundingClientRect(),
+                stRect = stick.getBoundingClientRect(),
+                endRect = $("end").getBoundingClientRect()
+            pinTop = pinRect.top + y
+            restTop = restRect.top + y
+            stickMetrics.left = stRect.left
+            stickMetrics.width = stRect.width
+            stickMetrics.height = stRect.height
+            const travel = restTop - pinTop - stickMetrics.height
+            pinStep = travel > 0 ? travel / 3 : stickMetrics.height
+            endMetrics.left = endRect.left
+            endMetrics.topDoc = endRect.top + y
+            endMetrics.width = endRect.width
+            endMetrics.height = endRect.height
+        }
         if (root.classList.contains("page")) {
             bgMetrics.left = 0
             bgMetrics.topDoc = 0
@@ -390,17 +395,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             ? Math.min(restTop - stickMetrics.height - y, Math.max(0, pinTop - y))
             : pinTop - y
     let act = -1
-    claim.innerHTML = CL.map(
-        (c, i) =>
-            `<p class="${i === 4 ? "na4" : ""}">${c[0]
-                .split(" ")
-                .map((w, k) => `<span class="w"><i style="--k:${k}">${w}</i></span>`)
-                .join("")}</p>`,
-    ).join("")
-    sub.innerHTML = CL.map((c, i) => `<p class="${i === 4 ? "na4" : ""}">${c[1]}</p>`).join("")
+    if (hasHome) {
+        claim.innerHTML = CL.map(
+            (c, i) =>
+                `<p class="${i === 4 ? "na4" : ""}">${c[0]
+                    .split(" ")
+                    .map((w, k) => `<span class="w"><i style="--k:${k}">${w}</i></span>`)
+                    .join("")}</p>`,
+        ).join("")
+        sub.innerHTML = CL.map((c, i) => `<p class="${i === 4 ? "na4" : ""}">${c[1]}</p>`).join("")
+    }
     const HINT = ["Scroll to open the box", "Keep scrolling", "Keep scrolling", "Scroll to see a week in action"]
     function setAct(n) {
-        if (n === act) return
+        if (!hasHome || n === act) return
         act = n
         ;[claim, sub].forEach((b) => [...b.children].forEach((c, i) => c.classList.toggle("on", i === n)))
         ticks.forEach((b, i) => {
@@ -429,16 +436,18 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         T = 0
     let hitArtRequested = false
     const hitImgs = []
-    BOX.forEach((f, i) => {
-        const b = document.createElement("button")
-        b.className = "hit"
-        b.innerHTML = `<img class="hit-art" alt="" decoding="async" aria-hidden="true"><span>${f.n}</span>`
-        b.dataset.i = i
-        b.addEventListener("click", () => go(featurePath(f)))
-        hits.append(b)
-        hitImgs.push([b.querySelector(".hit-art"), art(f.k)])
-    })
-    const hb = [...hits.children]
+    if (hasHome) {
+        BOX.forEach((f, i) => {
+            const b = document.createElement("button")
+            b.className = "hit"
+            b.innerHTML = `<img class="hit-art" alt="" decoding="async" aria-hidden="true"><span>${f.n}</span>`
+            b.dataset.i = i
+            b.addEventListener("click", () => go(featurePath(f)))
+            hits.append(b)
+            hitImgs.push([b.querySelector(".hit-art"), art(f.k)])
+        })
+    }
+    const hb = hits ? [...hits.children] : []
     const ensureHitArt = () => {
         if (hitArtRequested) return
         hitArtRequested = true
@@ -492,6 +501,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         "            Effect.gen(function* () {",
     ]
     function initGL() {
+        if (!canvas) return
         const gl = canvas.getContext("webgl2", {
             antialias: false,
             alpha: false,
@@ -896,9 +906,35 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     let B = null,
         bgScheduled = false,
         restObserver = null
+    const bgCanvas = $("bg")
+    if (canvas) {
+        canvas.addEventListener("webglcontextlost", (e) => {
+            e.preventDefault()
+            G = null
+        })
+        canvas.addEventListener("webglcontextrestored", () => {
+            if (!motion || !homeOn()) return
+            try {
+                initGL()
+                drawHero()
+            } catch {
+                noGL()
+            }
+        })
+    }
+    if (bgCanvas) {
+        bgCanvas.addEventListener("webglcontextlost", (e) => {
+            e.preventDefault()
+            B = null
+            nf.classList.remove("bgon")
+        })
+        bgCanvas.addEventListener("webglcontextrestored", () => {
+            ensureBG()
+        })
+    }
     function initBG() {
-        const c = $("bg"),
-            gl = c.getContext("webgl2", { antialias: false, alpha: false })
+        const c = bgCanvas,
+            gl = c?.getContext("webgl2", { antialias: false, alpha: false })
         if (!gl) return
         B = { gl, c, u: prog(gl, BGF) }
         sizeBG()
@@ -929,13 +965,18 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     function watchBG() {
         if (B || restObserver || !window.WebGL2RenderingContext) return
+        const restEl = $("rest")
+        if (!restEl) {
+            ensureBG()
+            return
+        }
         restObserver = new IntersectionObserver(
             (entries) => {
                 if (entries.some((entry) => entry.isIntersecting)) ensureBG()
             },
             { rootMargin: "400px 0px 400px 0px" },
         )
-        restObserver.observe($("rest"))
+        restObserver.observe(restEl)
     }
     function sizeBG() {
         bgDirty = true
@@ -973,7 +1014,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function ripple(cx, cy) {
         if (!B && !G) return
         let left, top, width, height
-        if (G && visible && $("v-home").classList.contains("on") && stickMetrics.width && stickMetrics.height) {
+        if (G && visible && homeOn() && stickMetrics.width && stickMetrics.height) {
             left = stickMetrics.left
             top = stickViewTop()
             width = stickMetrics.width
@@ -1137,20 +1178,22 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         wPlay = true,
         wVis = false,
         lineT = []
-    SC.forEach((s) => {
-        const d = document.createElement("div")
-        d.className = "dt"
-        d.style.left = (s[0] / 168) * 100 + "%"
-        rail.append(d)
-        s.el = d
-    })
-    DAY.forEach((d, i) => {
-        const e = document.createElement("div")
-        e.className = "dy"
-        e.style.left = (i / 7) * 100 + "%"
-        e.textContent = d.slice(0, 3)
-        rail.append(e)
-    })
+    if (hasHome) {
+        SC.forEach((s) => {
+            const d = document.createElement("div")
+            d.className = "dt"
+            d.style.left = (s[0] / 168) * 100 + "%"
+            rail.append(d)
+            s.el = d
+        })
+        DAY.forEach((d, i) => {
+            const e = document.createElement("div")
+            e.className = "dy"
+            e.style.left = (i / 7) * 100 + "%"
+            e.textContent = d.slice(0, 3)
+            rail.append(e)
+        })
+    }
     const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
     function wClock() {
         const h = wt % 24,
@@ -1224,7 +1267,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         scene(i, feed, instant || !motion)
     }
     function wStep(dt) {
-        if (!wPlay || !wVis || !motion) return
+        if (!hasHome || !wPlay || !wVis || !motion) return
         if (wHold > 0) {
             wHold -= dt
             return
@@ -1264,44 +1307,46 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         wClock()
     }
     let drag = false
-    rail.addEventListener("pointerdown", (e) => {
-        drag = true
-        railRect = rail.getBoundingClientRect()
-        rail.setPointerCapture(e.pointerId)
-        wSeek(e, railRect)
-    })
-    rail.addEventListener("pointermove", (e) => {
-        if (drag && railRect) {
-            const h = ((e.clientX - railRect.left) / railRect.width) * 168
-            const c = SC.findIndex((s) => Math.abs(s[0] - h) < 2.5)
-            if (c >= 0 && c !== wi) wSeek(e, railRect)
-        }
-    })
-    rail.addEventListener("pointerup", () => {
-        drag = false
-        railRect = null
-    })
-    rail.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-            e.preventDefault()
-            const n = (wi + (e.key === "ArrowRight" ? 1 : -1) + SC.length) % SC.length
-            wt = SC[n][0]
-            wShow(n)
-            wHold = 3.4
-            wClock()
-        }
-    })
-    $("wkp").addEventListener("click", () => {
-        wPlay = !wPlay
-        const wkp = $("wkp")
-        wkp.textContent = wPlay ? "Pause" : "Play"
-        wkp.dataset.paused = String(!wPlay)
-    })
-    wt = SC[0][0]
-    wShow(0, true)
-    wClock()
-    wi = 0
-    wHold = 2
+    if (hasHome) {
+        rail.addEventListener("pointerdown", (e) => {
+            drag = true
+            railRect = rail.getBoundingClientRect()
+            rail.setPointerCapture(e.pointerId)
+            wSeek(e, railRect)
+        })
+        rail.addEventListener("pointermove", (e) => {
+            if (drag && railRect) {
+                const h = ((e.clientX - railRect.left) / railRect.width) * 168
+                const c = SC.findIndex((s) => Math.abs(s[0] - h) < 2.5)
+                if (c >= 0 && c !== wi) wSeek(e, railRect)
+            }
+        })
+        rail.addEventListener("pointerup", () => {
+            drag = false
+            railRect = null
+        })
+        rail.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                e.preventDefault()
+                const n = (wi + (e.key === "ArrowRight" ? 1 : -1) + SC.length) % SC.length
+                wt = SC[n][0]
+                wShow(n)
+                wHold = 3.4
+                wClock()
+            }
+        })
+        $("wkp").addEventListener("click", () => {
+            wPlay = !wPlay
+            const wkp = $("wkp")
+            wkp.textContent = wPlay ? "Pause" : "Play"
+            wkp.dataset.paused = String(!wPlay)
+        })
+        wt = SC[0][0]
+        wShow(0, true)
+        wClock()
+        wi = 0
+        wHold = 2
+    }
     /* ---------- parts and proof ---------- */
     const FM = {
         mod: "Warnings, timeouts, bans and cases",
@@ -1481,45 +1526,47 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             })
             .join("")}</div>`
     }
-    $("pf").innerHTML = [
-        [
-            "09-logs-scroll",
-            "The code",
-            "You can read every line on GitHub",
-            "Open the code",
-            R + "/tree/main/projects/bot/src",
-        ],
-        [
-            "10-testing-flask",
-            "The tests",
-            "Anyone can run the same checks the project runs",
-            "How to run them",
-            R + "/blob/main/docs/CONTRIBUTING.md",
-        ],
-        [
-            "04-toolbox",
-            "The license",
-            "Apache 2.0, so you can change any part and keep your changes to yourself",
-            "Read Apache 2.0",
-            R + "/blob/main/LICENSE",
-        ],
-        [
-            "12-data-database",
-            "The export",
-            "Export your server's data as a file other bots can load",
-            "See export format",
-            "/docs/features/backup/",
-        ],
-    ]
-        .map(
-            (p, i) =>
-                `<div class="pfi rv" style="transition-delay:${i * 0.09}s">${lv(p[0])}<h3>${p[1]}</h3><p>${p[2]}</p><a href="${p[4]}">${p[3]}</a></div>`,
-        )
-        .join("")
-    $("cg").innerHTML = FE.map(
-        (f) =>
-            `<a class="cp" href="${featurePath(f)}"><img src="${art(f.k)}" alt="" loading="lazy" decoding="async"><span>${f.n}</span></a>`,
-    ).join("")
+    if (hasHome) {
+        $("pf").innerHTML = [
+            [
+                "09-logs-scroll",
+                "The code",
+                "You can read every line on GitHub",
+                "Open the code",
+                R + "/tree/main/projects/bot/src",
+            ],
+            [
+                "10-testing-flask",
+                "The tests",
+                "Anyone can run the same checks the project runs",
+                "How to run them",
+                R + "/blob/main/docs/CONTRIBUTING.md",
+            ],
+            [
+                "04-toolbox",
+                "The license",
+                "Apache 2.0, so you can change any part and keep your changes to yourself",
+                "Read Apache 2.0",
+                R + "/blob/main/LICENSE",
+            ],
+            [
+                "12-data-database",
+                "The export",
+                "Export your server's data as a file other bots can load",
+                "See export format",
+                "/docs/features/backup/",
+            ],
+        ]
+            .map(
+                (p, i) =>
+                    `<div class="pfi rv" style="transition-delay:${i * 0.09}s">${lv(p[0])}<h3>${p[1]}</h3><p>${p[2]}</p><a href="${p[4]}">${p[3]}</a></div>`,
+            )
+            .join("")
+        $("cg").innerHTML = FE.map(
+            (f) =>
+                `<a class="cp" href="${featurePath(f)}"><img src="${art(f.k)}" alt="" loading="lazy" decoding="async"><span>${f.n}</span></a>`,
+        ).join("")
+    }
     const io = new IntersectionObserver(
         (es) =>
             es.forEach((e) => {
@@ -1541,21 +1588,23 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         revealVisible()
     }
     watch()
-    new IntersectionObserver((es) => {
-        wVis = es[0].isIntersecting
-        if (wVis && !wVis0 && motion) {
-            wVis0 = 1
-            wShow(0)
-            wHold = 3.6
-        }
-    }).observe($("wk"))
-    new IntersectionObserver(
-        (es) => {
-            visible = es[0].isIntersecting
-            canvas.style.visibility = visible ? "" : "hidden"
-        },
-        { rootMargin: "-2px 0px -2px 0px" },
-    ).observe(stick)
+    if (hasHome) {
+        new IntersectionObserver((es) => {
+            wVis = es[0].isIntersecting
+            if (wVis && !wVis0 && motion) {
+                wVis0 = 1
+                wShow(0)
+                wHold = 3.6
+            }
+        }).observe($("wk"))
+        new IntersectionObserver(
+            (es) => {
+                visible = es[0].isIntersecting
+                canvas.style.visibility = visible ? "" : "hidden"
+            },
+            { rootMargin: "-2px 0px -2px 0px" },
+        ).observe(stick)
+    }
     /* ---------- feature pages ---------- */
     function demoBlock() {
         return `<section class="sec"><p class="exm">Example</p><div class="dm" id="dm"></div></section>`
@@ -2262,6 +2311,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             na = h === "no-access",
             link = navLink
         navLink = false
+        if (!k && !hasHome) {
+            location.assign(location.pathname + location.hash)
+            return
+        }
         lastPlace = location.pathname + location.hash
         activeFeature = k
         activeNa = na
@@ -2276,7 +2329,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             topBar.classList.remove("hide")
             fmb.toggleAttribute("data-active", !!k)
             syncTop()
-            if (na !== NA) {
+            if (na !== NA && hasHome) {
                 NA = na
                 nf.classList.toggle("na", na)
                 $("hword").textContent = na ? "Private" : "NeonFlux"
@@ -2293,10 +2346,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 }
                 markLinks($("hacts"))
             }
-            $("v-home").classList.toggle("on", !k)
+            vHome?.classList.toggle("on", !k)
             $("v-f").classList.toggle("on", !!k)
             if (k) {
-                $("stage").innerHTML = ""
+                if ($("stage")) $("stage").innerHTML = ""
                 feature(k)
                 window.scrollTo(0, 0)
                 measureLayout()
@@ -2334,7 +2387,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     addEventListener("hashchange", placeChanged)
     addEventListener("popstate", placeChanged)
-    $("knock").addEventListener("click", (e) => {
+    $("knock")?.addEventListener("click", (e) => {
         knock = 1
         $("knr").textContent = KN[knocks % KN.length]
         knocks++
@@ -2357,7 +2410,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const a = e.target.closest('.nf a[href="#"]')
         if (a) e.preventDefault()
         if (e.target.closest('a[href="/"]')) homeY = 0
-        const inner = e.target.closest('a[href="/"], a[href^="/features/"]')
+        const inner = e.target.closest(hasHome ? 'a[href="/"], a[href^="/features/"]' : 'a[href^="/features/"]')
         if (inner && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
             e.preventDefault()
             navLink = true
@@ -2391,23 +2444,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         msg: "#7c6cff",
         voi: "#a06cff",
     }
-    $("rail2").innerHTML = [
-        ["Safety", ["mod", "auto", "guard", "ver"]],
-        ["Members", ["wel", "roles", "pro"]],
-        ["Support", ["tic", "help"]],
-        ["Activity", ["lev", "eve", "msg", "voi"]],
-    ]
-        .map(
-            ([t, ks]) =>
-                `<div class="dg" style="--n:${ks.length}"><small>${String(t)}</small><div>${ks
-                    .map(
-                        (k) =>
-                            `<button data-k="${k}" aria-pressed="false"><img src="${art(k)}" alt="" loading="lazy"><span>${byK[k].n}</span></button>`,
-                    )
-                    .join("")}</div></div>`,
-        )
-        .join("")
     function deckShow(k) {
+        if (!hasHome) return
         deckK = k
         const pick = $("rail2").querySelector(`button[data-k="${k}"]`)
         $("rail2").scrollLeft = pick.offsetLeft - ($("rail2").clientWidth - pick.offsetWidth) / 2
@@ -2426,137 +2464,155 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         watch()
         enhance(st)
     }
-    $("rail2").addEventListener("click", (e) => {
-        const b = e.target.closest("button")
-        if (b) deckShow(b.dataset.k)
-    })
-    /* ---------- the dashboard, as an example ---------- */
-    const BW = [
-        ["Tickets", true],
-        ["Levels", false],
-        ["Welcome messages", true],
-        ["Automod", true],
-    ]
-    let bwSaved = BW.map((r) => r[1]),
-        bwNow = bwSaved.slice()
-    function bwDraw() {
-        const dirty2 = bwNow.some((v, i) => v !== bwSaved[i])
-        $("bwl").innerHTML =
-            BW.map(
-                (r, i) =>
-                    `<div class="bwrow"><span>${r[0]}${bwNow[i] !== bwSaved[i] ? "<em>Not saved yet</em>" : ""}</span><button class="tog" role="switch" aria-label="${r[0]}" aria-checked="${bwNow[i]}" data-i="${i}"><i></i></button></div>`,
-            ).join("") + `<button class="main" id="bws" ${dirty2 ? "" : "disabled"}>Save</button>`
-    }
-    $("bwl").addEventListener("click", (e) => {
-        const t = e.target.closest(".tog")
-        if (t) {
-            bwNow[+t.dataset.i] = !bwNow[+t.dataset.i]
-            bwDraw()
-        } else if (e.target.id === "bws") {
-            bwNow.forEach((v, i) => {
-                if (v !== bwSaved[i]) {
-                    const a = document.createElement("div")
-                    a.className = "bwe"
-                    a.innerHTML = `<span class="bwe-msg"><b>You</b> changed ${BW[i][0]}</span><span class="bw-diff ${v ? "on" : "off"}">${bwSaved[i] ? "On" : "Off"} &rarr; ${v ? "On" : "Off"}</span>`
-                    $("bwa").prepend(a)
-                    while ($("bwa").children.length > 4) $("bwa").lastChild.remove()
-                }
-            })
-            bwSaved = bwNow.slice()
-            bwDraw()
-        }
-    })
-    $("bwa").innerHTML =
-        `<div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Warning limit</span><span class="bw-diff on">5 &rarr; 3</span></div><div class="bwe"><span class="bwe-msg"><b>Mia</b> changed Welcome messages</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Tickets</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Sam</b> changed Automod</span><span class="bw-diff on">Off &rarr; On</span></div>`
-    bwDraw()
-    $("bwr").innerHTML = ["Europe", "Game nights", "Announcements"]
-        .map((r) => `<button class="alt" aria-pressed="false">${r}</button>`)
-        .join("")
-    $("bwr").addEventListener("click", (e) => {
-        const b = e.target.closest("button")
-        if (b) b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"))
-    })
-    document.querySelector(".bwt").addEventListener("click", (e) => {
-        const b = e.target.closest("button")
-        if (!b) return
-        document.querySelectorAll(".bwt button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
-        document.querySelectorAll(".bwv").forEach((v) => (v.hidden = v.dataset.v !== b.dataset.v))
-    })
-    $("vote").addEventListener("click", (e) => {
-        const btn = e.currentTarget
-        const on = btn.getAttribute("aria-pressed") !== "true"
-        btn.setAttribute("aria-pressed", String(on))
-        btn.querySelector("b").textContent = on ? "15" : "14"
-    })
-    document.querySelectorAll("#stp pre").forEach((pre) => {
-        const codeEl = pre.querySelector("code")
-        const rawCode = codeEl.textContent ?? ""
-        codeEl.innerHTML = rawCode
-            .split("\n")
-            .map((line) =>
-                line
-                    .split(" ")
-                    .map((w, i) =>
-                        i === 0
-                            ? `<span class="hc">${w}</span>`
-                            : w.startsWith("--")
-                              ? `<span class="hf">${w}</span>`
-                              : /^https?:|\//.test(w)
-                                ? `<span class="hu">${w}</span>`
-                                : `<span class="hs">${w}</span>`,
-                    )
-                    .join(" "),
+    if (hasHome) {
+        $("rail2").innerHTML = [
+            ["Safety", ["mod", "auto", "guard", "ver"]],
+            ["Members", ["wel", "roles", "pro"]],
+            ["Support", ["tic", "help"]],
+            ["Activity", ["lev", "eve", "msg", "voi"]],
+        ]
+            .map(
+                ([t, ks]) =>
+                    `<div class="dg" style="--n:${ks.length}"><small>${String(t)}</small><div>${ks
+                        .map(
+                            (k) =>
+                                `<button data-k="${k}" aria-pressed="false"><img src="${art(k)}" alt="" loading="lazy"><span>${byK[k].n}</span></button>`,
+                        )
+                        .join("")}</div></div>`,
             )
-            .join("\n")
-        const b = document.createElement("button")
-        b.type = "button"
-        b.className = "cpy"
-        b.textContent = "Copy"
-        let copyTimer = 0
-        b.addEventListener("click", () => {
-            clearTimeout(copyTimer)
-            navigator.clipboard
-                .writeText(rawCode)
-                .then(() => {
-                    b.textContent = "Copied"
-                    b.dataset.copied = "true"
-                    delete b.dataset.error
+            .join("")
+        $("rail2").addEventListener("click", (e) => {
+            const b = e.target.closest("button")
+            if (b) deckShow(b.dataset.k)
+        })
+        /* ---------- the dashboard, as an example ---------- */
+        const BW = [
+            ["Tickets", true],
+            ["Levels", false],
+            ["Welcome messages", true],
+            ["Automod", true],
+        ]
+        let bwSaved = BW.map((r) => r[1]),
+            bwNow = bwSaved.slice()
+        function bwDraw() {
+            const dirty2 = bwNow.some((v, i) => v !== bwSaved[i])
+            $("bwl").innerHTML =
+                BW.map(
+                    (r, i) =>
+                        `<div class="bwrow"><span>${r[0]}${bwNow[i] !== bwSaved[i] ? "<em>Not saved yet</em>" : ""}</span><button class="tog" role="switch" aria-label="${r[0]}" aria-checked="${bwNow[i]}" data-i="${i}"><i></i></button></div>`,
+                ).join("") + `<button class="main" id="bws" ${dirty2 ? "" : "disabled"}>Save</button>`
+        }
+        $("bwl").addEventListener("click", (e) => {
+            const t = e.target.closest(".tog")
+            if (t) {
+                bwNow[+t.dataset.i] = !bwNow[+t.dataset.i]
+                bwDraw()
+            } else if (e.target.id === "bws") {
+                bwNow.forEach((v, i) => {
+                    if (v !== bwSaved[i]) {
+                        const a = document.createElement("div")
+                        a.className = "bwe"
+                        a.innerHTML = `<span class="bwe-msg"><b>You</b> changed ${BW[i][0]}</span><span class="bw-diff ${v ? "on" : "off"}">${bwSaved[i] ? "On" : "Off"} &rarr; ${v ? "On" : "Off"}</span>`
+                        $("bwa").prepend(a)
+                        while ($("bwa").children.length > 4) $("bwa").lastChild.remove()
+                    }
                 })
-                .catch(() => {
-                    b.textContent = "Select it"
-                    b.dataset.error = "true"
-                    delete b.dataset.copied
-                })
-                .finally(() => {
-                    copyTimer = setTimeout(() => {
-                        b.textContent = "Copy"
-                        delete b.dataset.copied
+                bwSaved = bwNow.slice()
+                bwDraw()
+            }
+        })
+        $("bwa").innerHTML =
+            `<div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Warning limit</span><span class="bw-diff on">5 &rarr; 3</span></div><div class="bwe"><span class="bwe-msg"><b>Mia</b> changed Welcome messages</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Tickets</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Sam</b> changed Automod</span><span class="bw-diff on">Off &rarr; On</span></div>`
+        bwDraw()
+        $("bwr").innerHTML = ["Europe", "Game nights", "Announcements"]
+            .map((r) => `<button class="alt" aria-pressed="false">${r}</button>`)
+            .join("")
+        $("bwr").addEventListener("click", (e) => {
+            const b = e.target.closest("button")
+            if (b) b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"))
+        })
+        document.querySelector(".bwt").addEventListener("click", (e) => {
+            const b = e.target.closest("button")
+            if (!b) return
+            document.querySelectorAll(".bwt button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
+            document.querySelectorAll(".bwv").forEach((v) => (v.hidden = v.dataset.v !== b.dataset.v))
+        })
+        $("vote").addEventListener("click", (e) => {
+            const btn = e.currentTarget
+            const on = btn.getAttribute("aria-pressed") !== "true"
+            btn.setAttribute("aria-pressed", String(on))
+            btn.querySelector("b").textContent = on ? "15" : "14"
+        })
+        document.querySelectorAll("#stp pre").forEach((pre) => {
+            const codeEl = pre.querySelector("code")
+            const rawCode = codeEl.textContent ?? ""
+            codeEl.innerHTML = rawCode
+                .split("\n")
+                .map((line) =>
+                    line
+                        .split(" ")
+                        .map((w, i) =>
+                            i === 0
+                                ? `<span class="hc">${w}</span>`
+                                : w.startsWith("--")
+                                  ? `<span class="hf">${w}</span>`
+                                  : /^https?:|\//.test(w)
+                                    ? `<span class="hu">${w}</span>`
+                                    : `<span class="hs">${w}</span>`,
+                        )
+                        .join(" "),
+                )
+                .join("\n")
+            const b = document.createElement("button")
+            b.type = "button"
+            b.className = "cpy"
+            b.textContent = "Copy"
+            let copyTimer = 0
+            b.addEventListener("click", () => {
+                clearTimeout(copyTimer)
+                navigator.clipboard
+                    .writeText(rawCode)
+                    .then(() => {
+                        b.textContent = "Copied"
+                        b.dataset.copied = "true"
                         delete b.dataset.error
-                    }, 1500)
-                })
+                    })
+                    .catch(() => {
+                        b.textContent = "Select it"
+                        b.dataset.error = "true"
+                        delete b.dataset.copied
+                    })
+                    .finally(() => {
+                        copyTimer = setTimeout(() => {
+                            b.textContent = "Copy"
+                            delete b.dataset.copied
+                            delete b.dataset.error
+                        }, 1500)
+                    })
+            })
+            pre.append(b)
         })
-        pre.append(b)
-    })
-    $("orb").innerHTML = FE.map((f, i) => {
-        const t = (i / FE.length) * Math.PI * 2 + 0.26
-        return `<a href="${featurePath(f)}" aria-label="${f.n}" title="${f.n}" style="left:${(50 + 45 * Math.cos(t)).toFixed(1)}%;top:${(50 + 41 * Math.sin(t)).toFixed(1)}%;--d:${(0.5 + (i % 3) * 0.5).toFixed(1)};--o:${i}"><img src="${art(f.k)}" alt="" loading="lazy"></a>`
-    }).join("")
-    let endMoveRaf = 0,
-        endX = 0,
-        endY = 0
-    $("end").addEventListener("pointermove", (e) => {
-        if (!motion || e.pointerType === "touch") return
-        endX = e.clientX
-        endY = e.clientY
-        if (endMoveRaf) return
-        endMoveRaf = requestAnimationFrame(() => {
-            endMoveRaf = 0
-            if (!endMetrics.width || !endMetrics.height) return
-            const top = endMetrics.topDoc - scrollY
-            $("orb").style.setProperty("--px", ((endX - endMetrics.left) / endMetrics.width - 0.5).toFixed(3))
-            $("orb").style.setProperty("--py", ((endY - top) / endMetrics.height - 0.5).toFixed(3))
+        $("orb").innerHTML = FE.map((f, i) => {
+            const t = (i / FE.length) * Math.PI * 2 + 0.26
+            return `<a href="${featurePath(f)}" aria-label="${f.n}" title="${f.n}" style="left:${(50 + 45 * Math.cos(t)).toFixed(1)}%;top:${(50 + 41 * Math.sin(t)).toFixed(1)}%;--d:${(0.5 + (i % 3) * 0.5).toFixed(1)};--o:${i}"><img src="${art(f.k)}" alt="" loading="lazy"></a>`
+        }).join("")
+        let endMoveRaf = 0,
+            endX = 0,
+            endY = 0
+        $("end").addEventListener("pointermove", (e) => {
+            if (!motion || e.pointerType === "touch") return
+            endX = e.clientX
+            endY = e.clientY
+            if (endMoveRaf) return
+            endMoveRaf = requestAnimationFrame(() => {
+                endMoveRaf = 0
+                if (!endMetrics.width || !endMetrics.height) return
+                const top = endMetrics.topDoc - scrollY
+                $("orb").style.setProperty("--px", ((endX - endMetrics.left) / endMetrics.width - 0.5).toFixed(3))
+                $("orb").style.setProperty("--py", ((endY - top) / endMetrics.height - 0.5).toFixed(3))
+            })
         })
-    })
+    }
     function bindPill(row) {
         if (row._pill) return
         const pill = document.createElement("i")
@@ -2595,7 +2651,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         markLinks(scope)
         bindPills(scope)
     }
-    $("tbk").innerHTML = lv("12-data-database")
+    if ($("tbk")) $("tbk").innerHTML = lv("12-data-database")
     document.addEventListener("click", (e) => {
         if (!motion) return
         const b = e.target.closest(".scnd .main,.scnd .chk2 button,.scnd .rl button")
@@ -2663,15 +2719,16 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     enhance(nf)
     const tog = $("tog")
     function applyMotion() {
-        const home = $("v-home").classList.contains("on"),
-            rb = $("rest").getBoundingClientRect().top,
+        const home = homeOn(),
+            restEl = $("rest"),
+            rb = restEl ? restEl.getBoundingClientRect().top : 1,
             anc =
-                home && $("rest").offsetHeight && rb <= 0
+                home && restEl && restEl.offsetHeight && rb <= 0
                     ? (() => {
                           const c =
-                              [...$("rest").children].find(
+                              [...restEl.children].find(
                                   (e) => e.offsetHeight && e.getBoundingClientRect().bottom > 0,
-                              ) || $("rest").firstElementChild
+                              ) || restEl.firstElementChild
                           return { c, d: -c.getBoundingClientRect().top }
                       })()
                     : null
@@ -2699,11 +2756,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
             size()
         }
-        if (motion && !running) {
-            running = true
-            last = performance.now()
-            requestAnimationFrame(frame)
-        }
+        startFrame()
         if (home && ready) {
             if (anc) {
                 const e = anc.c.offsetHeight ? anc.c : anc.c.nextElementSibling
@@ -2759,7 +2812,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             scrollRaf = requestAnimationFrame(() => {
                 scrollRaf = 0
                 const y = scrollY
-                if ($("v-home").classList.contains("on") && !NA) homeY = y
+                if (homeOn() && !NA) homeY = y
                 snapSync(y)
                 scrollP(y)
                 if (!motion) p = tp
@@ -2782,15 +2835,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         wheelAcc = 0,
         wheelDir = 0,
         wheelGestureLocked = false
-    const inHero = () => motion && snapState[0] && snapState[1] && root.classList.contains("page"),
+    const inHero = () => hasHome && motion && snapState[0] && snapState[1] && root.classList.contains("page"),
         restY = () => restTop
     function hideFrom() {
-        if (!$("v-home").classList.contains("on")) return 70
+        if (!homeOn()) return 70
         if (NA) return Infinity
         return restTop + 1
     }
-    const heroCovers = (y = scrollY) =>
-        !NA && $("v-home").classList.contains("on") && motion && y <= restTop - innerHeight + 2
+    const heroCovers = (y = scrollY) => !NA && homeOn() && motion && y <= restTop - innerHeight + 2
     function snapSync(y = scrollY) {
         root.classList.toggle("snap", motion && snapState[0] && snapState[1] && y < restTop - 1)
     }
@@ -2907,62 +2959,79 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             sizeBG()
             snapSync()
             scrollP()
-            if (motion && $("v-home").classList.contains("on") && G) drawHero()
+            if (motion && homeOn() && G) drawHero()
             if (motion && desktop() && B) drawBG()
         })
     }
     new ResizeObserver(onResize).observe(nf)
     addEventListener("resize", onResize, { passive: true })
+    const BG_FRAME_MS = 33
     let last = performance.now(),
+        lastBgDraw = 0,
         slow = 0,
         okf = 0
+    function startFrame() {
+        if (!motion || document.hidden || running) return
+        running = true
+        last = performance.now()
+        requestAnimationFrame(frame)
+    }
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) startFrame()
+    })
     function frame(now) {
+        if (!motion || document.hidden) {
+            running = false
+            return
+        }
         const dt = Math.min(0.1, (now - last) / 1000)
         last = now
-        if (!document.hidden && motion) {
-            T += dt
-            if (autoT !== null) {
-                autoT += dt
-                tp = Math.min(1, autoT / 24)
-                if (autoT > 26) autoT = null
+        T += dt
+        if (autoT !== null) {
+            autoT += dt
+            tp = Math.min(1, autoT / 24)
+            if (autoT > 26) autoT = null
+        }
+        p += (tp - p) * (1 - Math.pow(0.002, dt))
+        pm[0] += (pmT[0] - pm[0]) * 0.06
+        pm[1] += (pmT[1] - pm[1]) * 0.06
+        if (rp[2] < 8) rp[2] += dt
+        if (visible && homeOn()) {
+            drawHero()
+            if (dt > 0.04) slow++
+            else okf++
+            if (slow > 35 && G && G.scale > 0.6) {
+                G.scale = Math.max(0.6, G.scale - 0.15)
+                slow = 0
+                okf = 0
+                size()
+                measureLayout()
             }
-            p += (tp - p) * (1 - Math.pow(0.002, dt))
-            pm[0] += (pmT[0] - pm[0]) * 0.06
-            pm[1] += (pmT[1] - pm[1]) * 0.06
-            if (rp[2] < 8) rp[2] += dt
-            if (visible && $("v-home").classList.contains("on")) {
-                drawHero()
-                if (dt > 0.04) slow++
-                else okf++
-                if (slow > 35 && G && G.scale > 0.6) {
-                    G.scale = Math.max(0.6, G.scale - 0.15)
-                    slow = 0
-                    okf = 0
+            if (okf > 200) {
+                if (G && G.scale < 1 && dt < 0.022) {
+                    G.scale = Math.min(1, G.scale + 0.1)
                     size()
                     measureLayout()
                 }
-                if (okf > 200) {
-                    if (G && G.scale < 1 && dt < 0.022) {
-                        G.scale = Math.min(1, G.scale + 0.1)
-                        size()
-                        measureLayout()
-                    }
-                    slow = 0
-                    okf = 0
-                }
+                slow = 0
+                okf = 0
             }
-            if (desktop() && !heroCovers()) {
-                if (!B) ensureBG()
-                drawBG()
-            }
-            wStep(dt)
         }
+        if (desktop() && !heroCovers()) {
+            if (!B) ensureBG()
+            if (bgDirty || now - lastBgDraw >= BG_FRAME_MS) {
+                drawBG()
+                bgDirty = false
+                lastBgDraw = now
+            }
+        }
+        wStep(dt)
         setAct(NA ? 4 : idx)
         if (B && bgDirty && !(motion && desktop())) {
             drawBG()
             bgDirty = false
         }
-        if (motion) requestAnimationFrame(frame)
+        if (motion && !document.hidden) requestAnimationFrame(frame)
         else running = false
     }
     if (!window.WebGL2RenderingContext) noGL()
@@ -2971,7 +3040,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         ;(document.fonts?.ready ?? Promise.resolve())
             .then(() => {
                 ready = true
-                if (motion && !G && $("v-home").classList.contains("on")) initGL()
+                if (motion && !G && homeOn()) initGL()
                 size()
                 measureLayout()
                 sizeBG()
@@ -2982,8 +3051,5 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     route(true)
     measureLayout()
     scrollP()
-    if (motion && !running) {
-        running = true
-        requestAnimationFrame(frame)
-    }
+    startFrame()
 })()

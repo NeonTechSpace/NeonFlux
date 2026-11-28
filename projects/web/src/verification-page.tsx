@@ -185,15 +185,17 @@ export function VerificationChallenge({ token, userName }: { token: string; user
     useEffect(() => {
         void request("inspect")
     }, [token])
-    useEffect(() => {
-        const timer = window.setInterval(() => setNow(Date.now()), 1000)
-        return () => window.clearInterval(timer)
-    }, [])
     const remaining = view
         ? Math.max(0, Math.ceil(((view.status === "issued" ? view.linkExpiresAt : view.expiresAt) - now) / 1000))
         : 0
     const expired =
         view?.status === "expired" || ((view?.status === "issued" || view?.status === "started") && remaining === 0)
+    const ticking = (view?.status === "issued" || view?.status === "started") && !expired && !final
+    useEffect(() => {
+        if (!ticking) return
+        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(timer)
+    }, [ticking])
     const active = view?.status === "started" && !expired && !final,
         solved = view?.status === "solved" || view?.status === "redeemed"
     return (

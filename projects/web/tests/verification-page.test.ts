@@ -445,3 +445,42 @@ test("CopyButton shows Select to copy when clipboard write fails or is unavailab
     assert.equal(copyCmd.getAttribute("aria-label"), "Select review command to copy")
     assert.equal(copyCmd.classList.contains("is-failed"), true)
 })
+
+test("Verification countdown interval stops once the challenge is solved or expired", async (context) => {
+    let intervals = 0,
+        clears = 0
+    const nativeSetInterval = window.setInterval.bind(window),
+        nativeClearInterval = window.clearInterval.bind(window)
+    context.mock.method(window, "setInterval", (...args: Parameters<typeof window.setInterval>) => {
+        intervals++
+        return nativeSetInterval(...args)
+    })
+    context.mock.method(window, "clearInterval", (id: number) => {
+        clears++
+        nativeClearInterval(id)
+    })
+    context.mock.method(Date, "now", () => 100000)
+    const { motionFrames: _frames, ...baseView } = activeView()
+    const solvedView: VerificationView = { ...baseView, status: "solved" }
+    context.mock.method(globalThis, "fetch", async () => Response.json(solvedView))
+    await act(async () => {
+        render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    assert.equal(intervals, 0)
+    cleanup()
+    const expiredView: VerificationView = { ...baseView, status: "expired" }
+    context.mock.method(globalThis, "fetch", async () => Response.json(expiredView))
+    await act(async () => {
+        render(createElement(VerificationChallenge, { token: "b".repeat(32), userName: "Test user" }))
+    })
+    assert.equal(intervals, 0)
+    cleanup()
+    const issuedView: VerificationView = { ...baseView, status: "issued", linkExpiresAt: 700000 }
+    context.mock.method(globalThis, "fetch", async () => Response.json(issuedView))
+    await act(async () => {
+        render(createElement(VerificationChallenge, { token: "c".repeat(32), userName: "Test user" }))
+    })
+    assert.equal(intervals, 1)
+    cleanup()
+    assert.equal(clears, 1)
+})
