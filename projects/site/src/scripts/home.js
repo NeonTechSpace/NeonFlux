@@ -4,6 +4,7 @@ import {
     FE,
     featureDescription,
     featureDocs,
+    featureExtraLinks,
     featurePath,
     featureTitle,
     homeDescription,
@@ -74,39 +75,217 @@ import {
         else if (location.hash === "#home") history.replaceState(null, "", "/")
     }
     adoptOldLink()
-    /* ---------- shared GLSL ---------- */
+    /* ---------- shared GLSL: multi-planar semi-liquid flux energy field ---------- */
     const NOISE = `float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
 float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
-float field(vec2 p,float t,vec2 m,vec3 rp){vec2 q=p*1.7;q+=.38*vec2(sin(q.y*1.3+t*.13),cos(q.x*1.1-t*.11));q+=.18*vec2(sin(q.y*2.7-t*.09),sin(q.x*2.3+t*.07));vec2 d=p-m;q+=d*1.1*exp(-dot(d,d)*7.);vec2 e=p-rp.xy;float r=length(e);q+=e/max(r,.001)*sin(r*26.-rp.z*14.)*exp(-rp.z*2.2)*exp(-r*2.)*.16;return sin(q.x*1.2+t*.05)+cos(q.y*1.4-t*.04)+.5*sin(q.x*2.1+q.y*1.7);}
-vec3 sky(vec2 p,float t,vec2 m,vec3 rp,vec2 fc,float base,float glow){vec2 pn=p+vec2(0.,S*.42);float f=field(pn,t,m,rp),v=f*5.5,w=fwidth(v);float l=1.-smoothstep(0.,w*1.3,abs(fract(v)-.5));vec2 d=p-m;float g=exp(-dot(d,d)*5.);vec3 lc=mix(vec3(.43,.63,1.),vec3(.69,.5,1.),.5+.5*sin(p.x*1.6+p.y));vec3 c=vec3(.039,.043,.086);vec2 a1=p-vec2(.24,.42),a2=p-vec2(.74,.06);float lo=smoothstep(-.5,-.08,p.y);c+=L*lo*(vec3(.337,.408,1.)*.3*exp(-dot(a1,a1)*5.5)+vec3(.59,.27,1.)*.15*exp(-dot(a2,a2)*9.));
+float fluxH(vec2 p,float t,vec2 m,vec3 rp){vec2 q=p*1.45;q+=.48*vec2(sin(q.y*1.25+t*.18),cos(q.x*1.15-t*.15));q+=.26*vec2(sin(q.y*2.35-t*.14+q.x*.65),cos(q.x*2.15+t*.16-q.y*.55));vec2 d=p-m;q+=d*1.35*exp(-dot(d,d)*5.5);vec2 e=p-rp.xy;float r=length(e);q+=e/max(r,.001)*sin(r*24.-rp.z*13.)*exp(-rp.z*2.1)*exp(-r*1.9)*.22;vec2 w=q+.34*vec2(cos(q.y*1.9+t*.11),sin(q.x*1.8-t*.12));return sin(w.x*1.35+w.y*.65+t*.07)+.72*cos(w.y*1.55-w.x*.55-t*.06)+.38*sin(w.x*2.4+w.y*2.1);}
+vec3 sky(vec2 p,float t,vec2 m,vec3 rp,vec2 fc,float base,float glow){float vig=1.-smoothstep(.18,1.65,length(p*vec2(.78,1.02)));vec3 c=mix(vec3(.018,.020,.048),vec3(.036,.040,.088),vig);vec2 pDeep=p*.56+vec2(1.9,0.);float hDeep=fluxH(pDeep,t*.45,vec2(9.),vec3(0.,0.,9.));float deepMass=smoothstep(-.35,.95,.5+.5*sin(hDeep*1.45));c+=mix(vec3(.028,.042,.12),vec3(.085,.036,.165),.5+.5*sin(pDeep.x*1.2-pDeep.y*1.4))*deepMass*.48*vig;vec2 pn=p;float eps=.042;float h0=fluxH(pn,t,m,rp),hx=fluxH(pn+vec2(eps,0.),t,m,rp),hy=fluxH(pn+vec2(0.,eps),t,m,rp);vec3 N=normalize(vec3((h0-hx)*3.8,(h0-hy)*3.8,1.));vec3 L1=normalize(vec3(-.48,.68,.55)),L2=normalize(vec3(.62,-.32,.71));float ndl1=max(dot(N,L1),0.),ndl2=max(dot(N,L2),0.);float spec=pow(max(dot(reflect(vec3(0,0,-1),N),L1),0.),20.),spec2=pow(max(dot(reflect(vec3(0,0,-1),N),L2),0.),14.);float crest=smoothstep(.18,.96,.5+.5*sin(h0*2.35)),valley=smoothstep(.0,.55,.5+.5*sin(h0*2.35)),filament=pow(clamp(1.-abs(sin(h0*1.95)),0.,1.),5.2);c*=mix(.72,1.06,valley);vec2 d=p-m;float pg=exp(-dot(d,d)*4.5);float flowMix=.5+.5*sin(pn.x*1.4-pn.y*1.1+h0*.8+t*.09);vec3 liquidBody=mix(vec3(.07,.11,.29),vec3(.17,.08,.32),flowMix);vec3 energyCol=mix(vec3(.36,.62,1.),vec3(.76,.44,1.),flowMix);vec3 roseTint=vec3(1.,.44,.78);float vis=clamp(base*6.2,.20,1.0);c+=liquidBody*(crest*.40+ndl1*.18)*vis;c+=energyCol*(filament*.30+ndl2*.09)*vis;c+=mix(energyCol,roseTint,.42)*(spec*.36+spec2*.14)*(vis+.35*pg);c+=mix(energyCol,roseTint,.35)*glow*pg*(.42+filament*.75+spec*.9);vec2 a1=p-vec2(.22,.38),a2=p-vec2(.72,.04);float lo=smoothstep(-.52,-.04,p.y);c+=L*lo*(vec3(.28,.40,1.)*.24*exp(-dot(a1,a1)*4.8)+vec3(.62,.26,1.)*.14*exp(-dot(a2,a2)*7.5));
 #ifdef FAR
-{float f2=field(p*.52+vec2(3.,S*.13),t*.6,vec2(9.),vec3(0.,0.,9.)),v2=f2*3.2,w2=fwidth(v2);float l2=1.-smoothstep(0.,w2*1.1,abs(fract(v2)-.5));c+=lc*l2*base*.32;}
+{vec2 pNear=p*1.18+vec2(-1.3,0.);float hNear=fluxH(pNear,t*.78,vec2(9.),vec3(0.,0.,9.));float wisp=pow(clamp(1.-abs(sin(hNear*1.75)),0.,1.),6.8);float bokeh=smoothstep(.84,.995,.5+.5*sin(pNear.x*5.2+hNear*1.6)*cos(pNear.y*4.8-hNear*1.4));c+=mix(vec3(.34,.58,1.),vec3(.88,.46,.98),.5+.5*sin(pNear.y*1.9+hNear))*(wisp*.10+bokeh*.07);}
 #endif
-c+=lc*l*(base*.62+glow*g);return c+(hash(vec3(fc,1.))-.5)/170.;}`
+return c+(hash(vec3(fc,1.))-.5)/170.;}`
     const VS = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
     const HERO = `#version 300 es
-precision highp float;uniform vec2 RS,M;uniform vec3 V,BC,LC,RP;uniform float T,seal,scan,PA,bgT,smoke,chk,S,L,FL,OP,BS;uniform mat3 Q,QL;uniform float SHD;uniform vec4 TX;uniform vec4 P[12];uniform float PI[12];uniform sampler2D W,A,E,C;out vec4 o;const float D=5.,B=2.4;${NOISE}
+precision highp float;uniform vec2 RS,M;uniform vec3 V,BC,LC,RP;uniform float T,WT,seal,scan,PA,bgT,smoke,chk,L,FL,OP,BS;uniform mat3 Q,QL;uniform float SHD;uniform vec4 TX,WB;uniform vec4 P[12];uniform float PI[12];uniform sampler2D W,A,E,C;out vec4 o;const float D=5.,B=2.4;
+const vec2 AA8[8]=vec2[8](vec2(.0625,-.1875),vec2(-.0625,.1875),vec2(.3125,.0625),vec2(-.1875,-.3125),vec2(-.3125,.3125),vec2(-.4375,-.0625),vec2(.1875,.4375),vec2(.4375,-.4375));
+${NOISE}
 bool box(vec3 ro,vec3 rd,mat3 q,vec3 c,vec3 h,out float a,out float b,out vec3 na,out vec3 nb){vec3 O=(ro-c)*q,d=rd*q;d+=vec3(equal(d,vec3(0)))*1e-5;vec3 m=1./d,n=m*O,k=abs(m)*h,t1=-n-k,t2=-n+k;a=max(max(t1.x,t1.y),t1.z);b=min(min(t2.x,t2.y),t2.z);if(a>b||b<0.)return false;na=q*(-sign(d)*step(t1.yzx,t1.xyz)*step(t1.zxy,t1.xyz));nb=q*(sign(d)*step(t2.xyz,t2.yzx)*step(t2.xyz,t2.zxy));return true;}
+bool boxTest(vec3 ro,vec3 rd,mat3 q,vec3 c,vec3 h){vec3 O=(ro-c)*q,d=rd*q;d+=vec3(equal(d,vec3(0)))*1e-5;vec3 m=1./d,n=m*O,k=abs(m)*h,t1=-n-k,t2=-n+k;float a=max(max(t1.x,t1.y),t1.z),b=min(min(t2.x,t2.y),t2.z);return a<=b&&b>=0.;}
 float edge(vec3 p,vec3 c,mat3 q,vec3 h){vec3 d=h-abs((p-c)*q);float a=min(d.x,min(d.y,d.z)),b=max(d.x,max(d.y,d.z));return d.x+d.y+d.z-a-b;}
-vec3 env(vec3 d){return mix(vec3(.03,.04,.15),vec3(.2,.11,.42),.5+.5*d.y)+vec3(.2,.26,.55)*pow(max(d.y,0.),6.);}
-vec3 drawP(vec3 col,vec3 ro,vec3 rd,bool hit,float a,float opq,bool front){for(int i=0;i<12;i++){if(P[i].w<=0.)continue;float t=(P[i].z-ro.z)/rd.z;bool fr=hit&&t<a;if(fr!=front)continue;vec3 w=ro+rd*t;vec2 u=(w.xy-P[i].xy)/P[i].w*.5+.5;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.)continue;float id=PI[i];vec2 cell=vec2(mod(id,4.),2.-floor(id/4.));vec4 s=textureLod(A,(u*.94+.03+cell)/vec2(4,3),max(0.,log2(256./(2.*P[i].w*V.z))))*PA;s.rgb*=mix(.72,1.,smoothstep(-.5,.15,P[i].z))*(P[i].z>1.?mix(.8,1.,smoothstep(1.5,1.88,P[i].z)):1.);if(hit&&t>a)s*=1.-opq;col=col*(1.-s.a)+s.rgb;}return col;}
-void main(){vec2 fc=gl_FragCoord.xy,p0=(fc-.5*RS)/min(RS.x,RS.y),sp=(fc-V.xy)/V.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));vec2 sq=max(TX.xy-fc,fc-TX.zw);float tq=smoothstep(0.,.3*RS.y,length(max(sq,vec2(0.))));vec3 sk=sky(p0,bgT,M,RP,fc,.09*tq,.2*tq);vec4 wd=texture(W,fc/RS);vec3 col=sk*(1.-wd.a)+wd.rgb;{vec2 so=sp-vec2(0.,-1.42);col*=1.-.55*SHD*exp(-so.x*so.x*.9-so.y*so.y*14.);col+=vec3(.26,.28,.75)*FL*exp(-dot(sp,sp)*.16);}
-vec3 BH=vec3(1,.725,1)*BS,LH=vec3(1,.275,1)*BS;float a=0.,b=0.,a2=0.,b2=0.;vec3 na=vec3(0),nb=vec3(0),na2=vec3(0),nb2=vec3(0);bool h=false,h2=false;if(OP<.995){h=box(ro,rd,Q,BC,BH,a,b,na,nb);h2=box(ro,rd,QL,LC,LH,a2,b2,na2,nb2);}float s1=b-a,s2=b2-a2,chord=max(s1/max(fwidth(s1),1e-5),s2/max(fwidth(s2),1e-5));vec3 c0=col;bool hit=h||h2;mat3 q=Q;vec3 c=BC,hs=BH;float cy=-.275;if(h2&&(!h||a2<a)){a=a2;b=b2;na=na2;nb=nb2;q=QL;c=LC;hs=LH;cy=.725;}
-float opq=0.,burn=0.,lw=2.2/V.z;vec3 P0=vec3(0),cube=vec3(0);if(hit){lw=2.2/V.z/max(-dot(rd,na),.14);P0=ro+rd*a;vec3 l=(P0-c)*q;cube=vec3(l.x,l.y+cy,l.z);float nv=vn(cube*2.4+1.)*.6+vn(cube*6.)*.4,th=seal*1.3-.15;opq=1.-smoothstep(th-.015,th+.015,nv);if(seal>.001&&seal<.999)burn=exp(-abs(nv-th)*50.);
-vec3 ra=refract(rd,na,1./1.42);float ta,tb;vec3 n2,n3;box(P0,ra,q,c,hs,ta,tb,n2,n3);vec3 X=P0+ra*tb,re;vec3 rm=refract(ra,-n3,1.442);if(dot(rm,rm)<.01)re=env(reflect(ra,-n3))*.55;else if(rm.z>-.02)re=env(rm)*.55;else for(int k=0;k<3;k++){vec3 r=refract(ra,-n3,1.42+float(k)*.022);if(dot(r,r)<.01)r=rm;vec3 sh=X+r*((-B-X.z)/min(r.z,-.02));vec2 px=V.xy+V.z*sh.xy*D/(D+B);vec4 w=texture(W,px/RS);re[k]=(sk*(1.-w.a)+w.rgb)[k]+env(r)[k]*.12;}
-col=re*mix(vec3(1),vec3(.74,.78,1.),clamp(tb*.24,0.,1.));if(smoke>.001){vec3 fr=mix(vec3(.07,.05,.24),vec3(.15,.11,.46),.5+.5*P0.y)+vec3(.09,.07,.26)*vn(cube*2.2+vec3(0,T*.12,0));col=mix(col,fr,smoke*.94);}float e2=edge(X,c,q,hs);col+=mix(vec3(.43,.63,1.),vec3(.69,.5,1.),.5+.5*(X.y))*((1.-smoothstep(0.,lw,e2))*.55+.12*exp(-e2*22.))*(1.-.3*OP);
-vec3 O2=(ro-c)*q,d2=rd*q;float ts=(scan-cy-O2.y)/d2.y;if(ts>a&&ts<b)col+=vec3(.25,.36,.95)*.18;if(chk>.001){vec3 ns=n3*q,ab=abs(ns),lx=(X-c)*q,cx=vec3(lx.x,lx.y+cy,lx.z);vec2 fu=ab.z>.5?vec2(-cx.x*sign(ns.z),cx.y):ab.x>.5?vec2(cx.z*sign(ns.x),cx.y):vec2(cx.x,cx.z*sign(ns.y));vec2 cu=fu*.5+.5;cu.y+=T*.012;float cd=textureLod(C,cu,max(0.,log2(1024./(2.*V.z))-.5)).a;col=mix(col,col*.6,chk*.5);col+=vec3(.5,.74,1.)*cd*chk*.24;}}
-if(PA>.001)col=drawP(col,ro,rd,hit,a,opq,false);
-if(hit){float F=.05+.95*pow(1.+dot(rd,na),5.);vec3 Lv=normalize(vec3(-.5,.8,.6)),rf=reflect(rd,na);float e1=edge(P0,c,q,hs);vec3 ec=mix(vec3(.5,.68,1.),vec3(.76,.56,1.),.5+.5*P0.y)*(1.-.3*OP);if(chk>.001){vec3 ns=na*q,ab=abs(ns);vec2 fu=ab.z>.5?vec2(cube.x*sign(ns.z),cube.y):ab.x>.5?vec2(-cube.z*sign(ns.x),cube.y):vec2(cube.x,-cube.z*sign(ns.y));vec2 cu=fu*.5+.5;cu.y+=T*.012;float cd=textureLod(C,cu,max(0.,log2(1024./(2.*V.z))-.5)).a;col*=mix(vec3(1.),vec3(.9,.92,1.),chk);col+=vec3(.55,.76,1.)*cd*chk*.1;}col=mix(col,env(rf),F*.8);{float rim=pow(1.+dot(rd,na),3.);col+=rim*mix(vec3(.62,.38,1.),vec3(.55,.62,1.),smoothstep(-.4,.6,na.y))*.42*(1.-opq);}col+=vec3(.75,.82,1.)*pow(max(dot(rf,Lv),0.),90.)*1.1;col+=ec*((1.-smoothstep(0.,lw,e1))*1.15+.22*exp(-e1*26.));col+=vec3(.5,.62,1.)*exp(-abs(cube.y-scan)*42.)*1.1;
-vec3 nl=na*q,lc=(P0-c)*q,m=vec3(.024,.027,.09)+.006*vn(lc*vec3(1.4,80.,1.4)+nl*3.);m+=vec3(.2,.26,.7)*pow(.5+.5*sin(cube.x*1.4+cube.y*.9-T*.5),24.)*.32;m+=vec3(.3,.36,.85)*pow(max(dot(rf,Lv),0.),16.)*.6;m+=vec3(.36,.3,.9)*pow(1.+dot(rd,na),3.)*.55;{vec3 ab=abs(nl);vec2 fu=ab.z>.5?vec2(cube.x*sign(nl.z),cube.y):ab.x>.5?vec2(-cube.z*sign(nl.x),cube.y):vec2(cube.x,-cube.z*sign(nl.y));vec2 uv=fu*.5+.5;float lod=max(0.,log2(1024./(2.*V.z))-.6);float e=smoothstep(.3,.7,textureLod(E,uv,lod).a),e3=textureLod(E,uv+vec2(.006,-.007),lod).a;m*=1.-.7*e3*(1.-e);m=mix(m,vec3(.82,.88,1.),e);}m+=ec*((1.-smoothstep(0.,lw,e1))*.8+.12*exp(-e1*30.));
-col=mix(col,m,opq);col+=mix(vec3(.45,.6,1.),vec3(1.,.48,.75),clamp(cube.y*.5+.5,0.,1.))*burn*1.1;}
-if(hit)col=mix(c0,col,clamp(chord,0.,1.)*(1.-smoothstep(.45,.98,OP)));if(OP>.001&&PA>.001)col=drawP(col,ro,rd,hit,a,opq,true);o=vec4(col,1);}`
+vec3 env(vec3 d){return mix(vec3(.025,.032,.12),vec3(.18,.11,.38),.5+.5*d.y)+vec3(.24,.30,.64)*pow(max(d.y,0.),5.);}
+vec3 compWord(vec3 bg,vec2 uv,vec2 fcPos,float animT){vec2 bPad=vec2(max(96.,(WB.z-WB.x)*.28),44.);if(fcPos.x<WB.x-bPad.x||fcPos.x>WB.z+bPad.x||fcPos.y<WB.y-bPad.y||fcPos.y>WB.w+bPad.y)return bg;vec4 wd=textureLod(W,uv,0.);vec4 wBlur=textureLod(W,uv,3.5);float aSh=textureLod(W,uv+vec2(-1.6/RS.x,5.2/RS.y),0.).a;vec2 wUV=clamp((fcPos-WB.xy)/max(WB.zw-WB.xy,vec2(1.)),0.,1.);bg*=1.-aSh*(1.-wd.a)*.56;float fluxBloom=clamp(wBlur.g-wBlur.r,0.,1.);vec3 auraCol=mix(vec3(.30,.58,1.),vec3(.88,.40,.98),.5+.5*sin(wUV.x*3.6-animT*.55));bg+=auraCol*fluxBloom*(1.-wd.a)*.44;vec2 wbMid=vec2((WB.x+WB.z)*.5,WB.y-4.),wbRad=max((WB.zw-WB.xy)*vec2(.58,.22),vec2(24.,8.));vec2 dp=(fcPos-wbMid)/wbRad;float d2=dot(dp,dp);float pool=exp(-d2*1.7)*(1.-smoothstep(.55,1.35,d2));bg+=mix(vec3(.18,.30,.72),vec3(.56,.26,.82),smoothstep(.36,.82,wUV.x))*pool*(1.-wd.a)*.20;if(wd.a<=.002)return bg;float aUp=textureLod(W,uv+vec2(0.,2.2/RS.y),0.).a;float aLt=textureLod(W,uv-vec2(2.0/RS.x,0.),0.).a;float isFlux=clamp((wd.g-wd.r)/max(wd.a,1e-4),0.,1.);float topRim=clamp(1.-aUp,0.,1.),leftRim=clamp(1.-aLt,0.,1.);float yShade=smoothstep(0.,.86,wUV.y);vec3 neonCol=mix(vec3(.56,.62,.80),vec3(.98,.99,1.),yShade);neonCol+=vec3(.14,.20,.44)*(1.-smoothstep(0.,.45,wUV.y));float sweep=pow(clamp(1.-abs(sin(wUV.x*2.4-wUV.y*.85-animT*.42)),0.,1.),12.);neonCol+=vec3(.88,.94,1.)*sweep*.42;neonCol+=vec3(1.)*(topRim*.44+leftRim*.18);vec3 wordCol=neonCol;if(isFlux>.01){vec2 fp=vec2(wUV.x*3.2-animT*.16,wUV.y*1.55);float fh=fluxH(fp,animT*1.1,vec2(9.),vec3(0.,0.,9.)),fhx=fluxH(fp+vec2(.065,0.),animT*1.1,vec2(9.),vec3(0.,0.,9.)),fhy=fluxH(fp+vec2(0.,.065),animT*1.1,vec2(9.),vec3(0.,0.,9.));vec3 fN=normalize(vec3((fh-fhx)*3.5,(fh-fhy)*3.5,1.));float fSpec=pow(max(dot(reflect(vec3(0,0,-1),fN),normalize(vec3(-.38,.72,.58))),0.),14.);float fFil=pow(clamp(1.-abs(sin(fh*2.15)),0.,1.),2.6);float cMix=clamp((wUV.x-.42)*1.85+.18*sin(fh*1.4+animT*.5),0.,1.);vec3 fBase=mix(vec3(.24,.54,1.),vec3(.68,.36,1.),smoothstep(0.,.65,cMix));fBase=mix(fBase,vec3(1.,.42,.78),smoothstep(.45,1.,cMix));vec3 fluxCol=fBase*mix(.76,1.10,yShade)+mix(vec3(.52,.82,1.),vec3(1.,.58,.88),cMix)*fFil*.56+vec3(.98,.96,1.)*fSpec*.72;fluxCol+=vec3(.90,.95,1.)*(topRim*.58+leftRim*.26);wordCol=mix(neonCol,fluxCol,isFlux);}return mix(bg,wordCol,wd.a);}
+vec3 drawP(vec3 col,vec3 ro,vec3 rd,float tLo,float tHi,bool hit,float a,float opq){for(int i=0;i<12;i++){if(P[i].w<=0.)continue;float t=(P[i].z-ro.z)/rd.z;if(t<tLo||t>=tHi)continue;vec3 w=ro+rd*t;vec2 u=(w.xy-P[i].xy)/P[i].w*.5+.5;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.)continue;float id=PI[i];vec2 cell=vec2(mod(id,4.),2.-floor(id/4.));float gp=D/max(D-P[i].z,.5);vec4 s=textureLod(A,(u*.94+.03+cell)/vec2(4,3),max(0.,log2(256./max(1.,2.*P[i].w*V.z*gp))-.5))*PA;float zDepth=smoothstep(-.65,.38,P[i].z);float dep=mix(.64,1.03,zDepth)*(P[i].z>1.?mix(.82,1.,smoothstep(1.5,1.88,P[i].z)):1.);s.rgb*=dep;s.rgb=mix(s.rgb,vec3(.16,.20,.48)*s.a,(1.-zDepth)*.20);float lowBounce=(1.-smoothstep(-.85,.15,P[i].y))*(1.-OP*.65);s.rgb+=vec3(.30,.46,.92)*lowBounce*s.a*.12;if(chk>.001&&(!hit||t>=a)){float scg=exp(-abs(P[i].y-scan)*12.)*chk;s.rgb+=vec3(.32,.52,.98)*scg*s.a*.45;}if(hit&&t>=a)s*=1.-opq;col=col*(1.-s.a)+s.rgb;}return col;}
+vec3 shadeLid(vec3 col,vec3 ro,vec3 rd,vec3 Lv,float a2,vec3 na2,vec3 LH,float ch2){vec3 PL=ro+rd*a2;float lw2=2.0/V.z/max(-dot(rd,na2),.16);float ndv2=max(-dot(rd,na2),0.),F2=.05+.75*pow(1.-ndv2,4.);vec3 rf2=reflect(rd,na2),ec2=mix(vec3(.52,.72,1.),vec3(.78,.56,1.),clamp(PL.y*.5+.5,0.,1.))*(1.-.22*OP);float eL=edge(PL,LC,QL,LH);vec3 lidCol=mix(col,env(rf2),F2*.72);lidCol+=vec3(.82,.88,1.)*pow(max(dot(rf2,Lv),0.),72.)*.9;lidCol+=ec2*((1.-smoothstep(0.,lw2,eL))*1.15+.2*exp(-eL*26.));return mix(col,lidCol,ch2);}
+vec3 shadeSample(vec2 fcS,vec3 col,vec3 sk,vec3 UH,vec3 BH,vec3 LH,vec3 c,vec3 hs,float cy,bool closed,float fadeBox,float fadeLid,vec3 Lv){
+vec2 sp=(fcS-V.xy)/V.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));
+float a=0.,b=0.,a2=0.,b2=0.;vec3 na=vec3(0),nb=vec3(0),na2=vec3(0),nb2=vec3(0);
+bool h=false,h2=false;
+if(closed){h=box(ro,rd,Q,vec3(0),UH,a,b,na,nb);}else{h=box(ro,rd,Q,BC,BH,a,b,na,nb);if(OP<.985)h2=box(ro,rd,QL,LC,LH,a2,b2,na2,nb2);}
+float ch1=h?1.:0.,ch2=h2?fadeLid:0.;
+vec3 c0=col;
+float opq=0.,burn=0.,lw=2.0/V.z;
+bool lidBehindBack=h&&h2&&a2>=b;
+bool lidInChamber=h&&h2&&a2>=a&&a2<b;
+bool lidInFront=h&&h2&&a2<a;
+if(lidBehindBack){
+  if(PA>.001)col=drawP(col,ro,rd,a2,999.,h,a,opq);
+  col=shadeLid(col,ro,rd,Lv,a2,na2,LH,ch2);
+  if(PA>.001)col=drawP(col,ro,rd,b,a2,h,a,opq);
+  c0=col;
+}
+if(h){
+  lw=2.0/V.z/max(-dot(rd,na),.16);
+  vec3 P0=ro+rd*a,X=ro+rd*b;
+  vec3 l0=(P0-c)*Q,lx=(X-c)*Q;
+  float invS=1./max(BS,.01);
+  vec3 cube=vec3(l0.x,l0.y+cy,l0.z)*invS,cx=vec3(lx.x,lx.y+cy,lx.z)*invS;
+  vec3 nfl=na*Q,nbl=nb*Q;
+  bool openTop=!closed&&nfl.y>.5;
+  float nv=vn(cube*2.4+1.)*.6+vn(cube*6.)*.4,th=seal*1.3-.15;
+  opq=openTop?0.:(1.-smoothstep(th-.015,th+.015,nv));
+  if(seal>.001&&seal<.999&&!openTop)burn=exp(-abs(nv-th)*50.);
+  vec3 rBg=openTop?rd:normalize(mix(rd,refract(rd,na,1./1.06),.45));
+  vec3 sh=X+rBg*((-B-X.z)/min(rBg.z,-.05));
+  vec2 px=V.xy+V.z*sh.xy*D/(D+B);
+  vec3 bgThru=compWord(sk,px/RS,px,WT);
+  vec3 roomTint=mix(vec3(.022,.026,.078),vec3(.062,.054,.155),clamp(cx.y*.5+.5,0.,1.));
+  vec3 wallCol=mix(bgThru*.68,roomTint,.56);
+  if(nbl.y<-.5){
+    vec2 fxz=lx.xz*invS;
+    float rad2=dot(fxz,fxz);
+    float e=.055;
+    float fh0=fluxH(fxz*1.75,T*1.15,vec2(9.),vec3(0.,0.,9.));
+    float fhx=fluxH((fxz+vec2(e,0.))*1.75,T*1.15,vec2(9.),vec3(0.,0.,9.));
+    float fhy=fluxH((fxz+vec2(0.,e))*1.75,T*1.15,vec2(9.),vec3(0.,0.,9.));
+    vec3 fN=normalize(vec3((fh0-fhx)*3.2,(fh0-fhy)*3.2,1.));
+    float fSpec=pow(max(dot(reflect(vec3(0,0,-1),fN),normalize(vec3(-.42,.62,.68))),0.),20.);
+    float fFil=pow(clamp(1.-abs(sin(fh0*2.1)),0.,1.),3.4);
+    float fMix=.5+.5*sin(fxz.x*2.2-fxz.y*1.9+fh0+T*.38);
+    vec3 poolCol=mix(vec3(.06,.11,.30),vec3(.25,.12,.48),fMix);
+    vec3 fluxGlow=mix(vec3(.42,.72,1.),vec3(.92,.46,1.),fMix);
+    float fCalm=1.-.34*chk;
+    vec3 floorCol=poolCol+fluxGlow*(.32*exp(-rad2*1.2)+.52*fFil)*fCalm+vec3(.94,.88,1.)*fSpec*.58*fCalm;
+    float rimD=max(abs(fxz.x),abs(fxz.y));
+    floorCol+=mix(vec3(.50,.78,1.),vec3(1.,.50,.82),fMix)*smoothstep(.72,1.,rimD)*.46*fCalm;
+    wallCol=mix(bgThru*.22,floorCol,.94);
+  } else {
+    float coreWash=exp(-dot(cx.xy,cx.xy)*1.35);
+    wallCol+=mix(vec3(.16,.26,.72),vec3(.38,.18,.70),clamp(cx.y*.5+.5,0.,1.))*coreWash*.24;
+    float ao=smoothstep(0.,.30,edge(X,c,Q,hs));
+    wallCol*=mix(.56,1.,ao);
+    vec3 camL=normalize((ro-c)*Q);
+    bool mainBack=abs(camL.z)>=abs(camL.x)?(nbl.z*(-sign(camL.z))>.5):(nbl.x*(-sign(camL.x))>.5);
+    float backGain=smoothstep(.02,.15,abs(abs(camL.z)-abs(camL.x)));
+    float upBounce=exp(-(cx.y+1.)*2.2);
+    wallCol+=mix(vec3(.24,.46,.98),vec3(.68,.28,.90),.5+.5*sin(cx.x*2.2+T*.4))*upBounce*.26*(1.-.55*chk*float(mainBack));
+    float waveY=-.74+.045*sin(cx.x*4.4+cx.z*4.4+T*1.35)+.02*cos(cx.x*8.-T*.9);
+    float subLiquid=1.-smoothstep(waveY-.22,waveY+.12,cx.y);
+    float meniscusLine=exp(-abs(cx.y-waveY)*24.);
+    vec3 menCol=mix(vec3(.40,.70,1.),vec3(.88,.44,.96),.5+.5*sin(cx.x*2.6+T*.5));
+    wallCol+=menCol*(subLiquid*.24+meniscusLine*.46)*(1.-.6*chk*float(mainBack));
+    if(chk>.001&&mainBack&&abs(nbl.y)<.5){
+      vec3 ab=abs(nbl);
+      vec2 fu=ab.z>.5?vec2(-cx.x*sign(nbl.z),cx.y):vec2(cx.z*sign(nbl.x),cx.y);
+      vec2 cu=fu*.5+.5;
+      float padMask=smoothstep(.02,.055,min(min(cu.x,1.-cu.x),min(fu.y*.5+.5,.97-(fu.y*.5+.5))));
+      float cd=textureLod(C,cu,max(0.,log2(1024./(2.*V.z))-.5)).a;
+      float cg=chk*backGain;
+      wallCol=mix(wallCol,wallCol*.26,cg*.82);
+      wallCol+=vec3(.74,.92,1.)*cd*cg*padMask*.92;
+    }
+  }
+  float e2=edge(X,c,Q,hs);
+  wallCol+=vec3(.38,.48,.88)*((1.-smoothstep(0.,lw*1.2,e2))*.22+.06*exp(-e2*18.))*(1.-.22*OP);
+  vec3 midP=(ro+rd*((a+b)*.5)-c)*invS;
+  wallCol+=mix(vec3(.22,.34,.92),vec3(.46,.24,.88),.45)*exp(-dot(midP,midP)*1.65)*(.16+.35*FL)*(1.-opq);
+  if(smoke>.001){
+    vec3 fr=mix(vec3(.05,.045,.18),vec3(.13,.10,.38),clamp(P0.y*.5+.5,0.,1.))+vec3(.07,.06,.22)*vn(cube*2.2+vec3(0,T*.12,0));
+    wallCol=mix(wallCol,fr,smoke*.88);
+  }
+  vec3 O2=(ro-c)*Q,d2=rd*Q;
+  float ts=(scan*BS-cy-O2.y)/d2.y;
+  if(abs(scan)<1.5&&ts>a&&ts<b){
+    vec3 sp3=(ro+rd*ts-c)*Q*invS;
+    float sEdge=max(abs(sp3.x),abs(sp3.z));
+    wallCol+=vec3(.32,.56,1.)*(.12+.24*smoothstep(.65,1.,sEdge));
+  }
+  if(abs(scan)<1.5){wallCol+=vec3(.42,.66,1.)*exp(-abs(cx.y-scan)*48.)*.38;}
+  col=mix(c0,wallCol,ch1*fadeBox);
+}
+if(lidInChamber){
+  if(PA>.001)col=drawP(col,ro,rd,a2,999.,h,a,opq);
+  col=shadeLid(col,ro,rd,Lv,a2,na2,LH,ch2);
+  if(PA>.001)col=drawP(col,ro,rd,a,a2,h,a,opq);
+} else if(h){
+  if(PA>.001)col=drawP(col,ro,rd,a,lidBehindBack?b:999.,h,a,opq);
+} else if(h2){
+  if(PA>.001)col=drawP(col,ro,rd,a2,999.,false,0.,0.);
+  col=shadeLid(col,ro,rd,Lv,a2,na2,LH,ch2);
+  if(PA>.001)col=drawP(col,ro,rd,0.,a2,false,0.,0.);
+} else {
+  if(PA>.001)col=drawP(col,ro,rd,0.,999.,false,0.,0.);
+}
+if(h){
+  vec3 P0=ro+rd*a,l0=(P0-c)*Q,cube=vec3(l0.x,l0.y+cy,l0.z)/max(BS,.01),nfl=na*Q;
+  bool openTop=!closed&&nfl.y>.5;
+  vec3 frontCol=col;
+  if(!openTop){
+    float ndv=max(-dot(rd,na),0.);
+    float F=.04+.78*pow(1.-ndv,4.2);
+    vec3 rf=reflect(rd,na);
+    float e1=edge(P0,c,Q,hs);
+    vec3 ec=mix(vec3(.52,.72,1.),vec3(.78,.56,1.),clamp(P0.y*.5+.5,0.,1.))*(1.-.22*OP);
+    frontCol=mix(frontCol,env(rf),F*.68);
+    float rim=pow(1.-ndv,2.8);
+    frontCol+=rim*mix(vec3(.58,.40,1.),vec3(.52,.68,1.),smoothstep(-.4,.6,na.y))*.34*(1.-opq);
+    frontCol+=vec3(.82,.88,1.)*pow(max(dot(rf,Lv),0.),78.)*1.05;
+    frontCol+=ec*((1.-smoothstep(0.,lw,e1))*1.2+.24*exp(-e1*26.));
+    if(closed&&abs(nfl.y)<.5){frontCol+=ec*exp(-abs(cube.y-.45)*95.)*.34*(1.-opq)*(1.-chk);}
+    if(abs(scan)<2.){frontCol+=vec3(.55,.76,1.)*exp(-abs(cube.y-scan)*44.)*.62;}
+    vec3 m=vec3(.022,.025,.084)+.006*vn(l0*vec3(1.4,80.,1.4)+nfl*3.);
+    m+=vec3(.22,.28,.75)*pow(.5+.5*sin(cube.x*1.4+cube.y*.9-T*.5),22.)*.34;
+    m+=vec3(.34,.40,.92)*pow(max(dot(rf,Lv),0.),18.)*.65;
+    m+=vec3(.40,.32,.95)*pow(1.-ndv,3.)*.52;
+    {vec3 ab=abs(nfl);vec2 fu=ab.z>.5?vec2(cube.x*sign(nfl.z),cube.y):ab.x>.5?vec2(-cube.z*sign(nfl.x),cube.y):vec2(cube.x,-cube.z*sign(nfl.y));vec2 uv=fu*.5+.5;float lod=max(0.,log2(1024./max(1.,2.*V.z*max(ndv,.25)))-.4);float e=smoothstep(.3,.7,textureLod(E,uv,lod).a),e3=textureLod(E,uv+vec2(.006,-.007),lod).a;m*=1.-.7*e3*(1.-e);m=mix(m,vec3(.84,.90,1.),e);}
+    m+=ec*((1.-smoothstep(0.,lw,e1))*.85+.14*exp(-e1*28.));
+    if(closed&&abs(nfl.y)<.5){float seamPulse=.55+.45*sin(cube.x*2.4+cube.z*2.4-T*1.6);m+=mix(vec3(.46,.72,1.),vec3(1.,.48,.82),seamPulse)*exp(-abs(cube.y-.45)*82.)*.48;}
+    frontCol=mix(frontCol,m,opq);
+    frontCol+=mix(vec3(.45,.66,1.),vec3(1.,.48,.75),clamp(cube.y*.5+.5,0.,1.))*burn*1.2;
+  } else {
+    float e1=edge(P0,c,Q,hs);
+    vec3 ec=mix(vec3(.52,.72,1.),vec3(.78,.56,1.),clamp(P0.y*.5+.5,0.,1.))*(1.-.22*OP);
+    frontCol+=ec*((1.-smoothstep(0.,lw*1.2,e1))*1.1+.18*exp(-e1*24.));
+  }
+  col=mix(col,frontCol,ch1*fadeBox);
+  if(lidInFront){
+    if(PA>.001)col=drawP(col,ro,rd,a2,a,h,a,opq);
+    col=shadeLid(col,ro,rd,Lv,a2,na2,LH,ch2);
+    if(PA>.001)col=drawP(col,ro,rd,0.,a2,h,a,opq);
+  } else {
+    if(PA>.001)col=drawP(col,ro,rd,0.,a,h,a,opq);
+  }
+}
+return col;
+}
+void main(){vec2 fc=gl_FragCoord.xy,p0=(fc-.5*RS)/min(RS.x,RS.y),sp=(fc-V.xy)/V.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));vec2 sq=max(TX.xy-fc,fc-TX.zw);float tq=smoothstep(0.,.3*RS.y,length(max(sq,vec2(0.))));vec3 sk=sky(p0,bgT,M,RP,fc,.09*tq,.2*tq);vec3 col=compWord(sk,fc/RS,fc,WT);
+vec3 UH=vec3(1.,1.,1.)*BS,BH=vec3(1.,.725,1.)*BS,LH=vec3(1.,.275,1.)*BS;
+bool closed=OP<.005;
+vec3 c=closed?vec3(0):BC,hs=closed?UH:BH;float cy=closed?0.:-.275*BS;
+float fadeBox=mix(1.,.58,smoothstep(.45,1.,OP));
+float fadeLid=1.-smoothstep(.62,.96,OP);
+{vec2 baseP=vec2(c.x,c.y-hs.y*1.22)*D/max(D-c.z,1.5);vec2 so=sp-baseP;float rad=so.x*so.x*(.85+OP*.62)+so.y*so.y*(11.5+OP*6.5);float coreShd=exp(-rad*2.2);col*=1.-(.74*SHD*exp(-rad)+.22*SHD*coreShd);float ripple=fluxH(so*2.8,T*.9,vec2(9.),vec3(0.,0.,9.));float poolPresence=mix(.38,1.,OP)*SHD;float poolGlow=exp(-rad*1.55)*poolPresence*(.20+.11*sin(ripple*2.2));float meniscusRing=exp(-abs(sqrt(max(rad,1e-4))-.94-.03*sin(ripple*2.))*13.)*poolPresence*.30;vec3 poolTint=mix(vec3(.42,.66,1.),vec3(.88,.48,1.),.5+.5*sin(so.x*2.4+T*.5));col+=poolTint*(poolGlow+meniscusRing);col+=vec3(.24,.30,.82)*(.14*SHD+.55*FL)*exp(-dot(sp,sp)*.22);}
+vec3 Lv=normalize(vec3(-.52,.82,.58));
+float pxW=1.6*D/max(V.z,1.);
+bool nearBox=boxTest(ro,rd,Q,c,hs+vec3(pxW));
+bool nearLid=!closed&&OP<.985&&boxTest(ro,rd,QL,LC,LH+vec3(pxW));
+bool needAA=nearLid;
+if(nearBox&&!needAA){
+  if(!boxTest(ro,rd,Q,c,max(hs-vec3(pxW),vec3(0.)))){needAA=true;}
+  else{
+    float a0=0.,b0=0.;vec3 na0=vec3(0),nb0=vec3(0);
+    if(box(ro,rd,Q,c,hs,a0,b0,na0,nb0)){
+      vec3 P0=ro+rd*a0,X0=ro+rd*b0;
+      float lw0=2.0/V.z/max(-dot(rd,na0),.16);
+      vec3 l0=(P0-c)*Q,nfl0=na0*Q;
+      float cy0=(l0.y+cy)/max(BS,.01);
+      if(edge(P0,c,Q,hs)<lw0*3.2||edge(X0,c,Q,hs)<lw0*2.6||(closed&&abs(nfl0.y)<.5&&abs(cy0-.45)<.045))needAA=true;
+    }
+  }
+}
+if(needAA){
+  vec3 acc=vec3(0);
+  for(int k=0;k<8;k++)acc+=shadeSample(fc+AA8[k],col,sk,UH,BH,LH,c,hs,cy,closed,fadeBox,fadeLid,Lv);
+  col=acc*.125;
+}else{
+  col=shadeSample(fc,col,sk,UH,BH,LH,c,hs,cy,closed,fadeBox,fadeLid,Lv);
+}
+o=vec4(col,1);}`
     const BGF = `#version 300 es
-precision highp float;uniform vec2 RS,M;uniform vec3 RP;uniform float T,S,L;out vec4 o;
+precision highp float;uniform vec2 RS,M;uniform vec3 RP;uniform float T,L;out vec4 o;
 #define FAR
 ${NOISE}
-void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M,RP,fc,.05,.22),1);}`
+void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M,RP,fc,.038,.18),1);}`
     function prog(gl, fs) {
         const mk = (t, s) => {
             const x = gl.createShader(t)
@@ -169,9 +348,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         claim = $("claim"),
         sub = $("sub"),
         ticks = [...$("ticks").children],
-        hits = $("hits"),
-        dusta = $("dusta"),
-        dustb = $("dustb")
+        hits = $("hits")
     let pinTop = 0,
         restTop = 0,
         pinStep = 0
@@ -233,6 +410,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             else b.removeAttribute("aria-current")
         })
         if (n < 4) $("hint").textContent = HINT[n]
+        if (G && G.r && G.r.width < 1024) {
+            const sb = document.querySelector(".h-say")?.getBoundingClientRect().bottom
+            if (sb != null && Math.abs(sb - (G.sayB ?? sb)) > 2) size()
+        }
     }
     const STOP = [0.05, 0.33, 0.56, 1]
     let idx = 0,
@@ -246,62 +427,69 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         pmT = [0, 0],
         rp = [0, 0, 9],
         T = 0
+    let hitArtRequested = false
+    const hitImgs = []
     BOX.forEach((f, i) => {
         const b = document.createElement("button")
         b.className = "hit"
-        b.innerHTML = `<span>${f.n}</span>`
+        b.innerHTML = `<img class="hit-art" alt="" decoding="async" aria-hidden="true"><span>${f.n}</span>`
         b.dataset.i = i
         b.addEventListener("click", () => go(featurePath(f)))
         hits.append(b)
+        hitImgs.push([b.querySelector(".hit-art"), art(f.k)])
     })
     const hb = [...hits.children]
+    const ensureHitArt = () => {
+        if (hitArtRequested) return
+        hitArtRequested = true
+        hitImgs.forEach(([img, src]) => {
+            img.src = src
+        })
+    }
+    const hitArtReady = () => hitArtRequested && hitImgs.every(([img]) => img.complete && img.naturalWidth > 0)
     ticks.forEach((b, i) =>
         b.addEventListener("click", () => {
             autoT = null
             jump(i)
         }),
     )
+    let heroTarget = 0,
+        heroTargetUntil = 0
     function jump(i) {
+        const clamped = Math.max(0, Math.min(3, i))
+        idx = clamped
+        tp = STOP[clamped]
+        heroTarget = clamped
+        heroTargetUntil = performance.now() + (motion ? 900 : 120)
+        if (!motion) p = tp
+        setAct(NA ? 4 : idx)
         if (root.classList.contains("page"))
             window.scrollTo({
-                top: pinTop + i * (pinStep || stickMetrics.height || stick.offsetHeight),
+                top: pinTop + clamped * (pinStep || stickMetrics.height || stick.offsetHeight),
                 behavior: motion ? "smooth" : "auto",
             })
-        else {
-            idx = i
-            tp = STOP[i]
-            if (!motion) p = tp
-        }
     }
     let G = null
+    // Exact verbatim lines from projects/bot/src/moderation.ts (lines 200-207, 209-218)
     const WALL = [
-        "    notice.reason !== grant.reason",
-        ")",
-        "    return yield* Effect.fail(new ModerationHandli",
-        "// The member's notice is a DM, so its commands na",
-        'const multi = config?.scope?.mode === "multi",',
-        '    option = multi ? ` --server ${serverId}` : ""',
-        "const name = yield* serverLabel(client, serverId)",
-        "const length =",
-        '    notice.action === "timeout" && notice.timeoutU',
-        "        ? ` until ${at(Date.parse(notice.timeoutUn",
-        '        : notice.action === "ban" && notice.durati',
-        "          ? ` for ${duration(notice.durationSecond",
-        '          : ""',
-        "const card: Card = {",
-        "    title: `${noticeTitles[notice.action]} ${name}",
-        "    description: reasonText(notice.reason),",
-        "    // Members are offered the appeal commands onl",
-        "    ...(notice.appeals",
-        "        ? {",
-        "              fields: [",
-        "                  [",
-        '                      "Appeal",',
-        "                      `Reply here with ${code(`!ap",
-        "                  ],",
-        '                  ["Your cases", `Reply here with ',
-        "              ],",
-        "          }",
+        "const noticeTitles = {",
+        '    warn: "Warning in",',
+        '    timeout: "Timed out in",',
+        '    kick: "Kicked from",',
+        '    ban: "Banned from",',
+        '    jail: "Jailed in",',
+        '    unjail: "Released from jail in",',
+        "} as const",
+        "function sendNotice(",
+        "    client: Client,",
+        "    serverId: string,",
+        "    grant: ModerationActionGrant,",
+        "    notice: ModerationNoticeGrant,",
+        "    config?: BotConfig,",
+        ") {",
+        "    return Effect.gen(function* () {",
+        "        const sent = yield* Effect.exit(",
+        "            Effect.gen(function* () {",
     ]
     function initGL() {
         const gl = canvas.getContext("webgl2", {
@@ -334,12 +522,11 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         cc.width = 1024
         cc.height = 1024
         const cx = cc.getContext("2d")
-        cx.font = "600 30px ui-monospace, Consolas, monospace"
+        cx.font = "700 25px ui-monospace, Consolas, monospace"
         cx.textBaseline = "top"
         cx.fillStyle = "#fff"
-        WALL.forEach((l, n) => cx.fillText(l, 40, 16 + n * 37))
+        WALL.forEach((l, n) => cx.fillText(l, 76, 86 + n * 42))
         tex(gl, 3, cc, true)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
         gl.uniform1i(u.C, 3)
         gl.uniform1i(u.W, 0)
         gl.uniform1i(u.A, 1)
@@ -361,8 +548,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!G) return
         const r = stick.getBoundingClientRect()
         if (!r.width) return
-        const touch = !matchMedia("(hover:hover)").matches,
-            dpr = Math.min(devicePixelRatio || 1, touch ? 1.25 : 1.25) * G.scale,
+        const dpr = Math.min(devicePixelRatio || 1, 1.5) * G.scale,
             w = Math.round(r.width * dpr),
             h = Math.round(r.height * dpr),
             { gl, u } = G
@@ -378,7 +564,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         wc.height = h
         const x = wc.getContext("2d")
         x.scale(dpr, dpr)
-        x.font = `560 ${cs.fontSize} Bricolage, sans-serif`
+        x.font = `760 ${cs.fontSize} Bricolage, sans-serif`
         x.textBaseline = "alphabetic"
         try {
             x.letterSpacing = cs.letterSpacing
@@ -390,16 +576,16 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             ta = cs.textAlign
         let lx = hr.left - r.left
         if (ta === "center") lx = (hr.width - tw) / 2 + (hr.left - r.left)
-        const by = hr.top - r.top + hr.height * 0.5 + fs * 0.33
-        x.fillStyle = "#f0f1ff"
+        const by = hr.top - r.top + hr.height * 0.5 + fs * 0.34
+        // Encode material masks in W: white = sculpted Neon chrome, #00ff80 = live semi-liquid Flux
+        x.fillStyle = "#ffffff"
         x.fillText(a, lx, by)
-        const wa = x.measureText(a).width,
-            g = x.createLinearGradient(lx + wa, 0, lx + tw, 0)
-        g.addColorStop(0, "#6ea0ff")
-        g.addColorStop(1, "#b07fff")
-        x.fillStyle = g
+        const wa = x.measureText(a).width
+        x.fillStyle = "#00ff80"
         x.fillText(bw, lx + wa, by)
-        tex(gl, 0, wc, false)
+        if (G.wt) gl.deleteTexture(G.wt)
+        G.wt = tex(gl, 0, wc, true)
+        gl.uniform4f(u.WB, lx * dpr, h - (by + fs * 0.14) * dpr, (lx + tw) * dpr, h - (by - fs * 0.78) * dpr)
         const an = $("anchor").getBoundingClientRect(),
             say = document.querySelector(".h-say").getBoundingClientRect()
         let Lx = an.left,
@@ -407,7 +593,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             Ty = Math.max(an.top, r.top + 62),
             By = an.bottom
         if (say.right > Lx + 4 && say.bottom > Ty) Ty = say.bottom + 8
-        if (hr.right > Lx + 4 && hr.left < Rx && hr.top < By) By = hr.top - 8
+        if (r.width < 1024 && hr.right > Lx + 4 && hr.left < Rx && hr.top < By) By = hr.top - 8
         const RW = Math.max(60, Rx - Lx),
             RH = Math.max(60, By - Ty)
         let mx = 0,
@@ -443,22 +629,45 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         kb.top = G.cy - ks + "px"
         kb.width = kb.height = ks * 2 + "px"
         const sp = { left: Lx, top: Ty, width: RW, height: RH },
-            cols = [3, 4, 6].reduce((b, c) => {
-                const f = (q) =>
-                    sp.width / q < 84 ? 0 : Math.min((sp.width / q) * 0.62, (sp.height / Math.ceil(12 / q)) * 0.56)
-                return f(c) > f(b) ? c : b
-            }, 3),
+            compact = r.width < 1024 && sp.height < 420,
+            gridH = sp.height * (compact ? 0.72 : 0.6),
+            cols = compact
+                ? 4
+                : [3, 4, 6].reduce((b, c) => {
+                      const f = (q) =>
+                          sp.width / q < 84 ? 0 : Math.min((sp.width / q) * 0.62, (gridH / Math.ceil(12 / q)) * 0.56)
+                      return f(c) > f(b) ? c : b
+                  }, 3),
             rows = Math.ceil(12 / cols),
             cw = sp.width / cols,
-            chh = sp.height / rows
+            chh = gridH / rows,
+            tight = compact && cw < 76,
+            lblH = compact ? (tight ? 17 : 19) : 28,
+            stagger = compact ? 0 : 0.045,
+            maxIconPx = compact
+                ? Math.max(14, Math.min(cw * 0.46, chh - lblH - 10))
+                : Math.min(cw * 0.6, chh * (r.width < 1024 ? 0.5 : 0.54)),
+            rowPadTop = compact ? Math.max(1, (chh - (maxIconPx + lblH + 2)) * 0.5) : 0
+        const hitsEl = $("hits")
+        hitsEl.classList.toggle("compact", compact)
+        hitsEl.classList.toggle("tight", tight)
         G.cols = cols
+        G.compact = compact
+        G.by = By - r.top
+        G.sayB = say.bottom
         G.grid = BOX.map((f, i) => {
             const col = i % cols,
+                row = Math.floor(i / cols),
                 px = sp.left - r.left + cw * (col + 0.5),
-                py = sp.top - r.top + chh * (Math.floor(i / cols) + 0.4 + (col % 2 ? 0.14 : -0.06))
+                py = compact
+                    ? sp.top - r.top + row * chh + rowPadTop + maxIconPx * 0.5
+                    : sp.top - r.top + sp.height * 0.015 + chh * (row + 0.42 + (col % 2 ? stagger : -stagger * 0.5))
             return [(px - G.cx) / G.s, -(py - G.cy) / G.s, px, py]
         })
-        G.cell = Math.min(cw * 0.62, chh * 0.56) / G.s / 2
+        G.gridBottomPx = compact
+            ? sp.top - r.top + gridH + 2
+            : Math.max(...G.grid.map((g) => g[3])) + maxIconPx * 0.5 + lblH + 4
+        G.cell = maxIconPx / G.s / 2
         G.cw = cw
     }
     const mul = (a, b) => {
@@ -507,11 +716,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const smoke = NA ? 0 : 1 - ss(0.42, 0.5, p),
             chk = NA ? 0 : ss(0.44, 0.54, p) * (1 - ss(0.68, 0.76, p))
         const settle = NA ? 1 : ss(0.14, 0.3, p)
-        G.spin = (G.spin ?? 0) + (motion ? (T - (G.lastT ?? T)) * 0.16 * (1 - open * 0.55) : 0)
+        G.spin = (G.spin ?? 0) + (motion ? (T - (G.lastT ?? T)) * 0.16 * (1 - open * 0.55) * (1 - chk) : 0)
         G.lastT = T
+        const baseYaw = -0.42 + G.spin
+        if (chk > 0.02) G.chkSnap ??= Math.round(baseYaw / (Math.PI / 2)) * (Math.PI / 2) + 0.12
+        else G.chkSnap = null
         const sh = knock * knock * Math.sin(knock * 38) * 0.16,
-            yaw = -0.42 + G.spin + pm[0] * 0.5 + sh,
-            pit = 0.46 - settle * 0.26 - pm[1] * 0.28 - open * 0.06 + sh * 0.5
+            yaw = baseYaw + ((G.chkSnap ?? baseYaw) - baseYaw) * chk * 0.92 + pm[0] * 0.5 + sh,
+            pit = 0.46 - settle * 0.26 - pm[1] * 0.28 + open * 0.22 + sh * 0.5
         const Q = mul(ry(yaw), rx(pit))
         const off = (G.r ? G.r.height / G.s : 6) * 0.72 + 2.4,
             lift = [0, open * open * off, open * -0.3],
@@ -520,38 +732,111 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             lc0 = tv(Q, [0, 0.725 * (1 - open * 0.3), 0])
         gl.uniformMatrix3fv(u.Q, false, Q)
         gl.uniformMatrix3fv(u.QL, false, QL)
-        const boxS = 1 - open * 0.3
+        if (open > 0.12) ensureHitArt()
+        const frameDt = Math.max(0.016, T - (G.artT ?? T))
+        G.artT = T
+        const targetBlend = hitArtReady() ? ss(0.78, 0.94, open) : 0
+        G.artBlend = G.artBlend ?? 0
+        if (!motion || targetBlend <= G.artBlend) G.artBlend = targetBlend
+        else G.artBlend += (targetBlend - G.artBlend) * Math.min(1, frameDt * 9)
+        const artBlend = G.artBlend > 0.995 ? 1 : G.artBlend < 0.005 ? 0 : G.artBlend
+        let openBoxS = 0.44,
+            boxS = 1 - open * (1 - openBoxS),
+            pushZ = -open * 0.32,
+            dropY = open * 1.28
+        if (open > 0.001 && G.r && G.s) {
+            const baseMargin =
+                    G.r.height < 520
+                        ? Math.max(18, G.r.height * 0.055)
+                        : Math.max(40, Math.min(68, G.r.height * 0.072)),
+                hasWordFloor = G.by != null && G.by < G.r.height - 20,
+                floorLimitPx = hasWordFloor ? G.by - 4 : G.r.height - baseMargin,
+                bandTopPx = (G.gridBottomPx ?? 0) + (G.compact ? 8 : 10),
+                bandH = Math.max(24, floorLimitPx - bandTopPx),
+                boxBudgetPx = Math.max(20, bandH - 8)
+            // Measure open crystal height at default open scale (0.44) and shrink proportionally if the band below Step 4 icons is tighter
+            const cornerYAt = (s, drop) => {
+                let topY = Infinity,
+                    botY = -Infinity
+                const bY = bc[1] * s - drop,
+                    bZ = bc[2] * s - 0.32
+                for (const sx of [-1, 1])
+                    for (const sy of [-1, 1])
+                        for (const sz of [-1, 1]) {
+                            const c = tv(Q, [sx * s, sy * 0.725 * s, sz * s])
+                            const k = 5 / Math.max(1.2, 5 - (bZ + c[2]))
+                            const syPx = G.cy - G.s * k * (bY + c[1])
+                            if (syPx < topY) topY = syPx
+                            if (syPx > botY) botY = syPx
+                        }
+                return botY - topY
+            }
+            const span44 = cornerYAt(0.44, 0)
+            if (span44 > boxBudgetPx) openBoxS = 0.44 * Math.max(0.14, boxBudgetPx / span44)
+            boxS = 1 - open * (1 - openBoxS)
+            const bhX = openBoxS,
+                bhY = 0.725 * openBoxS,
+                bhZ = openBoxS,
+                baseY = bc[1] * openBoxS,
+                baseZ = bc[2] * openBoxS - 0.32
+            let maxDropFloor = Infinity,
+                minDropGrid = -Infinity
+            for (const sx of [-1, 1]) {
+                for (const sy of [-1, 1]) {
+                    for (const sz of [-1, 1]) {
+                        const corner = tv(Q, [sx * bhX, sy * bhY, sz * bhZ])
+                        const wy = baseY + corner[1]
+                        const wz = baseZ + corner[2]
+                        const k = 5 / Math.max(1.2, 5 - wz)
+                        const allowFloor = wy + (floorLimitPx - G.cy) / (G.s * k)
+                        const needGrid = wy + (bandTopPx - G.cy) / (G.s * k)
+                        if (allowFloor < maxDropFloor) maxDropFloor = allowFloor
+                        if (needGrid > minDropGrid) minDropGrid = needGrid
+                    }
+                }
+            }
+            const targetDrop =
+                minDropGrid <= maxDropFloor
+                    ? openBoxS < 0.43
+                        ? (minDropGrid + maxDropFloor) * 0.5
+                        : Math.min(maxDropFloor, Math.max(1.28, minDropGrid))
+                    : maxDropFloor
+            dropY = Math.max(0, targetDrop) * open
+        }
+        const shdScale = open > 0.001 ? 1 - open * (1 - Math.min(1, openBoxS / 0.44)) : 1
         gl.uniform1f(u.BS, boxS)
-        gl.uniform3f(u.BC, bc[0] * boxS, bc[1] * boxS, bc[2] * boxS)
+        gl.uniform3f(u.BC, bc[0] * boxS, bc[1] * boxS - dropY, bc[2] * boxS + pushZ)
         gl.uniform3f(u.LC, lc0[0] + lift[0], lc0[1] + lift[1], lc0[2] + lift[2])
         gl.uniform1f(u.T, T)
+        gl.uniform1f(u.WT, motion ? T : 7)
         gl.uniform1f(u.bgT, desktop() && motion ? T : 7)
         gl.uniform1f(u.seal, seal)
         gl.uniform1f(u.scan, scan)
         gl.uniform1f(u.OP, open)
         gl.uniform1f(u.smoke, smoke)
         gl.uniform1f(u.chk, chk)
-        gl.uniform1f(u.PA, PA)
-        gl.uniform1f(u.SHD, NA ? 0.6 : 1 - open)
+        gl.uniform1f(u.PA, PA * (1 - chk * 0.9) * (1 - artBlend))
+        gl.uniform1f(u.SHD, NA ? 0.6 : (1 - open * 0.22) * shdScale)
         gl.uniform1f(u.L, 1)
         gl.uniform1f(u.FL, NA ? 0 : ss(0.68, 0.84, p) * (1 - ss(0.84, 0.98, p)))
         gl.uniform2f(u.M, G.mx ?? 9, G.my ?? 9)
         gl.uniform3f(u.RP, rp[0], rp[1], rp[2])
         const list = BOX.map((f, i) => {
-            const fl = motion ? Math.sin(T * 0.9 + i * 1.3) * 0.018 : 0,
+            const fl = motion ? Math.sin(T * 0.9 + i * 1.3) * 0.022 : 0,
                 row = Math.floor(i / 4),
                 ang = ((i % 4) * Math.PI) / 2 + (row * Math.PI) / 3 + 0.4,
-                l = tv(Q, [Math.cos(ang) * 0.62, -0.06 - row * 0.38 + fl, Math.sin(ang) * 0.62])
+                rad = 0.56 + chk * 0.3,
+                l = tv(Q, [Math.cos(ang) * rad, 0.34 - row * 0.44 + fl, Math.sin(ang) * rad])
             const st = ss(0.02 * i, 0.5 + 0.02 * i, (open - 0.0) * 1.0),
                 g = G.grid[i],
-                bob = motion ? Math.sin(T * 1.1 + i) * 0.02 : 0
+                bob = motion ? Math.sin(T * 1.1 + i) * (G.compact ? 0.008 : 0.02) : 0
             const gz = 1.55 + (i % 3) * 0.18,
                 gp = 5 / (5 - gz),
                 x = l[0] + (g[0] / gp - l[0]) * st,
                 yy = l[1] + ((g[1] + bob) / gp - l[1]) * st,
                 z = l[2] + (gz - l[2]) * st,
-                sc0 = 0.17,
-                sc = sc0 + ((G.cell * (0.88 + (i % 3) * 0.12)) / gp - sc0) * st
+                sc0 = 0.17 * (1 - chk * 0.18),
+                sc = sc0 + ((G.cell * (G.compact ? 1 : 0.94 + (i % 3) * 0.04)) / gp - sc0) * st
             return { x, y: yy, z, sc, i, st, g }
         })
         const sorted = list.slice().sort((a, b) => a.z - b.z)
@@ -565,27 +850,42 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         gl.uniform4fv(u.P, G.pBuf)
         gl.uniform1fv(u.PI, G.piBuf)
+        const artOp = artBlend.toFixed(2),
+            lblOp = ss(0.76, 0.96, open).toFixed(2),
+            btnVis = open > 0.72 ? "1" : "0"
         list.forEach((s) => {
             const b = hb[s.i],
                 on = open > 0.82
-            if (open > 0.001 || b._on !== on) {
+            if (open > 0.001 || b._on !== on || b._vis !== btnVis) {
                 b.classList.toggle("on", on)
-                const op = ss(0.76, 0.96, open).toFixed(2)
-                if (b._op !== op) b.style.opacity = b._op = op
+                if (b._vis !== btnVis) b.style.opacity = b._vis = btnVis
+                const img = hitImgs[s.i][0],
+                    lbl = b.lastElementChild
+                if (b._aop !== artOp) img.style.opacity = b._aop = artOp
+                if (b._lop !== lblOp) lbl.style.opacity = b._lop = lblOp
                 const ps = 5 / (5 - s.z),
                     px = G.cx + s.x * G.s * ps,
                     py = G.cy - s.y * G.s * ps,
                     H = s.sc * G.s * ps,
-                    w = Math.min(112, G.cw || 112)
+                    artSize = Math.round(H * 2 * (G.compact ? 1 : 1.04)),
+                    maxW = Math.max(48, Math.floor((G.cw || 116) - 2)),
+                    w = Math.min(maxW, Math.max(G.compact ? maxW : 112, artSize))
                 if (b._w !== w) {
                     b.style.width = w + "px"
                     b.style.marginLeft = -w / 2 + "px"
-                    b.style.alignContent = "end"
                     b._w = w
                 }
-                const hh = Math.round(H * 2 + 24)
-                if (b._h !== hh) b.style.height = (b._h = hh) + "px"
-                b.style.transform = `translate(${px}px,${py - H}px)`
+                if (b._hs !== artSize) {
+                    b.style.setProperty("--hs", artSize + "px")
+                    b._hs = artSize
+                }
+                const tx = px.toFixed(1),
+                    ty = (py - H).toFixed(1)
+                if (b._tx !== tx || b._ty !== ty) {
+                    b.style.transform = `translate3d(${tx}px,${ty}px,0)`
+                    b._tx = tx
+                    b._ty = ty
+                }
                 b._on = on
                 b.tabIndex = on ? 0 : -1
             }
@@ -666,10 +966,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const { gl, u } = B
         gl.uniform1f(u.T, motion && desktop() ? T : 7)
         gl.uniform1f(u.L, 0)
-        gl.uniform1f(
-            u.S,
-            motion && $("v-home").classList.contains("on") ? Math.max(0, scrollY - restTop) / innerHeight : 0,
-        )
         gl.uniform2f(u.M, B.mx ?? 9, B.my ?? 9)
         gl.uniform3f(u.RP, rp[0], rp[1], rp[2])
         gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -867,11 +1163,26 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const sun = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI))
         $("wk").style.setProperty("--sun", sun.toFixed(2))
     }
+    const CHAN = [
+        "automod-log",
+        "welcome",
+        "verify",
+        "general",
+        "ticket-ben",
+        "mod-log",
+        "announcements",
+        "help-forum",
+        "events",
+        "voice-lobby",
+        "live-alerts",
+        "general",
+        "showcase",
+    ]
     function scene(i, box, instant) {
         lineT.forEach(clearTimeout)
         lineT = []
         const s = SC[i]
-        box.innerHTML = "<small>Example</small>"
+        box.innerHTML = `<div class="feed-head"><span class="feed-ch"><b>#</b>${CHAN[i] ?? "general"}</span><small>Example</small></div>`
         let at = 120
         s[2].forEach((l) => {
             const add = () => {
@@ -982,7 +1293,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     })
     $("wkp").addEventListener("click", () => {
         wPlay = !wPlay
-        $("wkp").textContent = wPlay ? "Pause" : "Play"
+        const wkp = $("wkp")
+        wkp.textContent = wPlay ? "Pause" : "Play"
+        wkp.dataset.paused = String(!wPlay)
     })
     wt = SC[0][0]
     wShow(0, true)
@@ -1007,26 +1320,36 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     $("fml").innerHTML = FE.map(
         (f) =>
-            `<li><a href="${featurePath(f)}" data-k="${f.k}"><img src="${art(f.k)}" alt="" loading="lazy"><span><b>${f.n}</b><small>${FM[f.k]}</small></span></a></li>`,
+            `<li><a href="${featurePath(f)}" data-k="${f.k}"><span class="fmi" aria-hidden="true"><img src="${art(f.k)}" alt="" loading="lazy"></span><span class="fmt"><b>${f.n}<i class="fmh" aria-hidden="true"></i></b><small>${FM[f.k]}</small></span></a></li>`,
     ).join("")
+    const topBar = document.querySelector(".top")
+    const syncTop = (y = scrollY) => {
+        topBar.toggleAttribute("data-over-content", fmOpen() || !!pageFeature() || (!heroCovers(y) && y > 10))
+    }
     const fm = $("fm"),
         fmb = $("fmb"),
         fmp = $("fmp"),
         fms = $("fms")
     const fmOpen = () => fmb.getAttribute("aria-expanded") === "true"
+    const FM_REFLEX_MS = 800
     let fmPointer = false,
+        fmHoverAt = -Infinity,
         fmIn = 0,
         fmOut = 0
     function fmSet(on, focusBack) {
         clearTimeout(fmIn)
         clearTimeout(fmOut)
-        if (!on) fmPointer = false
+        if (!on) {
+            fmPointer = false
+            fmHoverAt = -Infinity
+        }
         if (on === fmOpen()) return
         fmp.hidden = !on
         fmb.setAttribute("aria-expanded", String(on))
         fms.classList.toggle("on", on)
+        syncTop()
         if (on) {
-            document.querySelector(".top").classList.remove("hide")
+            topBar.classList.remove("hide")
             const here = pageFeature() ?? ""
             fmp.querySelectorAll("a").forEach((a) =>
                 a.dataset.k === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"),
@@ -1040,8 +1363,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (fmOpen()) return
         fmIn = setTimeout(() => {
             fmPointer = true
+            fmHoverAt = performance.now()
             fmSet(true)
-        }, 50)
+        }, 110)
     })
     fm.addEventListener("pointerleave", (e) => {
         if (e.pointerType === "touch") return
@@ -1051,7 +1375,18 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (!fm.contains(document.activeElement)) fmSet(false)
         }, 180)
     })
-    fmb.addEventListener("click", () => fmSet(!fmOpen()))
+    fmb.addEventListener("click", () => {
+        clearTimeout(fmIn)
+        if (!fmOpen()) {
+            fmPointer = false
+            fmSet(true)
+        } else if (fmPointer && performance.now() - fmHoverAt <= FM_REFLEX_MS) {
+            // Hover just opened the menu; pin it open instead of closing on a reflex click
+            fmPointer = false
+        } else {
+            fmSet(false)
+        }
+    })
     fms.addEventListener("pointerdown", () => fmSet(false))
     fmp.addEventListener("click", (e) => {
         if (e.target.closest("a")) fmSet(false)
@@ -1165,14 +1500,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             "04-toolbox",
             "The license",
             "Apache 2.0, so you can change any part and keep your changes to yourself",
-            "The license",
+            "Read Apache 2.0",
             R + "/blob/main/LICENSE",
         ],
         [
             "12-data-database",
             "The export",
             "Export your server's data as a file other bots can load",
-            "The export",
+            "See export format",
             "/docs/features/backup/",
         ],
     ]
@@ -1193,9 +1528,18 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     if (e.target._run) e.target._run()
                 }
             }),
-        { threshold: 0.2 },
+        { threshold: 0, rootMargin: "0px 0px 220px 0px" },
     )
-    const watch = () => document.querySelectorAll(".rv,.auto").forEach((e) => io.observe(e))
+    const revealVisible = () => {
+        const limit = innerHeight + 220
+        document.querySelectorAll(".rv:not(.in)").forEach((el) => {
+            if (el.getBoundingClientRect().top <= limit) el.classList.add("in")
+        })
+    }
+    const watch = () => {
+        document.querySelectorAll(".rv,.auto").forEach((e) => io.observe(e))
+        revealVisible()
+    }
     watch()
     new IntersectionObserver((es) => {
         wVis = es[0].isIntersecting
@@ -1377,6 +1721,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 const r = rect ?? a.getBoundingClientRect()
                 if (!done && Math.hypot((x - 0.82) * r.width, (y - 0.5) * r.height) < 26) {
                     done = true
+                    a.classList.add("done")
                     M(lg, "NeonFlux", "Verified, Riley. You now have the Member role")
                 }
             }
@@ -1695,8 +2040,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         return `<section class="sec pad"><p class="exm">Example</p><h2>Warn Sam and see what the limit does</h2><p class="lead">Move the numbers and press Warn Sam</p>
 <div class="sim sim3"><div class="ring" id="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="#6ea0ff"/><stop offset="1" stop-color="#b07fff"/></linearGradient></defs><g id="segs"></g></svg><div class="ava"><b id="sam">Sam</b><span id="samst">No warnings</span></div></div>
 <div class="ctrl"><div class="slr"><label class="sl">Warnings<output id="oW">3</output><input id="iW" type="range" min="2" max="20" value="3"></label><label class="sl">In days<output id="oD">30</output><input id="iD" type="range" min="1" max="365" value="30"></label><label class="sl">Timeout<output id="oT">1 hour</output><input id="iT" type="range" min="0" max="5" value="2"></label></div><p class="say2" id="say2"></p><p class="cmd" id="cmd"></p><div class="acts"><button class="main" id="warn">Warn Sam</button><button class="again" id="reset">Start again</button></div></div><div class="cw"><div class="cwh"><span>#</span> staff-log</div><div class="cwb" id="mfeed"></div></div></div>
-<div class="steps" id="steps"><div class="st">Your permission is checked first</div><div class="st">The case is saved with your reason</div><div class="st">Sam gets a DM saying why</div><div class="st">It goes to the staff log</div></div>
-<div class="src"><a href="${R}/blob/main/projects/bot/src/moderation.ts">Read the code</a><a href="${R}/blob/main/projects/bot/tests/moderation.test.ts">Read the tests</a></div></section>`
+<div class="steps" id="steps"><div class="st">Your permission is checked first</div><div class="st">The case is saved with your reason</div><div class="st">Sam gets a DM saying why</div><div class="st">It goes to the staff log</div></div></section>`
     }
     function modInit() {
         const T_ = [
@@ -1710,7 +2054,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         let n = 0,
             cs = 41,
             out = false,
-            busy = false
+            busy = false,
+            modGen = 0
         const iW = $("iW"),
             iD = $("iD"),
             iT = $("iT"),
@@ -1743,11 +2088,18 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         seedLog()
         const warn = () => {
             if (busy || out) return
+            const turn = modGen
             busy = true
             steps.forEach((s) => s.classList.remove("on"))
             const d = motion ? 260 : 0
-            steps.forEach((s, i) => setTimeout(() => s.classList.add("on"), i * d))
+            steps.forEach((s, i) =>
+                setTimeout(() => {
+                    if (turn !== modGen) return
+                    s.classList.add("on")
+                }, i * d),
+            )
             setTimeout(() => {
+                if (turn !== modGen) return
                 busy = false
                 if (!$("mfeed")) return
                 n++
@@ -1774,9 +2126,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     ripple(r.left + r.width / 2, r.top + r.height / 2)
                 }
                 draw()
-                busy = false
-                $("warn").disabled = out
-                $("warn").style.opacity = out ? 0.45 : 1
+                $("warn").disabled = Boolean(out)
             }, d * 2)
         }
         ;[iW, iD, iT].forEach((x) =>
@@ -1787,14 +2137,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         )
         $("warn").addEventListener("click", warn)
         $("reset").addEventListener("click", () => {
+            modGen++
+            busy = false
             n = 0
             out = false
-            ring.classList.remove("out")
+            ring.classList.remove("out", "boom")
             $("mfeed").innerHTML = ""
             seedLog()
             steps.forEach((s) => s.classList.remove("on"))
             $("warn").disabled = false
-            $("warn").style.opacity = 1
             draw()
         })
         draw()
@@ -1806,12 +2157,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         ]
         return `<section class="sec pad"><p class="exm">Example</p><h2>Claim a role</h2><p class="lead">This is the member's page on the website. Your card changes as you claim</p>
 <div class="mc"><div class="me" id="me"><b>You</b><span class="mej">Member</span><div id="chips"></div></div><div class="mn">${m.map((x, i) => `<div data-s="${String(x[3])}"><h3>${String(x[0])}<small>${String(x[1])}</small></h3>${x[2].map((r) => `<div class="rl"><span>${r}</span><button data-r="${r}" data-m="${i}">Claim</button></div>`).join("")}</div>`).join("")}</div></div>
-<button class="again" id="rag">Start again</button><p class="alt2">Prefer chat? Members can react to a message to get the role instead</p>
-<div class="src"><a href="/docs/features/roles/#role-picker">How the picker works</a><a href="/docs/features/roles/#reaction-role-panels">How reaction panels work</a></div></section>`
+<button class="again" id="rag">Start again</button><p class="alt2">Prefer chat? Members can react to a message to get the role instead</p></section>`
     }
     function rolesInit() {
         const tc = { Europe: "#6ea0ff", Americas: "#b07fff", Asia: "#ff7ac0" }
         const chips = $("chips")
+        let gen = 0
         const sync = () => {
             const on = [...document.querySelectorAll(".rl button.on")]
             chips.innerHTML = on.map((b) => `<em>${esc(b.dataset.r)}</em>`).join("")
@@ -1819,21 +2170,28 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             $("me").style.setProperty("--tc", reg ? tc[reg.dataset.r] : "#5a57e8")
         }
         $("rag").onclick = () => {
-            document.querySelectorAll(".rl button.on").forEach((b) => {
-                b.classList.remove("on")
+            gen++
+            document.querySelectorAll(".rl button").forEach((b) => {
+                b.disabled = false
+                b.classList.remove("on", "wait")
                 b.textContent = "Claim"
             })
             sync()
         }
         document.querySelectorAll(".rl button").forEach((b) =>
             b.addEventListener("click", () => {
+                if (b.disabled || b.classList.contains("wait")) return
+                const turn = gen
                 const wrap = b.closest("[data-s]"),
                     single = wrap.dataset.s === "1",
                     was = b.classList.contains("on")
+                b.disabled = true
                 b.classList.add("wait")
                 b.textContent = "Waiting"
                 setTimeout(
                     () => {
+                        if (turn !== gen || !b.isConnected) return
+                        b.disabled = false
                         b.classList.remove("wait")
                         if (single && !was)
                             wrap.querySelectorAll("button.on").forEach((x) => {
@@ -1860,15 +2218,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             .split("")
             .map((c, j) => `<span style="--k:${j}">${c === " " ? "&nbsp;" : c}</span>`)
             .join("")
-        v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" style="--len:${f.n.length}"><h1>${letters}</h1><p>${f.l}</p>${{ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k] ? lv({ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k], "ic", true) : `<img class="ic" src="${art(k)}" alt="" decoding="async">`}</div><section class="pad fdm"><div class="scnd" style="--tc:${TINT[k]}">${k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()}</div></section>
-<section class="sec pad fcv"><h2>What it covers</h2><div class="two"><div><ul class="facts">${f.f.map((x) => `<li class="rv">${esc(x)}</li>`).join("")}</ul><div class="src">${featureDocs(
-            f,
-        )
+        const links = [...featureDocs(f), ...featureExtraLinks(f)]
             .map(([href, label]) => `<a href="${href}">${label}</a>`)
-            .join(
-                "",
-            )}${f.c ? "" : `<a href="${R}/tree/main/projects/bot/src">Read the code</a>`}</div><div class="acts" style="margin-top:18px"><a class="main" href="${dashboardUrl}">Open dashboard</a></div></div></div></section>
-<nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" loading="lazy" decoding="async"><span><small>Previous</small><b>${pv.n}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${nx.n}</b></span><img src="${art(nx.k)}" alt="" loading="lazy" decoding="async"></a></nav><footer class="foot pad"><strong>NeonFlux, open source under Apache 2.0</strong><a href="/docs/">Docs</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
+            .join("")
+        v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" style="--len:${f.n.length};--tc:${TINT[k]}"><nav class="fcrumb" aria-label="Breadcrumb"><a class="fback" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Home</a><span class="fsep" aria-hidden="true">/</span><span class="fcur" aria-current="page">${f.n}</span></nav><h1>${letters}</h1><p>${f.l}</p>${{ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k] ? lv({ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k], "ic", true) : `<img class="ic" src="${art(k)}" alt="" decoding="async">`}</div><section class="pad fdm"><div class="scnd" style="--tc:${TINT[k]}">${k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()}</div></section>
+<section class="sec pad fcv"><h2>What it covers</h2><div class="two"><div><ul class="facts">${f.f.map((x, idx) => `<li style="--fi:${idx}">${esc(x)}</li>`).join("")}</ul><div class="src">${links}</div><div class="acts"><a class="main" href="${dashboardUrl}">Open dashboard</a></div></div></div></section>
+<nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" loading="lazy" decoding="async"><span><small>Previous</small><b>${pv.n}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${nx.n}</b></span><img src="${art(nx.k)}" alt="" loading="lazy" decoding="async"></a></nav><footer class="foot pad"><strong class="foot-brand"><span class="nf-mark" aria-hidden="true" style="--mark-size:20px"><img src="/favicon-48.png" alt="" width="20" height="20" decoding="async"></span><span>NeonFlux, open source under Apache 2.0</span></strong><a href="/docs/">Docs</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
         if (k === "mod") modInit()
         else if (k === "roles") rolesInit()
         else DEMO[k]($("dm"))
@@ -1900,7 +2255,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         route()
     }
-    function route() {
+    function route(instant = false) {
+        fmSet(false)
         const h = location.hash.slice(1),
             k = pageFeature(),
             na = h === "no-access",
@@ -1917,7 +2273,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             const away = NA || $("v-f").classList.contains("on")
             snapState = [!k, !na]
             root.classList.toggle("snap", motion && !k && !na)
-            document.querySelector(".top").classList.remove("hide")
+            topBar.classList.remove("hide")
+            fmb.toggleAttribute("data-active", !!k)
+            syncTop()
             if (na !== NA) {
                 NA = na
                 nf.classList.toggle("na", na)
@@ -1969,7 +2327,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
             snapSync()
         }
-        if (document.startViewTransition && motion) {
+        if (!instant && document.startViewTransition && motion) {
             // A quick second move skips the first one's animation, which is fine
             document.startViewTransition(run).ready.catch(() => {})
         } else run()
@@ -2099,7 +2457,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 if (v !== bwSaved[i]) {
                     const a = document.createElement("div")
                     a.className = "bwe"
-                    a.innerHTML = `<b>You</b> changed ${BW[i][0]}<span>${bwSaved[i] ? "On" : "Off"} to ${v ? "On" : "Off"}</span>`
+                    a.innerHTML = `<span class="bwe-msg"><b>You</b> changed ${BW[i][0]}</span><span class="bw-diff ${v ? "on" : "off"}">${bwSaved[i] ? "On" : "Off"} &rarr; ${v ? "On" : "Off"}</span>`
                     $("bwa").prepend(a)
                     while ($("bwa").children.length > 4) $("bwa").lastChild.remove()
                 }
@@ -2109,7 +2467,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
     })
     $("bwa").innerHTML =
-        `<div class="bwe"><b>Alex</b> changed Warning limit<span>Off to On</span></div><div class="bwe"><b>Mia</b> changed Welcome messages<span>Off to On</span></div><div class="bwe"><b>Alex</b> changed Tickets<span>Off to On</span></div>`
+        `<div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Warning limit</span><span class="bw-diff on">5 &rarr; 3</span></div><div class="bwe"><span class="bwe-msg"><b>Mia</b> changed Welcome messages</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Tickets</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Sam</b> changed Automod</span><span class="bw-diff on">Off &rarr; On</span></div>`
     bwDraw()
     $("bwr").innerHTML = ["Europe", "Game nights", "Announcements"]
         .map((r) => `<button class="alt" aria-pressed="false">${r}</button>`)
@@ -2125,13 +2483,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         document.querySelectorAll(".bwv").forEach((v) => (v.hidden = v.dataset.v !== b.dataset.v))
     })
     $("vote").addEventListener("click", (e) => {
-        const on = e.target.getAttribute("aria-pressed") !== "true"
-        e.target.setAttribute("aria-pressed", String(on))
-        e.target.textContent = on ? "Voted" : "Vote"
+        const btn = e.currentTarget
+        const on = btn.getAttribute("aria-pressed") !== "true"
+        btn.setAttribute("aria-pressed", String(on))
+        btn.querySelector("b").textContent = on ? "15" : "14"
     })
     document.querySelectorAll("#stp pre").forEach((pre) => {
         const codeEl = pre.querySelector("code")
-        codeEl.innerHTML = codeEl.textContent
+        const rawCode = codeEl.textContent ?? ""
+        codeEl.innerHTML = rawCode
             .split("\n")
             .map((line) =>
                 line
@@ -2149,14 +2509,31 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             )
             .join("\n")
         const b = document.createElement("button")
+        b.type = "button"
         b.className = "cpy"
         b.textContent = "Copy"
+        let copyTimer = 0
         b.addEventListener("click", () => {
+            clearTimeout(copyTimer)
             navigator.clipboard
-                .writeText(pre.textContent.replace(/Copy$|Copied$/, ""))
-                .then(() => (b.textContent = "Copied"))
-                .catch(() => (b.textContent = "Select it"))
-                .finally(() => setTimeout(() => (b.textContent = "Copy"), 1500))
+                .writeText(rawCode)
+                .then(() => {
+                    b.textContent = "Copied"
+                    b.dataset.copied = "true"
+                    delete b.dataset.error
+                })
+                .catch(() => {
+                    b.textContent = "Select it"
+                    b.dataset.error = "true"
+                    delete b.dataset.copied
+                })
+                .finally(() => {
+                    copyTimer = setTimeout(() => {
+                        b.textContent = "Copy"
+                        delete b.dataset.copied
+                        delete b.dataset.error
+                    }, 1500)
+                })
         })
         pre.append(b)
     })
@@ -2246,13 +2623,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             obj.classList.add("act-" + kind)
         }
     })
-    function syncDust(y) {
-        if (!motion || !dusta || !dustb) return
-        const y1 = -((y * 0.09) % 620) || 0,
-            y2 = -((y * 0.03) % 1100) || 0
-        dusta.style.transform = `translate3d(0,${y1}px,0)`
-        dustb.style.transform = `translate3d(0,${y2}px,0)`
-    }
     {
         const items = [...document.querySelectorAll("#faq details")]
         const shut = (d, instant) => {
@@ -2263,7 +2633,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             const a = p.animate(
                 [
                     { height: p.offsetHeight + "px", opacity: 1 },
-                    { height: 0, opacity: 0, paddingBottom: 0 },
+                    { height: 0, opacity: 0, paddingTop: 0, paddingBottom: 0 },
                 ],
                 { duration: 220, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
             )
@@ -2282,7 +2652,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 const p = d.querySelector("p")
                 p.animate(
                     [
-                        { height: 0, opacity: 0, paddingBottom: 0 },
+                        { height: 0, opacity: 0, paddingTop: 0, paddingBottom: 0 },
                         { height: p.offsetHeight + "px", opacity: 1 },
                     ],
                     { duration: 280, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
@@ -2370,7 +2740,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!root.classList.contains("page") || NA) return
         const step = pinStep || stickMetrics.height
         if (!step) return
+        const now = performance.now()
+        if (y >= restTop + 2) heroTargetUntil = 0
+        if (now < heroTargetUntil) {
+            const targetY = heroTarget > 3 ? restTop : pinTop + heroTarget * step
+            if (Math.abs(y - targetY) > 12) return
+            heroTargetUntil = 0
+        }
         idx = Math.max(0, Math.min(3, Math.round((y - pinTop) / step)))
+        heroTarget = y >= restTop - 2 ? 4 : idx
         tp = STOP[idx]
     }
     let scrollRaf = 0
@@ -2385,12 +2763,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 snapSync(y)
                 scrollP(y)
                 if (!motion) p = tp
-                const top = document.querySelector(".top")
+                const top = topBar
+                syncTop(y)
                 if (Math.abs(y - lastY) > 6) {
                     top.classList.toggle("hide", y > lastY && y > hideFrom() && !fmOpen())
                     lastY = y
                 }
-                syncDust(y)
                 if (!B && !heroCovers(y)) ensureBG()
             })
         },
@@ -2400,7 +2778,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         snapState = [true, true],
         wlock = 0,
         wlast = 0,
-        wprev = 0
+        wprev = 0,
+        wheelAcc = 0,
+        wheelDir = 0,
+        wheelGestureLocked = false
     const inHero = () => motion && snapState[0] && snapState[1] && root.classList.contains("page"),
         restY = () => restTop
     function hideFrom() {
@@ -2416,17 +2797,31 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function stepHero(dir) {
         const y = scrollY,
             ry = restY(),
-            step = pinStep || stickMetrics.height
+            step = pinStep || stickMetrics.height,
+            now = performance.now()
         if (!step || y > ry + 2) return false
-        if (y >= ry - 2) {
-            if (dir > 0) return false
-            jump(3)
+        const cur =
+            now < heroTargetUntil
+                ? heroTarget
+                : y >= ry - 2
+                  ? 4
+                  : Math.max(0, Math.min(3, Math.round((y - pinTop) / step)))
+        if (cur >= 4 && dir > 0) return false
+        const n = cur + dir
+        if (n < 0) {
+            heroTarget = 0
+            heroTargetUntil = now + 200
             return true
         }
-        const n = Math.round((y - pinTop) / step) + dir
-        if (n < 0) return true
-        if (n > 3) window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
-        else jump(n)
+        if (n > 3) {
+            heroTarget = 4
+            heroTargetUntil = now + (motion ? 900 : 120)
+            idx = 3
+            tp = STOP[3]
+            if (!motion) p = tp
+            setAct(NA ? 4 : 3)
+            window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
+        } else jump(n)
         return true
     }
     addEventListener(
@@ -2438,16 +2833,60 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
             if (!inHero() || e.ctrlKey || !e.deltaY) return
             const y = scrollY,
-                ry = restY()
-            if (y > ry + 2 || (y >= ry - 2 && e.deltaY > 0)) return
+                ry = restY(),
+                now = performance.now()
+            if (
+                y > ry + 2 ||
+                (y >= ry - 2 && e.deltaY > 0) ||
+                (heroTarget >= 4 && now < heroTargetUntil && e.deltaY > 0)
+            )
+                return
             e.preventDefault()
-            const now = performance.now(),
-                fresh = now - wlast > 160 || Math.abs(e.deltaY) > Math.abs(wprev) * 1.7
+            const dir = Math.sign(e.deltaY),
+                abs = Math.abs(e.deltaY),
+                gap = now - wlast,
+                sameDelta = Math.abs(abs - Math.abs(wprev)) < 1.5,
+                inInertia = wheelGestureLocked && dir === wheelDir && gap <= 160,
+                wheelNotch =
+                    e.deltaMode !== 0 ||
+                    (!inInertia &&
+                        abs >= 80 &&
+                        Number.isInteger(e.deltaY) &&
+                        (abs % 100 === 0 || abs % 120 === 0 || (sameDelta && gap > 45)))
+            if (wheelNotch) {
+                wheelAcc = 0
+                wheelGestureLocked = false
+                if (now < wlock && dir === wheelDir) {
+                    wlast = now
+                    wprev = e.deltaY
+                    return
+                }
+                wlock = now + 260
+                wheelDir = dir
+                wlast = now
+                wprev = e.deltaY
+                stepHero(dir)
+                return
+            }
+            // Smooth trackpad gesture: one swipe advances one step, and inertia tail does not trigger extra steps
+            if (dir !== wheelDir || gap > 160) {
+                wheelAcc = 0
+                wheelGestureLocked = false
+                if (dir !== wheelDir) wlock = 0
+            } else if (wheelGestureLocked && now >= wlock && abs > Math.abs(wprev) * 2.2 + 12) {
+                wheelAcc = 0
+                wheelGestureLocked = false
+            }
+            wheelDir = dir
             wlast = now
             wprev = e.deltaY
-            if (now < wlock || !fresh) return
-            wlock = now + (motion ? 780 : 260)
-            stepHero(Math.sign(e.deltaY))
+            if (wheelGestureLocked || now < wlock) return
+            wheelAcc += e.deltaY
+            if (Math.abs(wheelAcc) < 32) return
+            wheelAcc = 0
+            wheelGestureLocked = true
+            wlock = now + 420
+            stepHero(dir)
         },
         { passive: false },
     )
@@ -2487,7 +2926,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 tp = Math.min(1, autoT / 24)
                 if (autoT > 26) autoT = null
             }
-            p += (tp - p) * (1 - Math.pow(0.03, dt))
+            p += (tp - p) * (1 - Math.pow(0.002, dt))
             pm[0] += (pmT[0] - pm[0]) * 0.06
             pm[1] += (pmT[1] - pm[1]) * 0.06
             if (rp[2] < 8) rp[2] += dt
@@ -2495,13 +2934,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 drawHero()
                 if (dt > 0.04) slow++
                 else okf++
-                if (slow > 40 && G && G.scale > 0.5) {
-                    G.scale = Math.max(0.5, G.scale - 0.17)
+                if (slow > 35 && G && G.scale > 0.6) {
+                    G.scale = Math.max(0.6, G.scale - 0.15)
                     slow = 0
+                    okf = 0
                     size()
                     measureLayout()
                 }
-                if (okf > 300) {
+                if (okf > 200) {
+                    if (G && G.scale < 1 && dt < 0.022) {
+                        G.scale = Math.min(1, G.scale + 0.1)
+                        size()
+                        measureLayout()
+                    }
                     slow = 0
                     okf = 0
                 }
@@ -2534,10 +2979,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             .catch(noGL)
     }
     setAct(0)
-    route()
+    route(true)
     measureLayout()
     scrollP()
-    syncDust(scrollY)
     if (motion && !running) {
         running = true
         requestAnimationFrame(frame)

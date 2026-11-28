@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { buildNav, docsTargets, pageHref, versionLinks, versions } from "../src/docs/versions.js"
 import { collapseLongCode, longCodeLines, remarkLongCode, shownCodeLines } from "../src/docs/long-code.mjs"
 import remarkEntries from "../src/docs/remark-entries.mjs"
+import rehypeTables from "../src/docs/rehype-tables.mjs"
 
 const dist = new URL("../dist/", import.meta.url).pathname
 const nightly = { folder: "nightly", channel: "nightly" }
@@ -126,4 +127,38 @@ test("Tables of sentences or long commands become entries, and tables of short c
         tree.children.map((node) => node.type),
         ["table", "entries", "entries"],
     )
+})
+
+test("Rendered docs tables wrap in a named region container and mark numeric columns", () => {
+    const el = (tagName, children = [], properties = {}) => ({ type: "element", tagName, properties, children })
+    const txt = (value) => ({ type: "text", value })
+    const tree = {
+        type: "root",
+        children: [
+            el("h2", [txt("Default limits")]),
+            el("table", [
+                el("thead", [
+                    el("tr", [el("th", [txt("Right")]), el("th", [txt("Covers")]), el("th", [txt("Limit")])]),
+                ]),
+                el("tbody", [
+                    el("tr", [el("td", [txt("ban")]), el("td", [txt("Ban and unban")]), el("td", [txt("3")])]),
+                    el("tr", [el("td", [txt("kick")]), el("td", [txt("Kick")]), el("td", [txt("15")])]),
+                ]),
+            ]),
+        ],
+    }
+    rehypeTables()(tree)
+    const wrap = tree.children[1]
+    assert.equal(wrap.tagName, "div")
+    assert.deepEqual(wrap.properties.className, ["table-wrap"])
+    assert.equal(wrap.properties.role, "region")
+    assert.equal(wrap.properties.ariaLabel, "Default limits table")
+    assert.equal(wrap.properties.tabIndex, undefined)
+    const table = wrap.children[0]
+    const headCells = table.children[0].children[0].children
+    const bodyCells = table.children[1].children[0].children
+    assert.equal(headCells[0].properties.className, undefined)
+    assert.equal(headCells[1].properties.className, undefined)
+    assert.deepEqual(headCells[2].properties.className, ["num"])
+    assert.deepEqual(bodyCells[2].properties.className, ["num"])
 })

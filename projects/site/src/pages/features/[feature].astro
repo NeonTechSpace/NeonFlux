@@ -1,5 +1,5 @@
 ---
-import { FE, featureDescription, featureDocs, featurePath, featureTitle } from "../../features.js"
+import { FE, featureDescription, featureDocs, featureExtraLinks, featurePath, featureTitle } from "../../features.js"
 import Home from "../../layouts/Home.astro"
 import { pageGraph } from "../../seo.js"
 
@@ -12,12 +12,35 @@ const graph = pageGraph([{ name: "NeonFlux", path: "/" }, { name: feature.n, pat
 <Home title={featureTitle(feature)} description={featureDescription(feature)} {graph} feature>
     <!-- The page script replaces this with the full page and its example, and search engines can read it either way -->
     <section class="fh pad">
+        <nav class="fcrumb" aria-label="Breadcrumb">
+            <a class="fback" href="/"
+                ><svg
+                    viewBox="0 0 24 24"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                >
+                    <path d="M19 12H5M11 18l-6-6 6-6"></path>
+                </svg>Home</a
+            >
+            <span class="fsep" aria-hidden="true">/</span>
+            <span class="fcur" aria-current="page">{feature.n}</span>
+        </nav>
         <h1>{feature.n}</h1>
         <p>{feature.l}</p>
     </section>
     <section class="sec pad">
         <h2>What it covers</h2>
         <ul class="facts">{feature.f.map((fact) => <li>{fact}</li>)}</ul>
-        <div class="src">{featureDocs(feature).map(([href, label]) => <a {href}>{label}</a>)}</div>
+        <div class="src">
+            {[...featureDocs(feature), ...featureExtraLinks(feature)].map(([href, label]) => (
+                <a {href}>{label}</a>
+            ))}
+        </div>
     </section>
 </Home>

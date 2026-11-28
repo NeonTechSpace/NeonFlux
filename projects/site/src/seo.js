@@ -8,7 +8,7 @@ export const shareImage = {
     path: "/og-image.png",
     width: 1280,
     height: 640,
-    alt: "NeonFlux, the only bot you should ever need, with moderation, roles, messages, support, community and voice",
+    alt: "NeonFlux, an open-source Fluxer bot for moderation, automod, roles, tickets, levels and voice",
 }
 
 const absolute = (path) => new URL(path, siteUrl).href

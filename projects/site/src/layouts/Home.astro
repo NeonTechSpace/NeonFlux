@@ -1,4 +1,5 @@
 ---
+import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardUrl } from "../dashboard-url.js"
 import "../styles/home.css"
@@ -35,10 +36,17 @@ const { title, description, graph, feature = false } = Astro.props
             <a class="skip-link" href="#main">Skip to content</a>
             <nav class="top" aria-label="Main">
                 <strong
-                    ><a href="/">Neon<span class="g">Flux</span></a></strong
+                    ><a href="/"><BrandMark size={26} /><span>Neon<span class="g">Flux</span></span></a></strong
                 >
                 <div class="fm" id="fm">
-                    <button class="fmb" id="fmb" type="button" aria-expanded="false" aria-controls="fmp">
+                    <button
+                        class="fmb"
+                        id="fmb"
+                        type="button"
+                        aria-expanded="false"
+                        aria-controls="fmp"
+                        data-active={feature ? "" : undefined}
+                    >
                         Features<svg
                             viewBox="0 0 24 24"
                             width="14"
@@ -55,8 +63,9 @@ const { title, description, graph, feature = false } = Astro.props
                     </button>
                     <div class="fmp" id="fmp" hidden><ul id="fml"></ul></div>
                 </div>
-                <a class="opt" href="/docs/">Docs</a
+                <a class="opt keep" href="/docs/">Docs</a
                 ><a class="opt" href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
+                ><a class="opt desk nav-cta" href={dashboardUrl}>Dashboard</a
                 ><button class="tog" id="tog" role="switch" aria-checked="true" aria-label="Animations">
                     <i></i><span>Animations</span>
                 </button>
@@ -150,30 +159,34 @@ const { title, description, graph, feature = false } = Astro.props
                         <p class="lead rv">
                             Each dot is one thing it did. Pick one<span class="mo">, or just watch</span>
                         </p>
-                        <div class="stagew">
-                            <div>
-                                <div class="clock" aria-live="off">
-                                    <small id="cday">Monday</small><span id="ctime">00:00</span>
+                        <div class="wk-deck">
+                            <div class="stagew">
+                                <div class="wk-side">
+                                    <div class="clock" aria-live="off">
+                                        <small id="cday">Monday</small><span id="ctime">00:00</span>
+                                    </div>
+                                    <div class="fea" id="fea"></div>
                                 </div>
-                                <div class="fea" id="fea"></div>
+                                <div class="feed" id="feed" aria-live="polite"></div>
                             </div>
-                            <div class="feed" id="feed" aria-live="polite"></div>
+                            <div class="wk-foot">
+                                <div
+                                    class="rail"
+                                    id="rail"
+                                    role="slider"
+                                    tabindex="0"
+                                    aria-label="Time in the week"
+                                    aria-valuemin="0"
+                                    aria-valuemax="168"
+                                    aria-valuenow="0"
+                                >
+                                    <div class="tr"></div>
+                                    <div class="fl"></div>
+                                    <div class="hd"></div>
+                                </div>
+                                <div class="wkc"><button id="wkp" class="alt wkp">Pause</button></div>
+                            </div>
                         </div>
-                        <div
-                            class="rail"
-                            id="rail"
-                            role="slider"
-                            tabindex="0"
-                            aria-label="Time in the week"
-                            aria-valuemin="0"
-                            aria-valuemax="168"
-                            aria-valuenow="0"
-                        >
-                            <div class="tr"></div>
-                            <div class="fl"></div>
-                            <div class="hd"></div>
-                        </div>
-                        <div class="wkc"><button id="wkp" class="alt wkp">Pause</button></div>
                     </section>
 
                     <section class="sec pad" id="try">
@@ -188,10 +201,12 @@ const { title, description, graph, feature = false } = Astro.props
                             People who run the server change settings here. Members pick roles and edit their profile
                         </p>
                         <div class="bw" id="bw">
-                            <div class="bwt" role="group" aria-label="Who you are">
-                                <button data-v="own" aria-pressed="true">Running the server</button
-                                ><button data-v="mem" aria-pressed="false">On the server</button
-                                ><button data-v="out" aria-pressed="false">Anyone else</button>
+                            <div class="bw-head">
+                                <div class="bwt" role="group" aria-label="Who you are">
+                                    <button data-v="own" aria-pressed="true">Running the server</button
+                                    ><button data-v="mem" aria-pressed="false">On the server</button
+                                    ><button data-v="out" aria-pressed="false">Anyone else</button>
+                                </div>
                             </div>
                             <div class="bwv" data-v="own">
                                 <div class="bwl" id="bwl"></div>
@@ -224,38 +239,78 @@ const { title, description, graph, feature = false } = Astro.props
                         <h2 class="rv">When a staff account goes bad</h2>
                         <p class="lead rv">NeonFlux can act on accounts it outranks, and says plainly what it can't</p>
                         <div class="bento">
-                            <article class="tile t6">
-                                <div class="tv">
-                                    <div class="uil">
-                                        <span>Channel deleted</span><span>Channel deleted</span><span>Channel deleted</span
-                                        ><span class="al">Too fast, roles taken away</span>
-                                    </div>
+                            <article class="tile t6 tile-danger">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M13 2 4 14h7l-1 8 10-12h-7l0-8Z" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/anti-nuke/">Anti-nuke</a></h3>
                                 </div>
-                                <h3><a href="/docs/features/anti-nuke/">Anti-nuke</a></h3>
                                 <p>
                                     Spots one account deleting channels or banning people faster than anyone works, and
                                     can take its roles. It can only alert about the owner and anyone ranked at or above
                                     the bot
                                 </p>
-                            </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uil">
-                                        <span># general locked</span><span># help locked</span
-                                        ><span class="ke"># staff left open</span>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-burst">
+                                        <div class="ui-burst-row">
+                                            <span class="ui-chip-del"><b>&times;</b> #general</span>
+                                            <span class="ui-chip-del"><b>&times;</b> #media</span>
+                                            <span class="ui-chip-del"><b>&times;</b> #voice</span>
+                                            <span class="ui-burst-rate">3 in 4s</span>
+                                        </div>
+                                        <div class="ui-burst-bar"><i style="width: 92%"></i></div>
+                                        <div class="ui-burst-act">
+                                            <span class="ui-dot-alert"></span>
+                                            <b>Too fast</b>
+                                            <span>Roles stripped and owner alerted</span>
+                                        </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/lockdown/">Server-wide lockdown</a></h3>
+                            </article>
+                            <article class="tile t3 tile-shield">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/lockdown/">Server-wide lockdown</a></h3>
+                                </div>
                                 <p>Stops posting across the server at once, then gives each channel back what it had</p>
-                            </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uil">
-                                        <span>Roles taken</span><span class="ke"># jail</span><span>Same roles back</span>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-locks">
+                                        <div class="ui-lock-row locked">
+                                            <span># general</span>
+                                            <em class="ui-badge-lock">Locked</em>
+                                        </div>
+                                        <div class="ui-lock-row locked">
+                                            <span># help</span>
+                                            <em class="ui-badge-lock">Locked</em>
+                                        </div>
+                                        <div class="ui-lock-row open">
+                                            <span># staff</span>
+                                            <em class="ui-badge-open">Open</em>
+                                        </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/jail/">Jail</a></h3>
+                            </article>
+                            <article class="tile t3 tile-contain">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M12 3 5 6v6c0 4.5 3 7.7 7 9 4-1.3 7-4.5 7-9V6l-7-3Z" /><path d="M9 12h6" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/jail/">Jail</a></h3>
+                                </div>
                                 <p>Takes a member's roles and leaves one channel. Release gives the same roles back</p>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-flow">
+                                        <div class="ui-step"><b>1</b><span>Roles held</span><em>Saved</em></div>
+                                        <div class="ui-step on"><b>2</b><span># jail</span><em>Isolated</em></div>
+                                        <div class="ui-step"><b>3</b><span>Same roles back</span><em>Restored</em></div>
+                                    </div>
+                                </div>
                             </article>
                         </div>
                         <a class="more" href="/features/protection/"
@@ -276,182 +331,314 @@ const { title, description, graph, feature = false } = Astro.props
                     <section class="sec pad" id="more">
                         <h2 class="rv">Smaller features</h2>
                         <div class="bento">
-                            <article class="tile t6">
-                                <div class="tv">
-                                    <div class="uim">
-                                        <span class="ui"><b>See it</b></span
-                                        ><span class="ui"><b>Export it</b></span
-                                        ><span class="ui on"><b>Delete it</b></span>
-                                    </div>
+                            <article class="tile t6 tile-cyan">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" /><path d="M14 3v5h5" /><path d="M9 14h6" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/your-data/">Your data</a></h3>
                                 </div>
-                                <h3><a href="/docs/features/your-data/">Your data</a></h3>
                                 <p>
                                     In a DM with the bot, any member can see and export what it stores about them and
                                     delete most of it
                                 </p>
-                            </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uif" id="tbk"></div>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-actions">
+                                        <div class="ui-act"><code>!mydata</code><b>See it</b><small>Read in DM</small></div>
+                                        <div class="ui-act"><code>!export</code><b>Export it</b><small>JSON file</small></div>
+                                        <div class="ui-act danger"><code>!forget</code><b>Delete it</b><small>Wipe data</small></div>
+                                    </div>
                                 </div>
-                                <h3><a href="/docs/features/backup/">Backup and restore</a></h3>
+                            </article>
+                            <article class="tile t3 tile-indigo">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6" /><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/backup/">Backup and restore</a></h3>
+                                </div>
                                 <p>The owner gets an encrypted backup by DM, and can preview a restore first</p>
-                            </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uib">
-                                        <i style="height: 38%"></i><i style="height: 62%"></i><i style="height: 48%"></i
-                                        ><i style="height: 84%"></i><i style="height: 70%"></i
-                                        ><i style="height: 100%"></i><i style="height: 58%"></i
-                                        ><i style="height: 76%"></i>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-backup">
+                                        <div class="uif" id="tbk"></div>
+                                        <div class="ui-backup-meta">
+                                            <code>backup.enc</code>
+                                            <span>Encrypted DM</span>
+                                            <em>Preview diff</em>
+                                        </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/analytics/">Analytics</a></h3>
+                            </article>
+                            <article class="tile t3 tile-shield">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M4 20h16" /><path d="M7 20v-7" /><path d="M12 20V8" /><path d="M17 20v-4" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/analytics/">Analytics</a></h3>
+                                </div>
                                 <p>Counts only, never which member did what</p>
-                            </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uis">
-                                        <div class="uic">
-                                            <i class="av" style="--h: 280">M</i>
-                                            <div><b>Mia</b><span>Add a game night?</span></div>
-                                            <button class="vote" id="vote" aria-pressed="false">Vote</button>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-chart-wrap">
+                                        <div class="uib">
+                                            <i style="height: 38%"></i><i style="height: 62%"></i><i style="height: 48%"></i
+                                            ><i style="height: 84%"></i><i style="height: 70%"></i
+                                            ><i style="height: 100%"></i><i style="height: 58%"></i
+                                            ><i style="height: 76%"></i>
                                         </div>
-                                        <div class="uic">
-                                            <i class="av" style="--h: 220">B</i>
-                                            <div><b>Ben</b><span>A channel for art</span></div>
-                                        </div>
+                                        <div class="ui-chart-foot"><span>Daily activity</span><b>No user IDs</b></div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/suggestions/">Suggestions</a></h3>
+                            </article>
+                            <article class="tile t3 tile-shield">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M12 4 6 12h4v8h4v-8h4l-6-8Z" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/suggestions/">Suggestions</a></h3>
+                                </div>
                                 <p>Members post ideas and vote on them</p>
-                            </article>
-                            <article class="tile t3">
                                 <div class="tv">
-                                    <div class="uis">
-                                        <div class="uic">
-                                            <i class="av bot"><img src="/art/neonflux-bot.webp" alt="" loading="lazy" /></i>
-                                            <div><b>NeonFlux</b><span>Happy birthday, @Sam</span></div>
+                                    <div class="ui-votes">
+                                        <div class="ui-vote-row">
+                                            <button class="vote ui-up" id="vote" aria-pressed="false" aria-label="Upvote Add a game night">
+                                                <span aria-hidden="true">&#9650;</span><b>14</b>
+                                            </button>
+                                            <div><strong>Add a game night?</strong><span>by Mia</span></div>
                                         </div>
-                                        <div class="uic">
-                                            <i class="av" style="--h: 280">M</i>
-                                            <div><b>Mia</b><span>Have a good one!</span></div>
+                                        <div class="ui-vote-row">
+                                            <span class="ui-up static" aria-hidden="true"><span>&#9650;</span><b>8</b></span>
+                                            <div><strong>A channel for art</strong><span>by Ben</span></div>
                                         </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/birthdays/">Birthdays</a></h3>
+                            </article>
+                            <article class="tile t3 tile-rose">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M4 13h16v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6Z" /><path d="M7 13v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2" /><path d="M12 5v4" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/birthdays/">Birthdays</a></h3>
+                                </div>
                                 <p>Members opt in by DM. No year and no age</p>
-                            </article>
-                            <article class="tile t6">
-                                <div class="tv">
-                                    <div class="uig" id="tvg">
-                                        <i class="on" style="--h: 280">M</i><i class="on" style="--h: 220">B</i
-                                        ><i class="on" style="--h: 300">L</i><i></i><i></i>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-bday">
+                                        <div class="ui-bday-top">
+                                            <span class="ui-bday-pill">Today</span>
+                                            <span class="ui-bday-priv">No year stored</span>
+                                        </div>
+                                        <div class="ui-bday-card">
+                                            <i class="av bot"><img src="/art/neonflux-bot.webp" alt="" loading="lazy" /></i>
+                                            <div><b>Happy birthday, @Sam</b><span>Opted in by DM</span></div>
+                                        </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/looking-for-group/">Looking for group</a></h3>
+                            </article>
+                            <article class="tile t6 tile-contain">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1" /><circle cx="9.5" cy="7.5" r="3" /><path d="M21 19v-1a3.5 3.5 0 0 0-2.5-3.3" /><path d="M16 4.7a3 3 0 0 1 0 5.6" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/looking-for-group/">Looking for group</a></h3>
+                                </div>
                                 <p>
                                     Post what you want to play and others join. Once it starts, the group gets its own
                                     private voice room
                                 </p>
-                            </article>
-                            <article class="tile t4">
-                                <div class="tv">
-                                    <div class="uil">
-                                        <span>Role changed</span><span>Channel renamed</span
-                                        ><span class="al">New webhook in #general</span><span>Member left</span>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="uig-wrap">
+                                        <div class="uig-head">
+                                            <b>Raid night</b>
+                                            <span class="ui-lobby-tag">3 of 5 slots &middot; Voice ready</span>
+                                        </div>
+                                        <div class="uig" id="tvg">
+                                            <i class="on" style="--h: 280">M</i><i class="on" style="--h: 220">B</i
+                                            ><i class="on" style="--h: 300">L</i><i class="open">+</i><i class="open">+</i>
+                                        </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/logs/">Logs and security alerts</a></h3>
+                            </article>
+                            <article class="tile t4 tile-danger">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M4 6h16" /><path d="M4 12h10" /><path d="M4 18h14" /><circle cx="19" cy="12" r="2" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/logs/">Logs and security alerts</a></h3>
+                                </div>
                                 <p>Tells staff what changed, and flags changes that often come before a raid</p>
-                            </article>
-                            <article class="tile t4">
-                                <div class="tv">
-                                    <div class="uil cut">
-                                        <span>Old message</span><span>Old message</span><span>Old message</span
-                                        ><span class="ke">Recent message</span>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-log">
+                                        <div class="ui-log-row"><time>14:21</time><span>Role changed</span></div>
+                                        <div class="ui-log-row"><time>14:22</time><span>Channel renamed</span></div>
+                                        <div class="ui-log-row al"><time>14:23</time><span>New webhook in #general</span><em>Flag</em></div>
+                                        <div class="ui-log-row"><time>14:24</time><span>Member left</span></div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/cleanup/">Message cleanup</a></h3>
+                            </article>
+                            <article class="tile t4 tile-sky">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="M7 7l1 13h8l1-13" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/cleanup/">Message cleanup</a></h3>
+                                </div>
                                 <p>Deletes messages older than the age you choose</p>
-                            </article>
-                            <article class="tile t4">
-                                <div class="tv">
-                                    <div class="uil">
-                                        <span># rules</span><span class="ke"># welcome</span><span># general</span
-                                        ><span># help</span>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-clean">
+                                        <div class="ui-clean-head"><span>Cutoff</span><b>Older than 7d</b></div>
+                                        <div class="ui-clean-list">
+                                            <span class="gone">Old message</span>
+                                            <span class="gone">Old message</span>
+                                            <span class="kept">Recent message<em>Kept</em></span>
+                                        </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/structure-editor/">Server structure</a></h3>
+                            </article>
+                            <article class="tile t4 tile-cyan">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M4 6h16" /><path d="M8 12h12" /><path d="M8 18h12" /><path d="M4 12h1" /><path d="M4 18h1" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/structure-editor/">Server structure</a></h3>
+                                </div>
                                 <p>Rename and reorder channels on the website, and see the change before saving</p>
-                            </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uis">
-                                        <div class="uic">
-                                            <i class="av bot"><img src="/art/neonflux-bot.webp" alt="" loading="lazy" /></i>
-                                            <div><b>NeonFlux</b><span>Take out the bins</span></div>
-                                        </div>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-tree">
+                                        <div class="ui-tree-row"><i class="grip" aria-hidden="true"></i><span># rules</span></div>
+                                        <div class="ui-tree-row moved"><i class="grip" aria-hidden="true"></i><span># welcome</span><em>Moved</em></div>
+                                        <div class="ui-tree-row"><i class="grip" aria-hidden="true"></i><span># general</span></div>
+                                        <div class="ui-tree-row"><i class="grip" aria-hidden="true"></i><span># help</span></div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/reminders/">Reminders</a></h3>
+                            </article>
+                            <article class="tile t3 tile-sky">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><circle cx="12" cy="13" r="7" /><path d="M12 9v4l2.5 2" /><path d="M5 4 3 6" /><path d="M19 4l2 2" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/reminders/">Reminders</a></h3>
+                                </div>
                                 <p>Ask for a reminder later, and it arrives by DM</p>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-remind">
+                                        <div class="ui-remind-time"><span>In 2h</span><b>18:00 DM</b></div>
+                                        <p class="ui-remind-msg">Take out the bins</p>
+                                    </div>
+                                </div>
                             </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uis">
-                                        <div class="uic">
-                                            <i class="av" style="--h: 280">M</i>
-                                            <div><b>Mia</b><span>Best pun this year</span></div>
-                                            <span>⭐ 5</span>
+                            <article class="tile t3 tile-gold">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/boards/">Boards</a></h3>
+                                </div>
+                                <p>Enough reactions repost a message. Stars, clowns or any emoji you pick</p>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-board">
+                                        <div class="ui-board-top"><span># starboard</span><em class="ui-star-pill">&#9733; 5</em></div>
+                                        <p class="ui-board-quote">&ldquo;Best pun this year&rdquo;</p>
+                                        <span class="ui-board-who">Mia</span>
+                                    </div>
+                                </div>
+                            </article>
+                            <article class="tile t3 tile-gold">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8" /><path d="M12 8v13" /><path d="M12 8H8.5a2 2 0 1 1 0-4C11 4 12 8 12 8Z" /><path d="M12 8h3.5a2 2 0 1 0 0-4C13 4 12 8 12 8Z" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/giveaways/">Giveaways</a></h3>
+                                </div>
+                                <p>Members enter by reacting, and winners are drawn when time's up</p>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-raffle">
+                                        <div class="ui-raffle-top"><span>5 entries</span><em>Winner drawn</em></div>
+                                        <div class="ui-raffle-row">
+                                            <i style="--h: 280">M</i><i style="--h: 220">B</i
+                                            ><i class="win" style="--h: 300">L</i><i style="--h: 180">R</i><i style="--h: 340">S</i>
                                         </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/boards/">Boards</a></h3>
-                                <p>Enough reactions repost a message. Stars, clowns or any emoji you pick</p>
                             </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uig">
-                                        <i class="on" style="--h: 280">M</i><i class="on" style="--h: 220">B</i
-                                        ><i class="on" style="--h: 300">L</i><i class="on" style="--h: 180">R</i><i class="on" style="--h: 340">S</i>
-                                    </div>
+                            <article class="tile t3 tile-teal">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M4 9h16" /><path d="M4 15h16" /><path d="M10 3 8 21" /><path d="M16 3l-2 18" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/counters/">Counters</a></h3>
                                 </div>
-                                <h3><a href="/docs/features/giveaways/">Giveaways</a></h3>
-                                <p>Members enter by reacting, and winners are drawn when time's up</p>
-                            </article>
-                            <article class="tile t3">
-                                <div class="tv">
-                                    <div class="uil">
-                                        <span class="ke"># Members: 1204</span><span># Staff: 12</span>
-                                    </div>
-                                </div>
-                                <h3><a href="/docs/features/counters/">Counters</a></h3>
                                 <p>Keeps a channel named with your member count, or how many hold a role</p>
-                            </article>
-                            <article class="tile t6">
-                                <div class="tv">
-                                    <div class="uim">
-                                        <span class="ui"><b>Timeout</b></span
-                                        ><span class="ui"><b>Purge</b></span
-                                        ><span class="ui on"><b>Limit reached</b></span>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-kpis">
+                                        <div class="ui-kpi"><span># Members</span><b>1,204</b></div>
+                                        <div class="ui-kpi"><span># Staff</span><b>12</b></div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/staff-rights/">Bot-only staff rights</a></h3>
+                            </article>
+                            <article class="tile t6 tile-contain">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><circle cx="8" cy="15" r="4" /><path d="m10.8 12.2 8.2-8.2" /><path d="m16 7 2 2" /><path d="m19 4 2 2" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/staff-rights/">Bot-only staff rights</a></h3>
+                                </div>
                                 <p>
                                     Off until the owner turns it on. Staff with no real permissions act only through the
                                     bot, which limits how much each can do and keeps a case for every action
                                 </p>
-                            </article>
-                            <article class="tile t6">
-                                <div class="tv">
-                                    <div class="uil">
-                                        <span>!rank in #general</span
-                                        ><span class="ke">!rank works in #bot-commands</span>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-quotas">
+                                        <div class="ui-quota">
+                                            <div><span>Timeout</span><b>4 / 10</b></div>
+                                            <div class="ui-qbar"><i style="width: 40%"></i></div>
+                                        </div>
+                                        <div class="ui-quota">
+                                            <div><span>Purge</span><b>2 / 5</b></div>
+                                            <div class="ui-qbar"><i style="width: 40%"></i></div>
+                                        </div>
+                                        <div class="ui-quota capped">
+                                            <div><span>Ban</span><b>3 / 3 Paused</b></div>
+                                            <div class="ui-qbar"><i style="width: 100%"></i></div>
+                                        </div>
                                     </div>
                                 </div>
-                                <h3><a href="/docs/features/command-rules/">Command rules</a></h3>
+                            </article>
+                            <article class="tile t6 tile-teal">
+                                <div class="tile-head">
+                                    <span class="tile-ico" aria-hidden="true"
+                                        ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                            ><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /><circle cx="9" cy="6" r="2" fill="currentColor" /><circle cx="15" cy="12" r="2" fill="currentColor" /><circle cx="11" cy="18" r="2" fill="currentColor" /></svg
+                                    ></span>
+                                    <h3><a href="/docs/features/command-rules/">Command rules</a></h3>
+                                </div>
                                 <p>Limit a built-in command to the channels and roles you choose</p>
+                                <div class="tv" aria-hidden="true">
+                                    <div class="ui-rules">
+                                        <div class="ui-rule deny">
+                                            <span class="ui-mark" aria-hidden="true">&times;</span>
+                                            <code>!rank</code>
+                                            <span>Blocked in <b>#general</b></span>
+                                        </div>
+                                        <div class="ui-rule allow">
+                                            <span class="ui-mark" aria-hidden="true">&#10003;</span>
+                                            <code>!rank</code>
+                                            <span>Allowed in <b>#bot-commands</b></span>
+                                        </div>
+                                    </div>
+                                </div>
                             </article>
                         </div>
                     </section>
@@ -461,8 +648,26 @@ const { title, description, graph, feature = false } = Astro.props
                         <div class="pf" id="pf"></div>
                     </section>
                     <section class="sec pad" id="run">
-                        <h2 class="rv">Run your own</h2>
-                        <p class="lead rv">Host it for one server, or as a public bot for many</p>
+                        <div class="run-head">
+                            <h2 class="rv">Run your own</h2>
+                            <p class="lead rv">Host it for one server, or as a public bot for many</p>
+                            <a
+                                class="more"
+                                href="/docs/self-hosting/overview/"
+                                >Read the full guide<svg
+                                    viewBox="0 0 24 24"
+                                    width="16"
+                                    height="16"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2.4"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    aria-hidden="true"
+                                >
+                                    <path d="M5 12h14M13 6l6 6-6 6" /></svg
+                            ></a>
+                        </div>
                         <ol class="stp" id="stp">
                             <li>
                                 <h3>Get the code</h3>
@@ -488,25 +693,11 @@ pnpm run start</code></pre>
                                 <p>Send <code>!ping</code> in your server. It should answer <code>Pong!</code></p>
                             </li>
                         </ol>
-                        <a
-                            class="more"
-                            href="/docs/self-hosting/overview/"
-                            >Read the full guide<svg
-                                viewBox="0 0 24 24"
-                                width="16"
-                                height="16"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2.4"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                aria-hidden="true"
-                            >
-                                <path d="M5 12h14M13 6l6 6-6 6" /></svg
-                        ></a>
                     </section>
                     <section class="sec pad" id="faq">
-                        <h2 class="rv">Questions</h2>
+                        <div class="faq-head">
+                            <h2 class="rv">Questions</h2>
+                        </div>
                         <div class="qs">
                             <details>
                                 <summary>Can I invite this bot to my server?</summary>
@@ -560,7 +751,9 @@ pnpm run start</code></pre>
                     </section>
                     <div class="end pad" id="end">
                         <div class="orb" id="orb"></div>
-                        <img class="endbot" src="/art/neonflux-bot-big.webp" alt="" loading="lazy" />
+                        <span class="end-stage">
+                            <img class="endbot" src="/art/neonflux-bot-big.webp" alt="" loading="lazy" />
+                        </span>
                         <h2 class="rv">If a bot is truly good, it can <span class="g">prove it</span></h2>
                         <div class="acts rv">
                             <a class="main" href={dashboardUrl}>Open dashboard</a
@@ -570,7 +763,7 @@ pnpm run start</code></pre>
                         </div>
                     </div>
                     <footer class="foot pad">
-                        <strong>NeonFlux, open source under Apache 2.0</strong
+                        <strong class="foot-brand"><BrandMark size={20} /><span>NeonFlux, open source under Apache 2.0</span></strong
                         ><a href="/docs/">Docs</a
                         ><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
                         ><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a>

@@ -18,11 +18,18 @@ const replies = ["Nobody home", "Still empty", "It was empty last time too", "Th
 const knock = document.getElementById("knock")
 const reply = document.getElementById("reply")
 let knocks = 0
+let clearHit = 0
 knock.addEventListener("click", () => {
     reply.textContent = replies[knocks % replies.length]
     knocks++
-    if (still()) return
+    clearTimeout(clearHit)
     knock.classList.remove("hit")
+    reply.classList.remove("pop")
     void knock.offsetWidth
     knock.classList.add("hit")
+    reply.classList.add("pop")
+    clearHit = setTimeout(() => {
+        knock.classList.remove("hit")
+        reply.classList.remove("pop")
+    }, 520)
 })

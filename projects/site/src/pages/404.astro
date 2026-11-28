@@ -1,7 +1,9 @@
 ---
 // A missing page, told in the homepage's language: Its sealed box stands open with nothing inside, and the robot has come to
 // look. The words say plainly what happened and where to go. Search engines skip the page
+import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
+import { dashboardUrl } from "../dashboard-url.js"
 import "../styles/docs.css"
 import "../styles/lost.css"
 
@@ -17,34 +19,41 @@ const sides = ["front", "right", "back", "left"]
         <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
         <script is:inline>
-            // Read before the first paint, with the same remembered choice as the homepage and docs
+            // Read before the first paint, with the same remembered choice and light clock as the homepage and docs
             ;(() => {
+                const root = document.documentElement
                 let stored = null
                 try {
                     stored = localStorage.getItem("nf.motion")
                 } catch {}
                 const still = stored ? stored !== "on" : matchMedia("(prefers-reduced-motion: reduce)").matches
-                document.documentElement.toggleAttribute("data-still", still)
+                root.toggleAttribute("data-still", still)
+                root.style.setProperty("--t", `${Date.now() % 86400000}ms`)
             })()
         </script>
     </head>
     <body>
         <div class="ambient" aria-hidden="true"><i class="glow a"></i><i class="glow b"></i><i class="glow c"></i><i class="motes"></i></div>
+        <a class="skip" href="#main">Skip to the page</a>
         <header class="bar">
-            <a class="logo" href="/">Neon<span>Flux</span></a>
+            <a class="logo" href="/"><BrandMark size={24} /><span>Neon<span class="g">Flux</span></span></a>
+            <a class="lost-docs" href="/docs/">Docs</a>
             <div class="bar-end">
                 <button class="tog" id="tog" type="button" role="switch" aria-checked="true" aria-label="Animations">
                     <i></i><span>Animations</span>
                 </button>
+                <a class="out" href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a>
+                <a class="out bar-cta" href={dashboardUrl}>Dashboard</a>
             </div>
         </header>
-        <main class="lost">
+        <main class="lost" id="main" tabindex="-1">
             <div class="lost-words">
                 <h1>Nothing in this box</h1>
                 <p>This page doesn't exist. The address may be old or mistyped</p>
                 <nav class="lost-ways" aria-label="Where to go next">
                     <a class="way-main" href="/">Go to the homepage</a>
                     <a class="way-alt" href="/docs/">Read the docs</a>
+                    <a class="way-alt way-dash" href={dashboardUrl}>Open dashboard</a>
                 </nav>
             </div>
             <div class="scene">

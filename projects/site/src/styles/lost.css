@@ -9,6 +9,10 @@
     align-items: center;
     gap: clamp(16px, 4vw, 64px);
     min-height: calc(100dvh - var(--bar));
+    overflow-x: clip;
+}
+.lost:focus {
+    outline: none;
 }
 .lost-words h1 {
     margin: 0;
@@ -36,42 +40,87 @@
     font-weight: 600;
     text-decoration: none;
     transition:
+        background 180ms var(--ease),
+        border-color 180ms var(--ease),
         box-shadow 180ms var(--ease),
         color 180ms var(--ease),
-        translate 180ms var(--ease);
+        transform 180ms var(--ease);
 }
 .way-main {
     color: #fff;
-    background: radial-gradient(73% 138% at 50% 0%, #6d63ff 50%, #5a3fd8);
+    border: 1px solid rgb(162 152 255 / 0.58);
+    background: radial-gradient(78% 145% at 50% 0%, #746bff 0%, #5b43e8 66%, #412cc2 100%);
     box-shadow:
-        inset 0 1px 0 #ffffff40,
-        0 10px 28px #5a3fd859;
+        inset 0 1px 0 rgb(255 255 255 / 0.45),
+        0 8px 24px -4px rgb(98 76 245 / 0.48);
 }
 .way-alt {
     color: var(--ink);
-    background: #ffffff0a;
-    box-shadow: inset 0 0 0 1px #ffffff24;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.11), rgb(255 255 255 / 0.04));
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.2),
+        inset 0 0 0 1px rgb(168 190 255 / 0.22);
+}
+.way-dash {
+    display: none;
+}
+@media (max-width: 760px) {
+    .way-dash {
+        display: inline-flex;
+    }
 }
 @media (hover: hover) {
-    .lost-ways a:hover {
-        translate: 0 -1px;
+    .way-main:hover {
+        transform: translateY(-2px);
+        border-color: rgb(206 218 255 / 0.78);
+        background: radial-gradient(82% 145% at 50% 0%, #867dff 0%, #6850f5 62%, #4a34d4 100%);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.62),
+            0 12px 32px -4px rgb(112 96 255 / 0.68),
+            0 0 24px -2px rgb(138 112 255 / 0.45);
+    }
+    .lost:has(.way-main:hover) .wall,
+    .lost:has(.way-main:hover) .lid {
+        background: linear-gradient(170deg, #9aadff3c, #8462f028 55%, #7fb4ff42);
+        box-shadow:
+            inset 0 0 0 1.5px #c8dbffba,
+            inset 0 0 calc(var(--s) * 0.22) #9c8cff48,
+            0 0 28px -6px #7f94ff48;
+    }
+    .lost:has(.way-main:hover) .floor {
+        transform: scale(1.1);
+        background:
+            radial-gradient(closest-side, rgb(0 0 0 / 0.52), transparent 58%),
+            radial-gradient(closest-side, #867dff6b, #4d80ff34 55%, transparent);
     }
     .way-alt:hover {
-        color: var(--bright);
-        box-shadow: inset 0 0 0 1px #ffffff4d;
+        transform: translateY(-2px);
+        color: #fff;
+        background: linear-gradient(180deg, rgb(124 156 255 / 0.24), rgb(110 92 240 / 0.14));
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.34),
+            inset 0 0 0 1px rgb(157 188 255 / 0.65),
+            0 12px 28px -6px rgb(4 6 20 / 0.68),
+            0 0 24px -4px rgb(110 160 255 / 0.34);
     }
+}
+.lost-ways a:active {
+    transform: translateY(0) scale(0.98);
 }
 
 /* The scene: The box turns slowly, open at the top, and shows through its own glass walls */
 .scene {
-    --s: min(calc(250px * var(--fs)), 25vw);
+    --s: min(calc(228px * var(--fs)), 18.5vw);
     display: grid;
     justify-items: center;
-    gap: calc(10px * var(--fs));
+    gap: calc(12px * var(--fs));
+    max-width: 100%;
+    overflow: visible;
 }
 .stage {
     position: relative;
     width: calc(var(--s) * 2.2);
+    max-width: 100%;
     height: calc(var(--s) * 2.3);
     padding: 0;
     border: 0;
@@ -79,6 +128,10 @@
     background: none;
     cursor: pointer;
     perspective: calc(var(--s) * 4.2);
+    transition: transform 220ms var(--ease);
+}
+.stage:focus-visible {
+    outline: none;
 }
 .floor {
     position: absolute;
@@ -88,7 +141,14 @@
     height: calc(var(--s) * 0.5);
     translate: -50% 0;
     border-radius: 50%;
-    background: radial-gradient(closest-side, #6d63ff47, #2f62c81f 55%, transparent);
+    background:
+        radial-gradient(closest-side, rgb(0 0 0 / 0.56), transparent 58%),
+        radial-gradient(closest-side, rgb(124 146 255 / 0.36), rgb(176 112 255 / 0.18) 54%, transparent);
+    box-shadow: 0 14px 36px -10px rgb(0 0 0 / 0.72);
+    transition:
+        transform 240ms var(--ease),
+        background 240ms var(--ease),
+        box-shadow 220ms var(--ease);
 }
 .tilt {
     position: absolute;
@@ -96,6 +156,7 @@
     display: block;
     transform-style: preserve-3d;
     transform: translateY(calc(var(--s) * 0.28)) rotateX(-20deg);
+    transition: transform 220ms var(--ease);
 }
 .crate {
     position: absolute;
@@ -130,6 +191,9 @@
         inset 0 0 calc(var(--s) * 0.16) #8d7dfb2e;
     outline: 1px solid transparent;
     transform-style: preserve-3d;
+    transition:
+        background 220ms var(--ease),
+        box-shadow 220ms var(--ease);
 }
 .wall b {
     font: 800 calc(var(--s) * 0.34) / 1 var(--display);
@@ -153,10 +217,16 @@
 .left {
     transform: rotateY(-90deg) translateZ(calc(var(--s) / 2));
 }
-/* A little light on the floor of the box, which only shows how empty it is */
+/* A faint dried-flux sheen on the floor of the open box, showing it is empty */
 .base {
     transform: rotateX(90deg) translateZ(calc(var(--s) / -2));
-    background: radial-gradient(closest-side, #b9c8ff6b, #6d63ff26 60%, #161a3acc);
+    background: radial-gradient(
+        closest-side at 48% 52%,
+        rgb(174 202 255 / 0.42),
+        rgb(164 114 255 / 0.24) 44%,
+        rgb(255 122 192 / 0.12) 68%,
+        rgb(20 24 54 / 0.86)
+    );
 }
 /* The lid stands open, leaning back on the box's back edge */
 .lid {
@@ -164,6 +234,48 @@
         translateY(calc(var(--s) / -2));
     background: linear-gradient(170deg, #7c8cff40, #6d4fd026);
 }
+@media (hover: hover) {
+    .stage:hover {
+        transform: translateY(-4px) scale(1.02);
+    }
+    .stage:hover .tilt {
+        transform: translateY(calc(var(--s) * 0.28)) rotateX(-17deg);
+    }
+    .stage:hover .wall,
+    .stage:hover .lid {
+        background: linear-gradient(170deg, #9aadff44, #8462f02c 55%, #7fb4ff4a);
+        box-shadow:
+            inset 0 0 0 1.5px #d4e3ffcc,
+            inset 0 0 calc(var(--s) * 0.22) #9c8cff52,
+            0 0 26px -6px #7f94ff48;
+    }
+    .stage:hover .floor {
+        transform: scale(1.14);
+        background:
+            radial-gradient(closest-side, rgb(0 0 0 / 0.5), transparent 58%),
+            radial-gradient(closest-side, #867dff75, #4d80ff38 55%, transparent);
+    }
+}
+.stage:active {
+    transform: translateY(1px) scale(0.975);
+}
+.stage:focus-visible .wall,
+.stage:focus-visible .lid {
+    box-shadow:
+        inset 0 0 0 2px #dce8ff,
+        inset 0 0 calc(var(--s) * 0.24) #8faeff66,
+        0 0 28px -4px #9dbcff7a;
+}
+.stage:focus-visible .floor {
+    transform: scale(1.18);
+    background:
+        radial-gradient(closest-side, rgb(0 0 0 / 0.48), transparent 58%),
+        radial-gradient(closest-side, #9dbcff90, #6d63ff48 60%, transparent);
+    box-shadow:
+        0 0 0 2px rgb(157 188 255 / 0.65),
+        0 14px 36px -10px rgb(0 0 0 / 0.72);
+}
+
 /* Dust rises out of the open box */
 .spark {
     position: absolute;
@@ -235,7 +347,7 @@
         transform: translateY(calc(var(--s) * -0.035)) rotate(1.5deg);
     }
 }
-/* A knock jolts the box and makes the robot jump */
+/* A knock jolts the box, flashes its glass walls, pulses the floor and makes the robot jump */
 .stage.hit .tilt {
     animation: knock-box 420ms cubic-bezier(0.3, 0.7, 0.2, 1);
 }
@@ -247,12 +359,83 @@
         transform: translateY(calc(var(--s) * 0.28)) rotateX(-20deg) rotateZ(1.8deg);
     }
 }
+.stage.hit .visitor {
+    animation: visitor-jump 480ms cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+@keyframes visitor-jump {
+    0% {
+        transform: translateY(0) scale(1, 1) rotate(0deg);
+    }
+    18% {
+        transform: translateY(3px) scale(1.06, 0.92) rotate(-2deg);
+    }
+    48% {
+        transform: translateY(calc(var(--s) * -0.2)) scale(0.96, 1.06) rotate(5deg);
+    }
+    76% {
+        transform: translateY(2px) scale(1.03, 0.96) rotate(-1.5deg);
+    }
+    100% {
+        transform: translateY(0) scale(1, 1) rotate(0deg);
+    }
+}
+.stage.hit .wall,
+.stage.hit .lid {
+    animation: wall-flash 420ms var(--ease);
+}
+@keyframes wall-flash {
+    0%,
+    100% {
+        box-shadow:
+            inset 0 0 0 1.5px #a9c0ff8c,
+            inset 0 0 calc(var(--s) * 0.16) #8d7dfb2e;
+    }
+    30% {
+        box-shadow:
+            inset 0 0 0 2px #eef4ff,
+            inset 0 0 calc(var(--s) * 0.3) #9ebcff90,
+            0 0 36px 2px #86a0ff78;
+    }
+}
+.stage.hit .floor {
+    animation: floor-pulse 420ms var(--ease);
+}
+@keyframes floor-pulse {
+    30% {
+        transform: scale(1.24);
+        background:
+            radial-gradient(closest-side, rgb(0 0 0 / 0.46), transparent 58%),
+            radial-gradient(closest-side, #9dbcff99, #6d63ff4d 58%, transparent);
+    }
+}
 .reply {
     min-height: 1.5em;
     margin: 0;
     color: var(--soft);
     font-size: calc(18px * var(--fs));
     text-align: center;
+    transition:
+        color 220ms var(--ease),
+        text-shadow 220ms var(--ease);
+}
+.reply.pop {
+    color: var(--bright);
+    text-shadow: 0 0 18px rgb(157 188 255 / 0.6);
+    animation: reply-pop 340ms var(--ease);
+}
+@keyframes reply-pop {
+    0% {
+        opacity: 0.4;
+        transform: translateY(5px) scale(0.96);
+    }
+    60% {
+        opacity: 1;
+        transform: translateY(-1px) scale(1.02);
+    }
+    100% {
+        opacity: 1;
+        transform: none;
+    }
 }
 html[data-still] :is(.crate, .spark, .visitor) {
     animation-play-state: paused;
@@ -263,13 +446,50 @@ html[data-still] .crate {
 html[data-still] .spark {
     opacity: 0.5;
 }
+html[data-still] .lost-ways a:hover,
+html[data-still] .lost-ways a:active,
+html[data-still] .stage:hover,
+html[data-still] .stage:active,
+html[data-still] .stage:hover .floor,
+html[data-still] .stage:focus-visible .floor,
+html[data-still] .lost:has(.way-main:hover) .floor,
+html[data-still] .lost:has(.way-main:focus-visible) .floor {
+    transform: none;
+}
+.lost:has(.way-main:focus-visible) .wall,
+.lost:has(.way-main:focus-visible) .lid {
+    box-shadow:
+        inset 0 0 0 1.5px #c8dbffba,
+        inset 0 0 calc(var(--s) * 0.22) #9c8cff48,
+        0 0 28px -6px #7f94ff48;
+}
+html[data-still] .stage:hover .tilt {
+    transform: translateY(calc(var(--s) * 0.28)) rotateX(-20deg);
+}
+/* With animations off, knocking still gives clear luminous wall glow and reply highlight without motion */
+html[data-still] .stage.hit .tilt,
+html[data-still] .stage.hit .visitor,
+html[data-still] .stage.hit .floor,
+html[data-still] .reply.pop {
+    animation: none;
+}
+html[data-still] .stage.hit .wall,
+html[data-still] .stage.hit .lid {
+    animation: none;
+    box-shadow:
+        inset 0 0 0 2px #eef4ff,
+        inset 0 0 calc(var(--s) * 0.28) #9ebcff80,
+        0 0 32px 0 #86a0ff66;
+}
 @media (max-width: 860px) {
     .lost {
         grid-template-columns: minmax(0, 1fr);
         align-content: center;
         justify-items: center;
         text-align: center;
-        gap: 6px;
+        gap: 28px;
+        padding-top: calc(36px * var(--fs));
+        padding-bottom: calc(48px * var(--fs));
     }
     .lost-words p {
         margin-inline: auto;
@@ -278,8 +498,8 @@ html[data-still] .spark {
         justify-content: center;
     }
     .scene {
-        --s: min(132px, 33vw);
-        margin-top: 14px;
+        --s: min(132px, 31vw);
+        margin-top: 26px;
     }
     .visitor {
         left: -5%;

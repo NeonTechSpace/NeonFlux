@@ -170,6 +170,21 @@ export const featureDocs = (feature) =>
     feature.docs?.map(([slug, label]) => [`/docs/features/${slug}/`, label]) ?? [
         [`/docs/features/${feature.d}/`, "All the commands for this"],
     ]
+const repoUrl = "https://github.com/NeonTechSpace/NeonFlux"
+// Extra docs and source links shown alongside featureDocs on feature pages
+export const featureExtraLinks = (feature) => {
+    if (feature.k === "mod")
+        return [
+            [`${repoUrl}/blob/main/projects/bot/src/moderation.ts`, "Read the code"],
+            [`${repoUrl}/blob/main/projects/bot/tests/moderation.test.ts`, "Read the tests"],
+        ]
+    if (feature.k === "roles")
+        return [
+            ["/docs/features/roles/#role-picker", "How the picker works"],
+            ["/docs/features/roles/#reaction-role-panels", "How reaction panels work"],
+        ]
+    return [[`${repoUrl}/tree/main/projects/bot/src`, "Read the code"]]
+}
 export const featureTitle = (feature) => `${feature.n} for Fluxer servers | NeonFlux`
 export const featureDescription = (feature) =>
     `${feature.l}. Part of NeonFlux, an open-source Fluxer bot you can host yourself`

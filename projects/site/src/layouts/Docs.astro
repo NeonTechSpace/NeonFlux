@@ -1,4 +1,5 @@
 ---
+import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardUrl } from "../dashboard-url.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
@@ -22,6 +23,11 @@ const graph = pageGraph([
 const holds = (group) => group.pages.some((page) => page.slug === slug)
 const shownPart = Math.max(nav.findIndex((section) => section.groups.some((group) => holds(group))), 0)
 const onHome = slug === "index"
+const activeSection = onHome ? undefined : nav.find((section) => section.groups.some((group) => holds(group)))
+const activeGroup = activeSection?.groups.find((group) => holds(group))
+const crumbParts = onHome
+    ? ["Documentation"]
+    : [activeSection?.title, activeGroup?.title].filter(Boolean)
 // The page under the pointer renders ahead, so moving between docs pages feels immediate
 const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagerness: "moderate" }] }
 ---
@@ -64,12 +70,52 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
         </script>
     </head>
     <body data-version={target.folder}>
-        <div class="ambient" aria-hidden="true"><i class="glow a"></i><i class="glow b"></i><i class="glow c"></i><i class="motes"></i></div>
+        <div class="ambient" aria-hidden="true">
+            <i class="glow a"></i>
+            <i class="glow b"></i>
+            <i class="glow c"></i>
+            <span class="flux-stream a"></span>
+            <span class="flux-stream b"></span>
+            <span class="flux-stream c"></span>
+            <span class="flux-stream d"></span>
+            <i class="motes"></i>
+            <i class="motes-near"></i>
+            <div class="flux-drops">
+                <svg width="0" height="0" focusable="false" aria-hidden="true">
+                    <defs>
+                        <radialGradient id="nf-drop-blue" cx="34%" cy="28%" r="68%">
+                            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+                            <stop offset="32%" stop-color="#8ab8ff" stop-opacity="0.72" />
+                            <stop offset="72%" stop-color="#4e7cff" stop-opacity="0.34" />
+                            <stop offset="100%" stop-color="#3548c2" stop-opacity="0" />
+                        </radialGradient>
+                        <radialGradient id="nf-drop-violet" cx="34%" cy="28%" r="68%">
+                            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+                            <stop offset="34%" stop-color="#c9a4ff" stop-opacity="0.72" />
+                            <stop offset="72%" stop-color="#9664ff" stop-opacity="0.34" />
+                            <stop offset="100%" stop-color="#5d38c4" stop-opacity="0" />
+                        </radialGradient>
+                        <radialGradient id="nf-drop-rose" cx="34%" cy="28%" r="68%">
+                            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+                            <stop offset="34%" stop-color="#ffaad6" stop-opacity="0.72" />
+                            <stop offset="72%" stop-color="#ff6cb8" stop-opacity="0.34" />
+                            <stop offset="100%" stop-color="#b83b84" stop-opacity="0" />
+                        </radialGradient>
+                    </defs>
+                </svg>
+                <span class="flux-drop" style="--side:left;--lane:0.18;--size:22px;--for:26s;--delay:4s;--sway:16px;--turn:44deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-blue)" /></svg></span>
+                <span class="flux-drop" style="--side:left;--lane:0.62;--size:14px;--for:22s;--delay:13s;--sway:-12px;--turn:-38deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-violet)" /></svg></span>
+                <span class="flux-drop" style="--side:left;--lane:0.42;--size:18px;--for:30s;--delay:19s;--sway:14px;--turn:56deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-rose)" /></svg></span>
+                <span class="flux-drop" style="--side:right;--lane:0.24;--size:24px;--for:28s;--delay:7s;--sway:-18px;--turn:-48deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-violet)" /></svg></span>
+                <span class="flux-drop" style="--side:right;--lane:0.72;--size:16px;--for:24s;--delay:16s;--sway:14px;--turn:42deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-blue)" /></svg></span>
+                <span class="flux-drop" style="--side:right;--lane:0.48;--size:19px;--for:32s;--delay:23s;--sway:-13px;--turn:-52deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-rose)" /></svg></span>
+            </div>
+        </div>
         <a class="skip" href="#content">Skip to the page</a>
         <header class="bar" id="bar">
             <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="side">Menu</button>
-            <a class="logo" href="/">Neon<span>Flux</span></a>
-            <a class="here" href={target.base}>Docs</a>
+            <a class="logo" href="/"><BrandMark size={24} /><span>Neon<span class="g">Flux</span></span></a>
+            <a class="here" href={target.base} data-active="">Docs</a>
             <div class="bar-end">
                 <button class="find" id="find" type="button" aria-label="Search the docs" aria-haspopup="dialog">
                     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -83,7 +129,22 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
                 {
                     links.length > 1 ? (
                         <details class="ver" id="ver">
-                            <summary>{target.label}</summary>
+                            <summary>
+                                <span>{target.label}</span>
+                                <svg
+                                    viewBox="0 0 24 24"
+                                    width="14"
+                                    height="14"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2.4"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    aria-hidden="true"
+                                >
+                                    <path d="M6 9l6 6 6-6" />
+                                </svg>
+                            </summary>
                             <nav aria-label="Documentation version">
                                 {links.map((link) => (
                                     <a href={link.href} aria-current={link.current ? "true" : undefined}>
@@ -100,9 +161,11 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
                     <i></i><span>Animations</span>
                 </button>
                 <a class="out" href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a>
-                <a class="out" href={dashboardUrl}>Dashboard</a>
+                <a class="out bar-cta" href={dashboardUrl}>Dashboard</a>
             </div>
+            <i class="read-progress" aria-hidden="true"></i>
         </header>
+        <div class="side-scrim" id="side-scrim" aria-hidden="true"></div>
         <div class="frame">
             <aside class="side" id="side">
                 <div class="parts" role="tablist" aria-label="Part of the docs" data-at={shownPart}>
@@ -236,15 +299,29 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
                     !target.isDefault && (
                         <p class="older" data-pagefind-ignore>
                             {target.channel === "nightly"
-                                ? "These pages follow the newest code, which may change before a Stable release."
-                                : `These pages describe ${target.label}, which is not the newest version.`}{" "}
+                                ? "These pages follow the newest code, which may change before a Stable release"
+                                : `These pages describe ${target.label}, which is not the newest version`}{" "}
                             <a href={links[0].href}>Read the {targets[0].label} docs</a>
                         </p>
                     )
                 }
                 <article class="prose">
-                    <h1>{title}</h1>
-                    <p class="lede">{description}</p>
+                    <div class="prose-head">
+                        {
+                            crumbParts.length > 0 && (
+                                <p class="prose-eyebrow" data-pagefind-ignore>
+                                    {crumbParts.map((part, i) => (
+                                        <>
+                                            {i > 0 && <span class="eyebrow-sep" aria-hidden="true">/</span>}
+                                            <span>{part}</span>
+                                        </>
+                                    ))}
+                                </p>
+                            )
+                        }
+                        <h1>{title}</h1>
+                        <p class="lede">{description}</p>
+                    </div>
                     <slot />
                 </article>
                 {
@@ -287,12 +364,34 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
             NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer
         </footer>
         <dialog class="search" id="search" aria-label="Search the docs">
-            <form method="dialog" class="search-head">
-                <input id="q" type="search" placeholder="Search these docs" autocomplete="off" aria-label="Search these docs" />
+            <form method="dialog" class="search-head" id="search-form">
+                <div class="search-field">
+                    <svg class="search-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"></circle>
+                        <path d="m16.5 16.5 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        ></path>
+                    </svg>
+                    <input
+                        id="q"
+                        type="search"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded="false"
+                        aria-controls="hits"
+                        placeholder="Search these docs"
+                        autocomplete="off"
+                        aria-label="Search these docs"
+                    />
+                </div>
                 <button type="submit">Close</button>
             </form>
             <p class="search-state" id="state" role="status"></p>
-            <ul class="hits" id="hits"></ul>
+            <ul class="hits" id="hits" role="listbox" aria-label="Search results"></ul>
+            <div class="search-foot" aria-hidden="true">
+                <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move</span>
+                <span><kbd>Enter</kbd> Open</span>
+                <span><kbd>Esc</kbd> Close</span>
+            </div>
         </dialog>
         <script src="../scripts/docs.js"></script>
     </body>
