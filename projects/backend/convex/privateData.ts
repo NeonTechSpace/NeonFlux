@@ -28,8 +28,8 @@ import { ringWork } from "./workSignal.ts"
 // read, never with the viewer's sign-in. A passed check serves views for a short window, and every view that returns data is recorded
 // in the audit log with its kind and subject member, never its content
 
-/** How long the bot has to answer an access check */
-export const PRIVATE_CHECK_MS = 60000
+/** How long the bot has to answer an access check (leaves headroom past Convex's 60-second socket inactivity timeout plus 30-second fallback polling) */
+export const PRIVATE_CHECK_MS = 120000
 /** How long a passed check serves views, so paging needs no check per page. A removed role stops access at the next check */
 export const PRIVATE_ACCESS_MS = 120000
 /** A new check waits this long after the previous one, so a refused viewer cannot keep the bot reading Fluxer */

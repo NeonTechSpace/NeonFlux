@@ -33,8 +33,8 @@ import { structureEntry } from "./structureValidators.ts"
 // the bot lists only what that manager can see, and a save checks Manage channels in each channel the manager changes. A save is
 // claimed before the bot writes anything, so a lost answer never makes the bot write it twice
 
-/** How long the bot has to answer a request */
-export const STRUCTURE_MS = 60000
+/** How long the bot has to answer a request (leaves headroom past Convex's 60-second socket inactivity timeout plus 30-second fallback polling) */
+export const STRUCTURE_MS = 120000
 /** A new read waits this long after the previous one, so the refresh button cannot keep the bot reading Fluxer */
 export const STRUCTURE_INTERVAL_MS = 10000
 /** How long a claimed save may write, and how long after that an unconfirmed save counts as uncertain */

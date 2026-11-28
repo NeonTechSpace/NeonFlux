@@ -45,8 +45,8 @@ import { alertActions, type AlertAction } from "@neonflux/contracts/alerts"
 import { alertKinds } from "./alertsDomain.ts"
 import { metadataTypes } from "./metadataLogsDomain.ts"
 
-/** How long the bot has to answer a dashboard permission check */
-export const SETUP_CHECK_MS = 60000
+/** How long the bot has to answer a dashboard permission check (leaves headroom past Convex's 60-second socket inactivity timeout plus 30-second fallback polling) */
+export const SETUP_CHECK_MS = 120000
 /** A new check waits this long after the previous one, so the refresh button cannot keep the bot reading Fluxer */
 export const SETUP_CHECK_INTERVAL_MS = 10000
 

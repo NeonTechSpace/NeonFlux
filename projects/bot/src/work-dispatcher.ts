@@ -17,7 +17,7 @@ import { warnFailure } from "./contained.ts"
 export const workKinds = ServiceWorkKind.literals
 /** Without any other trigger while push is healthy, the dispatcher runs a safety pass this often */
 export const workSafetyPollMs = 600000
-/** Fallback safety interval when the real-time work signal subscription is unavailable (below the 60-second dashboard check expiry) */
+/** Fallback safety interval when the real-time work signal subscription is unavailable (with Convex's 60-second inactivity timeout, stays under the two-minute dashboard check expiry) */
 export const workDegradedPollMs = 30000
 // Passes start at least this far apart, so a stream of new work costs at most one dispatch call every three seconds
 export const workMinGapMs = 3000

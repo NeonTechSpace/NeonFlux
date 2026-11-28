@@ -254,6 +254,8 @@ test("A check the bot does not answer in time fails, its late answer is dropped 
     })
     now += PRIVATE_CHECK_MS + PRIVATE_ACCESS_MS
     await t.mutation(internal.privateData.cleanup, { serverId: "10", userId: "20" })
+    // Refresh the session past the 5-minute admission lease before querying privateData.access
+    await t.action(api.dashboard.refresh, { sessionToken: args.sessionToken })
     assert.equal((await t.query(api.privateData.access, args)).check, null)
 })
 

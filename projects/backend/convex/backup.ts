@@ -1783,8 +1783,8 @@ export const work = serviceMutation({
 // The restore job of each server. A preview makes the same plan a chat restore would run, on fresh native evidence, and keeps only the latest
 // unconfirmed plan, with the DM message that carries its archive, so the owner can page it in chat and refresh it from the website. The
 // owner confirms that plan on the website too, and the bot then runs it 20 items a pass
-/** How long the bot has to answer a website refresh */
-export const BACKUP_PREVIEW_MS = 60000
+/** How long the bot has to answer a website refresh (leaves headroom past Convex's 60-second socket inactivity timeout plus 30-second fallback polling) */
+export const BACKUP_PREVIEW_MS = 120000
 /** A new refresh waits this long after the previous one, so the refresh button cannot keep the bot reading Fluxer and the archive */
 export const BACKUP_PREVIEW_INTERVAL_MS = 10000
 /** The items the website lists at a time */
