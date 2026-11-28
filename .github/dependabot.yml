@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /projects
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # Catalog-pinned toolchain majors change deliberately together
+    ignore:
+      - dependency-name: effect
+      - dependency-name: convex
+        update-types: ['version-update:semver-major']
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+    groups:
+      npm:
+        patterns: ['*']
