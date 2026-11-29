@@ -196,6 +196,7 @@ export const SuggestionsWorkResult = Schema.Union([
     }),
     Schema.Struct({ type: Schema.Literal("reaction-sync"), differing: List(Id, SUGGESTIONS_REACTORS) }),
     Schema.Struct({ type: Schema.Literal("reaction-sweep"), cleared: Int(), cursor: optional(Cursor) }),
+    Schema.Struct({ type: Schema.Literal("destination"), enabled: Schema.Boolean, channelId: optional(Id) }),
 ])
 export type SuggestionsWorkResult = typeof SuggestionsWorkResult.Type
 export const SuggestionsContext = EventsContext
@@ -262,7 +263,7 @@ export type SuggestionsManageRequest = typeof SuggestionsManageRequest.Type
 export const SuggestionsMemberRequest = Schema.Struct({
     ...source,
     operation: Schema.Union([
-        Schema.Struct({ type: Schema.Literal("submit"), text: Text(2000) }),
+        Schema.Struct({ type: Schema.Literal("submit"), text: Text(2000), threadId: optional(Id) }),
         Schema.Struct({ type: Schema.Literal("vote"), suggestionNo: Int(1), choice: SuggestionsVoteChoice }),
         Schema.Struct({
             type: Schema.Literal("withdraw"),
@@ -297,6 +298,8 @@ export const SuggestionsWorkRequest = Schema.Struct({
             context: SuggestionsCardContext,
         }),
         Schema.Struct({ type: Schema.Literal("defer"), binding: SuggestionsCardBinding }),
+        /** Whether suggestions are on and which channel holds them, so new forum posts cost no backend read elsewhere */
+        Schema.Struct({ type: Schema.Literal("destination") }),
         /** One page of the posted cards of open suggestions, which tell the bot which reactions are votes */
         Schema.Struct({ type: Schema.Literal("card-index"), cursor: optional(Cursor) }),
         /** Every reaction of one choice, or of both, was cleared from a card at observedAt. The bot goes on with each cursor */

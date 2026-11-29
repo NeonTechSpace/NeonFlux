@@ -21,7 +21,7 @@ import { SuggestionsStoreError, type SuggestionsStore } from "./suggestion-store
 import { readSuggestionParticipant, readSuggestionDestination } from "./suggestion-permissions.ts"
 import { SuggestionsHandlingError } from "./suggestions.ts"
 import { forgetSuggestionCards, recountSuggestion, type SuggestionRecountPosition } from "./suggestion-reactions.ts"
-import { ensureSuggestionTags, readSuggestionForum } from "./suggestion-forum.ts"
+import { ensureSuggestionTags, readSuggestionForum, rememberSuggestionDestination } from "./suggestion-forum.ts"
 import { readChannelParent, readCommandChannel } from "./channel-parents.ts"
 import { publishingMessageContent } from "./publishing-content.ts"
 import { verifyPublishingMessage } from "./publishing-permissions.ts"
@@ -449,6 +449,7 @@ export function handleSuggestionCommand(
         if (result.duplicate) return
         // A staff change can open, close or replace cards, so the next vote reaction reads them again
         forgetSuggestionCards(client, serverId)
+        if (result.type === "settings") yield* rememberSuggestionDestination(client, serverId, result.settings)
         if (worker) yield* worker.notify()
         if (result.type === "settings") {
             const where = result.settings.channelId

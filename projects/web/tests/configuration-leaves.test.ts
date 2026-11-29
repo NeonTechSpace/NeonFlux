@@ -696,6 +696,36 @@ test("Level-up messages are off, where members level up or in one picked channel
         null,
     )
 })
+test("Leveling reward role mode defaults to stack and switches between stack and replace", async () => {
+    const base = {
+        enabled: true,
+        xpPerMessage: 10,
+        cooldownSeconds: 60,
+        excludedChannelIds: [],
+        excludedRoleIds: [],
+        revision: 2,
+        mappingRevision: 4,
+        scoreEpoch: 1,
+        mappings: [],
+    }
+    const { ui, calls } = setup(LevelingSettings, "leveling", { settings: base })
+    const form = section(ui, "Leveling")
+    const select = form.getByLabelText("Reward role mode") as HTMLSelectElement
+    assert.equal(select.value, "stack")
+    fireEvent.change(select, { target: { value: "replace" } })
+    await submit(form)
+    assert.equal((calls[0]?.operation as { patch: { rewardMode?: string } }).patch.rewardMode, "replace")
+    cleanup()
+
+    const saved = setup(LevelingSettings, "leveling", { settings: { ...base, rewardMode: "replace" } })
+    const savedForm = section(saved.ui, "Leveling")
+    const savedSelect = savedForm.getByLabelText("Reward role mode") as HTMLSelectElement
+    assert.equal(savedSelect.value, "replace")
+    fireEvent.change(savedSelect, { target: { value: "stack" } })
+    await submit(savedForm)
+    assert.equal((saved.calls[0]?.operation as { patch: { rewardMode?: string } }).patch.rewardMode, "stack")
+    cleanup()
+})
 test("Level reward mapping edits retain the dedicated mapping revision", async () => {
     const { ui, calls } = setup(LevelingSettings, "leveling", {
         settings: {

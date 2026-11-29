@@ -251,6 +251,8 @@ test("Configuration validates finite limits, source bindings and independent pol
         { excludedChannelIds: Array.from({ length: 501 }, (_, i) => String(i + 1)) },
         { onlyChannelIds: Array.from({ length: 501 }, (_, i) => String(i + 1)) },
         { excludedRoleIds: Array.from({ length: 251 }, (_, i) => String(i + 1)) },
+        { rewardMode: "swap" },
+        { rewardMode: null },
         { unknown: true },
     ])
         await status(await f.manage({ type: "settings", expectedRevision: 2, patch } as LevelingManageOperation), 400)
@@ -1429,4 +1431,268 @@ test("A crashed pass keeps its account dirty and a reset re-marks it for a fresh
     assert.deepEqual(await read(await f.checkpoint(page)), { type: "progress", recorded: false })
     const state = (await f.db.run((c) => c.db.query("levelingSettings").first()))!
     assert.equal(state.dirty, 1)
+})
+
+test("Replace reward mode grants only the highest earned reward, swaps out NeonFlux-owned lower rewards and never removes unrelated or unowned roles", async (t) => {
+    const f = fixture(t)
+    await read(
+        await f.manage({ type: "settings", expectedRevision: 1, patch: { enabled: true, rewardMode: "replace" } }),
+    )
+    await read(await f.mappings(3))
+    // Track the member's live Fluxer roles, including an unrelated role (60) and a manually assigned level-1 role (40) on user 21
+    const applyPass = async (userId: string, held: Set<string>, epoch = joinedAt) => {
+        const account = await f.page(userId)
+        for (const ref of account.refs) {
+            if (ref.joinedAt === epoch) continue
+            assert.deepEqual(
+                await read(
+                    await f.work({
+                        type: "skip",
+                        userId,
+                        mark: account.mark,
+                        roleId: ref.roleId,
+                        joinedAt: ref.joinedAt,
+                        observedAt: f.now(),
+                        currentJoinedAt: epoch,
+                    }),
+                ),
+                { type: "progress", recorded: true },
+            )
+        }
+        const actions: Array<{ action: string; roleId: string }> = []
+        for (let index = 0; index < account.targets.length; index++) {
+            const context = { ...native([...held], userId), joinedAt: epoch },
+                evaluated = await read(await f.evaluate(account, index, context))
+            if (!evaluated.grant) continue
+            await f.apply(evaluated.grant, context)
+            actions.push({ action: evaluated.grant.action, roleId: evaluated.grant.roleId })
+            if (evaluated.grant.action === "add") held.add(evaluated.grant.roleId)
+            else held.delete(evaluated.grant.roleId)
+        }
+        await read(await f.checkpoint(account))
+        return { account, actions }
+    }
+
+    // Level 1 grants role 40, keeping unrelated role 60 untouched
+    const held = new Set<string>(["60"])
+    await read(await f.adjust(100))
+    const first = await applyPass("20", held)
+    assert.deepEqual(first.actions, [{ action: "add", roleId: "40" }])
+    assert.deepEqual([...held].sort(), ["40", "60"])
+
+    // Level 2 via XP award adds role 41 and removes NeonFlux-owned role 40 while keeping role 60
+    await read(await f.manage({ type: "settings", expectedRevision: 2, patch: { xpPerMessage: 100 } }))
+    await read(await f.adjust(350))
+    const leveled = await read(await f.award(f.candidate("20")))
+    assert.equal(leveled.awarded, true)
+    assert.equal(leveled.profile.level, 2)
+    assert.equal(leveled.rewardQueued, true)
+    const second = await applyPass("20", held)
+    assert.deepEqual(second.actions, [
+        { action: "add", roleId: "41" },
+        { action: "remove", roleId: "40" },
+    ])
+    assert.deepEqual([...held].sort(), ["41", "60"])
+
+    // Level 3 swaps 41 -> 42 without ever re-evaluating 40
+    await read(await f.adjust(900))
+    const third = await applyPass("20", held)
+    assert.deepEqual(
+        third.account.targets.map((target: { roleId: string }) => target.roleId),
+        ["42", "41"],
+    )
+    assert.deepEqual(third.actions, [
+        { action: "add", roleId: "42" },
+        { action: "remove", roleId: "41" },
+    ])
+    assert.deepEqual([...held].sort(), ["42", "60"])
+
+    // Rejoin at level 3 retires departed ownership and grants only role 42 (not 40 or 41)
+    const rejoinedAt = new Date(f.now() + 1000).toISOString()
+    f.advance(60000)
+    await read(await f.manage({ type: "reconcile", userId: "20" }))
+    const rejoinedRoles = new Set<string>(["60"])
+    const rejoined = await applyPass("20", rejoinedRoles, rejoinedAt)
+    assert.deepEqual(
+        rejoined.account.targets.map((target: { roleId: string }) => target.roleId),
+        ["42"],
+    )
+    assert.deepEqual(rejoined.actions, [{ action: "add", roleId: "42" }])
+    assert.deepEqual([...rejoinedRoles].sort(), ["42", "60"])
+
+    // A manually assigned lower reward role (owned: false) and a co-owned role (another consumer) are never removed
+    const manualHeld = new Set<string>(["40", "60"])
+    await read(await f.adjust(100, "21"))
+    assert.deepEqual((await applyPass("21", manualHeld)).actions, [])
+    await read(await f.adjust(400, "21"))
+    assert.deepEqual((await applyPass("21", manualHeld)).actions, [{ action: "add", roleId: "41" }])
+    assert.deepEqual([...manualHeld].sort(), ["40", "41", "60"])
+    // Co-owned role 41 kept when autorole also desires it, even when user 21 reaches level 3
+    await f.db.run(async (ctx) => {
+        const ownerRow = (await ctx.db
+            .query("roleOwnership")
+            .withIndex("by_server_member_role", (q) =>
+                q.eq("serverId", "1").eq("userId", "21").eq("joinedAt", joinedAt).eq("roleId", "41"),
+            )
+            .unique())!
+        await ctx.db.insert("roleReferences", {
+            serverId: "1",
+            consumerKey: "autorole:1",
+            roleId: "41",
+            configuration: false,
+            desired: true,
+            ownershipId: ownerRow._id,
+            createdAt: f.now(),
+        })
+    })
+    await read(await f.adjust(900, "21"))
+    assert.deepEqual((await applyPass("21", manualHeld)).actions, [{ action: "add", roleId: "42" }])
+    assert.deepEqual([...manualHeld].sort(), ["40", "41", "42", "60"])
+    const user21LevelRefs = (await f.db.run((c) => c.db.query("roleReferences").collect())).filter(
+        (ref) => !ref.configuration && ref.consumerKey === "level" && ref.userId === "21",
+    )
+    assert.deepEqual(
+        user21LevelRefs.map((ref) => ref.roleId),
+        ["42"],
+    )
+})
+
+test("Switching reward mode, unmapping or remapping in replace mode sweeps members cleanly and fences in-flight attempts", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    await read(await f.mappings(3))
+    await read(await f.adjust(900))
+    const held = new Set<string>()
+    const settle = async () => {
+        const account = await f.page("20")
+        const actions: Array<{ action: string; roleId: string }> = []
+        for (let index = 0; index < account.targets.length; index++) {
+            const context = native([...held]),
+                evaluated = await read(await f.evaluate(account, index, context))
+            if (!evaluated.grant) continue
+            await f.apply(evaluated.grant, context)
+            actions.push({ action: evaluated.grant.action, roleId: evaluated.grant.roleId })
+            if (evaluated.grant.action === "add") held.add(evaluated.grant.roleId)
+            else held.delete(evaluated.grant.roleId)
+        }
+        await read(await f.checkpoint(account))
+        return actions
+    }
+    // Default (absent rewardMode) stacks all three roles
+    assert.deepEqual(await settle(), [
+        { action: "add", roleId: "40" },
+        { action: "add", roleId: "41" },
+        { action: "add", roleId: "42" },
+    ])
+    assert.deepEqual([...held].sort(), ["40", "41", "42"])
+
+    // Switching to replace starts a sweep and removes NeonFlux-owned lower roles 40 and 41 while keeping 42
+    await read(await f.manage({ type: "settings", expectedRevision: 2, patch: { rewardMode: "replace" } }))
+    assert.deepEqual(await settle(), [
+        { action: "remove", roleId: "40" },
+        { action: "remove", roleId: "41" },
+    ])
+    assert.deepEqual([...held].sort(), ["42"])
+
+    // Unmapping level 3 in replace mode removes 42 and grants the next highest earned role (41)
+    await read(
+        await f.manage({
+            type: "mappings",
+            expectedMappingRevision: 2,
+            mappings: [
+                { level: 1, roleId: "40" },
+                { level: 2, roleId: "41" },
+            ],
+            roles,
+        }),
+    )
+    assert.deepEqual(await settle(), [
+        { action: "add", roleId: "41" },
+        { action: "remove", roleId: "42" },
+    ])
+    assert.deepEqual([...held].sort(), ["41"])
+
+    // Remapping level 2 to role 45 removes 41 and grants 45
+    await read(
+        await f.manage({
+            type: "mappings",
+            expectedMappingRevision: 3,
+            mappings: [
+                { level: 1, roleId: "40" },
+                { level: 2, roleId: "45" },
+            ],
+            roles,
+        }),
+    )
+    assert.deepEqual(await settle(), [
+        { action: "add", roleId: "45" },
+        { action: "remove", roleId: "41" },
+    ])
+    assert.deepEqual([...held].sort(), ["45"])
+
+    // Switching back to stack starts a sweep and grants earlier earned role 40; changing back before dispatch fences the add
+    await read(await f.manage({ type: "settings", expectedRevision: 3, patch: { rewardMode: "stack" } }))
+    const stackedPage = await f.page("20")
+    const grant40 = (await read(await f.evaluate(stackedPage, 0, native([...held])))).grant
+    assert.equal(grant40.action, "add")
+    assert.equal(grant40.roleId, "40")
+    await read(await f.manage({ type: "settings", expectedRevision: 4, patch: { rewardMode: "replace" } }))
+    await status(await f.dispatch(grant40, native([...held])), 409)
+    await read(await f.outcome(grant40, "failed", false))
+    // Re-settling in replace mode keeps only 45
+    await settle()
+    assert.deepEqual([...held].sort(), ["45"])
+})
+
+test("An uncertain old-reward removal in replace mode stays blocked until reconcile records its state and then finishes removal", async (t) => {
+    const f = fixture(t)
+    await read(
+        await f.manage({ type: "settings", expectedRevision: 1, patch: { enabled: true, rewardMode: "replace" } }),
+    )
+    await read(await f.mappings(2))
+    await read(await f.adjust(100))
+    let page = await f.page("20")
+    await f.apply((await read(await f.evaluate(page, 0, native()))).grant)
+    await read(await f.checkpoint(page))
+
+    // Level up to 2: add 41 succeeds, remove 40 ends uncertain
+    await read(await f.adjust(400))
+    page = await f.page("20")
+    const add41 = (await read(await f.evaluate(page, 0, native(["40"])))).grant
+    assert.equal(add41.action, "add")
+    assert.equal(add41.roleId, "41")
+    await f.apply(add41, native(["40"]))
+    const remove40 = (await read(await f.evaluate(page, 1, native(["40", "41"])))).grant
+    assert.equal(remove40.action, "remove")
+    assert.equal(remove40.roleId, "40")
+    assert.equal((await read(await f.dispatch(remove40, native(["40", "41"])))).claimed, true)
+    await read(await f.outcome(remove40, "uncertain"))
+    await read(await f.work({ type: "done", userId: "20", mark: page.mark, complete: false }))
+
+    // Reconcile records that role 40 is still present on Fluxer after the dispatch window closes, unlocking retry removal
+    f.advance(200000)
+    await read(
+        await f.http("/roles/reconcile", {
+            ...f.source(),
+            actor: owner,
+            attemptId: remove40.attemptId,
+            generation: remove40.generation,
+            observation: { userId: "20", joinedAt, roleId: "40", present: true, observedAt: f.now() },
+        }),
+    )
+    await read(await f.manage({ type: "reconcile", userId: "20" }))
+    page = await f.page("20")
+    assert.equal((await read(await f.evaluate(page, 0, native(["40", "41"])))).grant, undefined)
+    const retry40 = (await read(await f.evaluate(page, 1, native(["40", "41"])))).grant
+    assert.equal(retry40.action, "remove")
+    assert.equal(retry40.roleId, "40")
+    await f.apply(retry40, native(["40", "41"]))
+    await read(await f.checkpoint(page))
+    const remainingRefs = (await f.db.run((c) => c.db.query("roleReferences").collect())).filter(
+        (ref) => !ref.configuration && ref.consumerKey === "level",
+    )
+    assert.deepEqual(
+        remainingRefs.map((ref) => ref.roleId),
+        ["41"],
+    )
 })

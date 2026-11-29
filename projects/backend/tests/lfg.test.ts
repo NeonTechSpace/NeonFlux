@@ -261,3 +261,152 @@ test("Groups close when their time runs out, ten per work request", async () => 
     assert.equal((await f.post("/lfg/work", { serverId: "10" })).groups.length, 2)
     assert.deepEqual([await f.count("lfgGroups"), await f.count("lfgMembers")], [0, 0])
 })
+
+test("Joining a group enforces timeout, DEFCON, jail, quarantine and verification fences", async () => {
+    const f = await fixture()
+    await f.ready()
+    await f.create()
+    const joinedAt = new Date(now - 60000).toISOString()
+    const cardJoin = (
+        userId: string,
+        overrides: Partial<{
+            roleIds: string[]
+            isBot: boolean
+            timeoutUntil: string | null
+            canView: boolean
+            canReadHistory: boolean
+        }> = {},
+    ) =>
+        f.post("/lfg/manage", {
+            serverId: "10",
+            messageId: "700",
+            createdAt: clock,
+            actor: member(userId),
+            managerAuthorized: false,
+            member: {
+                originServerId: "10",
+                userId,
+                joinedAt,
+                roleIds: [],
+                isBot: false,
+                timeoutUntil: null,
+                canView: true,
+                canReadHistory: true,
+                ...overrides,
+            },
+            operation: { type: "join", groupNo: 1 },
+        })
+    // Timed-out member or one who cannot view/read history is refused
+    assert.deepEqual(await cardJoin(other, { timeoutUntil: new Date(now + 60000).toISOString() }), {
+        type: "refused",
+        reason: "ineligible",
+    })
+    assert.deepEqual(await cardJoin(other, { canView: false }), { type: "refused", reason: "ineligible" })
+    assert.deepEqual(await cardJoin(other, { canReadHistory: false }), { type: "refused", reason: "ineligible" })
+    // Raised DEFCON blocks joining
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("moderationSettings", {
+            serverId: "10",
+            nextCaseNo: 1,
+            nextAppealNo: 1,
+            config: {
+                staffRoleIds: { moderation: [], cases: [], automod: [], security: [], appeals: [] },
+                logChannelId: null,
+                manualModerationEnabled: true,
+                automodEnabled: false,
+                automodMode: "dry-run",
+                automodBotMessagesEnabled: false,
+                securityEnabled: false,
+                securityMode: "dry-run",
+                joinEnabled: false,
+                joinThreshold: 5,
+                joinWindowSeconds: 10,
+                joinDefcon2: false,
+                honeypotEnabled: false,
+                honeypotChannelIds: [],
+                watchlistEnabled: false,
+                appealsEnabled: true,
+                defcon: 2,
+            },
+        })
+    })
+    assert.deepEqual(await cardJoin(other), { type: "refused", reason: "ineligible" })
+    // Restore DEFCON 3 and require verification
+    await f.t.run(async (ctx) => {
+        const mod = (await ctx.db.query("moderationSettings").first())!
+        await ctx.db.patch(mod._id, { config: { ...mod.config, defcon: 3 } })
+        await ctx.db.insert("roleSettings", {
+            serverId: "10",
+            dashboardRevision: 1,
+            nextPanelRevision: 2,
+            config: {
+                revision: 1,
+                autoroleEnabled: false,
+                autoroleIds: [],
+                humansOnly: true,
+                panelsEnabled: false,
+                verificationEnabled: true,
+                advancedVerificationEnabled: false,
+            },
+        })
+        const mapping = { emoji: "✅", roleId: "888", prerequisiteRoleIds: [], exclusionRoleIds: [] }
+        await ctx.db.insert("rolePanels", {
+            serverId: "10",
+            name: "verify",
+            kind: "verification",
+            revision: 1,
+            enabled: true,
+            exclusive: false,
+            withdrawing: false,
+            mappings: [mapping],
+            published: {
+                revision: 1,
+                publishedAt: now,
+                postNo: 1,
+                postGeneration: 1,
+                channelId: "60",
+                messageId: "701",
+                botId: "999",
+                content: { content: "Verify" },
+                mappings: [mapping],
+                exclusive: false,
+            },
+        })
+    })
+    // Unverified member is refused; once acknowledged with verified ownership and role, join succeeds
+    assert.deepEqual(await cardJoin(other), { type: "refused", reason: "ineligible" })
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("roleAcknowledgments", {
+            serverId: "10",
+            userId: other,
+            joinedAt,
+            panelName: "verify",
+            rulesRevision: 1,
+            acknowledgedAt: now,
+            advancedVerified: false,
+        })
+        const ownershipId = await ctx.db.insert("roleOwnership", {
+            serverId: "10",
+            userId: other,
+            joinedAt,
+            roleId: "888",
+            generation: 1,
+            owned: true,
+            protected: true,
+            status: "idle",
+            updatedAt: now,
+        })
+        await ctx.db.insert("roleReferences", {
+            serverId: "10",
+            consumerKey: "panel:verify:1",
+            roleId: "888",
+            configuration: false,
+            desired: true,
+            ownershipId,
+            createdAt: now,
+        })
+    })
+    const joined = await cardJoin(other, { roleIds: ["888"] })
+    assert.equal(joined.type, "group")
+    assert.deepEqual(joined.group.memberIds, [host, other])
+})

@@ -14,7 +14,7 @@ import {
 import { ownerReferences, rolesAcknowledgment } from "./rolesStore.ts"
 import { evaluationKey, safeRole } from "./rolesDomain.ts"
 import { currentXp, readLeveling, readProfile } from "./levelingStore.ts"
-import { levelForXp } from "./levelingDomain.ts"
+import { isDesiredLevelRole, levelForXp } from "./levelingDomain.ts"
 import { levelSource } from "./levelingWork.ts"
 import { fail } from "./validation.ts"
 
@@ -32,14 +32,14 @@ async function levelIntent(ctx: MutationCtx, serverId: string, userId: string, r
     const state = await readLeveling(ctx, serverId),
         profile = await readProfile(ctx, serverId, userId)
     if (!state || !profile) fail(409, "Leveling profile unavailable")
-    const mapping = state.config.mappings.find((x) => x.roleId === roleId)
+    const level = levelForXp(currentXp(state.config, profile))
     return {
         state,
         profile,
-        desired: Boolean(mapping && levelForXp(currentXp(state.config, profile)) >= mapping.level),
+        desired: isDesiredLevelRole(state.config, level, roleId),
     }
 }
-// Dispatch rechecks current score and mapping intent, so a later correction, reset or mapping change fences an older attempt
+// Dispatch rechecks current score, mapping and reward mode intent, so a later correction, reset or setting change fences an older attempt
 export async function levelAttemptFence(ctx: MutationCtx, serverId: string, attempt: Doc<"roleAttempts">) {
     const { state, desired } = await levelIntent(ctx, serverId, attempt.userId, attempt.roleId)
     if (attempt.action === "add" ? !desired || !state.config.enabled : desired)

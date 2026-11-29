@@ -15,7 +15,7 @@ Members submit suggestions, NeonFlux posts each one as a card in a channel and m
 - When someone other than the author changes the state, NeonFlux sends the author a DM with the new state and the reason
 - Authors can withdraw a suggestion for good. Withdrawn suggestions stay closed
 
-The destination can be a forum or media channel. Each suggestion then becomes its own forum post whose first message is the card, and the post is the place to discuss it
+The destination can be a forum or media channel. Members can submit by starting a new post directly in the channel or by running `!suggest submit` in any post. For a member's post, NeonFlux posts the numbered vote card as a reply inside that post and applies the `Under review` status tag. For `!suggest submit`, NeonFlux creates a forum post whose first message is the card. In both cases the post is the place to discuss the suggestion and its status tag follows state changes
 
 ## Set it up
 
@@ -25,11 +25,10 @@ The destination can be a forum or media channel. Each suggestion then becomes it
 
 The dashboard has the same settings under **Suggestions** in the Community group. Setup needs the server owner or an Administrator
 
-For a forum destination:
+For a forum or media destination:
 
-- Deny members Send messages in the forum, so only NeonFlux starts posts
-- Allow Send messages in threads, so members can discuss
-- Pin a post that explains how to suggest. Members can run `!suggest submit` in any post
+- Allow members Send messages in the forum to let them submit with the native New Post button, and grant NeonFlux Send messages in threads and Manage threads so it can post its vote card and update status tags on members' posts. NeonFlux combines the post title and first message, up to 2000 characters, ignores bot and webhook posts and applies the same access, verification and rate limits as `!suggest submit`
+- To allow only `!suggest submit`, deny members Send messages in the forum, allow Send messages in threads so members can discuss and pin a post that explains how to suggest. Members can run `!suggest submit` in any post
 - NeonFlux adds the status tags the forum lacks, which needs Manage channels. A forum holds at most 20 tags
 - Status tags must not be moderated
 
@@ -87,4 +86,4 @@ For the owner and Administrators:
 - Closed suggestions expire after 180 days
 - The limits are 1000 staff commands and 10000 member commands a day per server
 - Only the latest status reason, actor and time are kept
-- Editing or deleting a command message does not change the recorded text or vote
+- Editing or deleting a command message or a member's starter post does not change the recorded text or vote

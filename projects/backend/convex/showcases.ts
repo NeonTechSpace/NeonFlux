@@ -45,7 +45,7 @@ import { memberGrant } from "./rolePickerStore.ts"
 import { actor } from "./moderationDomain.ts"
 import { config, readSettings } from "./moderationStore.ts"
 import { blockingContentRule } from "./protection.ts"
-import { age, publicAttempt, reservePublishing } from "./publishing.ts"
+import { age, forumPostTitle, publicAttempt, reservePublishing } from "./publishing.ts"
 import { publisherSettings } from "./schedulesStore.ts"
 import {
     renderShowcase,
@@ -102,7 +102,7 @@ export async function publicShowcase(ctx: Read, row: Doc<"showcases">): Promise<
         title: row.title,
         text: row.text,
         links: row.links,
-        channelId: row.channelId,
+        channelId: post?.channelId ?? row.channelId,
         postNo: row.postNo,
         ...(post?.messageId ? { messageId: post.messageId } : {}),
         status:
@@ -328,8 +328,23 @@ export const start = serviceMutation({
         // A reserved post continues with its grant until the bot claims it, which happens once, and otherwise waits for its outcome
         if (job.attemptId) {
             const attempt = (await ctx.db.get(job.attemptId))!
-            if (attempt.outcome === "pending" && attempt.dispatchedAt === undefined && now < attempt.dispatchExpiresAt)
-                return { ...(await done()), grant: grantOf(attempt) }
+            if (
+                attempt.outcome === "pending" &&
+                attempt.dispatchedAt === undefined &&
+                now < attempt.dispatchExpiresAt
+            ) {
+                const pendingOp = job.operation as ShowcaseMemberOperation
+                const pendingRow =
+                    pendingOp.type === "edit" ? await showcaseRow(ctx, serverId, pendingOp.showcaseNo) : null
+                const title =
+                    pendingOp.type === "edit" &&
+                    pendingRow &&
+                    attempt.channelId !== pendingRow.channelId &&
+                    forumPostTitle(pendingOp.title) !== forumPostTitle(pendingRow.title)
+                        ? forumPostTitle(pendingOp.title)
+                        : undefined
+                return { ...(await done()), grant: grantOf(attempt), ...(title ? { forumPostTitle: title } : {}) }
+            }
             await settleShowcase(ctx, job)
             return done()
         }
@@ -345,10 +360,21 @@ export const start = serviceMutation({
                 return finish("This showcase is still being posted. Try again in a minute")
             if (attempt.unresolved) return finish(unconfirmed(row.postNo))
         }
-        // Members can always delete their own showcase and its message. A showcase whose send staff recorded as failed has no message
-        const messageId = row ? (await postRow(ctx, serverId, row.postNo))?.messageId : undefined
+        // Members can always delete their own showcase and its message or forum post. A showcase whose send staff recorded as failed has no message
+        const post = row ? await postRow(ctx, serverId, row.postNo) : null
+        const messageId = post?.messageId
         if (op.type === "delete") {
-            if (messageId) return { ...(await done()), remove: { channelId: row!.channelId, messageId } }
+            if (messageId) {
+                const forumPost = post!.channelId !== row!.channelId
+                return {
+                    ...(await done()),
+                    remove: {
+                        channelId: post!.channelId,
+                        messageId,
+                        ...(forumPost ? { forumPost: true as const } : {}),
+                    },
+                }
+            }
             await removeShowcase(ctx, row!)
             return finish()
         }
@@ -364,37 +390,41 @@ export const start = serviceMutation({
             return finish("You cannot post showcases while you are timed out")
         if (await jailHolds(ctx, serverId, member.userId))
             return finish("You cannot post or change showcases while you are jailed")
-        const channelId = row?.channelId ?? settings.channelId
-        if (!channelId) return finish("No showcase channel is set yet. Ask a server manager to choose one")
+        const parentChannelId = row?.channelId ?? settings.channelId
+        if (!parentChannelId) return finish("No showcase channel is set yet. Ask a server manager to choose one")
         const content = { title: op.title, text: op.text, links: op.links }
-        const rule = await blockingContentRule(ctx, serverId, showcaseText(content), member.roleIds, channelId)
+        const rule = await blockingContentRule(ctx, serverId, showcaseText(content), member.roleIds, parentChannelId)
         if (rule)
             return finish(
                 `The server's automod rule ${rule} blocked this showcase. Change the text or links and try again`,
             )
+        // A showcase posted in a forum or media channel lives in its post thread, which publishingPosts records as channelId
+        const targetChannelId = row ? (post?.channelId ?? row.channelId) : parentChannelId
         const reservation = {
             serverId,
             actorId: member.botId,
             botId: member.botId,
-            channelId,
+            channelId: targetChannelId,
             sourceId: `showcase_${job._id}`,
             source: { type: "showcase" as const, jobId: job._id, createdAt: job.createdAt },
             content: renderShowcase(content, member.userName),
             expiresAt: job.expiresAt,
         }
         let attemptId: string
+        let renameTitle: string | undefined
         if (row) {
-            const post = (await postRow(ctx, serverId, row.postNo))!
-            if (post.botId !== member.botId)
+            if (post!.botId !== member.botId)
                 return finish("This showcase was posted by another NeonFlux bot account, so it cannot be changed now")
             attemptId = (
                 await reservePublishing(ctx, {
                     ...reservation,
                     provenance: { type: "showcase", showcaseNo: row.showcaseNo },
-                    existing: post,
+                    existing: post!,
                 })
             ).grant.attemptId
             await ctx.db.patch(row._id, { attemptId: ctx.db.normalizeId("publishingAttempts", attemptId)! })
+            if (post!.channelId !== row.channelId && forumPostTitle(content.title) !== forumPostTitle(row.title))
+                renameTitle = forumPostTitle(content.title)
         } else {
             const own = await ctx.db
                 .query("showcases")
@@ -419,6 +449,7 @@ export const start = serviceMutation({
             const reserved = await reservePublishing(ctx, {
                 ...reservation,
                 provenance: { type: "showcase", showcaseNo },
+                forumPostName: content.title,
             })
             attemptId = reserved.grant.attemptId
             await ctx.db.insert("showcases", {
@@ -426,7 +457,7 @@ export const start = serviceMutation({
                 showcaseNo,
                 authorId: member.userId,
                 ...content,
-                channelId,
+                channelId: parentChannelId,
                 postNo: reserved.post.postNo,
                 attemptId: ctx.db.normalizeId("publishingAttempts", attemptId)!,
                 createdAt: now,
@@ -435,7 +466,11 @@ export const start = serviceMutation({
         }
         const attempt = ctx.db.normalizeId("publishingAttempts", attemptId)!
         await ctx.db.patch(job._id, { attemptId: attempt })
-        return { ...(await done()), grant: grantOf((await ctx.db.get(attempt))!) }
+        return {
+            ...(await done()),
+            grant: grantOf((await ctx.db.get(attempt))!),
+            ...(renameTitle ? { forumPostTitle: renameTitle } : {}),
+        }
     },
 })
 export const complete = serviceMutation({

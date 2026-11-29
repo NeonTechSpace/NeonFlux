@@ -303,6 +303,7 @@ test("the config shows counts and one hint, and each list pages at ten with next
                             { name: "Excluded channels", value: "None" },
                             { name: "Excluded roles", value: "None" },
                             { name: "Role rewards", value: "None" },
+                            { name: "Reward mode", value: "Stack" },
                             { name: "Level-up messages", value: "Off" },
                         ],
                     },
@@ -328,6 +329,7 @@ test("the config shows counts and one hint, and each list pages at ten with next
                             { name: "Excluded channels", value: "500 of 500" },
                             { name: "Excluded roles", value: "250 of 250" },
                             { name: "Role rewards", value: "250 of 250" },
+                            { name: "Reward mode", value: "Stack" },
                             { name: "Level-up messages", value: `<#${channels[0]}>, reward levels only` },
                         ],
                     },
@@ -393,6 +395,17 @@ test("the config shows counts and one hint, and each list pages at ten with next
                 assert.deepEqual((yield* say("!level config roles")).embeds, [
                     { color: 0x5560e6, title: "Excluded roles", description: "Leveling counts members with any role" },
                 ])
+                // Replace mode shows in !level config and in the !level config rewards footer
+                Object.assign(remote.settings, { rewardMode: "replace" })
+                assert.equal(
+                    (yield* say("!level config")).embeds![0]!.fields!.find((field) => field.name === "Reward mode")!
+                        .value,
+                    "Replace",
+                )
+                assert.equal(
+                    (yield* say("!level config rewards")).embeds![0]!.footer!.text,
+                    "Members keep only the highest reward up to their level",
+                )
                 assert(
                     remote.calls.every(
                         (c) => c.method === "query" && (c.input as LevelingQueryRequest).operation.type === "settings",
@@ -505,6 +518,8 @@ test("a settings change answers with one line that names the setting and its new
                     `!level announce <#${f.ids.channel}> rewards`,
                     `!level announce <#${news}>`,
                     "!level announce off",
+                    "!level rewards replace",
+                    "!level rewards stack",
                 ]) {
                     yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
                     yield* p.replies.next()
@@ -525,6 +540,8 @@ test("a settings change answers with one line that names the setting and its new
                         `Level-up messages now post in <#${f.ids.channel}>, only for levels with a reward role`,
                         `Level-up messages now post in <#${news}>`,
                         "Level-up messages are off",
+                        "Reward roles now replace earlier ones so members keep only the highest earned role",
+                        "Reward roles now stack so members keep every reward up to their level",
                     ],
                 )
                 assert.equal(bot.failures().length, 0)

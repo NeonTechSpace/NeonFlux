@@ -18,6 +18,7 @@ import { onboardingRuntimes } from "./onboarding.ts"
 import { moderationRechecks } from "./protections.ts"
 import { responsesRechecks } from "./responses.ts"
 import { stickyRuntimes } from "./sticky-worker.ts"
+import { forgetEventCards } from "./event-reactions.ts"
 import { forgetSuggestionCards } from "./suggestion-reactions.ts"
 import { voiceRuntimes } from "./voice-worker.ts"
 
@@ -66,6 +67,8 @@ export function reloadServerRuntime(
         // suggestions on makes the next reaction count
         case "suggestions":
             return Effect.sync(() => forgetSuggestionCards(client, serverId))
+        case "events":
+            return Effect.sync(() => forgetEventCards(client, serverId))
         // Leveling stops sending candidates while it is off and remembers each member's cooldown, so a change rechecks both
         case "leveling":
             return levelingRechecks.get(serverId)?.() ?? Effect.void

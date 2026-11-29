@@ -140,7 +140,9 @@ export function processEventPromotion(store: EventsStore, serverId: string, clie
                     },
                 })
             }
-            const context = yield* readEventsContext(client, serverId, binding.userId, job.channelId)
+            const context = yield* readEventsContext(client, serverId, binding.userId, job.channelId, {
+                forum: "forum",
+            })
             if ((yield* Clock.currentTimeMillis) >= head.leaseExpiresAt) return
             return yield* store.work({ serverId, operation: { type: "promote", binding, context } })
         })

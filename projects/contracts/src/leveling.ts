@@ -47,9 +47,12 @@ export const sameLevelingFence = (a: LevelingFence, b: LevelingFence) =>
 /** Level-up messages post in channelId, or where the member leveled up when it is null, optionally only for levels with a reward role */
 export const LevelingLevelUp = Schema.Struct({ channelId: Schema.NullOr(Id), rewardsOnly: Schema.Boolean })
 export type LevelingLevelUp = typeof LevelingLevelUp.Type
+/** Stack keeps every earned reward role. Replace keeps only the highest earned reward role */
+export const LevelingRewardMode = Schema.Literals(["stack", "replace"])
+export type LevelingRewardMode = typeof LevelingRewardMode.Type
 /**
  * Without levelUp, level-up messages are off. With onlyChannelIds, only messages in those channels earn XP, and without it every channel
- * does. Excluded channels and roles apply either way
+ * does. Excluded channels and roles apply either way. Without rewardMode, reward roles stack
  */
 export const LevelingSettings = Schema.Struct({
     enabled: Schema.Boolean,
@@ -64,9 +67,13 @@ export const LevelingSettings = Schema.Struct({
     mappingRevision: Int(1),
     scoreEpoch: Int(1),
     mappings: LevelingMappings,
+    rewardMode: Schema.optionalKey(LevelingRewardMode),
     levelUp: Schema.optionalKey(LevelingLevelUp),
 })
 export type LevelingSettings = typeof LevelingSettings.Type
+/** Missing rewardMode defaults to stack for settings saved before replace existed */
+export const levelingRewardMode = (settings?: Pick<LevelingSettings, "rewardMode">): LevelingRewardMode =>
+    settings?.rewardMode ?? "stack"
 /** The backend drops repeated IDs from the channel and role lists. An empty onlyChannelIds lets every channel earn XP again */
 export const LevelingSettingsPatch = Schema.Struct({
     enabled: Schema.optionalKey(Schema.Boolean),
@@ -75,6 +82,7 @@ export const LevelingSettingsPatch = Schema.Struct({
     onlyChannelIds: Schema.optionalKey(Ids(LEVELING_LIMITS.onlyChannels)),
     excludedChannelIds: Schema.optionalKey(Ids(LEVELING_LIMITS.excludedChannels)),
     excludedRoleIds: Schema.optionalKey(Ids(LEVELING_LIMITS.excludedRoles)),
+    rewardMode: Schema.optionalKey(LevelingRewardMode),
     /** null turns level-up messages off */
     levelUp: Schema.optionalKey(Schema.NullOr(LevelingLevelUp)),
 }).check(Schema.makeFilter((value) => Object.keys(value).length > 0))

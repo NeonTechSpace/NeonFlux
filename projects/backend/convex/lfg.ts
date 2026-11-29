@@ -16,7 +16,10 @@ import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { changeConfiguration } from "./configurationChange.ts"
 import { configurationRevision } from "./configurationRevision.ts"
 import { actor } from "./moderationDomain.ts"
-import { decode, fail, source } from "./validation.ts"
+import { composerMember } from "./publishingContext.ts"
+import { participationProtection } from "./roleClaims.ts"
+import { readRolesSettings, rolesAcknowledgment } from "./rolesStore.ts"
+import { decode, fail, failedWith, source } from "./validation.ts"
 import { readVoiceGenerators, recordVoiceRoom, voiceGenerator } from "./voice.ts"
 import { LFG_DEFAULTS, LFG_LIMITS, LFG_WORK_PAGE, lfgOperation } from "./lfgDomain.ts"
 
@@ -72,6 +75,52 @@ async function closeGroup(ctx: MutationCtx, row: Doc<"lfgGroups">) {
     for (const member of members) await ctx.db.delete(member._id)
     await ctx.db.delete(row._id)
     return group
+}
+
+/** Checks DEFCON, quarantine, jail, and (when supplied by a card reaction) channel access, timeout and verification */
+async function lfgJoinEligible(
+    ctx: MutationCtx,
+    serverId: string,
+    userId: string,
+    rawMember: LfgManageRequest["member"],
+    now: number,
+) {
+    let member: ReturnType<typeof composerMember> | undefined
+    if (rawMember !== undefined) {
+        try {
+            member = composerMember(rawMember, now)
+        } catch {
+            return false
+        }
+        if (member.userId !== userId || member.isBot || !member.canView || !member.canReadHistory) return false
+    }
+    try {
+        await participationProtection(ctx, serverId, userId, member?.timeoutUntil ?? null)
+    } catch (error) {
+        if (failedWith(error, 403)) return false
+        throw error
+    }
+    if (member) {
+        const panel = await ctx.db
+            .query("rolePanels")
+            .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
+            .unique()
+        if (panel && (panel.published || panel.mappings.length)) {
+            const rolesSettings = await readRolesSettings(ctx, serverId),
+                ack = await rolesAcknowledgment(ctx, serverId, member.userId, member.joinedAt, member.roleIds)
+            if (
+                !rolesSettings?.config.verificationEnabled ||
+                !panel.enabled ||
+                panel.withdrawing ||
+                !panel.published ||
+                panel.published.revision !== panel.revision ||
+                !ack.accessConfirmed ||
+                !ack.accessRolePresent
+            )
+                return false
+        }
+    }
+    return true
 }
 
 // Chat and dashboard share these rules. A chosen generator must exist when it is saved, and the room creation checks it again
@@ -197,6 +246,8 @@ export const manage = serviceMutation({
         // Joining and starting pause while the feature is off. Leaving, cancelling and expiry continue
         if (!settings.enabled) return { type: "refused", reason: "off" }
         if (op.type === "join") {
+            if (!(await lfgJoinEligible(ctx, serverId, who.userId, input.member, now)))
+                return { type: "refused", reason: "ineligible" }
             if (row.hostId === who.userId || joined) return { type: "refused", reason: "joined" }
             if (members.length + 1 >= row.size) return { type: "refused", reason: "full" }
             await ctx.db.insert("lfgMembers", { serverId, groupNo: row.groupNo, userId: who.userId, joinedAt: now })

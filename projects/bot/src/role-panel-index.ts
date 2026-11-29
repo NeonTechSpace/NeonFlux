@@ -25,6 +25,9 @@ export function createPanelIndex(ttlMs = panelIndexTtlMs) {
         /** False only when a current list shows that the message is no published panel */
         mayBePanel: (messageId: string) =>
             Clock.currentTimeMillis.pipe(Effect.map((now) => !current(now) || messages!.has(messageId))),
+        /** True only when a current list confirms that the message is a published role or verification panel */
+        isKnownPanel: (messageId: string) =>
+            Clock.currentTimeMillis.pipe(Effect.map((now) => current(now) && messages!.has(messageId))),
         /** False only when a current list shows that the message is no published verification panel, so a reaction on a role panel skips the verification read */
         mayBeVerification: (messageId: string) =>
             Clock.currentTimeMillis.pipe(Effect.map((now) => !current(now) || verification === messageId)),

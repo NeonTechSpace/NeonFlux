@@ -13,6 +13,7 @@ import { dropUndesiredReferences } from "./roleClaims.ts"
 import { ownerReferences } from "./rolesStore.ts"
 import {
     advance,
+    desiredLevelRoleIds,
     LEVELING_DEFER,
     LEVELING_HELD,
     LEVELING_WAKE_BATCH,
@@ -32,8 +33,9 @@ const LEVELING_REFS = LEVELING_REWARD_REFS
 export const levelSource = (profile: Doc<"levelingProfiles">, roleId: string) =>
     `level_${profile._id}_${profile.rewardMark ?? 0}_${roleId}`
 
-// The targets are the rewards the member's level earns and the roles of the member's level references, which a pass may need to take
-// back. A reward the member has not reached and holds no reference for needs no change, so a pass never evaluates it
+// The targets are the rewards the member's level earns under the current reward mode and the roles of the member's level references,
+// which a pass may need to take back. A reward the member has not reached, or an earlier reward replaced by a higher one, needs no
+// evaluation when the member holds no reference for it
 async function rewardAccount(
     ctx: MutationCtx,
     serverId: string,
@@ -54,7 +56,7 @@ async function rewardAccount(
         .slice(0, LEVELING_REFS)
         .flatMap((ref) => (ref.joinedAt ? [{ roleId: ref.roleId, joinedAt: ref.joinedAt }] : []))
     const level = config ? levelForXp(currentXp(config, profile)) : 0,
-        earned = config?.mappings.filter((mapping) => mapping.level <= level).map((mapping) => mapping.roleId) ?? []
+        earned = config ? desiredLevelRoleIds(config, level) : []
     const roleIds = [...new Set([...earned, ...kept.map((ref) => ref.roleId)])]
     return {
         userId: profile.userId,

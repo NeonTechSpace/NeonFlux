@@ -3,13 +3,15 @@ title: Looking for group
 description: Members post a group for a game or activity, and a full group gets its own voice room
 ---
 
-Members post a group for an activity, and others join it. When the group is full, the bot creates a voice room that only the group can see. Each group has one card in the group channel that the bot keeps up to date
+Members post a group for an activity, and others join it with `!lfg join` or by reacting with ✅ on the group card. When the group is full, the bot creates a voice room that only the group can see. Each group has one card in the group channel that the bot keeps up to date
 
 ## How it works
 
 The feature starts off. Managers turn it on and choose the group channel. They can also choose a [voice generator](./voice.md), whose category, member limit and region the group rooms then use
 
-A group starts on its own when the last place is taken. The host can also start it earlier. The bot then creates a voice room named after the activity, gives the members access, hides the room from everyone else and mentions the members once. The card links the room
+Each new group card gets a ✅ reaction when the bot has Add reactions. Members react with ✅ to join, remove ✅ to leave, or use `!lfg join` and `!lfg leave`. The host cannot leave their own group and cancels it instead. Refused reactions are removed when the bot has Manage messages
+
+A group starts on its own when the last place is taken, whether by command or by reaction. The host can also start it earlier. The bot then creates a voice room named after the activity, gives the members access, hides the room from everyone else and mentions the members once. The card links the room
 
 The room belongs to the host, who controls it with the `!voice` commands, such as `!voice show` to open it to everyone. It waits 10 minutes for its first member, then follows the usual rule and is deleted once empty for 45 seconds
 
@@ -21,9 +23,9 @@ A group that never fills closes after its time runs out, and the card is marked
 2. Choose the group channel with `!lfg config channel #looking-for-group`
 3. Optionally choose a generator with `!lfg config generator #join-to-create`, which must exist already
 4. Turn it on with `!lfg config on`
-5. Give the bot View channel and Send messages in the group channel, Manage channels and Manage roles
+5. Give the bot View channel, Send messages, Add reactions and Manage messages in the group channel, plus Manage channels and Manage roles
 
-Manage channels creates the rooms, and Manage roles limits a room to the group. If a card cannot be posted, the group is cancelled and the reply names the fix
+Manage channels creates the rooms, and Manage roles limits a room to the group. Add reactions seeds ✅ on each card, and Manage messages clears refused reactions. Without those two permissions, posting and command joins still work. If a card cannot be posted, the group is cancelled and the reply names the fix
 
 ## Example
 

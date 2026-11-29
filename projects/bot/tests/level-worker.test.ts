@@ -405,3 +405,155 @@ test("a woken reward pass resumes dirty accounts and continues past a failed acc
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("replace pass adds the new highest reward and removes the older owned reward with a fresh member read between them", async () => {
+    const f = createFixtures()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
+                    p = nativeRoles(bot),
+                    roles = rolesBoundary()
+                // Member holds the older reward role (p.role) and an unrelated role (p.targetRole)
+                p.roleIds.add(p.role.id)
+                yield* bot.ready()
+                const remote = levelsBoundary({ work: () => Effect.succeed({ type: "progress", recorded: true }) })
+                const seenSnapshots: Array<{ roleId: string; present: string[] }> = []
+                let nextAttempt = 0
+                roles.store.evaluate = (input) =>
+                    Effect.sync(() => {
+                        if (input.operation.type !== "level-sync") throw new Error("Expected level-sync")
+                        const targetRoleId = input.operation.roleId
+                        seenSnapshots.push({ roleId: targetRoleId, present: [...input.context.roleIds].sort() })
+                        const action = targetRoleId === p.second.id ? ("add" as const) : ("remove" as const)
+                        const grant: RolesGrant = {
+                            attemptId: `synthetic_replace_${++nextAttempt}`,
+                            ownershipId: `synthetic_owner_${targetRoleId}`,
+                            generation: 1,
+                            sourceId: input.sourceId,
+                            action,
+                            userId: p.targetId,
+                            joinedAt: input.context.joinedAt,
+                            roleId: targetRoleId,
+                            botId: f.ids.bot,
+                            expectedPresent: action === "remove",
+                            consumerKey: "level",
+                            dispatchExpiresAt: 180000,
+                            nativeDeadlineMs: 5000,
+                        }
+                        roles.attempts.set(grant.attemptId, { ...grant, createdAt: 0, outcome: "pending" })
+                        return { duplicate: false, status: "reserved", acknowledgment, grant }
+                    })
+                yield* processLevelAccount(
+                    remote.store,
+                    roles.store,
+                    f.ids.guild,
+                    bot.client,
+                    account(
+                        p.targetId,
+                        [p.second.id, p.role.id],
+                        [{ roleId: p.role.id, joinedAt: "2026-01-01T00:00:00.000Z" }],
+                    ),
+                )
+                assert.equal(p.add.requests().length, 1)
+                assert.equal(p.remove.requests().length, 1)
+                // The second evaluation read fresh roles showing the newly granted role before removing the old one
+                assert.equal(seenSnapshots[0]!.roleId, p.second.id)
+                assert.equal(seenSnapshots[0]!.present.includes(p.second.id), false)
+                assert.equal(seenSnapshots[1]!.roleId, p.role.id)
+                assert.equal(seenSnapshots[1]!.present.includes(p.second.id), true)
+                assert.equal(seenSnapshots[1]!.present.includes(p.role.id), true)
+                // Final live roles hold the new highest reward and the unrelated role, without the older reward
+                assert.equal(p.roleIds.has(p.second.id), true)
+                assert.equal(p.roleIds.has(p.role.id), false)
+                assert.equal(p.roleIds.has(p.targetRole.id), true)
+                assert.deepEqual(operations(remote.calls, "done"), [
+                    { type: "done", userId: p.targetId, mark: 3, complete: true },
+                ])
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("a refused old-reward removal in replace mode still adds the new highest reward and keeps the account dirty until retry", async () => {
+    const f = createFixtures()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
+                    p = nativeRoles(bot),
+                    roles = rolesBoundary()
+                p.roleIds.add(p.role.id)
+                yield* bot.ready()
+                const remote = levelsBoundary({ work: () => Effect.succeed({ type: "progress", recorded: true }) })
+                let blockRemoval = true,
+                    nextAttempt = 0
+                roles.store.evaluate = (input) => {
+                    if (input.operation.type !== "level-sync") throw new Error("Expected level-sync")
+                    const targetRoleId = input.operation.roleId
+                    if (targetRoleId === p.role.id && blockRemoval)
+                        return Effect.fail(new RolesStoreError({ operation: "evaluate", status: 403 }))
+                    if (targetRoleId === p.second.id && input.context.roleIds.includes(p.second.id))
+                        return Effect.succeed({ duplicate: false, status: "unchanged", acknowledgment })
+                    const action = targetRoleId === p.second.id ? ("add" as const) : ("remove" as const)
+                    const grant: RolesGrant = {
+                        attemptId: `synthetic_replace_retry_${++nextAttempt}`,
+                        ownershipId: `synthetic_owner_${targetRoleId}`,
+                        generation: 1,
+                        sourceId: input.sourceId,
+                        action,
+                        userId: p.targetId,
+                        joinedAt: input.context.joinedAt,
+                        roleId: targetRoleId,
+                        botId: f.ids.bot,
+                        expectedPresent: action === "remove",
+                        consumerKey: "level",
+                        dispatchExpiresAt: 180000,
+                        nativeDeadlineMs: 5000,
+                    }
+                    roles.attempts.set(grant.attemptId, { ...grant, createdAt: 0, outcome: "pending" })
+                    return Effect.succeed({ duplicate: false, status: "reserved", acknowledgment, grant })
+                }
+                yield* processLevelAccount(
+                    remote.store,
+                    roles.store,
+                    f.ids.guild,
+                    bot.client,
+                    account(
+                        p.targetId,
+                        [p.second.id, p.role.id],
+                        [{ roleId: p.role.id, joinedAt: "2026-01-01T00:00:00.000Z" }],
+                        3,
+                    ),
+                )
+                assert.equal(p.roleIds.has(p.second.id), true)
+                assert.equal(p.roleIds.has(p.role.id), true)
+                assert.deepEqual(operations(remote.calls, "done"), [
+                    { type: "done", userId: p.targetId, mark: 3, complete: false, held: true },
+                ])
+                // Once hierarchy is fixed, the retry keeps the new role and removes the old one
+                blockRemoval = false
+                yield* processLevelAccount(
+                    remote.store,
+                    roles.store,
+                    f.ids.guild,
+                    bot.client,
+                    account(
+                        p.targetId,
+                        [p.second.id, p.role.id],
+                        [{ roleId: p.role.id, joinedAt: "2026-01-01T00:00:00.000Z" }],
+                        4,
+                    ),
+                )
+                assert.equal(p.roleIds.has(p.second.id), true)
+                assert.equal(p.roleIds.has(p.role.id), false)
+                assert.deepEqual(operations(remote.calls, "done").at(-1), {
+                    type: "done",
+                    userId: p.targetId,
+                    mark: 4,
+                    complete: true,
+                })
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})

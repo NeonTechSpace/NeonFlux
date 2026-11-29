@@ -198,6 +198,12 @@ export function createEventsStore(config: BackendConfig): EventsStore {
                         v.type === "notices" &&
                         (!v.page || new Set(v.page.targets.map((t) => t.userId)).size === v.page.targets.length)
                     )
+                if (op.type === "card-index")
+                    return (
+                        v.type === "card-index" &&
+                        (v.cursor === undefined || v.cursor !== op.cursor) &&
+                        new Set(v.cards.map((card) => card.messageId)).size === v.cards.length
+                    )
                 if (op.type !== "claim") return v.type === "progress"
                 return (
                     v.type === "head" &&

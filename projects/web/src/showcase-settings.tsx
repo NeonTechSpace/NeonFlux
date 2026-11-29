@@ -3,7 +3,7 @@ import type { ConfigSectionProps } from "./configuration-form"
 import { AccessForm, NumberField } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
-import { publicationChannels } from "./catalog-options"
+import { postChannels } from "./catalog-options"
 
 const optionalNumber = (value: string | boolean | undefined, min: number, max: number, label: string) =>
     typeof value === "string" && value.trim() ? numberValue(value.trim(), min, max, label) : null
@@ -21,7 +21,7 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                 connected={props.connected}
                 jobs={jobs}
                 title="Showcases"
-                description="Members post a title, text and up to three links on this website, and NeonFlux posts each one as an embed in the showcase channel. The server's automod word, domain, invite and deceptive link rules check every post and edit. The chat command !showcase changes the same settings"
+                description="Members post a title, text and up to three links on this website, and NeonFlux posts each one as an embed in the showcase channel, or as its own post in a forum or media channel. The server's automod word, domain, invite and deceptive link rules check every post and edit. The chat command !showcase changes the same settings"
                 snapshot={{
                     revision,
                     values: {
@@ -52,7 +52,7 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                         <SearchPicker
                             catalog
                             label="Showcase channel"
-                            options={publicationChannels(props.catalog)}
+                            options={postChannels(props.catalog)}
                             loading={props.catalogLoading}
                             allowManual={props.catalogError}
                             value={values.channelId ? [String(values.channelId)] : []}
@@ -60,8 +60,9 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                             onChange={(next) => edit("channelId", next[0] ?? "")}
                         />
                         <p className="field-help">
-                            NeonFlux needs View channel, Send messages and Embed links there. Existing showcases stay in
-                            the channel they were posted in
+                            Text, announcement, forum and media channels work. NeonFlux needs View channel, Send
+                            messages and Embed links there, and Manage threads to delete forum posts. Existing showcases
+                            stay in the channel they were posted in
                         </p>
                         <NumberField
                             label="Showcases per member"

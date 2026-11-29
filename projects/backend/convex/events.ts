@@ -575,11 +575,34 @@ export const rsvp = serviceMutation({
     handler: async (ctx, { request }): Promise<EventsRsvpResult> => {
         const input = decode(EventsRsvpRequest, request),
             identity = source(input, Date.now()),
-            context = composerContext(input.context)
+            context = composerContext(input.context),
+            reaction = input.reaction
         const event = await eventRow(ctx, identity.serverId, input.eventNo),
             dateless = input.occurrenceNo === undefined
+        if (reaction) {
+            if (!dateless) fail(400, "Reaction RSVP targets the next open date")
+            const post =
+                event.cardPostNo !== undefined
+                    ? await ctx.db
+                          .query("publishingPosts")
+                          .withIndex("by_server_post", (q) =>
+                              q.eq("serverId", event.serverId).eq("postNo", event.cardPostNo!),
+                          )
+                          .unique()
+                    : null
+            if (
+                !post ||
+                post.outcome !== "sent" ||
+                post.messageId !== identity.messageId ||
+                post.channelId !== reaction.cardChannelId ||
+                post.consumer?.type !== "event" ||
+                post.consumer.purpose !== "card" ||
+                post.consumer.eventNo !== event.eventNo
+            )
+                fail(404, "Event card not found")
+        }
         // A replay of a dateless RSVP answers for the date its first handling chose, which its receipt names
-        const replayed = dateless ? await datelessReceipt(ctx, identity, event.eventNo) : undefined
+        const replayed = !reaction && dateless ? await datelessReceipt(ctx, identity, event.eventNo) : undefined
         const occurrence = !dateless
             ? await occurrenceRow(ctx, identity.serverId, event.eventNo, input.occurrenceNo)
             : replayed !== undefined
@@ -631,28 +654,46 @@ export const rsvp = serviceMutation({
                 occurrence: publicOccurrence((await ctx.db.get(occurrence._id))!),
             }
         }
-        const receiptBinding = {
-            eventNo: event.eventNo,
-            occurrenceNo: occurrence.occurrenceNo,
-            choice: input.choice,
-            joinedAt: member.joinedAt,
-            ...(dateless ? { dateless: true } : {}),
+        if (!reaction) {
+            const receiptBinding = {
+                eventNo: event.eventNo,
+                occurrenceNo: occurrence.occurrenceNo,
+                choice: input.choice,
+                joinedAt: member.joinedAt,
+                ...(dateless ? { dateless: true } : {}),
+            }
+            if (!(await eventReceipt(ctx, identity, member.userId, receiptBinding))) return response(false, true)
         }
-        if (!(await eventReceipt(ctx, identity, member.userId, receiptBinding))) return response(false, true)
         if (identity.createdAt < Date.parse(member.joinedAt) || identity.createdAt < (event.activatedAt ?? Infinity))
             fail(409, "RSVP predates membership or activation")
-        // Source message order decides between competing RSVP writes from the same membership
+        // Source message order decides between competing command RSVP writes from the same membership.
+        // Reactions name the card message and order by observation time instead
         const olderEpoch =
             old &&
             (epochOrder(member.joinedAt) < epochOrder(old.joinedAt) ||
                 (member.joinedAt !== old.joinedAt && epochOrder(member.joinedAt) === epochOrder(old.joinedAt)))
         const olderSource =
+            !reaction &&
             old &&
             (identity.createdAt < old.acceptedCreatedAt ||
                 (identity.createdAt === old.acceptedCreatedAt &&
                     BigInt(identity.messageId) <= BigInt(old.acceptedMessageId)))
         if (olderEpoch || olderSource) return response(false)
         if (old && context.observedAt < old.observedAt) return response(false)
+        if (reaction) {
+            const fromCard = old?.acceptedMessageId === identity.messageId && old.joinedAt === member.joinedAt
+            if (input.choice === "none") {
+                // Taking a reaction away clears only a matching reaction-set RSVP; a command RSVP stays
+                if (
+                    !fromCard ||
+                    old.choice === "none" ||
+                    (reaction.removing !== undefined && old.choice !== reaction.removing)
+                )
+                    return response(false)
+            } else if (fromCard && old.choice === input.choice) {
+                return response(false)
+            }
+        }
         const sameEpoch = old?.joinedAt === member.joinedAt,
             choice = input.choice,
             keepsGoing = sameEpoch && old.choice === "going" && choice === "going"

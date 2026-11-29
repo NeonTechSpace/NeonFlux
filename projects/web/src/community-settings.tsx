@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { isId } from "@neonflux/contracts/common"
-import { LEVELING_LIMITS as limits } from "@neonflux/contracts/leveling"
-import type { LevelingMapping } from "@neonflux/contracts/leveling"
+import { LEVELING_LIMITS as limits, levelingRewardMode } from "@neonflux/contracts/leveling"
+import type { LevelingMapping, LevelingRewardMode } from "@neonflux/contracts/leveling"
 import type { MilestonesKind } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
@@ -34,6 +34,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                         levelUp: !settings.levelUp ? "off" : settings.levelUp.channelId ? "channel" : "here",
                         levelUpChannelId: settings.levelUp?.channelId ?? "",
                         levelUpRewardsOnly: settings.levelUp?.rewardsOnly ?? false,
+                        rewardMode: levelingRewardMode(settings),
                     },
                 }}
                 operation={(values) => ({
@@ -64,6 +65,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                                               : null,
                                       rewardsOnly: Boolean(values.levelUpRewardsOnly),
                                   },
+                        rewardMode: values.rewardMode === "replace" ? ("replace" as LevelingRewardMode) : "stack",
                     },
                 })}
                 fields={(values, edit, disabled) => (
@@ -126,6 +128,16 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                             {limits.excludedRoles} excluded roles. Paste several IDs or mentions, split by spaces,
                             commas or lines, to add them at once
                         </p>
+                        <ChoiceField
+                            label="Reward role mode"
+                            value={String(values.rewardMode)}
+                            onChange={(value) => edit("rewardMode", value)}
+                            disabled={disabled}
+                            options={[
+                                { value: "stack", label: "Stack (keep earlier reward roles)" },
+                                { value: "replace", label: "Replace (keep only the highest earned role)" },
+                            ]}
+                        />
                         <ChoiceField
                             label="Level-up messages"
                             value={String(values.levelUp)}
@@ -548,7 +560,7 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
             <ConfigForm<"suggestions">
                 {...common}
                 title="Suggestion destination"
-                description="Choose the channel. In a forum or media channel each suggestion becomes its own post with a status tag, and NeonFlux adds the tags it needs. A current Owner or Administrator with destination access confirms it"
+                description="Choose the channel. In a forum or media channel each suggestion becomes its own post with a status tag, new member posts become tracked suggestions automatically, and NeonFlux adds the tags it needs. A current Owner or Administrator with destination access confirms it"
                 snapshot={{
                     revision,
                     values: { channelId: settings.channelId ?? "", ownerId: props.defaultOwnerId ?? "" },

@@ -74,7 +74,7 @@ export function processSuggestionCard(
                 id: delivered.messageId,
                 channelId: delivered.threadId ?? grant.channelId,
             })
-            forgetSuggestionCards(client, serverId)
+            forgetSuggestionCards(client, serverId, false)
         }
         return delivered
     })

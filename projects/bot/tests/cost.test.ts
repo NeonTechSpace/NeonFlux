@@ -181,6 +181,22 @@ function idleStores(calls: string[]) {
         backup: fake("backup", {}),
         rolePicker: fake("rolePicker", {}),
         voice: fake("voice", { query: () => ({ type: "state", generators: [], rooms: [] }) }),
+        lfg: fake("lfg", {
+            query: () => ({
+                type: "groups",
+                settings: {
+                    enabled: false,
+                    channelId: null,
+                    generatorChannelId: null,
+                    expiryMinutes: 60,
+                    maxSize: 10,
+                    memberGroups: 1,
+                    serverGroups: 20,
+                    nextGroupNo: 1,
+                },
+                groups: [],
+            }),
+        }),
         verification: fake("verification", { ready: () => ({ requests: [] }) }),
         // Sticky messages load once at startup, so a message in a channel without one costs nothing more
         sticky: fake("sticky", { list: () => ({ stickies: [] }) }),
@@ -630,9 +646,10 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             })),
     },
     // The first reaction finds no cached copy of the reactor, so the member that comes with the event saves its read. It
-    // also reads the server's ticket panels once, so later reactions on other messages cost nothing for tickets
+    // also reads the server's ticket panels, open LFG groups and open event cards once, so later reactions on other messages
+    // cost nothing for them
     "the first reaction on a role panel": {
-        expected: { fluxer: 9, backend: 11, delivered: 1 },
+        expected: { fluxer: 9, backend: 13, delivered: 1 },
         run: (t) =>
             measure(t, (bot, native, panels) => ({
                 event: reactionAdd(
@@ -647,7 +664,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             })),
     },
     "the first reaction on a role panel, without the reactor's member": {
-        expected: { fluxer: 10, backend: 11, delivered: 1 },
+        expected: { fluxer: 10, backend: 13, delivered: 1 },
         run: (t) => measure(t, (bot, native, panels) => ({ event: reactionAdd(panels.reaction, native.targetId) })),
     },
     // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, and the

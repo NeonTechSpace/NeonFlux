@@ -1,14 +1,27 @@
-import type { SuggestionsCardGrant, SuggestionsWorkRow } from "@neonflux/contracts/suggestions"
+import type {
+    SuggestionsCardGrant,
+    SuggestionsDefinition,
+    SuggestionsMemberRequest,
+    SuggestionsWorkRow,
+} from "@neonflux/contracts/suggestions"
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { PublishingOutcomeRequest } from "@neonflux/contracts/publishing"
+import { ChannelType, type ThreadCreateEvent } from "@neontechspace/fluxerly/effect"
 import { createTestBot, type TestResponder } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Exit, Logger, References, type Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { processSuggestionCard } from "../src/suggestions.ts"
 import { processSuggestionsPass } from "../src/suggestion-worker.ts"
-import { ensureSuggestionTags, isForum, SuggestionTagError } from "../src/suggestion-forum.ts"
-import type { SuggestionsStore } from "../src/suggestion-store.ts"
+import {
+    ensureSuggestionTags,
+    forgetSuggestionDestination,
+    handleSuggestionForumThreadCreate,
+    isForum,
+    suggestionForumPostText,
+    SuggestionTagError,
+} from "../src/suggestion-forum.ts"
+import { SuggestionsStoreError, type SuggestionsStore } from "../src/suggestion-store.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
 import { platform } from "./moderation-fixture.ts"
 
@@ -344,4 +357,300 @@ test("a post whose status tag cannot be changed for a network failure logs the f
         "cause.reason": "network",
         "cause.outcome": "unknown",
     })
+})
+
+function threadEvent(bot: Bot, parentId: string, overrides: Partial<ThreadCreateEvent> = {}): ThreadCreateEvent {
+    const id = overrides.id ?? bot.fixtures.nextId()
+    return {
+        id,
+        guildId: bot.fixtures.ids.guild,
+        parentId,
+        ownerId: bot.fixtures.ids.user,
+        name: "Add dark mode",
+        type: ChannelType.PublicThread,
+        archived: false,
+        locked: false,
+        autoArchiveMinutes: 4320,
+        archiveTimestamp: new Date(now).toISOString(),
+        createdAt: new Date(now).toISOString(),
+        appliedTagIds: [],
+        isNewlyCreated: true,
+        ...overrides,
+    } as ThreadCreateEvent
+}
+
+function submittedRow(input: SuggestionsMemberRequest, suggestionNo = 1): SuggestionsDefinition {
+    assert.equal(input.operation.type, "submit")
+    return {
+        suggestionNo,
+        revision: 1,
+        authorId: input.context.actor.userId,
+        channelId: input.context.channelId,
+        text: input.operation.text,
+        state: "under-review",
+        up: 0,
+        down: 0,
+        voters: 0,
+        desiredRevision: 1,
+        publishedRevision: 0,
+        cardGeneration: 1,
+        cardState: "queued",
+        cardStale: true,
+        createdAt: input.createdAt,
+        updatedAt: now,
+        forgetting: false,
+        ...(input.operation.threadId ? { threadId: input.operation.threadId } : {}),
+    }
+}
+
+test("suggestionForumPostText combines title and body, avoids duplication and trims cleanly to 2000 characters", () => {
+    assert.equal(suggestionForumPostText("Dark mode", "Add a toggle"), "Dark mode\n\nAdd a toggle")
+    assert.equal(suggestionForumPostText("Dark mode", "  dark mode  "), "Dark mode")
+    assert.equal(suggestionForumPostText("Dark mode", ""), "Dark mode")
+    assert.equal(suggestionForumPostText("Dark mode"), "Dark mode")
+    assert.equal(suggestionForumPostText("   \u000c\u202e ", "  "), undefined)
+    const long = suggestionForumPostText("Title", "😀".repeat(1200))!
+    assert(long.length <= 2000)
+    assert(!/[\uD800-\uDBFF]$/.test(long))
+})
+
+test("a human creating a native forum post registers a suggestion, tags the post as Under review and posts a live vote card inside it", async () => {
+    await controlled(
+        Effect.gen(function* () {
+            yield* TestClock.adjust(`${now} millis`)
+            const bot = yield* createTestBot({ token: "synthetic-forum-token" }),
+                f = bot.fixtures
+            platform(bot)
+            const review = f.nextId(),
+                ideas = f.nextId(),
+                postId = f.nextId()
+            const forum = f.forumChannel({
+                available_tags: [tag(review, "Under review"), tag(ideas, "Ideas")],
+            })
+            let currentThread = f.thread({
+                id: postId,
+                parent_id: forum.id,
+                owner_id: f.ids.user,
+                name: "Dark mode",
+                applied_tags: [ideas],
+            })
+            bot.rest.respond(`GET /channels/${forum.id}`, { body: forum })
+            bot.rest.respond(`GET /channels/${postId}`, () => ({ body: currentThread }))
+            bot.rest.respond(`GET /channels/${postId}/messages/${postId}`, {
+                body: f.message({
+                    id: postId,
+                    channel_id: postId,
+                    author: f.user({ id: f.ids.user }),
+                    content: "Add a dark theme toggle",
+                }),
+            })
+            const patchThread = bot.rest.respond(`PATCH /channels/${postId}`, (request) => {
+                const change = request.body as { applied_tags?: string[] }
+                currentThread = {
+                    ...currentThread,
+                    ...(change.applied_tags ? { applied_tags: change.applied_tags } : {}),
+                }
+                return { body: currentThread }
+            })
+            const sendReply = bot.rest.respond(`POST /channels/${postId}/messages`, (request) => ({
+                body: message(bot, postId, request.body),
+            }))
+            const seeds = bot.rest.respond(`PUT /channels/${postId}/messages/:id/reactions/:emoji/@me`, { status: 204 })
+            const submitted: SuggestionsMemberRequest[] = []
+            const seen = new Set<string>()
+            let destinationReads = 0,
+                notified = 0
+            const publishing = publishingBoundary()
+            const row = card(forum.id, { threadId: postId })
+            const sendGrant = grant(bot, row, { channelId: postId })
+            delete (sendGrant as { forumPostName?: string }).forumPostName
+            addGrant(publishing, sendGrant)
+            const store: SuggestionsStore = {
+                ...storeWith(sendGrant),
+                work: (input) => {
+                    if (input.operation.type === "destination") {
+                        destinationReads++
+                        return Effect.succeed({ type: "destination", enabled: true, channelId: forum.id })
+                    }
+                    return Effect.succeed({ type: "reserved", grant: sendGrant })
+                },
+                member: (input) => {
+                    submitted.push(input)
+                    const duplicate = seen.has(input.messageId)
+                    seen.add(input.messageId)
+                    return Effect.succeed({
+                        duplicate,
+                        type: "suggestion",
+                        suggestion: submittedRow(input),
+                    })
+                },
+            }
+            const event = threadEvent(bot, forum.id, { id: postId, name: "Dark mode", appliedTagIds: [ideas] })
+            const worker = {
+                notify: () =>
+                    Effect.sync(() => {
+                        notified++
+                    }),
+            }
+            yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, event, { worker })
+            // Duplicate threadCreate event for the same thread is idempotent and does not re-notify
+            yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, event, { worker })
+            assert.equal(destinationReads, 1)
+            assert.equal(submitted.length, 2)
+            assert.equal(submitted[0]!.messageId, postId)
+            assert.deepEqual(submitted[0]!.operation, {
+                type: "submit",
+                text: "Dark mode\n\nAdd a dark theme toggle",
+                threadId: postId,
+            })
+            assert.equal(notified, 1)
+            // Worker applies Under review tag on the member's post and sends the live vote card as a reply inside it
+            const result = yield* processSuggestionCard(store, publishing.store, f.ids.guild, bot.client, row)
+            assert.equal(result?.outcome, "sent", JSON.stringify(result))
+            assert.deepEqual(patchThread.requests()[0]!.body, { applied_tags: [review, ideas] })
+            assert.equal(sendReply.requests().length, 1)
+            assert.deepEqual(
+                seeds.requests().map((r) => decodeURIComponent(r.path.split("/")[6]!)),
+                ["👍", "👎"],
+            )
+        }),
+    )
+})
+
+test("bot posts, webhook posts, other forums and disallowed members are ignored cleanly without backend spam", async () => {
+    await controlled(
+        Effect.gen(function* () {
+            yield* TestClock.adjust(`${now} millis`)
+            const bot = yield* createTestBot({ token: "synthetic-forum-token", cache: { channels: true } }),
+                f = bot.fixtures
+            platform(bot)
+            // Connect to the test gateway so READY populates users.getSelf(), matching a live bot
+            yield* bot.ready()
+            const forum = f.forumChannel({ available_tags: [] }),
+                otherForum = f.forumChannel({ available_tags: [] }),
+                textChannel = f.channel()
+            bot.rest.respond(`GET /channels/${forum.id}`, { body: forum })
+            bot.rest.respond(`GET /channels/${otherForum.id}`, { body: otherForum })
+            bot.rest.respond(`GET /channels/${textChannel.id}`, { body: textChannel })
+            // Warm text channel in SDK cache to verify cached non-forum threads make zero backend calls
+            yield* bot.client.channels.fetch(textChannel.id)
+            const otherBotId = f.nextId(),
+                webhookId = f.nextId(),
+                timedOutId = f.nextId()
+            bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${otherBotId}`, {
+                body: f.member({ user: f.botUser({ id: otherBotId }), roles: [], communication_disabled_until: null }),
+            })
+            bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${webhookId}`, {
+                status: 404,
+                body: { code: "UNKNOWN_MEMBER", message: "Unknown member" },
+            })
+            bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${timedOutId}`, {
+                body: f.member({
+                    user: f.user({ id: timedOutId }),
+                    roles: [],
+                    communication_disabled_until: new Date(now + 60000).toISOString(),
+                }),
+            })
+            let destinationReads = 0,
+                memberCalls = 0
+            const store: SuggestionsStore = {
+                query: () => Effect.die("Unexpected query"),
+                manage: () => Effect.die("Unexpected manage"),
+                reaction: () => Effect.die("Unexpected reaction"),
+                work: (input) => {
+                    assert.equal(input.operation.type, "destination")
+                    destinationReads++
+                    return Effect.succeed({ type: "destination", enabled: true, channelId: forum.id })
+                },
+                member: () => {
+                    memberCalls++
+                    return Effect.fail(new SuggestionsStoreError({ operation: "member", status: 403 }))
+                },
+            }
+            // Thread in cached text channel: zero backend calls
+            yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, threadEvent(bot, textChannel.id))
+            assert.equal(destinationReads, 0)
+            // Self-created forum post (e.g. from !suggest submit): zero backend calls
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                f.ids.guild,
+                bot.client,
+                threadEvent(bot, forum.id, { ownerId: f.ids.bot }),
+            )
+            assert.equal(destinationReads, 0)
+            // Existing thread join (isNewlyCreated: false): zero backend calls
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                f.ids.guild,
+                bot.client,
+                threadEvent(bot, forum.id, { isNewlyCreated: false }),
+            )
+            assert.equal(destinationReads, 0)
+            // Post in a different forum: reads destination once and caches it; second post costs zero backend calls
+            yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, threadEvent(bot, otherForum.id))
+            yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, threadEvent(bot, otherForum.id))
+            assert.equal(destinationReads, 1)
+            assert.equal(memberCalls, 0)
+            // Another bot's post, webhook post and timed-out member post: all ignored before calling store.member
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                f.ids.guild,
+                bot.client,
+                threadEvent(bot, forum.id, { ownerId: otherBotId }),
+            )
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                f.ids.guild,
+                bot.client,
+                threadEvent(bot, forum.id, { ownerId: webhookId }),
+            )
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                f.ids.guild,
+                bot.client,
+                threadEvent(bot, forum.id, { ownerId: timedOutId }),
+            )
+            assert.equal(memberCalls, 0)
+            // Empty/invisible title with no starter message: ignored cleanly
+            const emptyPostId = f.nextId()
+            bot.rest.respond(`GET /channels/${emptyPostId}/messages/${emptyPostId}`, {
+                status: 404,
+                body: { code: "UNKNOWN_MESSAGE", message: "Unknown message" },
+            })
+            bot.rest.respond(`GET /channels/${emptyPostId}/messages`, { body: [] })
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                f.ids.guild,
+                bot.client,
+                threadEvent(bot, forum.id, { id: emptyPostId, name: "   \u000c\u202e  " }),
+            )
+            assert.equal(memberCalls, 0)
+            // Optional work paused: ignored cleanly
+            yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, threadEvent(bot, forum.id), {
+                allowed: Effect.succeed(false),
+            })
+            assert.equal(memberCalls, 0)
+            // Backend 403 refusal (e.g. unverified member or DEFCON): fails cleanly without throwing
+            const deniedPostId = f.nextId()
+            bot.rest.respond(`GET /channels/${deniedPostId}/messages/${deniedPostId}`, {
+                body: f.message({
+                    id: deniedPostId,
+                    channel_id: deniedPostId,
+                    author: f.user({ id: f.ids.user }),
+                    content: "Unverified attempt",
+                }),
+            })
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                f.ids.guild,
+                bot.client,
+                threadEvent(bot, forum.id, { id: deniedPostId }),
+            )
+            assert.equal(memberCalls, 1)
+            // Forgetting destination clears the cache so the next forum post re-reads settings
+            forgetSuggestionDestination(bot.client, f.ids.guild)
+            yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, threadEvent(bot, otherForum.id))
+            assert.equal(destinationReads, 2)
+        }),
+    )
 })

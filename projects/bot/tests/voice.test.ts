@@ -32,7 +32,7 @@ import { parseServerScope } from "@neonflux/contracts/service"
 import { VoiceStoreError, type VoiceStore } from "../src/voice-store.ts"
 import { defaultJailSettings } from "@neonflux/contracts/jail"
 import { forgetJail, rememberJail } from "../src/jail-memory.ts"
-import { processVoiceMemberPass } from "../src/voice-management.ts"
+import { prepareVoiceDashboardJob, processVoiceMemberPass, VoiceDashboardError } from "../src/voice-management.ts"
 import { createVoiceRuntime, renderRoomName } from "../src/voice-worker.ts"
 import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 
@@ -2852,4 +2852,112 @@ test("a jailed member cannot change a room, be let in, take a room or get access
     } finally {
         forgetJail(guild)
     }
+})
+
+test("!voice generator attach and !voice generator add #channel attach existing voice channels without creating or deleting channels", async () => {
+    await run({ generators: [generator()], rooms: [room("7001", ownerId)] }, (bot, native, memory) =>
+        Effect.gen(function* () {
+            const existingId = "5050",
+                secondId = "5051",
+                textId = "5052",
+                otherGuildVoiceId = "5053"
+            bot.rest.respond("GET /channels/5050", {
+                body: bot.fixtures.channel({ id: existingId, type: 2, name: "Lobby", parent_id: categoryId }),
+            })
+            bot.rest.respond("GET /channels/5051", {
+                body: bot.fixtures.channel({ id: secondId, type: 2, name: "Lounge", parent_id: categoryId }),
+            })
+            bot.rest.respond("GET /channels/5052", {
+                body: bot.fixtures.channel({ id: textId, type: 0, name: "general" }),
+            })
+            bot.rest.respond("GET /channels/5053", {
+                body: bot.fixtures.channel({
+                    id: otherGuildVoiceId,
+                    guild_id: "999999999999999999",
+                    type: 2,
+                    name: "Elsewhere",
+                }),
+            })
+            const send = (content: string) => say(bot, serverOwnerId, content).pipe(Effect.andThen(bot.idle()))
+            // Attach inherits existing parentId as default category and creates no channel
+            yield* send(`!voice generator attach <#${existingId}>`)
+            assert.equal(native.create.requests().length, 0)
+            assert.equal(native.remove.requests().length, 0)
+            assert.equal(memory.generators.get(existingId)?.categoryId, categoryId)
+            assert.match(replies(native).at(-1)!, new RegExp(`^Generator attached to <#${existingId}>\\.`))
+            // !voice generator add <#id> none attaches with null category override
+            yield* send(`!voice generator add <#${secondId}> none`)
+            assert.equal(native.create.requests().length, 0)
+            assert.equal(memory.generators.get(secondId)?.categoryId, null)
+            // Refuses already-a-generator, live temporary room, non-voice channel and other-server channel
+            yield* send(`!voice generator attach <#${generatorId}>`)
+            assert.match(replies(native).at(-1)!, /already a generator/)
+            yield* send("!voice generator attach <#7001>")
+            assert.match(replies(native).at(-1)!, /live temporary voice room/)
+            yield* send(`!voice generator attach <#${textId}>`)
+            assert.equal(replies(native).at(-1), "Choose a voice channel of this server")
+            yield* send(`!voice generator attach <#${otherGuildVoiceId}>`)
+            assert.equal(replies(native).at(-1), "Choose a voice channel of this server")
+            assert.equal(native.create.requests().length, 0)
+            assert.equal(native.remove.requests().length, 0)
+        }),
+    )
+})
+
+test("attaching an existing voice channel never deletes it when saving fails, in chat or from the dashboard", async () => {
+    const failId = "5060",
+        textId = "5061"
+    await run({ generators: [], rooms: [] }, (bot, native, memory) =>
+        Effect.gen(function* () {
+            bot.rest.respond(`GET /channels/${failId}`, {
+                body: bot.fixtures.channel({ id: failId, type: 2, name: "Keep me", parent_id: null }),
+            })
+            bot.rest.respond(`GET /channels/${textId}`, {
+                body: bot.fixtures.channel({ id: textId, type: 0, name: "text" }),
+            })
+            // Force store.manage to fail on save
+            const originalManage = memory.store.manage
+            memory.store.manage = () => Effect.fail(new VoiceStoreError({ operation: "manage", status: 500 }))
+            yield* say(bot, serverOwnerId, `!voice generator attach <#${failId}>`).pipe(Effect.andThen(bot.idle()))
+            assert.equal(native.create.requests().length, 0)
+            assert.equal(native.remove.requests().length, 0)
+            assert.match(replies(native).at(-1)!, /unavailable right now/)
+            memory.store.manage = originalManage
+            // Dashboard prepareVoiceDashboardJob attaches existing voice channel with no-op undo and refuses non-voice
+            const attachJob = (existingChannelId: string): DashboardConfigurationReadyJob => ({
+                id: "job_attach",
+                actorId: serverOwnerId,
+                family: "voice",
+                expectedConfigRevision: 1,
+                operation: {
+                    type: "generator-add",
+                    existingChannelId,
+                    channelName: "Keep me",
+                    categoryId: null,
+                    template: "{owner}'s room",
+                    userLimit: null,
+                    region: null,
+                },
+                state: "queued",
+                createdAt: 0,
+                expiresAt: 120000,
+                native: {},
+            })
+            const prepared = yield* prepareVoiceDashboardJob(
+                bot.client as unknown as Client,
+                bot.fixtures.ids.guild,
+                attachJob(failId),
+            )
+            assert.deepEqual(prepared?.context, { originServerId: bot.fixtures.ids.guild, channelId: failId })
+            yield* prepared!.undo
+            assert.equal(native.create.requests().length, 0)
+            assert.equal(native.remove.requests().length, 0)
+            const bad = yield* Effect.exit(
+                prepareVoiceDashboardJob(bot.client as unknown as Client, bot.fixtures.ids.guild, attachJob(textId)),
+            )
+            assert.ok(Exit.isFailure(bad))
+            const failure = bad.cause.reasons.find((reason) => reason._tag === "Fail")
+            assert.ok(failure?._tag === "Fail" && failure.error instanceof VoiceDashboardError)
+        }),
+    )
 })

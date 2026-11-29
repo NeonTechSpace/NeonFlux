@@ -19,8 +19,8 @@ The reminder goes to the author, mentioning only them. It is skipped when the po
 
 ## Set it up
 
-1. Add a forum with `!helpdesk forum add #help`. The reply names any permission NeonFlux lacks there
-2. Add a tag named `Solved` in the forum's settings, or choose another name with `!helpdesk tag "Answered"`
+1. Add a forum with `!helpdesk forum add #help`. The reply names any permission NeonFlux lacks there and creates the `Solved` tag automatically when NeonFlux has Manage channels and the forum has room
+2. Optionally choose another solved tag name with `!helpdesk tag "Answered"`. NeonFlux creates the tag on configured forums when Manage channels is granted and room allows, or tells staff what to add in the forum's settings
 3. Set a greeting with `!helpdesk greeting "Thanks for posting, someone will reply soon"`
 4. Optionally set the reminder wait with `!helpdesk nudge 24`
 5. Optionally choose a staff channel for thread warnings with `!helpdesk guard #staff-alerts`
@@ -61,8 +61,8 @@ NeonFlux replies first, then closes the post with the solved tag
 ## Limits
 
 - Up to 10 forums, 50 saved answers and a greeting of 1 to 500 characters
-- NeonFlux needs View channel, Send messages in threads, Read message history and Manage threads in each help desk forum
-- `!solved` needs a tag of the configured name in the forum, matched exactly or else without regard to case. A post holds at most five tags
+- NeonFlux needs View channel, Send messages in threads, Read message history and Manage threads in each help desk forum, plus Manage channels to create a missing solved tag automatically
+- `!solved` needs a tag of the configured name in the forum, matched exactly or else without regard to case. Fluxer allows up to 20 tags per forum and 5 tags on one post
 - Saved answer names use lowercase letters, digits, `-` and `_`. Titles are 1 to 100 characters and text 1 to 2000. Mentions in answers notify no one
 - Only a post newly created in a help desk forum is greeted and reminded
 - `!escalate` needs a staff member with a support role of that category or the owner or an Administrator, tickets turned on, and the author can have at most three open tickets

@@ -296,3 +296,47 @@ test("The showcase section saves the channel, limits and access lists", async ()
         { type: "settings", enabled: true, channelId: "40", maxPerMember: 2, intervalMinutes: null },
     ])
 })
+
+test("The showcase channel picker offers forum and media channels alongside text and announcement channels", async () => {
+    const calls: Array<DashboardConfigurationOperationMap["showcase"]> = []
+    const access = { allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUserIds: [] }
+    const props = {
+        remote: {
+            family: "showcase",
+            serverId: "2",
+            configRevision: 1,
+            jobs: [],
+            data: { settings: { enabled: true, channelId: null, maxPerMember: null, intervalMinutes: null }, access },
+        },
+        connected: true,
+        catalog: {
+            serverId: "2",
+            roles: [],
+            channels: [
+                { id: "40", name: "showcase-text", type: 0 },
+                { id: "41", name: "showcase-forum", type: 15 },
+                { id: "42", name: "showcase-media", type: 16 },
+                { id: "43", name: "showcase-voice", type: 2 },
+            ],
+        },
+        queue: async (operation: DashboardConfigurationOperationMap["showcase"], revision: number) => {
+            calls.push(operation)
+            return { queued: true, conflict: false, revision, jobId: "job1" }
+        },
+    } as unknown as ConfigSectionProps<"showcase">
+    const ui = render(createElement(ShowcaseSettings, props))
+    const form = within(ui.getByRole("region", { name: "Showcases", hidden: true }))
+    const picker = form.getByRole("combobox", { name: "Showcase channel", hidden: true })
+    fireEvent.change(picker, { target: { value: "showcase-voice" } })
+    assert.ok(form.queryByRole("option", { name: /showcase-voice/, hidden: true }) === null)
+    fireEvent.change(picker, { target: { value: "showcase-media" } })
+    assert.ok(form.getByRole("option", { name: /showcase-media/, hidden: true }))
+    fireEvent.change(picker, { target: { value: "showcase-forum" } })
+    fireEvent.keyDown(picker, { key: "Enter" })
+    await act(async () => {
+        fireEvent.submit(form.getByLabelText("Showcases per member").closest("form")!)
+    })
+    assert.deepEqual(calls, [
+        { type: "settings", enabled: true, channelId: "41", maxPerMember: null, intervalMinutes: null },
+    ])
+})

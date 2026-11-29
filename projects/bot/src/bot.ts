@@ -81,6 +81,9 @@ import { parseSuggestionCommand, suggestionCritical, suggestionPublic } from "./
 import { handleSuggestionCommand } from "./suggestion-management.ts"
 import { startSuggestionsWorker } from "./suggestion-worker.ts"
 import { handleSuggestionReaction, handleSuggestionReactionsCleared } from "./suggestion-reactions.ts"
+import { handleSuggestionForumThreadCreate } from "./suggestion-forum.ts"
+import { handleLfgCardReaction } from "./lfg-reactions.ts"
+import { handleEventCardReaction } from "./event-reactions.ts"
 import { contained, warnFailure } from "./contained.ts"
 import type { CleanupStore } from "./cleanup-store.ts"
 import { parseCleanupCommand } from "./cleanup-command.ts"
@@ -1282,6 +1285,20 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     let milestoneWorker: Effect.Success<ReturnType<typeof startMilestonesWorker>> | undefined
     let scheduleWorker: Effect.Success<ReturnType<typeof startSchedulesWorker>> | undefined
     let eventWorker: Effect.Success<ReturnType<typeof startEventsWorker>> | undefined
+    const lfgReaction = (event: Parameters<typeof handleLfgCardReaction>[4], client: Client, added: boolean) =>
+        stores.lfg && voiceRooms
+            ? contained(
+                  handleLfgCardReaction(stores.lfg, voiceRooms, config.serverId, client, event, added),
+                  "A looking for group reaction could not be applied",
+              )
+            : Effect.void
+    const eventReaction = (event: Parameters<typeof handleEventCardReaction>[3], client: Client, added: boolean) =>
+        events
+            ? contained(
+                  handleEventCardReaction(events, config.serverId, client, event, added, eventWorker),
+                  "An event reaction RSVP could not be recorded",
+              )
+            : Effect.void
     let levelCredits: Effect.Success<ReturnType<typeof startLevelCreditWorker>> | undefined
     let levelRewards: Effect.Success<ReturnType<typeof startLevelRoleWorker>> | undefined
     let greetingWorker: Effect.Success<ReturnType<typeof startGreetingsWorker>> | undefined
@@ -3064,6 +3081,11 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         // A bot joining an existing thread is not a creation
                         if (admitMetadata && event.isNewlyCreated) yield* admitMetadata("threadCreate", event, client)
                         if (helpDesk) yield* helpDesk.threadCreated(event)
+                        if (suggestions)
+                            yield* handleSuggestionForumThreadCreate(suggestions, config.serverId, client, event, {
+                                worker: suggestionWorker,
+                                allowed: Effect.sync(() => !paused()),
+                            })
                     }),
             },
             threadUpdate: {
@@ -3146,7 +3168,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                     event.userId,
                                 ))
                             )
-                                return
+                                return true
                             // Then ticket panels. A reaction on a message that is no panel needs no member or backend read
                             if (
                                 tickets &&
@@ -3160,8 +3182,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                     event.userId,
                                 ))
                             )
-                                return
-                            if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return
+                                return true
+                            if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
                             const link =
                                 verification && (yield* panelIndex.mayBeVerification(event.id))
                                     ? requestVerificationLink(verification, roles, config, client, event.userId, event)
@@ -3175,9 +3197,17 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 syncPanel(client),
                                 link?.pipe(Effect.map((sent) => sent !== undefined)),
                             )
+                            return yield* panelIndex.isKnownPanel(event.id)
                         }).pipe(
                             Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
-                            Effect.andThen(suggestionReaction(event, client, true)),
+                            Effect.flatMap((handled) =>
+                                handled
+                                    ? Effect.void
+                                    : suggestionReaction(event, client, true).pipe(
+                                          Effect.andThen(lfgReaction(event, client, true)),
+                                          Effect.andThen(eventReaction(event, client, true)),
+                                      ),
+                            ),
                             // A board reads only memory unless a board uses this emoji, and a failure before it never stops the count
                             Effect.ensuring(boards?.reactionAdded(client, event, event.emoji) ?? Effect.void),
                         ),
@@ -3203,7 +3233,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                             { ...event, emoji: reaction.emoji },
                                             reaction.userId,
                                         )
-                                    return
+                                    return true
                                 }
                                 if (
                                     tickets &&
@@ -3220,9 +3250,9 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                             { ...event, emoji: reaction.emoji },
                                             reaction.userId,
                                         )
-                                    return
+                                    return true
                                 }
-                                if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return
+                                if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
                                 const verificationPanel = yield* panelIndex.mayBeVerification(event.id)
                                 for (const userId of new Set(event.reactions.map((reaction) => reaction.userId)))
                                     yield* liveRoleReaction(
@@ -3243,19 +3273,55 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                               ).pipe(Effect.map((sent) => sent !== undefined))
                                             : undefined,
                                     )
+                                return yield* panelIndex.isKnownPanel(event.id)
                             }).pipe(
                                 Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
-                                Effect.andThen(
-                                    Effect.forEach(
-                                        event.reactions,
-                                        (reaction) =>
-                                            suggestionReaction(
-                                                { ...event, userId: reaction.userId, emoji: reaction.emoji },
-                                                client,
-                                                true,
-                                            ),
-                                        { discard: true },
-                                    ),
+                                Effect.flatMap((handled) =>
+                                    handled
+                                        ? Effect.void
+                                        : Effect.forEach(
+                                              event.reactions,
+                                              (reaction) =>
+                                                  suggestionReaction(
+                                                      { ...event, userId: reaction.userId, emoji: reaction.emoji },
+                                                      client,
+                                                      true,
+                                                  ),
+                                              { discard: true },
+                                          ).pipe(
+                                              Effect.andThen(
+                                                  Effect.forEach(
+                                                      event.reactions,
+                                                      (reaction) =>
+                                                          lfgReaction(
+                                                              {
+                                                                  ...event,
+                                                                  userId: reaction.userId,
+                                                                  emoji: reaction.emoji,
+                                                              },
+                                                              client,
+                                                              true,
+                                                          ),
+                                                      { discard: true },
+                                                  ),
+                                              ),
+                                              Effect.andThen(
+                                                  Effect.forEach(
+                                                      event.reactions,
+                                                      (reaction) =>
+                                                          eventReaction(
+                                                              {
+                                                                  ...event,
+                                                                  userId: reaction.userId,
+                                                                  emoji: reaction.emoji,
+                                                              },
+                                                              client,
+                                                              true,
+                                                          ),
+                                                      { discard: true },
+                                                  ),
+                                              ),
+                                          ),
                                 ),
                                 Effect.ensuring(
                                     Effect.forEach(
@@ -3275,7 +3341,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         client,
                         event.userId,
                         Effect.gen(function* () {
-                            if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return
+                            if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
                             yield* liveRoleReaction(
                                 roles,
                                 config.serverId,
@@ -3284,9 +3350,17 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 event.userId,
                                 syncPanel(client),
                             )
+                            return yield* panelIndex.isKnownPanel(event.id)
                         }).pipe(
                             Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
-                            Effect.andThen(suggestionReaction(event, client, false)),
+                            Effect.flatMap((handled) =>
+                                handled
+                                    ? Effect.void
+                                    : suggestionReaction(event, client, false).pipe(
+                                          Effect.andThen(lfgReaction(event, client, false)),
+                                          Effect.andThen(eventReaction(event, client, false)),
+                                      ),
+                            ),
                             Effect.ensuring(boards?.reactionRemoved(client, event, event.emoji) ?? Effect.void),
                         ),
                     ),

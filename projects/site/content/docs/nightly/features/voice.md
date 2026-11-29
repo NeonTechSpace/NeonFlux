@@ -45,8 +45,8 @@ A member signs in on the dashboard and opens **Your voice room**. The page can l
 
 ## Set it up
 
-1. Open the **Temporary voice** section of the dashboard for the server, or use `!voice generator add`
-2. Give the generator a name and optionally a category for its rooms
+1. Open the **Temporary voice** section of the dashboard for the server, or use `!voice generator add` to create a generator channel or `!voice generator attach #voice-channel` to use an existing voice channel
+2. Give a new generator a name and optionally a category for its rooms. An attached channel uses its current category by default
 3. Set the name template, member limit and region if wanted
 4. Give the bot the permissions in the table below
 
@@ -79,26 +79,27 @@ Rin's room is now named Study hall and is hidden from everyone except Rin and Sa
 
 Room commands act on the room the member owns. Staff add `#room` after the verb, such as `!voice limit #room 5`, to act on another room
 
-| Command                                                        | Who                | What it does                                                 |
-| -------------------------------------------------------------- | ------------------ | ------------------------------------------------------------ |
-| `!voice rename "name"`                                         | Owner, staff       | Rename the room                                              |
-| `!voice hide`, `!voice show`                                   | Owner, staff       | Hide the room from everyone without access, or show it again |
-| `!voice allow @member`, `!voice block @member`                 | Owner, staff       | Let a member see and join, or stop them                      |
-| `!voice limit <0-99>`                                          | Owner, staff       | Set the member limit, 0 for none                             |
-| `!voice lock`, `!voice unlock`                                 | Owner, staff       | Stop new members joining, or let them join again             |
-| `!voice region <region-ID\|auto>`                              | Owner, staff       | Give the room a fixed region, or use automatic routing       |
-| `!voice panel`                                                 | Owner, staff       | Post the controls card again and remove the old one          |
-| `!voice claim`                                                 | Member in the room | Take over a room whose owner is not in it                    |
-| `!voice transfer @member`                                      | Owner, staff       | Give the room to a member who is in it                       |
-| `!voice generator add "name" [category-ID\|none]`              | Staff              | Create a generator                                           |
-| `!voice generator list`                                        | Staff              | Show each generator and its live rooms                       |
-| `!voice generator set #generator name "name"`                  | Staff              | Rename the generator                                         |
-| `!voice generator set #generator category <category-ID\|none>` | Staff              | Choose where new rooms go                                    |
-| `!voice generator set #generator template "text"`              | Staff              | Name new rooms                                               |
-| `!voice generator set #generator limit <1-99\|none>`           | Staff              | Set the default member limit                                 |
-| `!voice generator set #generator region <region-ID\|auto>`     | Staff              | Fix a voice region, or use automatic routing                 |
-| `!voice generator set #generator panel on\|off`                | Staff              | Choose whether new rooms get a controls card. It starts on   |
-| `!voice generator remove #generator`                           | Staff              | Stop using the channel as a generator, the channel stays     |
+| Command                                                        | Who                | What it does                                                         |
+| -------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------- |
+| `!voice rename "name"`                                         | Owner, staff       | Rename the room                                                      |
+| `!voice hide`, `!voice show`                                   | Owner, staff       | Hide the room from everyone without access, or show it again         |
+| `!voice allow @member`, `!voice block @member`                 | Owner, staff       | Let a member see and join, or stop them                              |
+| `!voice limit <0-99>`                                          | Owner, staff       | Set the member limit, 0 for none                                     |
+| `!voice lock`, `!voice unlock`                                 | Owner, staff       | Stop new members joining, or let them join again                     |
+| `!voice region <region-ID\|auto>`                              | Owner, staff       | Give the room a fixed region, or use automatic routing               |
+| `!voice panel`                                                 | Owner, staff       | Post the controls card again and remove the old one                  |
+| `!voice claim`                                                 | Member in the room | Take over a room whose owner is not in it                            |
+| `!voice transfer @member`                                      | Owner, staff       | Give the room to a member who is in it                               |
+| `!voice generator add "name" [category-ID\|none]`              | Staff              | Create a generator, or attach one when given a channel mention or ID |
+| `!voice generator attach #voice-channel [category-ID\|none]`   | Staff              | Use an existing voice channel as a generator                         |
+| `!voice generator list`                                        | Staff              | Show each generator and its live rooms                               |
+| `!voice generator set #generator name "name"`                  | Staff              | Rename the generator                                                 |
+| `!voice generator set #generator category <category-ID\|none>` | Staff              | Choose where new rooms go                                            |
+| `!voice generator set #generator template "text"`              | Staff              | Name new rooms                                                       |
+| `!voice generator set #generator limit <1-99\|none>`           | Staff              | Set the default member limit                                         |
+| `!voice generator set #generator region <region-ID\|auto>`     | Staff              | Fix a voice region, or use automatic routing                         |
+| `!voice generator set #generator panel on\|off`                | Staff              | Choose whether new rooms get a controls card. It starts on           |
+| `!voice generator remove #generator`                           | Staff              | Stop using the channel as a generator, the channel stays             |
 
 Staff means the server owner, an Administrator, or a member with a moderation staff role and Manage channels
 

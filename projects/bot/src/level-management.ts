@@ -1,5 +1,6 @@
 import {
     LEVELING_LIMITS,
+    levelingRewardMode,
     type LevelingAudit,
     type LevelingLeaderboardCursor,
     type LevelingManageOperation,
@@ -62,6 +63,10 @@ function settingsChange(c: LevelCommand, s: LevelingSettings) {
             return `Level ${c.level} now gives ${format.roleMention(c.roleId)}`
         case "unmap":
             return `Level ${c.level} no longer gives a role`
+        case "rewards":
+            return levelingRewardMode(s) === "replace"
+                ? "Reward roles now replace earlier ones so members keep only the highest earned role"
+                : "Reward roles now stack so members keep every reward up to their level"
         case "clear":
             return "Role rewards cleared. NeonFlux removes the reward roles it gave over the next few minutes"
         default:
@@ -84,6 +89,7 @@ const settingsCard = (s: LevelingSettings, prefix: string): Card => ({
         ["Excluded channels", count(s.excludedChannelIds.length, LEVELING_LIMITS.excludedChannels)],
         ["Excluded roles", count(s.excludedRoleIds.length, LEVELING_LIMITS.excludedRoles)],
         ["Role rewards", count(s.mappings.length, LEVELING_LIMITS.rewards)],
+        ["Reward mode", levelingRewardMode(s) === "replace" ? "Replace" : "Stack"],
         [
             "Level-up messages",
             s.levelUp
@@ -209,7 +215,12 @@ export function handleLevelCommand(
                 description: items.slice((shown - 1) * CONFIG_PAGE, shown * CONFIG_PAGE).join("\n") || empty,
                 fields: shown < pages ? [["Next", code(`${start} next`)]] : [],
                 ...(c.list === "rewards" && items.length
-                    ? { footer: "Members keep every reward up to their level" }
+                    ? {
+                          footer:
+                              levelingRewardMode(s) === "replace"
+                                  ? "Members keep only the highest reward up to their level"
+                                  : "Members keep every reward up to their level",
+                      }
                     : {}),
             })
             return
@@ -306,6 +317,7 @@ export function handleLevelCommand(
             c.type === "rate" ||
             c.type === "only" ||
             c.type === "exclude" ||
+            c.type === "rewards" ||
             c.type === "announce"
         ) {
             // The current revision is read here so members never type it. It still fences dashboard edits.
@@ -317,11 +329,13 @@ export function handleLevelCommand(
                     ? { enabled: c.enabled }
                     : c.type === "rate"
                       ? { xpPerMessage: c.xp, cooldownSeconds: c.cooldown }
-                      : c.type === "announce"
-                        ? { levelUp: c.levelUp }
-                        : c.type === "only"
-                          ? { onlyChannelIds: c.ids }
-                          : { [c.field === "channels" ? "excludedChannelIds" : "excludedRoleIds"]: c.ids }
+                      : c.type === "rewards"
+                        ? { rewardMode: c.rewardMode }
+                        : c.type === "announce"
+                          ? { levelUp: c.levelUp }
+                          : c.type === "only"
+                            ? { onlyChannelIds: c.ids }
+                            : { [c.field === "channels" ? "excludedChannelIds" : "excludedRoleIds"]: c.ids }
             operation = { type: "settings", expectedRevision: settings.settings.revision, patch }
         }
         if (c.type === "map" || c.type === "unmap" || c.type === "clear") {

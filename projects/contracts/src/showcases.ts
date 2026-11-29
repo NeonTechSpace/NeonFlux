@@ -92,11 +92,18 @@ export const ShowcaseStartRequest = Schema.Struct({
     member: MemberContentContext,
 })
 export type ShowcaseStartRequest = typeof ShowcaseStartRequest.Type
-/** grant is the send or edit to perform as the bot, and remove the bot's message to delete. Without either, the request is already decided */
+/** grant is the send or edit to perform as the bot, forumPostTitle the new post title after an edit in a forum or media post, and remove the bot's message or forum post to delete. Without grant or remove, the request is already decided */
 export const ShowcaseStartResult = Schema.Struct({
     job: ShowcaseJob,
     grant: Schema.optionalKey(PublishingGrant),
-    remove: Schema.optionalKey(Schema.Struct({ channelId: Id, messageId: Id })),
+    forumPostTitle: Schema.optionalKey(Str(100).check(Schema.isMinLength(1))),
+    remove: Schema.optionalKey(
+        Schema.Struct({
+            channelId: Id,
+            messageId: Id,
+            forumPost: Schema.optionalKey(Schema.Literal(true)),
+        }),
+    ),
 })
 export type ShowcaseStartResult = typeof ShowcaseStartResult.Type
 /** removed reports whether the message of a delete request is gone. fix names what NeonFlux lacks when the post or deletion failed for a permission */

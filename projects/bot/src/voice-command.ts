@@ -11,6 +11,7 @@ export type VoiceRoomControl =
 export type VoiceCommand =
     | { type: "help" }
     | { type: "generator-add"; channelName: string; categoryId: string | null }
+    | { type: "generator-attach"; channelId: string; categoryId?: string | null }
     | { type: "generator-list" }
     | { type: "generator-remove"; channelId: string }
     | { type: "generator-set"; channelId: string; patch: VoiceGeneratorPatch }
@@ -36,6 +37,7 @@ export const voiceHelpAll = [
     "!voice region <region-ID|auto>: Your room's voice region",
     "!voice panel: Post your room's controls card again",
     "!voice rename|lock|unlock|hide|show|allow|block|limit|region|panel #room ...: Control a room you name, for staff",
+    "!voice generator attach #voice-channel [category-ID|none]: Use an existing voice channel as a generator",
     "!voice generator remove #generator: Remove a generator",
     '!voice generator set #generator name "name": Rename a generator',
     "!voice generator set #generator category <category-ID|none>: Where its rooms go",
@@ -103,10 +105,31 @@ export function parseVoiceCommand(args: readonly string[]): VoiceCommand | { err
     return error
 }
 
+const attachError = { error: "Use !voice generator attach #voice-channel [category-ID|none]" }
+
 function parseGenerator(args: readonly string[], error: { error: string }): VoiceCommand | { error: string } {
     const verb = args[0]?.toLowerCase()
     if (verb === "list" && args.length === 1) return { type: "generator-list" }
+    if (verb === "attach") {
+        const targetId = commands.parseArgument(args[1], argument.channel)
+        if (!targetId || args.length < 2 || args.length > 3) return attachError
+        if (args.length === 2) return { type: "generator-attach", channelId: targetId }
+        const last = args[2]!,
+            categoryId = last.toLowerCase() === "none" ? null : commands.parseArgument(last, argument.channel)
+        return categoryId !== undefined ? { type: "generator-attach", channelId: targetId, categoryId } : attachError
+    }
     if (verb === "add" && args.length >= 2) {
+        // A channel mention or snowflake ID as the first argument attaches an existing voice channel instead of creating one
+        if (/^(?:<#\d+>|\d{15,20})$/.test(args[1]!)) {
+            const targetId = commands.parseArgument(args[1], argument.channel)
+            if (targetId && args.length === 2) return { type: "generator-attach", channelId: targetId }
+            if (targetId && args.length === 3) {
+                const last = args[2]!,
+                    categoryId = last.toLowerCase() === "none" ? null : commands.parseArgument(last, argument.channel)
+                if (categoryId !== undefined) return { type: "generator-attach", channelId: targetId, categoryId }
+            }
+            if (/^<#\d+>$/.test(args[1]!)) return attachError
+        }
         // A final category ID or none is the category, and any other final word belongs to the name
         const last = args.at(-1)!,
             categoryId =

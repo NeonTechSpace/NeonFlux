@@ -1,18 +1,21 @@
 ---
 title: Events
-description: Staff post events with dates and reminders, and members RSVP in chat
+description: Staff post events with dates and reminders, and members RSVP by reaction or in chat
 ---
 
-Events let staff post a card for a gathering, with a date, an optional repeat, reminders and seats. Members reply Going, Maybe or Not going with a command. Events start off
+Events let staff post a card for a gathering, with a date, an optional repeat, reminders and seats. Members reply Going, Maybe or Not going by reacting on the event card or with a command. Events start off
 
 ## How it works
 
-Staff create an event as a draft, set its time, then publish it. Publishing posts one card in the event's channel. The card shows the next date that has not ended and how the event repeats
+Staff create an event as a draft, set its time, then publish it. Publishing posts one card in the event's channel and adds ✅, ❔ and ❌ reactions when the bot has Add reactions. The card shows the next date that has not ended and how the event repeats
 
-Each date gets a number. Members RSVP to the next open date, or to a date by its number
+Each date gets a number. Members RSVP to the next open date by reacting on the card or with `!event rsvp`, or to a specific date by its number with the command
 
-- **Going** takes a seat, or a place on the waitlist when the event is full
-- **Maybe**, **Not going** and **none** use no seat
+- **Going** (`✅`) takes a seat, or a place on the waitlist when the event is full
+- **Maybe** (`❔`), **Not going** (`❌`) and **none** use no seat
+- Switching to another reaction replaces the earlier choice and removes the other RSVP reactions when the bot has Manage messages
+- Removing the last RSVP reaction clears a reaction-set reply to **none**, which frees the seat for the waitlist. Command-set replies stay until cleared by command or replaced by a new reaction
+- Reaction RSVPs work in read-only channels such as announcements whenever the member has View channel and Read message history, even without Send messages
 - RSVPs close when a date starts or the event is cancelled
 - A waitlisted member moves up when a seat frees, if still in the server and cleared by verification
 

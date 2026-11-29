@@ -306,7 +306,7 @@ test("the backend renders the public event card with times members read in their
     assert.equal(card.embed!.fields![4]!.value, "Send `!event rsvp study 7 going` or `maybe` here")
     assert.deepEqual(renderEvent(plain, "?").embed!.fields!.at(-1), {
         name: "RSVP",
-        value: "Send `?event rsvp study going` or `maybe` here",
+        value: "React ✅, ❔ or ❌, or send `?event rsvp study going` or `maybe` here",
     })
     // A template that leaves no room keeps its card publishable without the hint
     const crowded = {

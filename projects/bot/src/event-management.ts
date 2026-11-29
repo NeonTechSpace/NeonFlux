@@ -16,6 +16,7 @@ import { createEventCalendar } from "./event-calendar.ts"
 import { CivilCalendarError, calendarFailure, expandCivilCalendar } from "./civil-calendar.ts"
 import { civilEvery } from "@neonflux/contracts/civil"
 import { eventDetail, eventAttendeeText, eventStates, eventTimes } from "./event-render.ts"
+import { forgetEventCard, forgetEventCards, rememberEventCard, seedEventReactions } from "./event-reactions.ts"
 import { EventsStoreError, eventsErrorMessage, type EventsStore } from "./event-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { checkedPost, grantOutcome, performPublishingGrant, unknownMessage } from "./publishing.ts"
@@ -597,7 +598,8 @@ export function handleEventCommand(
             return
         }
         if (worker) yield* worker.notify()
-        if (result.type === "settings")
+        if (result.type === "settings") {
+            if (command.type === "module" && !result.settings.enabled) forgetEventCards(client, config.serverId)
             yield* reply(
                 command.type === "threads"
                     ? result.settings.threads
@@ -607,13 +609,16 @@ export function handleEventCommand(
                       ? "Events are on. A reminder that came due while events were off still goes out if its five minutes have not passed"
                       : "Events are off. Events and replies are kept",
             )
-        else if (result.type === "forgotten")
+        } else if (result.type === "forgotten") {
+            forgetEventCard(client, config.serverId, result.eventNo)
             yield* reply(
                 result.complete
                     ? `Event ${found!.name} forgotten. Posted messages stay`
                     : `Event ${found!.name} is partly forgotten, because a large event takes more than one step\nContinue: ${code(`${prefix}event forget ${found!.name} confirm`)}`,
             )
-        else {
+        } else {
+            if (command.type === "change" && command.change.type === "cancel")
+                forgetEventCard(client, config.serverId, result.event.eventNo)
             let posted: string | undefined
             if (result.grant) {
                 const status = code(`${prefix}event status ${result.event.name}`)
@@ -638,6 +643,17 @@ export function handleEventCommand(
                             forum: "post",
                         }),
                 )
+                // A newly published card offers ✅, ❔ and ❌ for 1-tap RSVP, in its forum post when published in a forum
+                if (result.grant.action === "send" && outcome.outcome === "sent" && outcome.messageId) {
+                    const cardChannelId = outcome.threadId ?? result.grant.channelId
+                    yield* seedEventReactions(client, { id: outcome.messageId, channelId: cardChannelId })
+                    rememberEventCard(client, config.serverId, {
+                        eventNo: result.event.eventNo,
+                        channelId: result.event.channelId,
+                        cardChannelId,
+                        messageId: outcome.messageId,
+                    })
+                }
                 posted = grantOutcome(
                     outcome,
                     `The card of event ${result.event.name}`,

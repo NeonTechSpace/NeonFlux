@@ -202,6 +202,8 @@ export async function applyVoiceManagement(
         now = Date.now(),
         op = decode(VoiceManageOperation, value)
     if (op.type === "generator-add") {
+        if (op.existingChannelId !== undefined && op.existingChannelId !== op.channelId)
+            fail(409, "Voice generator channel mismatch")
         if ((await generatorRow(ctx, serverId, op.channelId)) || (await roomRow(ctx, serverId, op.channelId)))
             fail(409, "This channel is already a generator or a temporary room")
         return saveVoiceGenerator(ctx, serverId, op.channelId, op, now)

@@ -97,7 +97,12 @@ export function renderEvent(
                         },
                     ],
                 },
-                { name: "RSVP", value: `Send \`${rsvp} going\` or \`maybe\` here` },
+                {
+                    name: "RSVP",
+                    value: reminder
+                        ? `Send \`${rsvp} going\` or \`maybe\` here`
+                        : `React ✅, ❔ or ❌, or send \`${rsvp} going\` or \`maybe\` here`,
+                },
             ),
         },
         true,

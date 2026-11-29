@@ -17,7 +17,7 @@ import {
     type RolesRead,
 } from "./rolesStore.ts"
 import { currentXp, readLeveling, readProfile } from "./levelingStore.ts"
-import { levelForXp } from "./levelingDomain.ts"
+import { isDesiredLevelRole, levelForXp } from "./levelingDomain.ts"
 import { pickerMenu } from "./rolePickerStore.ts"
 import { memberRecoveries } from "./moderationStore.ts"
 import { jailHolds } from "./jailStore.ts"
@@ -115,8 +115,8 @@ export async function grantEligibility(
         if (member.isBot) fail(403, "Bot leveling rewards unavailable")
         const state = await readLeveling(ctx, serverId),
             profile = await readProfile(ctx, serverId, member.userId)
-        const mapping = state?.config.mappings.find((x) => x.roleId === roleId)
-        if (!state?.config.enabled || !mapping || levelForXp(currentXp(state.config, profile)) < mapping.level)
+        const level = state ? levelForXp(currentXp(state.config, profile)) : 0
+        if (!state?.config.enabled || !isDesiredLevelRole(state.config, level, roleId))
             fail(403, "Leveling reward unavailable")
         if (verifyPanel && (verifyPanel.published || verifyPanel.mappings.length)) {
             const acknowledgment = await rolesAcknowledgment(

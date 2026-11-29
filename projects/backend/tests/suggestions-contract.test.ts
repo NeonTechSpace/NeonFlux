@@ -39,6 +39,7 @@ import { createSuggestionsStore, SuggestionsStoreError } from "../../bot/src/sug
 import { createPublishingStore, PublishingStoreError } from "../../bot/src/publishing-store.ts"
 import { processSuggestionsPass } from "../../bot/src/suggestion-worker.ts"
 import { handleSuggestionCommand } from "../../bot/src/suggestion-management.ts"
+import { handleSuggestionForumThreadCreate } from "../../bot/src/suggestion-forum.ts"
 import { parseSuggestionCommand } from "../../bot/src/suggestion-command.ts"
 import { createModerationStore } from "../../bot/src/moderation-store.ts"
 const test = (name: string, body: (t: TestContext) => Promise<void>) => void nodeTest(name, { timeout: 30000 }, body)
@@ -1767,4 +1768,230 @@ test("the store round-trips reaction votes, the card index, cleared reactions an
     )
     assert.equal((await f.show(row.suggestionNo)).up, 0)
     assert.equal((await f.mine(row.suggestionNo)).vote?.choice, "clear")
+})
+
+test("native forum post intake registers the suggestion, tags the member post, posts the card inside it and updates on status change", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await withNative(f, (runtime, bot) =>
+        runtime.Effect.gen(function* () {
+            const { Effect, Permissions } = runtime,
+                native = bot.fixtures
+            const staffRole = native.role({ permissions: Permissions.Administrator.toString() }),
+                botRole = native.role({
+                    permissions: (
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.SendMessagesInThreads |
+                        Permissions.ManageThreads |
+                        Permissions.ReadMessageHistory |
+                        Permissions.EmbedLinks
+                    ).toString(),
+                }),
+                everyone = native.role({
+                    id: "1",
+                    permissions: (Permissions.ViewChannel | Permissions.ReadMessageHistory).toString(),
+                })
+            bot.rest.respond("GET /guilds/1/roles", { body: [everyone, staffRole, botRole] })
+            bot.rest.respond("GET /guilds/1/members/10", {
+                body: native.member({
+                    user: native.user({ id: "10" }),
+                    roles: [staffRole.id],
+                    joined_at: rawEpoch,
+                    communication_disabled_until: null,
+                }),
+            })
+            bot.rest.respond("GET /guilds/1/members/999", {
+                body: native.member({
+                    user: native.botUser({ id: "999" }),
+                    roles: [botRole.id],
+                    joined_at: rawEpoch,
+                    communication_disabled_until: null,
+                }),
+            })
+            const reviewTag = "4001",
+                plannedTag = "4002",
+                ideasTag = "4003",
+                postId = "7000"
+            const forum = native.forumChannel({
+                id: "30",
+                guild_id: "1",
+                available_tags: [
+                    { id: reviewTag, name: "Under review", moderated: false, emoji_id: null, emoji_name: null },
+                    { id: plannedTag, name: "Planned", moderated: false, emoji_id: null, emoji_name: null },
+                    { id: ideasTag, name: "Ideas", moderated: false, emoji_id: null, emoji_name: null },
+                ],
+            })
+            let thread = native.thread({
+                id: postId,
+                guild_id: "1",
+                parent_id: "30",
+                owner_id: "20",
+                name: "Dark mode",
+                applied_tags: [ideasTag],
+                thread_metadata: {
+                    archived: false,
+                    auto_archive_duration: 4320,
+                    archive_timestamp: new Date(f.now()).toISOString(),
+                    locked: false,
+                    create_timestamp: new Date(f.now()).toISOString(),
+                },
+            })
+            const starter = native.message({
+                id: postId,
+                channel_id: postId,
+                guild_id: "1",
+                author: native.user({ id: "20" }),
+                content: "Add a dark theme toggle",
+                timestamp: new Date(f.now()).toISOString(),
+            })
+            bot.rest.respond("GET /channels/30", { body: forum })
+            bot.rest.respond(`GET /channels/${postId}`, () => ({ body: thread }))
+            const patchThread = bot.rest.respond(`PATCH /channels/${postId}`, (request: { body: unknown }) => {
+                const change = request.body as { archived?: boolean; applied_tags?: string[] }
+                thread = {
+                    ...thread,
+                    ...(change.applied_tags ? { applied_tags: change.applied_tags } : {}),
+                    thread_metadata: {
+                        ...thread.thread_metadata,
+                        ...(change.archived === false ? { archived: false } : {}),
+                    },
+                }
+                return { body: thread }
+            })
+            const cards = new Map<string, ReturnType<typeof native.message>>([[postId, starter]])
+            const cardResponse = (request: { body: unknown }, id: string) => {
+                const value = request.body as { content?: string; embeds?: Record<string, unknown>[] }
+                const embeds =
+                    value.embeds?.map((embed) => ({
+                        type: "rich",
+                        ...embed,
+                        ...(Array.isArray(embed.fields)
+                            ? {
+                                  fields: embed.fields.map((field: Record<string, unknown>) => ({
+                                      inline: false,
+                                      ...field,
+                                  })),
+                              }
+                            : {}),
+                    })) ?? []
+                const msg = native.message({
+                    id,
+                    channel_id: postId,
+                    guild_id: "1",
+                    author: native.botUser({ id: "999" }),
+                    content: value.content ?? "",
+                    embeds,
+                })
+                cards.set(id, msg)
+                return { body: msg }
+            }
+            const sendCard = bot.rest.respond(`POST /channels/${postId}/messages`, (request: { body: unknown }) =>
+                cardResponse(request, native.nextId()),
+            )
+            const fetchCard = bot.rest.respond(`GET /channels/${postId}/messages/:id`, (request: { path: string }) => ({
+                body: cards.get(request.path.split("/").at(-1)!),
+            }))
+            const editCard = bot.rest.respond(
+                `PATCH /channels/${postId}/messages/:id`,
+                (request: { path: string; body: unknown }) => cardResponse(request, request.path.split("/").at(-1)!),
+            )
+            const seedReactions = bot.rest.respond(`PUT /channels/${postId}/messages/:id/reactions/:emoji/@me`, {
+                status: 204,
+            })
+            const dmCreate = bot.rest.respond("POST /users/@me/channels", {
+                body: { id: "9001", type: 1, recipients: [native.user({ id: "20" })] },
+            })
+            const dmSend = bot.rest.respond("POST /channels/9001/messages", (request: { body: unknown }) => ({
+                body: native.message({
+                    channel_id: "9001",
+                    author: native.botUser({ id: "999" }),
+                    content: (request.body as { content?: string }).content ?? "",
+                }),
+            }))
+            let notified = 0
+            const threadEvent = {
+                id: postId,
+                guildId: "1",
+                parentId: "30",
+                ownerId: "20",
+                name: "Dark mode",
+                type: 11 as const,
+                archived: false,
+                locked: false,
+                autoArchiveMinutes: 4320,
+                archiveTimestamp: new Date(f.now()).toISOString(),
+                createdAt: new Date(f.now()).toISOString(),
+                appliedTagIds: [ideasTag],
+                isNewlyCreated: true,
+            }
+            yield* handleSuggestionForumThreadCreate(f.store, "1", bot.client, threadEvent, {
+                worker: {
+                    notify: () =>
+                        Effect.sync(() => {
+                            notified++
+                        }),
+                },
+            })
+            // Duplicate threadCreate event is idempotent and does not notify or double-create
+            yield* handleSuggestionForumThreadCreate(f.store, "1", bot.client, threadEvent, {
+                worker: {
+                    notify: () =>
+                        Effect.sync(() => {
+                            notified++
+                        }),
+                },
+            })
+            assert.equal(notified, 1)
+            const created = yield* Effect.promise(() => f.show(1))
+            assert.equal(created.authorId, "20")
+            assert.equal(created.channelId, "30")
+            assert.equal(created.threadId, postId)
+            assert.equal(created.text, "Dark mode\n\nAdd a dark theme toggle")
+            assert.equal(created.state, "under-review")
+            yield* advanceNative(f, runtime, 5000)
+            const firstPass = yield* processSuggestionsPass(f.store, f.publishing, "1", bot.client)
+            assert.equal(firstPass.considered, 1)
+            assert.equal(sendCard.requests().length, 1)
+            assert.deepEqual(patchThread.requests()[0]!.body, { applied_tags: [reviewTag, ideasTag] })
+            assert.deepEqual(
+                seedReactions.requests().map((r: { path: string }) => decodeURIComponent(r.path.split("/")[6]!)),
+                ["👍", "👎"],
+            )
+            // Staff runs !suggest status inside the member's post -> edits card and swaps status tag to Planned
+            const commandMessage = {
+                id: "7500",
+                channelId: postId,
+                guildId: "1",
+                author: { id: "10", isBot: false },
+                content: "!suggest status 1 planned Ships next week",
+                createdAt: new Date(f.now()).toISOString(),
+            }
+            const parsed = parseSuggestionCommand(["status", "1", "planned", "Ships", "next", "week"])
+            const replies: string[] = []
+            yield* handleSuggestionCommand(f.store, { serverId: "1" } as never, parsed, {
+                client: bot.client,
+                message: commandMessage,
+                reply: (input: { content?: string }) =>
+                    Effect.sync(() => {
+                        if (input.content) replies.push(input.content)
+                    }),
+            } as never)
+            assert.deepEqual(replies, ["Suggestion #1 is now planned"])
+            assert.equal(dmCreate.requests().length, 1)
+            assert.equal(dmSend.requests().length, 1)
+            yield* advanceNative(f, runtime, 5000)
+            const secondPass = yield* processSuggestionsPass(f.store, f.publishing, "1", bot.client)
+            assert.equal(secondPass.considered, 1)
+            // Starter fetch ran during the two threadCreate events (2) plus card baseline fetch before edit (1)
+            assert.equal(fetchCard.requests().length, 3)
+            assert.equal(editCard.requests().length, 1)
+            assert.deepEqual(patchThread.requests()[1]!.body, { applied_tags: [plannedTag, ideasTag] })
+            assert.match(JSON.stringify(editCard.requests()[0]!.body), /Planned/)
+            assert.match(JSON.stringify(editCard.requests()[0]!.body), /Ships next week/)
+            const final = yield* Effect.promise(() => f.show(1))
+            assert.equal(final.state, "planned")
+            assert.equal(final.cardState, "current")
+        }),
+    )
 })

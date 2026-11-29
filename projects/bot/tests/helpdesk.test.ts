@@ -17,7 +17,7 @@ import { parseAnswerCommand, parseHelpDeskCommand } from "../src/helpdesk-comman
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
 import { prefixStore } from "./backend-fake.ts"
 import { HelpDeskStoreError, type HelpDeskStore } from "../src/helpdesk-store.ts"
-import { helpDeskArchiveEditsPerPass, processHelpDeskPass } from "../src/helpdesk-worker.ts"
+import { helpDeskArchiveEditsPerPass, helpDeskRuntimes, processHelpDeskPass } from "../src/helpdesk-worker.ts"
 import { ticketBoundary } from "./ticket-fixture.ts"
 
 const token = Redacted.make("synthetic-helpdesk-test-token")
@@ -776,5 +776,139 @@ test("!escalate opens a ticket for the post's author and its reply notifies only
                 assert.equal(native.sent("8501").length, 1)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("!helpdesk forum add automatically creates a missing Solved tag, skips case-insensitive matches and never fails when refused or full", async () => {
+    await run(settings({ forumIds: [] }), (bot, memory) =>
+        Effect.gen(function* () {
+            const native = platform(bot, { tags: ["Bug"] })
+            const create = bot.rest.respond(`POST /channels/${forumId}/tags`, (request) => ({
+                body: bot.fixtures.forumChannel({
+                    id: forumId,
+                    guild_id: bot.fixtures.ids.guild,
+                    available_tags: [
+                        { id: "7100", name: "Bug", moderated: false, emoji_id: null, emoji_name: null },
+                        {
+                            id: solvedTagId,
+                            name: (request.body as { name: string }).name,
+                            moderated: false,
+                            emoji_id: null,
+                            emoji_name: null,
+                        },
+                    ],
+                }),
+            }))
+            yield* say(bot, serverOwnerId, `!helpdesk forum add <#${forumId}>`, staffChannelId)
+            assert.deepEqual(memory.settings().forumIds, [forumId])
+            assert.deepEqual(
+                create.requests().map((request) => request.body),
+                [{ name: "Solved" }],
+            )
+            assert.equal(
+                native.sent(staffChannelId).at(-1)!.content,
+                `<#${forumId}> now uses the help desk, and NeonFlux added the Solved tag there`,
+            )
+        }),
+    )
+    // Case-insensitive match skips tag creation
+    await run(settings({ forumIds: [] }), (bot, memory) =>
+        Effect.gen(function* () {
+            const native = platform(bot, { tags: ["solved"] })
+            const create = bot.rest.respond(`POST /channels/${forumId}/tags`, { body: {} })
+            yield* say(bot, serverOwnerId, `!helpdesk forum add <#${forumId}>`, staffChannelId)
+            assert.deepEqual(memory.settings().forumIds, [forumId])
+            assert.equal(create.requests().length, 0)
+            assert.equal(native.sent(staffChannelId).at(-1)!.content, `<#${forumId}> now uses the help desk`)
+        }),
+    )
+    // Missing ManageChannels still saves the forum and adds a clear note
+    await run(settings({ forumIds: [] }), (bot, memory) =>
+        Effect.gen(function* () {
+            const native = platform(bot, { tags: ["Bug"] })
+            bot.rest.respond(`POST /channels/${forumId}/tags`, {
+                status: 403,
+                body: { code: "MISSING_PERMISSIONS" },
+            })
+            yield* say(bot, serverOwnerId, `!helpdesk forum add <#${forumId}>`, staffChannelId)
+            assert.deepEqual(memory.settings().forumIds, [forumId])
+            assert.match(
+                native.sent(staffChannelId).at(-1)!.content,
+                new RegExp(
+                    `^<#${forumId}> now uses the help desk\\. NeonFlux could not add the Solved tag in <#${forumId}>\\. Grant .*Manage channels.*or add Solved in the forum's settings$`,
+                ),
+            )
+        }),
+    )
+    // A forum already at 20 tags does not call createForumTag and still adds the forum with a note
+    await run(settings({ forumIds: [] }), (bot, memory) =>
+        Effect.gen(function* () {
+            const native = platform(bot, { tags: Array.from({ length: 20 }, (_, i) => `Topic ${i}`) })
+            const create = bot.rest.respond(`POST /channels/${forumId}/tags`, { body: {} })
+            yield* say(bot, serverOwnerId, `!helpdesk forum add <#${forumId}>`, staffChannelId)
+            assert.deepEqual(memory.settings().forumIds, [forumId])
+            assert.equal(create.requests().length, 0)
+            assert.match(
+                native.sent(staffChannelId).at(-1)!.content,
+                new RegExp(`^<#${forumId}> now uses the help desk\\. <#${forumId}> already has 20 tags`),
+            )
+        }),
+    )
+})
+
+test("!helpdesk tag and dashboard reload ensure the configured solved tag across help desk forums", async () => {
+    await run(settings({ forumIds: [forumId, otherForumId] }), (bot, memory) =>
+        Effect.gen(function* () {
+            const native = platform(bot, { tags: ["Bug", "Solved"] })
+            const created: Array<{ path: string; name: string }> = []
+            bot.rest.respond("POST /channels/:id/tags", (request) => {
+                const name = (request.body as { name: string }).name
+                created.push({ path: request.path, name })
+                if (request.path === `/channels/${otherForumId}/tags`)
+                    return { status: 403, body: { code: "MISSING_PERMISSIONS" } }
+                return {
+                    body: bot.fixtures.forumChannel({
+                        id: forumId,
+                        guild_id: bot.fixtures.ids.guild,
+                        available_tags: [{ id: "7200", name, moderated: false, emoji_id: null, emoji_name: null }],
+                    }),
+                }
+            })
+            yield* say(bot, serverOwnerId, '!helpdesk tag "Answered"', staffChannelId)
+            assert.equal(memory.settings().solvedTag, "Answered")
+            assert.deepEqual(created, [
+                { path: `/channels/${forumId}/tags`, name: "Answered" },
+                { path: `/channels/${otherForumId}/tags`, name: "Answered" },
+            ])
+            const reply = native.sent(staffChannelId).at(-1)!.content
+            assert.match(
+                reply,
+                new RegExp(`^Solved posts now get the Answered tag\\. NeonFlux added it in <#${forumId}>`),
+            )
+            assert.match(reply, new RegExp(`NeonFlux could not add the Answered tag in <#${otherForumId}>`))
+            // Dashboard reload creates missing tags after a dashboard settings update
+            created.length = 0
+            yield* memory.store.manage({
+                serverId: bot.fixtures.ids.guild,
+                originServerId: bot.fixtures.ids.guild,
+                messageId: "9910",
+                createdAt: 1,
+                actor: {
+                    originServerId: bot.fixtures.ids.guild,
+                    userId: serverOwnerId,
+                    roleIds: [],
+                    isOwner: true,
+                    isAdministrator: false,
+                    nativePermissionAuthorized: true,
+                },
+                authorized: "manager",
+                operation: { type: "settings", solvedTag: "Closed" },
+            })
+            yield* helpDeskRuntimes.get(bot.fixtures.ids.guild)!.reload()
+            assert.deepEqual(created, [
+                { path: `/channels/${forumId}/tags`, name: "Closed" },
+                { path: `/channels/${otherForumId}/tags`, name: "Closed" },
+            ])
+        }),
     )
 })

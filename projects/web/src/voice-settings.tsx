@@ -16,6 +16,7 @@ import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 
 const categories = (catalog?: DashboardCatalog) => catalog?.channels.filter((channel) => channel.type === 4) ?? []
+const voiceChannels = (catalog?: DashboardCatalog) => catalog?.channels.filter((channel) => channel.type === 2) ?? []
 function channelName(value: string | boolean | undefined) {
     const parsed = typeof value === "string" ? value.trim() : ""
     if (!isVoiceChannelName(parsed)) throw new FormInputError("Use a generator name with 1 to 100 characters")
@@ -69,23 +70,15 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
               : refreshed.current === signature
                 ? `Unavailable channel ${id}`
                 : "Loading channel name")
-    const fields = (
+    const attachable = voiceChannels(props.catalog).filter(
+        (channel) => !data.generators.some((generator) => generator.channelId === channel.id),
+    )
+    const roomFields = (
         values: FormValues,
         edit: (key: string, value: string | boolean) => void,
         disabled: boolean,
-        label: string,
     ) => (
         <>
-            <label>
-                {label}
-                <input
-                    required
-                    maxLength={100}
-                    value={String(values.channelName)}
-                    disabled={disabled}
-                    onChange={(event) => edit("channelName", event.target.value)}
-                />
-            </label>
             <SearchPicker
                 catalog
                 label="Room category"
@@ -141,6 +134,26 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
             )}
         </>
     )
+    const fields = (
+        values: FormValues,
+        edit: (key: string, value: string | boolean) => void,
+        disabled: boolean,
+        label: string,
+    ) => (
+        <>
+            <label>
+                {label}
+                <input
+                    required
+                    maxLength={100}
+                    value={String(values.channelName)}
+                    disabled={disabled}
+                    onChange={(event) => edit("channelName", event.target.value)}
+                />
+            </label>
+            {roomFields(values, edit, disabled)}
+        </>
+    )
     return (
         <div className="role-section">
             <section className="panel">
@@ -183,6 +196,59 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                     }
                 }}
                 fields={(values, edit, disabled) => fields(values, edit, disabled, "New generator name")}
+            />
+            <ConfigForm<"voice">
+                {...common}
+                title="Attach existing voice channel"
+                description="Use an existing voice channel as a generator without creating a new channel"
+                resetAfterApplied
+                submitLabel="Attach channel"
+                snapshot={{
+                    revision,
+                    values: {
+                        existingChannelId: "",
+                        categoryId: "",
+                        template: "{owner}'s room",
+                        userLimit: "",
+                        region: "",
+                    },
+                }}
+                operation={(values) => {
+                    if (saved.length >= VOICE_GENERATOR_LIMIT)
+                        throw new FormInputError(
+                            `A server can have at most ${VOICE_GENERATOR_LIMIT} generators. Remove one first`,
+                        )
+                    const existingChannelId =
+                        typeof values.existingChannelId === "string" && values.existingChannelId
+                            ? idValue(values.existingChannelId, "voice channel")
+                            : ""
+                    if (!existingChannelId) throw new FormInputError("Choose a voice channel")
+                    const known = nameOf(existingChannelId)?.trim()
+                    return {
+                        type: "generator-add",
+                        existingChannelId,
+                        channelName: known && isVoiceChannelName(known) ? known : "Voice generator",
+                        categoryId: categoryValue(values.categoryId),
+                        template: templateValue(values.template),
+                        userLimit: limitValue(values.userLimit),
+                        region: regionValue(values.region),
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <SearchPicker
+                            catalog
+                            label="Voice channel"
+                            options={attachable}
+                            loading={props.catalogLoading}
+                            allowManual={props.catalogError}
+                            value={values.existingChannelId ? [String(values.existingChannelId)] : []}
+                            disabled={disabled}
+                            onChange={(ids) => edit("existingChannelId", ids[0] ?? "")}
+                        />
+                        {roomFields(values, edit, disabled)}
+                    </>
+                )}
             />
             {data.generators.map((generator) => {
                 const name = nameOf(generator.channelId)

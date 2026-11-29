@@ -5,6 +5,7 @@ import { panelIndexTtlMs } from "./role-panel-index.ts"
 import { targetedReactionPresent } from "./role-permissions.ts"
 import { withRoleMember } from "./roles.ts"
 import { readAuthenticatedBotId } from "./safety-permissions.ts"
+import { forgetSuggestionDestination } from "./suggestion-forum.ts"
 import { readSuggestionParticipant } from "./suggestion-permissions.ts"
 import { SuggestionsStoreError, type SuggestionsStore } from "./suggestion-store.ts"
 import { SuggestionsHandlingError } from "./suggestions.ts"
@@ -38,11 +39,12 @@ function cardIndex(client: Client, serverId: string) {
     if (!index) servers.set(serverId, (index = { learnedAt: 0, generation: 0 }))
     return index
 }
-/** Forgets the learned cards, so the next vote reaction reads them again */
-export function forgetSuggestionCards(client: Client, serverId: string) {
+/** Forgets the learned cards, and by default the learned destination channel, so later events read them again */
+export function forgetSuggestionCards(client: Client, serverId: string, forgetDestination = true) {
     const index = cardIndex(client, serverId)
     delete index.cards
     index.generation++
+    if (forgetDestination) forgetSuggestionDestination(client, serverId)
 }
 function findCard(store: SuggestionsStore, client: Client, serverId: string, messageId: string) {
     return Effect.gen(function* () {
@@ -131,7 +133,7 @@ function applyCardReactions(
                 )
             if (typeof result === "boolean") return false
             if (result.type === "not-card") {
-                forgetSuggestionCards(client, serverId)
+                forgetSuggestionCards(client, serverId, false)
                 return false
             }
             if (result.accepted && up && down && added)

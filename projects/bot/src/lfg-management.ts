@@ -15,7 +15,15 @@ import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { lfgHelp, type LfgCommand } from "./lfg-command.ts"
 import { LfgStoreError, type LfgStore } from "./lfg-store.ts"
-import { lfgCard, updateLfgCard } from "./lfg-worker.ts"
+import {
+    forgetLfgCard,
+    lfgCard,
+    rememberLfgCard,
+    rememberLfgChannel,
+    seedLfgReaction,
+    syncLfgCards,
+    updateLfgCard,
+} from "./lfg-worker.ts"
 import { at, code, duration, notSetUp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, nativeFix } from "./permission-fix.ts"
@@ -57,6 +65,8 @@ function refusalText(result: Extract<LfgManageResult, { type: "refused" }>) {
             return "No voice generator is chosen for group rooms. A manager chooses one with !lfg config generator #generator"
         case "room-limit":
             return `This server has reached its limit of ${voiceRoomLimit} temporary voice rooms. Try again when one is gone`
+        case "ineligible":
+            return "You cannot join a group right now. Your permissions, verification, timeout or the DEFCON level do not allow it"
     }
 }
 // A refusal the backend reported means nothing was written. No status, 429 and 5xx leave the outcome unknown
@@ -170,6 +180,157 @@ function shareRoom(
     })
 }
 
+export type LfgSource = {
+    readonly serverId: string
+    readonly originServerId: string
+    readonly messageId: string
+    readonly createdAt: number
+}
+export const lfgMemberActor = (serverId: string, userId: string): ModerationActor => ({
+    originServerId: serverId,
+    userId,
+    roleIds: [],
+    isOwner: false,
+    isAdministrator: false,
+    nativePermissionAuthorized: false,
+})
+
+/**
+ * Starts a full group or an early start by its host or a manager: creates the room, records it, limits visibility,
+ * mentions the group once, updates the card and forgets the card from the open index. Shared by !lfg join, !lfg start
+ * and a ✅ card reaction that fills the group
+ */
+export function startLfgGroup(
+    store: LfgStore,
+    rooms: VoiceRuntime,
+    client: Client,
+    source: LfgSource,
+    userId: string,
+    groupNo: number,
+    options: { readonly allowEarly?: boolean } = {},
+) {
+    return Effect.gen(function* () {
+        const serverId = source.serverId
+        const member = lfgMemberActor(serverId, userId)
+        const manage = (operation: LfgOperation, actor = member, managerAuthorized = false) =>
+            store.manage({ ...source, actor, managerAuthorized, operation })
+        const deleteChannel = (channelId: string) =>
+            client.channels
+                .delete(channelId, { auditReason: "Group room could not be recorded" })
+                .pipe(Effect.catch(() => Effect.void))
+        const preview = yield* store.query({ serverId, operation: { type: "start", groupNo } })
+        if (preview.type !== "start" || !preview.group)
+            return { ok: false as const, text: refusalText({ type: "refused", reason: "missing" }) }
+        const group = preview.group
+        let actor = member,
+            managerAuthorized = false
+        if (group.hostId !== userId && group.memberIds.length < group.size) {
+            if (!options.allowEarly)
+                return { ok: false as const, text: refusalText({ type: "refused", reason: "permission" }) }
+            const read = yield* readServerManager(client, serverId, userId)
+            if (!read.manager)
+                return { ok: false as const, text: refusalText({ type: "refused", reason: "permission" }) }
+            actor = read.actor
+            managerAuthorized = true
+        }
+        if (!preview.generator)
+            return { ok: false as const, text: refusalText({ type: "refused", reason: "generator" }) }
+        const created = yield* createRoomChannel(
+            client,
+            serverId,
+            preview.generator,
+            visibleText(group.activity) || "Group room",
+            group.size,
+        )
+        // An unrecorded room would never be cleaned up, so the new channel is removed when the backend refuses the start. A lost
+        // answer, such as a timeout, may hide a start that recorded the room and closed the group, so it is settled by a read instead
+        const result = yield* manage({ type: "start", groupNo, channelId: created.id }, actor, managerAuthorized).pipe(
+            Effect.tapError((error) => (refusedStart(error) ? deleteChannel(created.id) : Effect.void)),
+            Effect.catchIf(
+                (error) => !refusedStart(error),
+                () => Effect.succeed({ type: "unknown" as const }),
+            ),
+        )
+        if (result.type === "unknown") {
+            // The start is never sent again. A room NeonFlux could not check follows the voice room rules like a recorded one
+            const recorded = yield* rooms.recordedRoom(created.id).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (recorded === null) {
+                yield* deleteChannel(created.id)
+                return {
+                    ok: false as const,
+                    text: `NeonFlux could not confirm that group #${groupNo} started, and its new room was not recorded, so the room was removed. Check !lfg list and start the group again if it is still open`,
+                }
+            }
+            if (recorded) forgetLfgCard(client, serverId, group.messageId)
+            yield* rooms.adopt(
+                recorded ?? {
+                    channelId: created.id,
+                    ownerId: group.hostId,
+                    generatorChannelId: preview.generator.channelId,
+                    createdAt: yield* Clock.currentTimeMillis,
+                },
+                groupRoomGraceMs,
+            )
+            return {
+                ok: true as const,
+                text: recorded
+                    ? `Group #${groupNo} started in ${format.channelMention(created.id)}, but NeonFlux lost the confirmation, so it did not call the group or limit who sees the room. Share the room with your group`
+                    : `NeonFlux could not confirm whether group #${groupNo} started. Its new room ${format.channelMention(created.id)} stays and is removed once it is empty. Check !lfg list before starting the group again`,
+            }
+        }
+        if (result.type !== "started") {
+            yield* deleteChannel(created.id)
+            if (result.type === "refused" && result.reason === "missing")
+                forgetLfgCard(client, serverId, group.messageId)
+            return {
+                ok: false as const,
+                text:
+                    result.type === "refused"
+                        ? refusalText(result)
+                        : refusalText({ type: "refused", reason: "missing" }),
+            }
+        }
+        forgetLfgCard(client, serverId, result.group.messageId)
+        const roomId = result.room.channelId,
+            memberIds = result.group.memberIds
+        if (result.created) yield* rooms.adopt(result.room, groupRoomGraceMs)
+        else yield* deleteChannel(created.id)
+        const problem = yield* shareRoom(
+            client,
+            serverId,
+            roomId,
+            result.created ? (created.permissionOverwrites ?? []) : undefined,
+            memberIds,
+            result.created,
+        ).pipe(
+            Effect.as(undefined),
+            Effect.catch((error) =>
+                Effect.succeed(
+                    nativeFix(error, roomId) ?? fixSentence({ permissions: ["ManageRoles"], channelId: roomId }),
+                ),
+            ),
+        )
+        yield* client.messages
+            .send(
+                result.group.channelId,
+                {
+                    content: `${memberIds.map(format.userMention).join(" ")} Your group for ${result.group.activity} is ready in ${format.channelMention(roomId)}`,
+                    allowedMentions: { users: memberIds, roles: [], everyone: false, repliedUser: false },
+                },
+                { timeoutMs: 5000 },
+            )
+            .pipe(
+                Effect.asVoid,
+                Effect.catch((error) => warnFailure("A group could not be called to its room", error)),
+            )
+        yield* updateLfgCard(client, serverId, result.group, { state: "started", roomId })
+        return {
+            ok: true as const,
+            text: `Group #${groupNo} started in ${format.channelMention(roomId)}${result.created ? "" : ", the host's room"}${problem ? `. Only the group should see it, but NeonFlux could not limit it: ${problem}` : ""}`,
+        }
+    })
+}
+
 export function handleLfgCommand(
     store: LfgStore | undefined,
     rooms: VoiceRuntime | undefined,
@@ -197,20 +358,13 @@ export function handleLfgCommand(
             yield* reply(lfgHelp)
             return
         }
-        const source = {
+        const source: LfgSource = {
             serverId,
             originServerId: serverId,
             messageId: message.id,
             createdAt: yield* sourceTimestamp(message),
         }
-        const member: ModerationActor = {
-            originServerId: serverId,
-            userId,
-            roleIds: [],
-            isOwner: false,
-            isAdministrator: false,
-            nativePermissionAuthorized: false,
-        }
+        const member = lfgMemberActor(serverId, userId)
         const manage = (operation: LfgOperation, actor = member, managerAuthorized = false) =>
             store.manage({ ...source, actor, managerAuthorized, operation })
         // Cancelling or starting another member's group needs a manager, read fresh only when the backend asks for it
@@ -226,10 +380,6 @@ export function handleLfgCommand(
                           ),
                 ),
             )
-        const deleteChannel = (channelId: string) =>
-            client.channels
-                .delete(channelId, { auditReason: "Group room could not be recorded" })
-                .pipe(Effect.catch(() => Effect.void))
 
         if (command.type === "config" && !(yield* readServerManager(client, serverId, userId)).manager) {
             yield* reply(`Only ${managerRule} can see looking for group settings`)
@@ -244,6 +394,7 @@ export function handleLfgCommand(
             }
             const found = yield* store.query({ serverId, operation: { type: "list" } })
             if (found.type !== "groups") return
+            syncLfgCards(client, serverId, found.settings, found.groups, yield* Clock.currentTimeMillis)
             if (command.type === "config") {
                 yield* card(settingsCard(found.settings, prefix, found.groups.length))
                 return
@@ -297,7 +448,10 @@ export function handleLfgCommand(
                 }
             }
             const saved = yield* manage({ type: "settings", patch: command.patch }, actor, true)
-            if (saved.type === "settings") yield* reply(settingsChange(command.patch, saved.settings))
+            if (saved.type === "settings") {
+                rememberLfgChannel(client, serverId, saved.settings.channelId)
+                yield* reply(settingsChange(command.patch, saved.settings))
+            }
             return
         }
         if (command.type === "create") {
@@ -324,6 +478,8 @@ export function handleLfgCommand(
                 return
             }
             yield* manage({ type: "card", groupNo: group.groupNo, messageId: sent.id })
+            rememberLfgCard(client, serverId, sent.id, { groupNo: group.groupNo, channelId: group.channelId })
+            yield* seedLfgReaction(client, { id: sent.id, channelId: group.channelId })
             yield* reply(
                 `Group #${group.groupNo} posted in ${format.channelMention(group.channelId)}. Others join with \`!lfg join ${group.groupNo}\``,
             )
@@ -355,117 +511,16 @@ export function handleLfgCommand(
                 return
             }
             if (result.type !== "closed") return
+            forgetLfgCard(client, serverId, result.group.messageId)
             yield* updateLfgCard(client, serverId, result.group, { state: "cancelled" })
             yield* reply(`Group #${groupNo} cancelled`)
             return
         }
         // A join that filled the group or a start command creates the room
-        const preview = yield* store.query({ serverId, operation: { type: "start", groupNo } })
-        if (preview.type !== "start" || !preview.group) {
-            yield* reply(refusalText({ type: "refused", reason: "missing" }))
-            return
-        }
-        const group = preview.group
-        let actor = member,
-            managerAuthorized = false
-        if (group.hostId !== userId && group.memberIds.length < group.size) {
-            const read = yield* readServerManager(client, serverId, userId)
-            if (!read.manager) {
-                yield* reply(refusalText({ type: "refused", reason: "permission" }))
-                return
-            }
-            actor = read.actor
-            managerAuthorized = true
-        }
-        if (!preview.generator) {
-            yield* reply(refusalText({ type: "refused", reason: "generator" }))
-            return
-        }
-        const created = yield* createRoomChannel(
-            client,
-            serverId,
-            preview.generator,
-            visibleText(group.activity) || "Group room",
-            group.size,
-        )
-        // An unrecorded room would never be cleaned up, so the new channel is removed when the backend refuses the start. A lost
-        // answer, such as a timeout, may hide a start that recorded the room and closed the group, so it is settled by a read instead
-        const result = yield* manage({ type: "start", groupNo, channelId: created.id }, actor, managerAuthorized).pipe(
-            Effect.tapError((error) => (refusedStart(error) ? deleteChannel(created.id) : Effect.void)),
-            Effect.catchIf(
-                (error) => !refusedStart(error),
-                () => Effect.succeed({ type: "unknown" as const }),
-            ),
-        )
-        if (result.type === "unknown") {
-            // The start is never sent again. A room NeonFlux could not check follows the voice room rules like a recorded one
-            const recorded = yield* rooms.recordedRoom(created.id).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (recorded === null) {
-                yield* deleteChannel(created.id)
-                yield* reply(
-                    `NeonFlux could not confirm that group #${groupNo} started, and its new room was not recorded, so the room was removed. Check !lfg list and start the group again if it is still open`,
-                )
-                return
-            }
-            yield* rooms.adopt(
-                recorded ?? {
-                    channelId: created.id,
-                    ownerId: group.hostId,
-                    generatorChannelId: preview.generator.channelId,
-                    createdAt: yield* Clock.currentTimeMillis,
-                },
-                groupRoomGraceMs,
-            )
-            yield* reply(
-                recorded
-                    ? `Group #${groupNo} started in ${format.channelMention(created.id)}, but NeonFlux lost the confirmation, so it did not call the group or limit who sees the room. Share the room with your group`
-                    : `NeonFlux could not confirm whether group #${groupNo} started. Its new room ${format.channelMention(created.id)} stays and is removed once it is empty. Check !lfg list before starting the group again`,
-            )
-            return
-        }
-        if (result.type !== "started") {
-            yield* deleteChannel(created.id)
-            yield* reply(
-                result.type === "refused" ? refusalText(result) : refusalText({ type: "refused", reason: "missing" }),
-            )
-            return
-        }
-        const roomId = result.room.channelId,
-            memberIds = result.group.memberIds
-        if (result.created) yield* rooms.adopt(result.room, groupRoomGraceMs)
-        else yield* deleteChannel(created.id)
-        const problem = yield* shareRoom(
-            client,
-            serverId,
-            roomId,
-            result.created ? (created.permissionOverwrites ?? []) : undefined,
-            memberIds,
-            result.created,
-        ).pipe(
-            Effect.as(undefined),
-            Effect.catch((error) =>
-                Effect.succeed(
-                    nativeFix(error, roomId) ?? fixSentence({ permissions: ["ManageRoles"], channelId: roomId }),
-                ),
-            ),
-        )
-        yield* client.messages
-            .send(
-                result.group.channelId,
-                {
-                    content: `${memberIds.map(format.userMention).join(" ")} Your group for ${result.group.activity} is ready in ${format.channelMention(roomId)}`,
-                    allowedMentions: { users: memberIds, roles: [], everyone: false, repliedUser: false },
-                },
-                { timeoutMs: 5000 },
-            )
-            .pipe(
-                Effect.asVoid,
-                Effect.catch((error) => warnFailure("A group could not be called to its room", error)),
-            )
-        yield* updateLfgCard(client, serverId, result.group, { state: "started", roomId })
-        yield* reply(
-            `Group #${groupNo} started in ${format.channelMention(roomId)}${result.created ? "" : ", the host's room"}${problem ? `. Only the group should see it, but NeonFlux could not limit it: ${problem}` : ""}`,
-        )
+        const started = yield* startLfgGroup(store, rooms, client, source, userId, groupNo, {
+            allowEarly: command.type === "start",
+        })
+        yield* reply(started.text)
     }).pipe(
         Effect.catch((error) => reply(describe(error))),
         Effect.asVoid,

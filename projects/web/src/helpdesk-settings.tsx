@@ -177,7 +177,8 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                             />
                         </label>
                         <p className="field-help">
-                            Each help desk forum needs a tag with this name. !solved adds it and closes the post
+                            NeonFlux adds this tag to each help desk forum when it has Manage channels and room for
+                            another tag. !solved applies it and closes the post
                         </p>
                         <NumberField
                             label="Reply reminder after hours"

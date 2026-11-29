@@ -32,7 +32,7 @@ import { createScheduleCalendar } from "./schedule-calendar.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { performPublishingGrant } from "./publishing.ts"
 import { applyNativeNickname, createGeneralSettingsStore } from "./general-settings.ts"
-import { finishVoiceDashboardJob, prepareVoiceDashboardJob } from "./voice-management.ts"
+import { finishVoiceDashboardJob, prepareVoiceDashboardJob, VoiceDashboardError } from "./voice-management.ts"
 import { rolePickerDisplay } from "./rolepicker-store.ts"
 import { prepareSidebarDashboardJob, sidebarJobFix } from "./sidebar-management.ts"
 import { prepareMemberListDashboardJob } from "./memberlist-management.ts"
@@ -45,6 +45,8 @@ import { ticketPanelIndexes } from "./ticket-panels.ts"
 import { causeFix } from "./permission-fix.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { ensureSuggestionTags, readSuggestionForum, SuggestionTagError } from "./suggestion-forum.ts"
+import { forgetEventCards, rememberEventCard, seedEventReactions } from "./event-reactions.ts"
+import { rememberLfgChannel } from "./lfg-worker.ts"
 import { reloadServerRuntime } from "./runtime-reload.ts"
 
 export class DashboardConfigurationError extends Data.TaggedError("DashboardConfigurationError")<{
@@ -238,7 +240,8 @@ const tagFix = (cause: Cause.Cause<unknown>) =>
             ? "Only the server owner or an Administrator can make this change"
             : error instanceof JailDashboardError ||
                 error instanceof AntiNukeHandlingError ||
-                error instanceof LockdownHandlingError
+                error instanceof LockdownHandlingError ||
+                error instanceof VoiceDashboardError
               ? error.problem
               : error instanceof SuggestionTagError
                 ? error.fix.replace(/<#\d+>/g, "the forum")
@@ -313,6 +316,15 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                         job.operation.type === "action")
                 )
                     yield* reloadServerRuntime(client, serverId, job.family)
+                if (job.family === "events" && result.job.state === "applied" && !result.grant)
+                    forgetEventCards(client, serverId)
+                if (
+                    job.family === "lfg" &&
+                    result.job.state === "applied" &&
+                    job.operation.type === "settings" &&
+                    job.operation.patch.channelId !== undefined
+                )
+                    rememberLfgChannel(client, serverId, job.operation.patch.channelId)
                 // A deleted ticket category's panel goes with it, as in chat: its message once and its entry in the panel index
                 if (job.family === "tickets" && result.job.state === "applied" && result.ticketPanel) {
                     const panel = result.ticketPanel
@@ -363,7 +375,7 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     )
                         return yield* Effect.fail(new DashboardConfigurationError({ stage: "binding" }))
                     const grant = result.grant
-                    yield* performPublishingGrant(
+                    const delivered = yield* performPublishingGrant(
                         publishing,
                         serverId,
                         grant.actorId,
@@ -390,6 +402,16 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                                 })),
                             ),
                     )
+                    if (grant.action === "send" && delivered.outcome === "sent" && delivered.messageId) {
+                        const cardChannelId = delivered.threadId ?? grant.channelId
+                        yield* seedEventReactions(client, { id: delivered.messageId, channelId: cardChannelId })
+                        rememberEventCard(client, serverId, {
+                            eventNo: grant.consumer.eventNo,
+                            channelId: job.native.channelId ?? grant.channelId,
+                            cardChannelId,
+                            messageId: delivered.messageId,
+                        })
+                    }
                 }
             }).pipe(
                 Effect.catchCause((cause) =>

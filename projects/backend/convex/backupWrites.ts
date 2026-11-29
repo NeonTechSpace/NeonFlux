@@ -342,7 +342,11 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     {
                         type: "settings",
                         expectedRevision: config.revision,
-                        patch: { ...settings, onlyChannelIds: settings.onlyChannelIds ?? [] },
+                        patch: {
+                            ...settings,
+                            onlyChannelIds: settings.onlyChannelIds ?? [],
+                            rewardMode: settings.rewardMode ?? "stack",
+                        },
                     },
                     now,
                 )

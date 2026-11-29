@@ -138,3 +138,53 @@ test("lock, unlock, panel and region parse with an optional room, and generators
     assert.ok(voicePublic({ type: "lock" }))
     assert.ok(voicePublic({ type: "region", region: null }))
 })
+
+test("generator attach and add with a channel mention or snowflake ID attach an existing voice channel", () => {
+    assert.deepEqual(parseVoiceCommand(["generator", "attach", "<#55>"]), {
+        type: "generator-attach",
+        channelId: "55",
+    })
+    assert.deepEqual(parseVoiceCommand(["generator", "attach", "55", "789"]), {
+        type: "generator-attach",
+        channelId: "55",
+        categoryId: "789",
+    })
+    assert.deepEqual(parseVoiceCommand(["generator", "attach", "<#55>", "none"]), {
+        type: "generator-attach",
+        channelId: "55",
+        categoryId: null,
+    })
+    assert.deepEqual(parseVoiceCommand(["generator", "add", "<#55>"]), {
+        type: "generator-attach",
+        channelId: "55",
+    })
+    assert.deepEqual(parseVoiceCommand(["generator", "add", "123456789012345678"]), {
+        type: "generator-attach",
+        channelId: "123456789012345678",
+    })
+    assert.deepEqual(parseVoiceCommand(["generator", "add", "<#55>", "789"]), {
+        type: "generator-attach",
+        channelId: "55",
+        categoryId: "789",
+    })
+    assert.deepEqual(parseVoiceCommand(["generator", "add", "<#55>", "none"]), {
+        type: "generator-attach",
+        channelId: "55",
+        categoryId: null,
+    })
+    // A name starting with a short number still creates a new generator
+    assert.deepEqual(parseVoiceCommand(["generator", "add", "5", "stack"]), {
+        type: "generator-add",
+        channelName: "5 stack",
+        categoryId: null,
+    })
+    assert.equal(voicePublic(parseVoiceCommand(["generator", "attach", "<#55>"])), false)
+    for (const args of [
+        ["generator", "attach"],
+        ["generator", "attach", "not-a-channel"],
+        ["generator", "attach", "<#55>", "not-a-category"],
+        ["generator", "attach", "<#55>", "789", "extra"],
+        ["generator", "add", "<#55>", "extra", "words"],
+    ])
+        assert.ok("error" in parseVoiceCommand(args), JSON.stringify(args))
+})

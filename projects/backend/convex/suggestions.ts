@@ -253,6 +253,8 @@ export const member = serviceMutation({
                 .unique()
             const channelId = old?.channelId ?? state.channelId
             if (!channelId) fail(409, "Suggestion destination unavailable")
+            if (op.threadId !== undefined && (op.threadId === channelId || op.threadId !== identity.messageId))
+                fail(400, "Invalid suggestion thread")
             const member = await suggestionParticipant(ctx, identity.serverId, context, channelId),
                 body = op.text
             if (BigInt(identity.createdAt) * 1000000n < epochOrder(member.joinedAt))
@@ -262,6 +264,7 @@ export const member = serviceMutation({
                 actorId: member.userId,
                 text: body,
                 joinedAt: member.joinedAt,
+                ...(op.threadId ? { threadId: op.threadId } : {}),
             })
             if (old) {
                 if (
@@ -289,6 +292,7 @@ export const member = serviceMutation({
                 revision: 1,
                 authorId: member.userId,
                 channelId,
+                ...(op.threadId ? { threadId: op.threadId } : {}),
                 text: body,
                 state: "under-review",
                 up: 0,

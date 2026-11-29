@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Id, Int, IsoTime, List, Millis, Text, Token, origin } from "./common.ts"
+import { Cursor, Id, Int, IsoTime, List, Millis, Text, Token, origin } from "./common.ts"
 import { ModerationSource } from "./shared.ts"
 import {
     CIVIL_HORIZON_DAYS,
@@ -32,6 +32,8 @@ import { SchedulesContext } from "./schedules.ts"
 
 export const EVENTS_DAY = 86400000,
     EVENTS_BATCH = 20,
+    /** Posted cards per card-index page, which the bot reads to the end */
+    EVENTS_CARD_PAGE = 50,
     /** Members told per notice page, which is one worker pass, and dates listed in one member's notice */
     EVENTS_NOTICE_PAGE = 10,
     EVENTS_NOTICE_DATES = 5
@@ -355,6 +357,14 @@ export const EventsNoticePage = Schema.Struct({
     ),
 })
 export type EventsNoticePage = typeof EventsNoticePage.Type
+/** One published event card that takes reaction RSVPs. cardChannelId is the forum post when the destination is a forum */
+export const EventsCardIndexEntry = Schema.Struct({
+    eventNo: Int(1),
+    channelId: Id,
+    cardChannelId: Id,
+    messageId: Id,
+})
+export type EventsCardIndexEntry = typeof EventsCardIndexEntry.Type
 export const EventsWorkResult = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("jobs"),
@@ -375,6 +385,11 @@ export const EventsWorkResult = Schema.Union([
     }),
     Schema.Struct({ type: Schema.Literal("progress"), recorded: Schema.Boolean, promoted: optional(Schema.Boolean) }),
     Schema.Struct({ type: Schema.Literal("notices"), page: optional(EventsNoticePage) }),
+    Schema.Struct({
+        type: Schema.Literal("card-index"),
+        cards: List(EventsCardIndexEntry, EVENTS_CARD_PAGE),
+        cursor: optional(Cursor),
+    }),
 ])
 export type EventsWorkResult = typeof EventsWorkResult.Type
 export const EventsDeliveryBinding = Schema.Struct({
@@ -544,6 +559,13 @@ export const EventsRsvpRequest = Schema.Struct({
     /** Without a number the backend answers for the event's earliest date that still takes RSVPs */
     occurrenceNo: optional(Int(1)),
     choice: EventsChoice,
+    /** Present on a card reaction RSVP. cardChannelId is the forum post when in a forum, and removing names the emoji cleared */
+    reaction: optional(
+        Schema.Struct({
+            cardChannelId: Id,
+            removing: optional(Schema.Literals(["going", "maybe", "not-going"])),
+        }),
+    ),
 })
 export type EventsRsvpRequest = typeof EventsRsvpRequest.Type
 export const EventsRsvpResult = Schema.Struct({
@@ -588,6 +610,8 @@ export const EventsWorkRequest = Schema.Struct({
             sent: Int(0, EVENTS_NOTICE_PAGE),
             failed: Int(0, EVENTS_NOTICE_PAGE),
         }),
+        /** One page of the posted cards of open events, which tell the bot which reactions are RSVPs */
+        Schema.Struct({ type: Schema.Literal("card-index"), cursor: optional(Cursor) }),
     ]),
 })
 export type EventsWorkRequest = typeof EventsWorkRequest.Type

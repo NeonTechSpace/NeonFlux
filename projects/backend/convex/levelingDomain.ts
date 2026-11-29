@@ -1,11 +1,18 @@
 import {
     LevelingMappings,
     LevelingSettingsPatch,
+    levelingRewardMode,
     type LevelingMapping,
     type LevelingSettings,
 } from "@neonflux/contracts/leveling"
 import { decode, fail, requireServer } from "./validation.ts"
-export { LEVELING_XP_CAP, levelForXp, levelStartXp, nextLevelXp } from "@neonflux/contracts/leveling"
+export {
+    LEVELING_XP_CAP,
+    levelForXp,
+    levelStartXp,
+    levelingRewardMode,
+    nextLevelXp,
+} from "@neonflux/contracts/leveling"
 export const LEVELING_DAY = 86400000
 export const LEVELING_WINDOW = 600000
 export const LEVELING_BATCH = 32
@@ -58,3 +65,22 @@ export function settingsPatch(current: LevelingSettings, value: unknown): Leveli
 }
 export const levelMappings = (value: unknown): LevelingMapping[] =>
     [...decode(LevelingMappings, value)].sort((a, b) => a.level - b.level || (a.roleId < b.roleId ? -1 : 1))
+/** Reward roles a member at this level should hold under the server's reward mode */
+export function desiredLevelRoleIds(
+    config: Pick<LevelingSettings, "mappings" | "rewardMode">,
+    level: number,
+): string[] {
+    const earned = config.mappings.filter((mapping) => mapping.level <= level)
+    if (!earned.length) return []
+    if (levelingRewardMode(config) === "replace") {
+        let highest = earned[0]!
+        for (const mapping of earned) if (mapping.level > highest.level) highest = mapping
+        return [highest.roleId]
+    }
+    return earned.map((mapping) => mapping.roleId)
+}
+export const isDesiredLevelRole = (
+    config: Pick<LevelingSettings, "mappings" | "rewardMode">,
+    level: number,
+    roleId: string,
+) => desiredLevelRoleIds(config, level).includes(roleId)

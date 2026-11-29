@@ -595,3 +595,179 @@ test("a shorter or removed profile cooldown also ends a wait that is already run
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("!showcase channel accepts forum and media channels and refuses threads and voice channels", async () => {
+    const b = showcaseBoundary([], () => ({})),
+        serverId = createFixtures().ids.guild
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const runtime = yield* createTestBot(createBotOptions({ token, serverId }, { showcases: b.store })),
+                    f = runtime.fixtures
+                const p = platform(runtime, {
+                    actorOwner: false,
+                    actorPermissions: Permissions.ManageGuild,
+                    botPermissions: Permissions.ViewChannel | Permissions.SendMessages | Permissions.EmbedLinks,
+                })
+                const forum = f.forumChannel({ id: "6101" }),
+                    media = f.forumChannel({ id: "6102", type: 16 }),
+                    voice = f.channel({ id: "6103", type: 2 }),
+                    thread = f.thread({ id: "6104", parent_id: forum.id })
+                runtime.rest.respond("GET /channels/6101", { body: forum })
+                runtime.rest.respond("GET /channels/6102", { body: media })
+                runtime.rest.respond("GET /channels/6103", { body: voice })
+                runtime.rest.respond("GET /channels/6104", { body: thread })
+                yield* runtime.ready()
+                const send = (content: string) =>
+                    runtime.emit("MESSAGE_CREATE", f.message({ content })).pipe(Effect.andThen(runtime.idle()))
+                yield* send("!showcase channel <#6101>")
+                yield* send("!showcase channel <#6102>")
+                yield* send("!showcase channel <#6103>")
+                yield* send("!showcase channel <#6104>")
+                assert.deepEqual(
+                    p.replies.requests().map((row) => (row.body as { content?: string }).content),
+                    [
+                        "Showcases now go to <#6101>, each as its own post. Members can post once showcases are on with `!showcase on`",
+                        "Showcases now go to <#6102>, each as its own post. Members can post once showcases are on with `!showcase on`",
+                        "Choose a text, announcement, forum or media channel of this server",
+                        "Choose a text, announcement, forum or media channel of this server",
+                    ],
+                )
+                assert.deepEqual(
+                    b.manages.map((row) => (row.operation as { channelId?: string }).channelId),
+                    ["6101", "6102"],
+                )
+            }),
+        ),
+    )
+})
+
+test("A forum showcase edit renames the post thread best-effort after updating the starter message", async (t) => {
+    for (const renameFails of [false, true] as const)
+        await t.test(renameFails ? "rename refused still completes" : "rename succeeds", async () => {
+            await Effect.runPromise(
+                Effect.scoped(
+                    Effect.gen(function* () {
+                        const bot = yield* createTestBot({ token: "synthetic-showcase-token" }),
+                            f = bot.fixtures
+                        platform(bot, { actorOwner: false, actorPermissions: 0n })
+                        const threadId = f.nextId(),
+                            messageId = f.nextId(),
+                            now = yield* Clock.currentTimeMillis
+                        const edits = bot.rest.respond(`PATCH /channels/${threadId}`, () =>
+                            renameFails
+                                ? { status: 403, body: { code: "MISSING_PERMISSIONS" } }
+                                : { body: f.thread({ id: threadId, name: "New title" }) },
+                        )
+                        const content: PublishingContent = {
+                            content: "",
+                            embed: { title: "New title", description: "Updated", author: { name: "Member" } },
+                        }
+                        const grant: PublishingGrant = {
+                            attemptId: "synthetic_showcase_edit",
+                            postNo: 1,
+                            generation: 2,
+                            sourceId: "showcase_synthetic_showcase_job",
+                            actorId: f.ids.bot,
+                            botId: f.ids.bot,
+                            action: "edit",
+                            channelId: threadId,
+                            messageId,
+                            expectedContent: canonicalPublishingContent({
+                                content: "",
+                                embed: { title: "Old title", description: "Old", author: { name: "Member" } },
+                            }),
+                            source: { type: "showcase", jobId: "synthetic_showcase_job", createdAt: now },
+                            provenance: { type: "showcase", showcaseNo: 1 },
+                            content,
+                            canonicalContent: canonicalPublishingContent(content),
+                            dispatchExpiresAt: now + 120000,
+                            nativeDeadlineMs: 5000,
+                        }
+                        const b = showcaseBoundary(
+                            [
+                                queued(f.ids.user, {
+                                    type: "edit",
+                                    showcaseNo: 1,
+                                    title: "New title",
+                                    text: "Updated",
+                                    links: [],
+                                }),
+                            ],
+                            () => ({ grant, forumPostTitle: "New title" }),
+                        )
+                        yield* processShowcasePass(b.store, publishingBoundary().store, f.ids.guild, bot.client, () =>
+                            Effect.succeed({ outcome: "sent" as const, acknowledged: true, messageId }),
+                        )
+                        assert.deepEqual(
+                            edits.requests().map((request) => request.body),
+                            [{ name: "New title" }],
+                        )
+                        assert.deepEqual(b.completed, [{ serverId: f.ids.guild, jobId: "synthetic_showcase_job" }])
+                    }),
+                ),
+            )
+        })
+})
+
+test("Deleting a forum showcase deletes the post thread, falling back to deleting the starter message without Manage threads", async (t) => {
+    for (const scenario of ["thread-deleted", "thread-gone", "fallback-message", "all-refused"] as const)
+        await t.test(scenario, async () => {
+            await Effect.runPromise(
+                Effect.scoped(
+                    Effect.gen(function* () {
+                        const bot = yield* createTestBot({ token: "synthetic-showcase-token" }),
+                            f = bot.fixtures
+                        platform(bot, { actorOwner: false, actorPermissions: 0n })
+                        const threadId = f.nextId(),
+                            messageId = f.nextId()
+                        const deleteChannel = bot.rest.respond(`DELETE /channels/${threadId}`, {
+                            status: scenario === "thread-deleted" ? 204 : scenario === "thread-gone" ? 404 : 403,
+                            ...(scenario === "thread-gone"
+                                ? { body: { code: "UNKNOWN_CHANNEL" } }
+                                : scenario === "fallback-message" || scenario === "all-refused"
+                                  ? { body: { code: "MISSING_PERMISSIONS" } }
+                                  : {}),
+                        })
+                        const deleteMessage = bot.rest.respond(`DELETE /channels/${threadId}/messages/${messageId}`, {
+                            status: scenario === "all-refused" ? 403 : 204,
+                            ...(scenario === "all-refused" ? { body: { code: "MISSING_PERMISSIONS" } } : {}),
+                        })
+                        const archiveThread = bot.rest.respond(`PATCH /channels/${threadId}`, {
+                            body: f.thread({ id: threadId }),
+                        })
+                        const b = showcaseBoundary([queued(f.ids.user, { type: "delete", showcaseNo: 1 })], () => ({
+                            remove: { channelId: threadId, messageId, forumPost: true as const },
+                        }))
+                        yield* processShowcasePass(b.store, publishingBoundary().store, f.ids.guild, bot.client)
+                        assert.equal(deleteChannel.requests().length, 1)
+                        if (scenario === "thread-deleted" || scenario === "thread-gone") {
+                            assert.equal(deleteMessage.requests().length, 0)
+                            assert.deepEqual(b.completed, [
+                                { serverId: f.ids.guild, jobId: "synthetic_showcase_job", removed: true },
+                            ])
+                        } else if (scenario === "fallback-message") {
+                            assert.equal(deleteMessage.requests().length, 1)
+                            assert.deepEqual(
+                                archiveThread.requests().map((request) => request.body),
+                                [{ archived: true }],
+                            )
+                            assert.deepEqual(b.completed, [
+                                { serverId: f.ids.guild, jobId: "synthetic_showcase_job", removed: true },
+                            ])
+                        } else {
+                            assert.equal(deleteMessage.requests().length, 1)
+                            assert.deepEqual(b.completed, [
+                                {
+                                    serverId: f.ids.guild,
+                                    jobId: "synthetic_showcase_job",
+                                    removed: false,
+                                    fix: "Grant View channel and Manage threads to the NeonFlux role",
+                                },
+                            ])
+                        }
+                    }),
+                ),
+            )
+        })
+})

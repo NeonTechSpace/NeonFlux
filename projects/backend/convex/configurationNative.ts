@@ -229,7 +229,10 @@ export async function configurationNativeTarget(
             channels.add(requireId(op.channelId))
             if (typeof patch.categoryId === "string") channels.add(requireId(patch.categoryId))
         }
-        if (op.type === "generator-add" && typeof op.categoryId === "string") channels.add(requireId(op.categoryId))
+        if (op.type === "generator-add") {
+            if (typeof op.categoryId === "string") channels.add(requireId(op.categoryId))
+            if (typeof op.existingChannelId === "string") channels.add(requireId(op.existingChannelId))
+        }
     }
     if (family === "sticky" && op.type === "set") channels.add(requireId(op.channelId))
     // Only added exempt channels are checked, so a stored channel that was deleted since does not block the change

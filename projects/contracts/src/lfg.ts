@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Id, Int, List, Millis, hasText, origin } from "./common.ts"
-import { ModerationActor } from "./shared.ts"
+import { ChannelMemberContext, ModerationActor } from "./shared.ts"
 import { VoiceGenerator, VoiceRoom } from "./voice.ts"
 
 // Looking for group, see docs/BOT.md#looking-for-group
@@ -93,6 +93,8 @@ export const LfgManageRequest = Schema.Struct({
     createdAt: Millis,
     actor: ModerationActor,
     managerAuthorized: Schema.Boolean,
+    /** Present on a card reaction join so the backend can check timeout, view access and verification */
+    member: Schema.optionalKey(ChannelMemberContext),
     operation: LfgOperation,
 })
 export type LfgManageRequest = typeof LfgManageRequest.Type
@@ -110,6 +112,7 @@ export const LfgRefusal = Schema.Literals([
     "permission",
     "generator",
     "room-limit",
+    "ineligible",
 ])
 export type LfgRefusal = typeof LfgRefusal.Type
 export const LfgManageResult = Schema.Union([

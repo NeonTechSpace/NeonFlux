@@ -93,7 +93,8 @@ export function createSuggestionsStore(config: BackendConfig): SuggestionsStore 
                     return (
                         v.type === "suggestion" &&
                         v.suggestion.authorId === input.context.actor.userId &&
-                        v.suggestion.text === op.text
+                        v.suggestion.text === op.text &&
+                        (op.threadId === undefined || v.duplicate || v.suggestion.threadId === op.threadId)
                     )
                 if (v.suggestion.suggestionNo !== op.suggestionNo) return false
                 if (op.type === "withdraw")
@@ -173,6 +174,8 @@ export function createSuggestionsStore(config: BackendConfig): SuggestionsStore 
                                 v.nextCursor.cursor !== op.cursor.cursor))
                     )
                 if (op.type === "defer") return v.type === "progress"
+                if (op.type === "destination")
+                    return v.type === "destination" && (!v.enabled || v.channelId !== undefined)
                 // A page of votes always moves the cursor on, so the bot's loop over them ends
                 if (op.type === "reactions-cleared")
                     return v.type === "progress" && (v.cursor === undefined || v.cursor !== op.cursor)

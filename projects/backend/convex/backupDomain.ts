@@ -209,6 +209,8 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
             }
         case "events":
             return { ...item, value: { ...item.value, threads: item.value.threads ?? false } }
+        case "leveling":
+            return { ...item, value: { ...item.value, rewardMode: item.value.rewardMode ?? "stack" } }
         case "general":
             return { ...item, value: { ...item.value, replyStyle: item.value.replyStyle ?? "embed" } }
         // These lists are sets, so the same IDs in another order are no change

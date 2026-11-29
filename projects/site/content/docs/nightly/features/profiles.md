@@ -9,9 +9,9 @@ Showcases let members post a project in a channel, and profiles let them keep a 
 ## How it works
 
 - A showcase has a title of up to 100 characters, text of up to 1,000 and up to 3 links
-- NeonFlux posts it as an embed in the showcase channel with the member's server nickname or username
+- NeonFlux posts it as an embed in the showcase channel with the member's server nickname or username. In a forum or media channel, each showcase becomes its own post titled with the showcase title
 - The first HTTPS link to a PNG, JPEG, GIF or WebP image becomes the embed image. NeonFlux never fetches the image or hosts files
-- Members edit and delete their own showcases on the website. An edit changes the posted message, and a deletion deletes it
+- Members edit and delete their own showcases on the website. An edit changes the posted message and renames a forum or media post when the title changes, and a deletion deletes the message or forum post
 - A profile has a bio of up to 300 characters, up to 3 links and an optional accent color
 - `!profile` shows the member's own profile and `!profile @member` shows someone else's
 - While leveling is on, a member with XP also shows their level and rank
@@ -21,7 +21,7 @@ The server's automod rules for words, domains, invites and deceptive links read 
 
 ## Set it up
 
-1. Choose the showcase channel with `!showcase channel #showcase`. NeonFlux needs View channel, Send messages and Embed links there
+1. Choose a text, announcement, forum or media channel with `!showcase channel #showcase`. NeonFlux needs View channel, Send messages and Embed links there, and Manage threads to delete forum posts
 2. Optionally limit showcases a member may have with `!showcase limit 3`
 3. Turn showcases on with `!showcase on`
 4. Turn profiles on with `!profile on`

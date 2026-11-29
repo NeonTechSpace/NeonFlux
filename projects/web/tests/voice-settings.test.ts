@@ -226,3 +226,39 @@ test("A generator missing from the loaded channel list reloads it once, then sho
     )
     assert.equal(refreshes, 2, "a renamed generator reloads the channel list once more")
 })
+
+test("Attaching an existing voice channel offers only non-generator voice channels and queues existingChannelId", async () => {
+    const { ui, calls } = setup({ generators: [generator], rooms: 0 })
+    const attach = section(ui, "Attach existing voice channel")
+    const picker = attach.getByRole("combobox", { name: "Voice channel", hidden: true })
+    // 501 is already a generator and 123 is text, so neither is offered
+    fireEvent.change(picker, { target: { value: "Join" } })
+    assert.ok(attach.queryByRole("option", { name: /Join to create/, hidden: true }) === null)
+    fireEvent.change(picker, { target: { value: "General" } })
+    assert.ok(attach.queryByRole("option", { name: /General/, hidden: true }) === null)
+    cleanup()
+    const fresh = setup({ generators: [], rooms: 0 }),
+        form = section(fresh.ui, "Attach existing voice channel")
+    const voicePicker = form.getByRole("combobox", { name: "Voice channel", hidden: true })
+    fireEvent.change(voicePicker, { target: { value: "Join" } })
+    fireEvent.keyDown(voicePicker, { key: "Enter" })
+    const catPicker = form.getByRole("combobox", { name: "Room category", hidden: true })
+    fireEvent.change(catPicker, { target: { value: "Voice" } })
+    fireEvent.keyDown(catPicker, { key: "Enter" })
+    await submit(form)
+    assert.deepEqual(fresh.calls, [
+        {
+            operation: {
+                type: "generator-add",
+                existingChannelId: "501",
+                channelName: "Join to create",
+                categoryId: "789",
+                template: "{owner}'s room",
+                userLimit: null,
+                region: null,
+            },
+            revision: 7,
+        },
+    ])
+    assert.equal(calls.length, 0)
+})

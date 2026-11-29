@@ -388,3 +388,22 @@ test("Dashboard generator changes store the same settings as chat commands", asy
         ["51"],
     )
 })
+
+test("Attaching an existing voice channel stores it, checks existingChannelId matches channelId and rejects live rooms or duplicates", async () => {
+    const f = await fixture()
+    const attached = (
+        await f.manage({
+            ...add("60"),
+            existingChannelId: "60",
+            categoryId: "40",
+        })
+    ).generator
+    assert.deepEqual([attached.channelId, attached.categoryId], ["60", "40"])
+    // Mismatched existingChannelId and channelId is refused
+    await f.manage({ ...add("61"), existingChannelId: "62" }, owner, 409)
+    // Attaching a channel that is already a generator is refused
+    await f.manage({ ...add("60"), existingChannelId: "60" }, owner, 409)
+    // Attaching a channel that is a live temporary voice room is refused
+    await f.rooms({ type: "create", channelId: "160", ownerId: "21", generatorChannelId: "60" })
+    await f.manage({ ...add("160"), existingChannelId: "160" }, owner, 409)
+})

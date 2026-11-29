@@ -128,6 +128,14 @@ export const work = serviceMutation({
                 ...(!page.isDone ? { nextCursor: { cursor: page.continueCursor, throughAt } } : {}),
             }
         }
+        if (op.type === "destination") {
+            const settings = await suggestionSettings(ctx, serverId)
+            return {
+                type: "destination",
+                enabled: settings?.enabled ?? false,
+                ...(settings?.channelId ? { channelId: settings.channelId } : {}),
+            }
+        }
         if (op.type === "card-index") {
             if (!(await suggestionSettings(ctx, serverId))?.enabled) return { type: "card-index", cards: [] }
             const page = await ctx.db
@@ -292,8 +300,8 @@ export const work = serviceMutation({
             consumer,
             content: renderSuggestion(row, await serverPrefix(ctx, serverId)),
             ...(existing ? { existing } : {}),
-            // In a forum or media channel the card becomes the first message of its own post
-            forumPostName: `#${row.suggestionNo} ${row.text}`,
+            // In a forum or media channel the card becomes the first message of its own post, unless the suggestion already lives in a member's post
+            ...(row.threadId ? {} : { forumPostName: `#${row.suggestionNo} ${row.text}` }),
         })
         await patchSuggestionCard(ctx, row, {
             cardState: "reserved",

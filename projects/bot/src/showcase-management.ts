@@ -1,10 +1,11 @@
 import { MEMBER_ACCESS_ROLES, MEMBER_ACCESS_USERS } from "@neonflux/contracts/shared"
 import type { ShowcaseOperation, ShowcaseSettings, ShowcaseState, ShowcaseStatus } from "@neonflux/contracts/showcases"
-import { ChannelType, format, Permissions, type BotEventContext } from "@neontechspace/fluxerly/effect"
+import { format, Permissions, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { fixSentence, permissionNames } from "./permission-fix.ts"
+import { forumType, postChannel } from "./publishing-permissions.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { clip, code, duration, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import {
@@ -22,6 +23,7 @@ function settingsChange(
     operation: Extract<ShowcaseOperation, { type: "settings" }>,
     settings: ShowcaseSettings,
     prefix: string,
+    forum = false,
 ) {
     const { enabled, channelId, maxPerMember, intervalMinutes } = settings
     if (operation.enabled !== undefined)
@@ -33,7 +35,7 @@ function settingsChange(
     if (operation.channelId !== undefined)
         return !channelId
             ? "Showcases have no channel now, so members cannot post"
-            : `Showcases now go to ${format.channelMention(channelId)}${enabled ? "" : `. Members can post once showcases are on with ${code(`${prefix}showcase on`)}`}`
+            : `Showcases now go to ${format.channelMention(channelId)}${forum ? ", each as its own post" : ""}${enabled ? "" : `. Members can post once showcases are on with ${code(`${prefix}showcase on`)}`}`
     if (operation.maxPerMember !== undefined)
         return maxPerMember
             ? `Each member can now have up to ${maxPerMember} showcase${maxPerMember === 1 ? "" : "s"}`
@@ -146,13 +148,15 @@ export function handleShowcaseCommand(
             return
         }
         const operation = command.operation
+        let forum = false
         if (channelId) {
             // The bot posts showcases as itself, so it checks its own permissions in the channel now and names what it lacks
             const channel = authority.channel
-            if (channel?.type !== ChannelType.Text && channel?.type !== ChannelType.Announcement) {
-                yield* reply("Choose a text or announcement channel of this server")
+            if (!postChannel(channel, "forum")) {
+                yield* reply("Choose a text, announcement, forum or media channel of this server")
                 return
             }
+            forum = forumType(channel!.type)
             const missing =
                 posting &
                 ~client.permissions.calculate({
@@ -187,7 +191,7 @@ export function handleShowcaseCommand(
         })
         yield* reply(
             operation.type === "settings"
-                ? settingsChange(operation, saved.settings, prefix)
+                ? settingsChange(operation, saved.settings, prefix, forum)
                 : memberAccessChange(operation, saved.access, "showcases"),
         )
     }).pipe(

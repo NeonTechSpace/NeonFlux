@@ -594,7 +594,7 @@ test("A published card and its reminders say how to RSVP with the server's prefi
     const card = (await f.publish()).grant as EventsDeliveryGrant
     assert.deepEqual(card.content.embed!.fields!.at(-1), {
         name: "RSVP",
-        value: "Send `?event rsvp gather going` or `maybe` here",
+        value: "React ✅, ❔ or ❌, or send `?event rsvp gather going` or `maybe` here",
     })
     f.advance(60000)
     const due = (await f.due())[0],
@@ -2374,4 +2374,82 @@ test("Creating and changing an event numbered past the first 1,000 has audit Det
         [],
     )
     assert.ok(changes[1]!.some((row) => row.path === "events[late].eventNo" && row.after === created.eventNo))
+})
+
+test("Card index lists published open event cards and reaction RSVPs switch, promote waitlist and preserve command RSVPs", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    const eventNo = await f.create("gather", f.now() + 2 * 3600000, 1)
+    // Draft event is omitted from card-index
+    const beforePublish = await read(await f.http("/events/work", { serverId: "1", operation: { type: "card-index" } }))
+    assert.deepEqual(beforePublish, { type: "card-index", cards: [] })
+
+    await f.publish(eventNo)
+    const indexed = await read(await f.http("/events/work", { serverId: "1", operation: { type: "card-index" } }))
+    assert.equal(indexed.type, "card-index")
+    assert.equal(indexed.cards.length, 1)
+    const card = indexed.cards[0]
+    assert.deepEqual([card.eventNo, card.channelId, card.cardChannelId], [eventNo, "30", "30"])
+    assert.ok(card.messageId)
+
+    const reactRsvp = (
+        userId: string,
+        choice: "going" | "maybe" | "not-going" | "none",
+        removing?: "going" | "maybe" | "not-going",
+        cardChannelId = card.cardChannelId,
+        messageId = card.messageId,
+    ) =>
+        f.http("/events/rsvp", {
+            serverId: "1",
+            messageId,
+            createdAt: f.now(),
+            context: f.context(userId),
+            eventNo,
+            choice,
+            reaction: { cardChannelId, ...(removing ? { removing } : {}) },
+        })
+
+    // Wrong card message ID is rejected with 404
+    await status(await reactRsvp("20", "going", undefined, card.cardChannelId, "999999"), 404)
+
+    // Two members react Going on the same card message without receipt conflicts; first takes seat, second is waitlisted
+    const first = await read(await reactRsvp("20", "going"))
+    assert.equal(first.accepted, true)
+    assert.equal(first.rsvp.allocation, "seat")
+    const second = await read(await reactRsvp("21", "going"))
+    assert.equal(second.accepted, true)
+    assert.equal(second.rsvp.allocation, "waitlist")
+
+    // Duplicate same reaction is a no-op
+    assert.equal((await read(await reactRsvp("20", "going"))).accepted, false)
+
+    // First member switches Going -> Not going in the same millisecond: frees seat and wakes waitlist promotion
+    const switched = await read(await reactRsvp("20", "not-going"))
+    assert.equal(switched.accepted, true)
+    assert.equal(switched.rsvp.choice, "not-going")
+    assert.equal(switched.rsvp.allocation, "none")
+    assert.equal(switched.occurrence.going, 0)
+    assert.equal(switched.occurrence.waitlisted, 1)
+
+    const head = await f.head()
+    assert.equal(head.claimed, true)
+    assert.equal(head.binding.userId, "21")
+    const promoted = await read(await f.promote(head.binding, f.context("21")))
+    assert.equal(promoted.promoted, true)
+
+    // Removing a mismatched emoji does not clear; removing the matching emoji clears to none
+    assert.equal((await read(await reactRsvp("20", "none", "going"))).accepted, false)
+    const cleared = await read(await reactRsvp("20", "none", "not-going"))
+    assert.equal(cleared.accepted, true)
+    assert.equal(cleared.rsvp.choice, "none")
+
+    // Command-set RSVP is never cleared by removing a reaction
+    await f.rsvp("maybe", "22", 1)
+    assert.equal((await read(await reactRsvp("22", "none", "maybe"))).accepted, false)
+    assert.equal((await f.own("22", eventNo)).choice, "maybe")
+
+    // Cancelling the event removes it from card-index
+    await f.change({ type: "cancel" }, eventNo)
+    const afterCancel = await read(await f.http("/events/work", { serverId: "1", operation: { type: "card-index" } }))
+    assert.deepEqual(afterCancel, { type: "card-index", cards: [] })
 })

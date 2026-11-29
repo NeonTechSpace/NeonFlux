@@ -1972,7 +1972,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             M(
                 lg,
                 "NeonFlux",
-                "New event: Game night, Saturday at 20:00. Send <code>!event rsvp gamenight going</code> or <code>maybe</code>",
+                "New event: Game night, Saturday at 20:00. React ✅, ❔ or ❌, or send <code>!event rsvp gamenight going</code>",
             )
             M(lg, "Mia", "<code>!event rsvp gamenight going</code>")
             M(lg, "Ben", "<code>!event rsvp gamenight going</code>")

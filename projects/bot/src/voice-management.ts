@@ -19,7 +19,7 @@ import {
     type OverwritePatch,
     type PermissionOverwrite,
 } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Effect } from "effect"
+import { Cause, Clock, Data, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { warnFailure } from "./contained.ts"
 import { voiceHelp, type VoiceCommand, type VoiceRoomControl } from "./voice-command.ts"
@@ -33,6 +33,10 @@ import { fixSentence, nativeFix, permissionNames } from "./permission-fix.ts"
 import { clip, code, replyCard, replyText } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
+
+export class VoiceDashboardError extends Data.TaggedError("VoiceDashboardError")<{
+    readonly problem: string
+}> {}
 
 export const voiceDefaultTemplate = "{owner}'s room"
 const access = ["ViewChannel", "Connect"] as const
@@ -106,6 +110,7 @@ export function handleVoiceCommand(
         }
         if (
             command.type === "generator-add" ||
+            command.type === "generator-attach" ||
             command.type === "generator-list" ||
             command.type === "generator-remove" ||
             command.type === "generator-set"
@@ -132,7 +137,14 @@ function manageGenerators(
         const { message, client } = context,
             serverId = config.serverId
         const { actor } = yield* readVoiceAuthority(client, serverId, message.author.id)
-        const authority = yield* store.query({ serverId, operation: { type: "authority", actor } })
+        const authority = yield* store.query({
+            serverId,
+            operation: {
+                type: "authority",
+                actor,
+                ...(command.type === "generator-attach" ? { channelId: command.channelId } : {}),
+            },
+        })
         if (authority.type !== "authority" || !authority.staff) {
             yield* reply(`Only ${staffRule} can manage voice generators`)
             return
@@ -158,9 +170,11 @@ function manageGenerators(
         const category =
             command.type === "generator-add"
                 ? command.categoryId
-                : command.type === "generator-set"
-                  ? command.patch.categoryId
-                  : undefined
+                : command.type === "generator-attach"
+                  ? command.categoryId
+                  : command.type === "generator-set"
+                    ? command.patch.categoryId
+                    : undefined
         if (typeof category === "string" && !(yield* isCategory(client, serverId, category))) {
             yield* reply("Choose a category ID from this server, or none")
             return
@@ -170,6 +184,49 @@ function manageGenerators(
             runtime.removeGenerator(command.channelId)
             yield* reply(
                 `Generator removed. ${format.channelMention(command.channelId)} stays as an ordinary voice channel, and its existing rooms are still deleted once they are empty`,
+            )
+            return
+        }
+        if (command.type === "generator-attach") {
+            if (authority.generators.length >= voiceGeneratorLimit) {
+                yield* reply(`A server can have at most ${voiceGeneratorLimit} generators`)
+                return
+            }
+            if (authority.generators.some((generator) => generator.channelId === command.channelId)) {
+                yield* reply("That channel is already a generator. Check !voice generator list")
+                return
+            }
+            if (authority.room) {
+                yield* reply("That channel is a live temporary voice room and cannot be used as a generator")
+                return
+            }
+            const channel = yield* client.channels
+                .fetch(command.channelId, { timeoutMs: 5000 })
+                .pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (
+                !channel ||
+                channel.id !== command.channelId ||
+                channel.guildId !== serverId ||
+                channel.type !== ChannelType.Voice
+            ) {
+                yield* reply("Choose a voice channel of this server")
+                return
+            }
+            const channelName = clip((channel.name ?? "").trim(), 100, "") || "Voice generator"
+            const categoryId = command.categoryId !== undefined ? command.categoryId : (channel.parentId ?? null)
+            // Never delete an existing channel if saving fails
+            const result = yield* manage({
+                type: "generator-add",
+                channelId: channel.id,
+                channelName,
+                categoryId,
+                template: voiceDefaultTemplate,
+                userLimit: null,
+                region: null,
+            })
+            if (result.type === "generator") runtime.setGenerator(result.generator)
+            yield* reply(
+                `Generator attached to ${format.channelMention(channel.id)}. Members who join it get their own room named "${voiceDefaultTemplate}"\nChange its name, room names, limit, region or category with \`!voice generator set\``,
             )
             return
         }
@@ -763,6 +820,25 @@ export function prepareVoiceDashboardJob(client: Client, serverId: string, job: 
         if (job.family !== "voice") return undefined
         const op = job.operation
         if (op.type === "generator-add") {
+            if (op.existingChannelId) {
+                const channel = yield* client.channels
+                    .fetch(op.existingChannelId, { timeoutMs: 5000 })
+                    .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                if (
+                    !channel ||
+                    channel.id !== op.existingChannelId ||
+                    channel.guildId !== serverId ||
+                    channel.type !== ChannelType.Voice
+                )
+                    return yield* Effect.fail(
+                        new VoiceDashboardError({ problem: "Choose a voice channel of this server" }),
+                    )
+                // An attached existing channel must never be deleted if saving fails
+                return {
+                    context: { originServerId: serverId, channelId: channel.id } satisfies VoiceDashboardContext,
+                    undo: Effect.void,
+                }
+            }
             const created = yield* client.channels.create(
                 serverId,
                 { type: ChannelType.Voice, name: op.channelName, parentId: op.categoryId },

@@ -107,6 +107,12 @@ test("level grammar needs no typed revisions and takes reasons as free text befo
     assert.match(levelHelpAll.join("\n"), /^!level only channels <IDs\.\.\.\|none>/m)
     assert.deepEqual(parseLevelCommand(["map", "5", user]), { type: "map", level: 5, roleId: user })
     assert.deepEqual(parseLevelCommand(["unmap", "5"]), { type: "unmap", level: 5 })
+    assert.deepEqual(parseLevelCommand(["rewards", "stack"]), { type: "rewards", rewardMode: "stack" })
+    assert.deepEqual(parseLevelCommand(["rewards", "replace"]), { type: "rewards", rewardMode: "replace" })
+    assert.match(
+        levelHelp(),
+        /^!level rewards stack\|replace: Keep earlier reward roles or replace them with the highest earned role$/m,
+    )
     assert.deepEqual(parseLevelCommand(["clear", "confirm"]), { type: "clear", confirmed: true })
     assert.match(levelHelpAll.join("\n"), /^!level reset member /m)
     assert.doesNotMatch([levelHelp(), ...levelHelpAll].join("\n"), /revision|epoch|cursor|"reason"/)
@@ -156,6 +162,10 @@ test("level grammar rejects malformed bounds, trailing arguments, confirmation a
         ["announce", "here", "rewards", "now"],
         ["announce", `<@${user}>`],
         ["announce", "<@&123456789012345681>", "rewards"],
+        ["rewards"],
+        ["rewards", "both"],
+        ["rewards", "STACK"],
+        ["rewards", "replace", "confirm"],
     ])
         assert("error" in parseLevelCommand(args), args.join(" "))
 })

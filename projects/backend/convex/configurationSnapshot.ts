@@ -9,7 +9,7 @@ import { config, publicRule, readSettings } from "./moderationStore.ts"
 import { publicDraft } from "./publishing.ts"
 import { defaultGreetings } from "./greetingsDomain.ts"
 import { defaultTickets } from "./ticketDomain.ts"
-import { defaultLevelingSettings } from "./levelingDomain.ts"
+import { defaultLevelingSettings, levelingRewardMode } from "./levelingDomain.ts"
 import { milestoneSettings, publicMilestoneRoute } from "./milestonesStore.ts"
 import { suggestionSettings, publicSuggestionSettings } from "./suggestionsStore.ts"
 import { cleanupSettings, publicCleanupPolicy, publicCleanupSettings } from "./cleanupStore.ts"
@@ -254,17 +254,17 @@ export async function configurationData(
                 ).map((row) => row.config),
             }
             break
-        case "leveling":
-            data = {
-                settings:
-                    (
-                        await ctx.db
-                            .query("levelingSettings")
-                            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                            .unique()
-                    )?.config ?? defaultLevelingSettings(),
-            }
+        case "leveling": {
+            const config =
+                (
+                    await ctx.db
+                        .query("levelingSettings")
+                        .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                        .unique()
+                )?.config ?? defaultLevelingSettings()
+            data = { settings: { ...config, rewardMode: levelingRewardMode(config) } }
             break
+        }
         case "milestones": {
             const row = await milestoneSettings(ctx, serverId)
             data = {

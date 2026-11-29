@@ -27,6 +27,7 @@ import {
     defaultLevelingSettings,
     levelForXp,
     levelMappings,
+    levelingRewardMode,
     LEVELING_DAY,
     LEVELING_WINDOW,
     LEVELING_XP_CAP,
@@ -475,7 +476,8 @@ export async function applyLevelingConfiguration(
         if (op.expectedRevision !== config.revision) fail(409, "Leveling settings changed")
         const settings = settingsPatch(config, op.patch)
         await ctx.db.patch(state._id, { config: settings })
-        if (!config.enabled && settings.enabled) await startLevelingSweep(ctx, identity.serverId)
+        if ((!config.enabled && settings.enabled) || levelingRewardMode(config) !== levelingRewardMode(settings))
+            await startLevelingSweep(ctx, identity.serverId)
         result = { duplicate: false, type: "settings", settings }
     } else if (op.type === "mappings") {
         if (op.expectedMappingRevision !== config.mappingRevision) fail(409, "Leveling mappings changed")

@@ -333,4 +333,26 @@ test("work adapter checks actionable rows, durable cursors, the bot actor and ex
         value = { type: "reserved", grant: { ...grant, ...change } }
         await assert.rejects(Effect.runPromise(store.work(reserve)), /SuggestionsStoreError/)
     }
+    value = { type: "destination", enabled: true, channelId: f.ids.channel }
+    assert.deepEqual(
+        await Effect.runPromise(store.work({ serverId: f.ids.guild, operation: { type: "destination" } })),
+        value,
+    )
+    value = { type: "destination", enabled: true }
+    await assert.rejects(
+        Effect.runPromise(store.work({ serverId: f.ids.guild, operation: { type: "destination" } })),
+        /SuggestionsStoreError/,
+    )
+    const threadId = f.nextId()
+    const nativeSubmit: SuggestionsMemberRequest = {
+        serverId: f.ids.guild,
+        context,
+        messageId: threadId,
+        createdAt: now,
+        operation: { type: "submit", text: suggestion.text, threadId },
+    }
+    value = { duplicate: false, type: "suggestion", suggestion: { ...suggestion, threadId } }
+    assert.deepEqual(await Effect.runPromise(store.member(nativeSubmit)), value)
+    value = { duplicate: false, type: "suggestion", suggestion }
+    await assert.rejects(Effect.runPromise(store.member(nativeSubmit)), /SuggestionsStoreError/)
 })

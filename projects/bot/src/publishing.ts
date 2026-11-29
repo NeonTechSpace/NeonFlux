@@ -159,9 +159,11 @@ export function performPublishingGrant(
     appliedTagIds?: readonly string[],
 ) {
     return Effect.gen(function* () {
-        // Suggestion and event cards may live in a forum: A send there creates a post, and an edit finds the card in that post. YouTube alerts are only sent
+        // Suggestion, event and showcase cards may live in a forum: A send there creates a post, and an edit finds the card in that post. YouTube alerts are only sent
         const forum =
-            grant.consumer?.type === "suggestion-card" || grant.consumer?.type === "event"
+            grant.consumer?.type === "suggestion-card" ||
+            grant.consumer?.type === "event" ||
+            grant.source?.type === "showcase"
                 ? ("post" as const)
                 : grant.consumer?.type === "youtube" ||
                     grant.consumer?.type === "twitch" ||
@@ -745,6 +747,8 @@ export function handlePublishing(
                     post.channelId,
                     false,
                     true,
+                    false,
+                    post.attempt.threadId ? "post" : false,
                 )
                 const native = yield* client.messages.fetch(
                     { channelId: post.channelId, id: post.messageId },

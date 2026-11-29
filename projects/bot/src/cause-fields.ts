@@ -211,6 +211,7 @@ export const errorTags: ReadonlySet<string> = new Set([
         "TicketStoreError",
         "VerificationHandlingError",
         "VerificationStoreError",
+        "VoiceDashboardError",
         "VoiceStoreError",
         "WelcomePermissionError",
         "YoutubeHandlingError",

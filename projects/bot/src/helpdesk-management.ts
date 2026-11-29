@@ -15,9 +15,15 @@ import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { answerHelp, helpDeskHelp, parseAnswerCommand, parseHelpDeskCommand } from "./helpdesk-command.ts"
 import { HelpDeskStoreError, type HelpDeskStore } from "./helpdesk-store.ts"
-import { helpDeskThreadCap, type HelpDeskRuntime } from "./helpdesk-worker.ts"
+import {
+    ensureHelpDeskForumsTag,
+    ensureHelpDeskTag,
+    helpDeskThreadCap,
+    type HelpDeskForum,
+    type HelpDeskRuntime,
+} from "./helpdesk-worker.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { fixSentence, nativeFix, permissionNames } from "./permission-fix.ts"
+import { fixSentence, nativeFix, permissionNames, sentenceList } from "./permission-fix.ts"
 import { code, duration, notSetUp, onOff, replyCard, replyText, snippet, usage } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import {
@@ -30,6 +36,7 @@ import { readTicketAuthority, TicketPermissionError } from "./ticket-permissions
 import { TicketStoreError, type TicketStore } from "./ticket-store.ts"
 import { performTicketChain } from "./tickets.ts"
 
+export { ensureHelpDeskForumsTag, ensureHelpDeskTag, type EnsureHelpDeskTagResult } from "./helpdesk-worker.ts"
 export const helpDeskCommands = ["helpdesk", "answer", "solved", "escalate"]
 /** The help desk's commands. !solved is a member command, and the others are staff commands */
 export function handleHelpDeskInvocation(
@@ -250,27 +257,57 @@ function handleHelpDeskCommand(
             operation,
         })
         if (result.type === "settings") yield* runtime.saved(result.settings)
+        const prefix = replyPrefix(serverId, message.guildId)
+        let summary: string
+        if (command.type === "forum" && command.add && result.type === "settings") {
+            const ensured = yield* ensureHelpDeskTag(
+                client,
+                authority.channel as HelpDeskForum,
+                result.settings.solvedTag,
+                prefix,
+            )
+            summary =
+                ensured.status === "exists"
+                    ? `${format.channelMention(command.channelId)} now uses the help desk`
+                    : ensured.status === "created"
+                      ? `${format.channelMention(command.channelId)} now uses the help desk, and NeonFlux added the ${result.settings.solvedTag} tag there`
+                      : `${format.channelMention(command.channelId)} now uses the help desk. ${ensured.note}`
+        } else if (command.type === "tag" && result.type === "settings") {
+            const ensured = yield* ensureHelpDeskForumsTag(
+                client,
+                result.settings.forumIds,
+                result.settings.solvedTag,
+                prefix,
+            )
+            summary = [
+                `Solved posts now get the ${result.settings.solvedTag} tag`,
+                ...(ensured.created.length
+                    ? [`NeonFlux added it in ${sentenceList(ensured.created.map(format.channelMention))}`]
+                    : []),
+                ...ensured.notes,
+            ].join(". ")
+        } else {
+            summary =
+                command.type === "forum"
+                    ? `${format.channelMention(command.channelId)} ${command.add ? "now uses" : "no longer uses"} the help desk`
+                    : command.type === "greeting"
+                      ? command.text === null
+                          ? "The help desk greeting is off"
+                          : `New help posts now get this greeting: ${command.text}`
+                      : command.type === "tag"
+                        ? `Solved posts now get the ${command.name} tag`
+                        : command.type === "nudge"
+                          ? command.hours === null
+                              ? "Reply reminders are off"
+                              : `Authors now get one reminder after ${duration(command.hours * 3600)} without a reply`
+                          : command.type === "guard"
+                            ? command.channelId === null
+                                ? "Thread warnings are off"
+                                : `Thread warnings now post in ${format.channelMention(command.channelId)}`
+                            : `Help threads ${command.enabled ? "now get" : "no longer get"} their channel's default auto-archive time`
+        }
         // One line names the change. It can quote the greeting or tag, so it is sent as it is
-        yield* replyText(
-            context,
-            command.type === "forum"
-                ? `${format.channelMention(command.channelId)} ${command.add ? "now uses" : "no longer uses"} the help desk`
-                : command.type === "greeting"
-                  ? command.text === null
-                      ? "The help desk greeting is off"
-                      : `New help posts now get this greeting: ${command.text}`
-                  : command.type === "tag"
-                    ? `Solved posts now get the ${command.name} tag`
-                    : command.type === "nudge"
-                      ? command.hours === null
-                          ? "Reply reminders are off"
-                          : `Authors now get one reminder after ${duration(command.hours * 3600)} without a reply`
-                      : command.type === "guard"
-                        ? command.channelId === null
-                            ? "Thread warnings are off"
-                            : `Thread warnings now post in ${format.channelMention(command.channelId)}`
-                        : `Help threads ${command.enabled ? "now get" : "no longer get"} their channel's default auto-archive time`,
-        )
+        yield* replyText(context, summary)
     }).pipe(
         Effect.catch((error) => reply(context, config, describe(error))),
         Effect.asVoid,

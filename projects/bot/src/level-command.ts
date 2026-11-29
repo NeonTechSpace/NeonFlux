@@ -1,4 +1,4 @@
-import { LEVELING_LIMITS } from "@neonflux/contracts/leveling"
+import { LEVELING_LIMITS, type LevelingRewardMode } from "@neonflux/contracts/leveling"
 import { commands } from "@neontechspace/fluxerly/effect"
 import { argument, freeText, wholeNumber } from "./command-arguments.ts"
 
@@ -13,6 +13,7 @@ export type LevelCommand =
     | { type: "only"; ids: string[] }
     | { type: "map"; level: number; roleId: string }
     | { type: "unmap"; level: number }
+    | { type: "rewards"; rewardMode: LevelingRewardMode }
     | { type: "clear"; confirmed: boolean }
     | { type: "correct"; userId: string; xp: number; reason: string }
     | { type: "reset-member"; userId: string; confirmed: boolean; reason: string }
@@ -34,6 +35,7 @@ export function levelHelp() {
         "!level rate <1-100 XP> <15-3600 seconds>: XP per message and the wait between messages",
         "!level map <1-1000> @role: Give a role at a level",
         "!level unmap <level>: Stop giving a level's role",
+        "!level rewards stack|replace: Keep earlier reward roles or replace them with the highest earned role",
         "!level module on|off: Turn leveling on or off",
         "Send !level help all for the other commands",
     ].join("\n")
@@ -66,6 +68,8 @@ export function parseLevelCommand(args: readonly string[]): LevelCommand | { err
         return { type: "config", list: args[1] as LevelConfigList, next: args.length === 3 }
     if (verb === "module" && args.length === 2 && ["on", "off"].includes(args[1]!))
         return { type: "module", enabled: args[1] === "on" }
+    if (verb === "rewards" && args.length === 2 && ["stack", "replace"].includes(args[1]!))
+        return { type: "rewards", rewardMode: args[1] as LevelingRewardMode }
     if (verb === "rate" && args.length === 3) {
         const xp = wholeNumber(args[1], ...LEVELING_LIMITS.xpPerMessage),
             cooldown = wholeNumber(args[2], ...LEVELING_LIMITS.cooldownSeconds)

@@ -183,6 +183,48 @@ test("leveling adapter round trips the level-up setting and the level an award a
     assert.equal(off.settings.levelUp, undefined)
 })
 
+test("leveling adapter round trips rewardMode stack and replace and lists only the highest target in replace mode", async (t) => {
+    const f = await fixture(t)
+    const roles = ["41", "42"].map((roleId) => ({ roleId, permissions: "0", botCanManage: true, actorCanManage: true }))
+    const replace = await f.manage({
+        type: "settings",
+        expectedRevision: 1,
+        patch: { enabled: true, rewardMode: "replace" },
+    })
+    assert(!replace.duplicate && replace.type === "settings")
+    assert.equal(replace.settings.rewardMode, "replace")
+    assert.deepEqual(await f.query({ type: "settings" }, owner), { type: "settings", settings: replace.settings })
+    await f.manage({
+        type: "mappings",
+        expectedMappingRevision: 1,
+        mappings: [
+            { level: 1, roleId: "41" },
+            { level: 2, roleId: "42" },
+        ],
+        roles,
+    })
+    await f.manage({ type: "adjust", userId: actor.userId, xp: 400, reason: "Synthetic replace check" })
+    const replaceList = await f.work({ type: "list" })
+    assert(replaceList.type === "accounts")
+    assert.deepEqual(
+        replaceList.accounts[0]!.targets.map((target) => target.roleId),
+        ["42"],
+    )
+    const stack = await f.manage({
+        type: "settings",
+        expectedRevision: 2,
+        patch: { rewardMode: "stack" },
+    })
+    assert(!stack.duplicate && stack.type === "settings")
+    assert.equal(stack.settings.rewardMode, "stack")
+    const stackList = await f.work({ type: "list" })
+    assert(stackList.type === "accounts")
+    assert.deepEqual(
+        stackList.accounts[0]!.targets.map((target) => target.roleId),
+        ["41", "42"],
+    )
+})
+
 test("leveling adapter rejects duplicate mapping levels and roles without changing persisted state", async (t) => {
     const f = await fixture(t)
     const roles = ["41", "42"].map((roleId) => ({ roleId, permissions: "0", botCanManage: true, actorCanManage: true }))

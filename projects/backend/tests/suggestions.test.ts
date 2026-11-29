@@ -1313,3 +1313,119 @@ test("Cleared card reactions and a recount change only reaction votes, and the c
         false,
     )
 })
+
+test("A native forum post binds to its existing thread idempotently, posts its card inside it and updates on status change", async (t) => {
+    const f = await fixture(t)
+    assert.deepEqual(await read(await f.work({ type: "destination" })), { type: "destination", enabled: false })
+    await f.open()
+    assert.deepEqual(await read(await f.work({ type: "destination" })), {
+        type: "destination",
+        enabled: true,
+        channelId: "30",
+    })
+    const postId = "7000"
+    // A forum post cannot bind to the parent channel itself or to a mismatched source ID
+    await status(
+        await f.http("/suggestions/member", {
+            ...f.source(),
+            context: f.context("20"),
+            operation: { type: "submit", text: "Invalid thread", threadId: "30" },
+        }),
+        400,
+    )
+    await status(
+        await f.http("/suggestions/member", {
+            ...f.source(),
+            messageId: "7001",
+            context: f.context("20"),
+            operation: { type: "submit", text: "Mismatched source", threadId: postId },
+        }),
+        400,
+    )
+    const submitRequest = {
+        serverId: "1",
+        messageId: postId,
+        createdAt: f.now(),
+        context: f.context("20"),
+        operation: { type: "submit", text: "Dark mode\n\nAdd a dark theme option", threadId: postId },
+    }
+    const created = await read(await f.http("/suggestions/member", submitRequest))
+    assert.equal(created.duplicate, false)
+    assert.equal(created.suggestion.suggestionNo, 1)
+    assert.equal(created.suggestion.channelId, "30")
+    assert.equal(created.suggestion.threadId, postId)
+    assert.equal(created.suggestion.state, "under-review")
+    // Replaying the same threadCreate event is strictly idempotent and creates no second suggestion
+    const duplicate = await read(await f.http("/suggestions/member", submitRequest))
+    assert.equal(duplicate.duplicate, true)
+    assert.equal(duplicate.suggestion.suggestionNo, 1)
+    assert.equal(duplicate.suggestion.threadId, postId)
+    assert.equal((await read(await f.query({ type: "settings" }))).settings.suggestions, 1)
+    // Conflicting text for the same forum post ID is refused instead of creating a duplicate
+    await status(
+        await f.http("/suggestions/member", {
+            ...submitRequest,
+            operation: { type: "submit", text: "Different text", threadId: postId },
+        }),
+        409,
+    )
+    f.advance(5000)
+    const [row] = await f.cards()
+    assert.equal(row!.threadId, postId)
+    assert.equal(row!.suggestionState, "under-review")
+    // Initial send lives inside the member's post, not as a new forum post in the parent channel
+    await status(await f.reserve(row!), 403)
+    const sendGrant = (await read(await f.reserve(row!, f.cardContext(postId)))).grant as SuggestionsCardGrant
+    assert.equal(sendGrant.action, "send")
+    assert.equal(sendGrant.channelId, postId)
+    assert.equal(sendGrant.forumPostName, undefined)
+    assert((await read(await f.dispatch(sendGrant, f.cardContext(postId)))).claimed)
+    await read(await f.outcome(sendGrant))
+    const published = await f.publication()
+    assert.equal(published.suggestion.cardState, "current")
+    assert.equal(published.suggestion.threadId, postId)
+    assert.equal(published.post.channelId, postId)
+    assert.deepEqual((await read(await f.work({ type: "card-index" }))).cards, [
+        { suggestionNo: 1, channelId: "30", cardChannelId: postId, messageId: "8000" },
+    ])
+    // Reaction vote and staff status change both target the card inside the member's post
+    const reacted = await read(
+        await f.http("/suggestions/reaction", {
+            serverId: "1",
+            context: f.context("21"),
+            channelId: postId,
+            messageId: "8000",
+            choice: "up",
+        }),
+    )
+    assert.equal(reacted.type, "vote")
+    assert.equal(reacted.accepted, true)
+    assert.equal(reacted.suggestion.up, 1)
+    const statusRequest = {
+        serverId: "1",
+        messageId: "7500",
+        createdAt: f.now(),
+        context: f.context("10"),
+        operation: {
+            type: "status",
+            suggestionNo: 1,
+            expectedRevision: 1,
+            state: "planned",
+            reason: "Ships next week",
+        },
+    }
+    const updated = await read(await f.http("/suggestions/manage", statusRequest))
+    assert.equal(updated.suggestion.state, "planned")
+    assert.equal(updated.suggestion.threadId, postId)
+    f.advance(5000)
+    const [editRow] = await f.cards()
+    assert.equal(editRow!.threadId, postId)
+    assert.equal(editRow!.suggestionState, "planned")
+    const editGrant = (await read(await f.reserve(editRow!, f.cardContext(postId)))).grant as SuggestionsCardGrant
+    assert.equal(editGrant.action, "edit")
+    assert.equal(editGrant.channelId, postId)
+    assert.equal(editGrant.messageId, "8000")
+    assert((await read(await f.dispatch(editGrant, f.cardContext(postId)))).claimed)
+    await read(await f.outcome(editGrant))
+    assert.equal((await f.show()).cardState, "current")
+})

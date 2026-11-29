@@ -73,6 +73,8 @@ export const VoiceManageOperation = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("generator-add"),
         channelId: Id,
+        /** When set on a dashboard request, attach this existing voice channel instead of creating a new one */
+        existingChannelId: Schema.optionalKey(Id),
         channelName: VoiceChannelName,
         categoryId: VoiceCategory,
         template: VoiceTemplate,

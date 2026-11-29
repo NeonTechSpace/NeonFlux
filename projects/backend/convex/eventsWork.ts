@@ -1,7 +1,9 @@
 import {
+    EVENTS_CARD_PAGE,
     EVENTS_NOTICE_DATES,
     EVENTS_NOTICE_PAGE,
     EventsWorkRequest,
+    type EventsCardIndexEntry,
     type EventsNoticeDate,
     type EventsNoticePage,
     type EventsPromotionBinding,
@@ -12,7 +14,7 @@ import { serviceMutation } from "./serviceGuard.ts"
 import type { MutationCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
 import { advanceEvent, epochOrder } from "./eventsDomain.ts"
-import { eventRow, eventSettings, lifecycle, occurrenceRow, wakePromotion } from "./eventsStore.ts"
+import { eventRow, eventSettings, lifecycle, occurrenceRow, publicEvent, wakePromotion } from "./eventsStore.ts"
 import { automationGate, defconHoldsAutomation } from "./schedulesStore.ts"
 import { decode, fail, failedWith, integer } from "./validation.ts"
 import { composerContext, eventEligible } from "./publishingContext.ts"
@@ -268,6 +270,37 @@ export const work = serviceMutation({
                 headId: undefined,
             })
             return { type: "progress", recorded: true }
+        }
+        if (op.type === "card-index") {
+            if (!(await eventSettings(ctx, serverId))?.enabled) return { type: "card-index", cards: [] }
+            const page = await ctx.db
+                .query("events")
+                .withIndex("by_number", (q) => q.eq("serverId", serverId))
+                .paginate({ cursor: op.cursor ?? null, numItems: EVENTS_CARD_PAGE })
+            const cards: EventsCardIndexEntry[] = []
+            for (const row of page.page) {
+                if (row.cardPostNo === undefined || row.forgetting) continue
+                const state = publicEvent(row).state
+                if (state === "draft" || state === "cancelled" || state === "completed") continue
+                const post = await ctx.db
+                    .query("publishingPosts")
+                    .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", row.cardPostNo!))
+                    .unique()
+                if (
+                    post?.messageId &&
+                    post.outcome === "sent" &&
+                    post.consumer?.type === "event" &&
+                    post.consumer.purpose === "card" &&
+                    post.consumer.eventNo === row.eventNo
+                )
+                    cards.push({
+                        eventNo: row.eventNo,
+                        channelId: row.channelId,
+                        cardChannelId: post.channelId,
+                        messageId: post.messageId,
+                    })
+            }
+            return { type: "card-index", cards, ...(page.isDone ? {} : { cursor: page.continueCursor }) }
         }
         const enabled = (await eventSettings(ctx, serverId))?.enabled
         if (!enabled)

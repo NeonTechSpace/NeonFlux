@@ -123,7 +123,12 @@ async function fixture() {
     const start = async (jobId: string, who = member()) =>
         (await http("/showcase/start", { jobId, actorId: "20", member: who })) as ShowcaseStartResult
     // The bot's send or edit: claim the dispatch, then record what Fluxer answered
-    const deliver = async (grant: PublishingGrant, outcome: "sent" | "uncertain" | "none", messageId = "500") => {
+    const deliver = async (
+        grant: PublishingGrant,
+        outcome: "sent" | "uncertain" | "none",
+        messageId = "500",
+        threadId?: string,
+    ) => {
         const binding = {
             postNo: grant.postNo,
             attemptId: grant.attemptId,
@@ -136,7 +141,9 @@ async function fixture() {
             await http("/publishing/outcome", {
                 ...binding,
                 outcome,
-                ...(outcome === "sent" ? { messageId: grant.messageId ?? messageId } : {}),
+                ...(outcome === "sent"
+                    ? { messageId: grant.messageId ?? messageId, ...(threadId ? { threadId } : {}) }
+                    : {}),
             })
     }
     const complete = async (jobId: string, extra: Record<string, unknown> = {}) =>
@@ -459,4 +466,62 @@ test("A jailed member cannot post or edit a showcase on the website, and can sti
         channelId: "40",
         messageId: "500",
     })
+})
+
+test("A forum or media showcase sets forumPostName, edits its thread starter with rename, checks parent automod rules and deletes its forum post", async () => {
+    const f = await fixture()
+    await f.manage({ type: "settings", enabled: true, channelId: "41" })
+    const created = await f.ask({ type: "create", ...content }),
+        started = await f.start(created)
+    const grant = started.grant!
+    assert.equal(grant.channelId, "41")
+    assert.equal(grant.forumPostName, content.title)
+    // Fluxer creates the forum post thread 410 holding starter message 510
+    await f.deliver(grant, "sent", "510", "410")
+    assert.equal((await f.complete(created)).state, "applied")
+    const mine = (await f.view()).showcases
+    assert.deepEqual(
+        mine.map((row) => [row.showcaseNo, row.channelId, row.messageId, row.status]),
+        [[1, "410", "510", "posted"]],
+    )
+    // Automod channel rules on the parent forum channel still govern edits in the post thread
+    await f.automod({ patterns: ["blocked"], channelIds: ["41"] })
+    const blockedEdit = await f.start(
+        await f.ask({ type: "edit", showcaseNo: 1, title: "Clean", text: "blocked text", links: [] }),
+    )
+    assert.equal(blockedEdit.grant, undefined)
+    assert.match(blockedEdit.job.error ?? "", /automod rule slurs/)
+    // Editing with a new title targets the post thread and carries forumPostTitle for renaming
+    const renamed = await f.ask({ type: "edit", showcaseNo: 1, title: "Renamed showcase", text: "Updated", links: [] })
+    const editing = await f.start(renamed)
+    assert.deepEqual(
+        [editing.grant?.action, editing.grant?.channelId, editing.grant?.messageId, editing.forumPostTitle],
+        ["edit", "410", "510", "Renamed showcase"],
+    )
+    // Retrying start before claim preserves forumPostTitle
+    assert.equal((await f.start(renamed)).forumPostTitle, "Renamed showcase")
+    await f.deliver(editing.grant!, "sent", "510")
+    assert.equal((await f.complete(renamed)).state, "applied")
+    // Editing with the same title omits forumPostTitle
+    const sameTitle = await f.ask({
+        type: "edit",
+        showcaseNo: 1,
+        title: "Renamed showcase",
+        text: "Updated again",
+        links: [],
+    })
+    const sameStart = await f.start(sameTitle)
+    assert.equal(sameStart.grant?.channelId, "410")
+    assert.equal(sameStart.forumPostTitle, undefined)
+    await f.deliver(sameStart.grant!, "sent", "510")
+    assert.equal((await f.complete(sameTitle)).state, "applied")
+    // Deleting marks the removal as a forum post targeting the thread ID
+    const deletion = await f.ask({ type: "delete", showcaseNo: 1 })
+    assert.deepEqual((await f.start(deletion)).remove, {
+        channelId: "410",
+        messageId: "510",
+        forumPost: true,
+    })
+    assert.equal((await f.complete(deletion, { removed: true })).state, "applied")
+    assert.deepEqual((await f.view()).showcases, [])
 })
