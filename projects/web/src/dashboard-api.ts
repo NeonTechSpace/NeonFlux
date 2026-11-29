@@ -52,6 +52,18 @@ export const dashboardApi = {
     saveStructure: api.structure.save,
     exportStart: api.serverExport.start,
     exportPage: api.serverExport.page,
+    mcpList: api.dashboardMcp.list,
+    mcpCreate: api.dashboardMcp.create,
+    mcpRevoke: api.dashboardMcp.revoke,
+    mcpReadOverview: api.dashboardMcp.readOverview,
+    mcpReadHealth: api.dashboardMcp.readHealth,
+    mcpRequestHealth: api.dashboardMcp.requestHealth,
+    mcpReadConfig: api.dashboardMcp.readConfig,
+    mcpReadAuditLog: api.dashboardMcp.readAuditLog,
+    mcpReadBackups: api.dashboardMcp.readBackups,
+    mcpReadJob: api.dashboardMcp.readJob,
+    mcpUpdateGeneral: api.dashboardMcp.updateGeneral,
+    mcpQueueConfig: api.dashboardMcp.queueConfig,
 }
 
 /** Stable per-session identity across rotating browser capability windows (`<sessionId>.<window>.<mac>`) */

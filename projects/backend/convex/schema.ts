@@ -213,7 +213,8 @@ export default defineSchema({
             v.literal("member-voice"),
         ),
         actorId: v.string(),
-        sessionId: v.id("dashboardSessions"),
+        sessionId: v.optional(v.id("dashboardSessions")),
+        mcpTokenId: v.optional(v.id("dashboardMcpTokens")),
         requestId: v.string(),
         expectedConfigRevision: v.number(),
         operation: v.any(),
@@ -227,6 +228,7 @@ export default defineSchema({
         claimedAt: v.optional(v.number()),
     })
         .index("by_request", ["sessionId", "serverId", "requestId"])
+        .index("by_mcp_request", ["mcpTokenId", "serverId", "requestId"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_family", ["serverId", "family", "createdAt"])
         .index("by_state", ["state", "createdAt"])
@@ -292,6 +294,23 @@ export default defineSchema({
         verificationWindowStart: v.optional(v.number()),
         verificationCount: v.optional(v.number()),
     }).index("by_session", ["sessionId"]),
+    // Scoped, revocable per-server bearer tokens for MCP clients. Only the SHA-256 hash and display prefix are stored
+    dashboardMcpTokens: defineTable({
+        serverId: v.string(),
+        name: v.string(),
+        tokenHash: v.string(),
+        tokenPrefix: v.string(),
+        scope: v.union(v.literal("read"), v.literal("read-write")),
+        createdByUserId: v.string(),
+        createdByUserName: v.string(),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+        lastUsedAt: v.optional(v.number()),
+        revokedAt: v.optional(v.number()),
+    })
+        .index("by_token", ["tokenHash"])
+        .index("by_server", ["serverId", "createdAt"])
+        .index("by_expiry", ["expiresAt"]),
     dashboardMessageJobs: defineTable({
         serverId: v.string(),
         actorId: v.string(),

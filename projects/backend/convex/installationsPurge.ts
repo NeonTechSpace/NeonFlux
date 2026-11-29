@@ -27,6 +27,7 @@ export const PURGE_INDEXES = {
     dashboardMessageJobs: "by_work",
     dashboardRoleJobs: "by_work",
     dashboardSetupJobs: "by_server",
+    dashboardMcpTokens: "by_server",
     dashboardPrivateAccessJobs: "by_member",
     backupPreviewJobs: "by_server",
     dashboardStructureJobs: "by_member",

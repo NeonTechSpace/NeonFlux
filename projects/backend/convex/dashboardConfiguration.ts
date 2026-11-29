@@ -83,7 +83,7 @@ import type { CleanupContext } from "@neonflux/contracts/cleanup"
 // Website member requests share the table and have their own workers, see rolePicker.ts and memberContent.ts
 const memberFamily = (family: string): family is "member" | "member-showcase" | "member-profile" | "member-voice" =>
     family === "member" || family === "member-showcase" || family === "member-profile" || family === "member-voice"
-function publicConfigurationJob(row: Doc<"dashboardConfigurationJobs">): DashboardConfigurationJob {
+export function publicConfigurationJob(row: Doc<"dashboardConfigurationJobs">): DashboardConfigurationJob {
     return {
         id: row._id,
         family: row.family,

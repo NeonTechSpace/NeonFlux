@@ -1,0 +1,628 @@
+import { v } from "convex/values"
+import {
+    MCP_ALLOWED_FAMILIES,
+    MCP_BLOCKED_FAMILIES,
+    MCP_MAX_TOKENS_PER_SERVER,
+    MCP_MAX_TTL_DAYS,
+    MCP_MIN_TTL_DAYS,
+    MCP_NAME_MAX_LENGTH,
+    MCP_TOKEN_PREFIX,
+    isMcpAllowedFamily,
+    isMcpBlockedFamily,
+    type DashboardMcpView,
+    type McpTokenCreateResult,
+    type McpTokenScope,
+    type McpTokenSummary,
+} from "@neonflux/contracts/mcp"
+import type { DashboardConfigurationFamily, DashboardConfigurationJob } from "@neonflux/contracts/dashboard"
+import type { SetupProblem } from "@neonflux/contracts/setup"
+import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server.js"
+import { internal } from "./_generated/api.js"
+import type { Doc } from "./_generated/dataModel.js"
+import type {
+    DashboardAuditEntry,
+    DashboardAuditFeature,
+    DashboardConfigurationCursors,
+    DashboardConfigurationQueueResult,
+    DashboardConfigurationSnapshot,
+    DashboardGeneralView,
+    DashboardOverview,
+    DashboardRolesView,
+    DashboardSaveResult,
+    DashboardSetupCheck,
+} from "../dashboard-contracts.js"
+import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
+import { renewalIdentity } from "./dashboardProvider.ts"
+import { isServed } from "./serviceGuard.ts"
+import { recordAudit } from "./auditLog.ts"
+import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
+import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
+import { configurationData } from "./configurationSnapshot.ts"
+import { configurationRevision } from "./configurationRevision.ts"
+import { configurationOperation } from "./configurationDomain.ts"
+import { publicConfigurationJob } from "./dashboardConfiguration.ts"
+import { defaultRolesSettings } from "./rolesDomain.ts"
+import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
+import { publicDashboardRoleJob } from "./dashboardRoles.ts"
+import { admitMetadata } from "./metadataLogsStore.ts"
+import { metadataEvent } from "./metadataLogsDomain.ts"
+import { ringWork } from "./workSignal.ts"
+import { canonicalJson, fail, integer } from "./validation.ts"
+
+const TOKEN_PATTERN = new RegExp(`^${MCP_TOKEN_PREFIX}[a-f0-9]{64}$`)
+const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+const DAY_MS = 86400000
+const MCP_RETENTION_GRACE_MS = 30 * DAY_MS
+const MCP_CLEANUP_BATCH = 256
+const MCP_JOB_EXPIRY_MS = 120000
+const MCP_JOB_RETENTION_MS = DAY_MS
+const MCP_MAX_RETAINED_JOBS = 200
+const encoder = new TextEncoder()
+
+const scopeValidator = v.union(v.literal("read"), v.literal("read-write"))
+
+function hexBytes(bytes: Uint8Array): string {
+    let out = ""
+    for (let index = 0; index < bytes.length; index++) out += bytes[index]!.toString(16).padStart(2, "0")
+    return out
+}
+
+async function sha256Hex(value: string): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value))
+    return hexBytes(new Uint8Array(digest))
+}
+
+function generateMcpToken(): string {
+    const bytes = new Uint8Array(32)
+    crypto.getRandomValues(bytes)
+    return `${MCP_TOKEN_PREFIX}${hexBytes(bytes)}`
+}
+
+function sanitizeTokenName(value: string): string {
+    const trimmed = value.trim()
+    if (!trimmed.length || trimmed.length > MCP_NAME_MAX_LENGTH || /[\r\n\t\x00-\x1f\x7f]/.test(trimmed))
+        fail(400, `Token name must be 1 to ${MCP_NAME_MAX_LENGTH} printable characters`)
+    return trimmed
+}
+
+function publicToken(row: Doc<"dashboardMcpTokens">): McpTokenSummary {
+    return {
+        id: row._id,
+        name: row.name,
+        tokenPrefix: row.tokenPrefix,
+        scope: row.scope,
+        createdByUserId: row.createdByUserId,
+        createdByUserName: row.createdByUserName,
+        createdAt: row.createdAt,
+        expiresAt: row.expiresAt,
+        ...(row.lastUsedAt !== undefined ? { lastUsedAt: row.lastUsedAt } : {}),
+        ...(row.revokedAt !== undefined ? { revokedAt: row.revokedAt } : {}),
+    }
+}
+
+async function resolveMcpToken(
+    ctx: QueryCtx | MutationCtx,
+    bearerToken: string,
+    requiredScope: McpTokenScope = "read",
+): Promise<Doc<"dashboardMcpTokens">> {
+    if (!TOKEN_PATTERN.test(bearerToken)) fail(401, "Invalid MCP token")
+    const hash = await sha256Hex(bearerToken)
+    const row = await ctx.db
+        .query("dashboardMcpTokens")
+        .withIndex("by_token", (q) => q.eq("tokenHash", hash))
+        .unique()
+    const now = Date.now()
+    if (!row || row.revokedAt !== undefined || row.expiresAt <= now) fail(401, "MCP token expired or revoked")
+    if (!(await isServed(ctx, row.serverId))) fail(403, "NeonFlux is no longer installed on this server")
+    if (requiredScope === "read-write" && row.scope !== "read-write")
+        fail(403, "This MCP token is read-only. Create a read-write token to change settings")
+    return row
+}
+
+function requireAllowedFamily(family: string): DashboardConfigurationFamily {
+    if (isMcpBlockedFamily(family))
+        fail(
+            403,
+            `The ${family} family is blocked over MCP to protect server security (${MCP_BLOCKED_FAMILIES.join(", ")} require the dashboard or chat)`,
+        )
+    if (!isMcpAllowedFamily(family)) fail(400, "Unknown configuration family")
+    return family
+}
+
+function mcpActorName(token: Doc<"dashboardMcpTokens">): string {
+    return `${token.createdByUserName} (MCP: ${token.name})`
+}
+
+async function touchLastUsed(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">, now: number) {
+    // Throttle writes to once a minute so rapid MCP tool calls avoid redundant token patches
+    if (token.lastUsedAt === undefined || now - token.lastUsedAt >= 60000) {
+        await ctx.db.patch(token._id, { lastUsedAt: now })
+    }
+}
+
+// --- Dashboard manager endpoints (require signed-in Fluxer manager session) ---
+
+export const list = query({
+    args: { sessionToken: v.string(), serverId: v.string() },
+    handler: async (ctx, { sessionToken, serverId }): Promise<DashboardMcpView> => {
+        await dashboardSession(ctx, sessionToken, serverId)
+        const rows = await ctx.db
+            .query("dashboardMcpTokens")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .order("desc")
+            .take(30)
+        return {
+            serverId,
+            tokens: rows.map(publicToken),
+            allowedFamilies: MCP_ALLOWED_FAMILIES,
+            blockedFamilies: MCP_BLOCKED_FAMILIES,
+        }
+    },
+})
+
+export const mint = internalMutation({
+    args: {
+        sessionToken: v.string(),
+        serverId: v.string(),
+        name: v.string(),
+        scope: scopeValidator,
+        ttlDays: v.number(),
+        tokenHash: v.string(),
+        tokenPrefix: v.string(),
+        identity: renewalIdentity,
+    },
+    handler: async (ctx, { identity, ...input }): Promise<McpTokenSummary> => {
+        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
+        const session = await dashboardSession(ctx, input.sessionToken, input.serverId)
+        const label = sanitizeTokenName(input.name)
+        integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
+        const now = Date.now()
+        const existing = await ctx.db
+            .query("dashboardMcpTokens")
+            .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
+            .take(100)
+        const activeCount = existing.filter((row) => row.revokedAt === undefined && row.expiresAt > now).length
+        if (activeCount >= MCP_MAX_TOKENS_PER_SERVER)
+            fail(
+                409,
+                `A server can have at most ${MCP_MAX_TOKENS_PER_SERVER} active MCP tokens. Revoke an unused token first`,
+            )
+        const expiresAt = now + input.ttlDays * DAY_MS
+        const id = await ctx.db.insert("dashboardMcpTokens", {
+            serverId: input.serverId,
+            name: label,
+            tokenHash: input.tokenHash,
+            tokenPrefix: input.tokenPrefix,
+            scope: input.scope,
+            createdByUserId: session.userId,
+            createdByUserName: session.userName,
+            createdAt: now,
+            expiresAt,
+        })
+        await recordAudit(
+            ctx,
+            input.serverId,
+            { userId: session.userId, name: session.userName, source: "website" },
+            {
+                kind: "setting",
+                feature: "mcp",
+                setting: "token",
+                summary: `Created ${input.scope} MCP token "${label}" (${input.tokenPrefix}…) for ${input.ttlDays} day${input.ttlDays === 1 ? "" : "s"}`,
+            },
+        )
+        const created = (await ctx.db.get(id))!
+        return publicToken(created)
+    },
+})
+
+export const create = action({
+    args: {
+        sessionToken: v.string(),
+        serverId: v.string(),
+        name: v.string(),
+        scope: scopeValidator,
+        ttlDays: v.number(),
+    },
+    handler: async (ctx, input): Promise<McpTokenCreateResult> => {
+        sanitizeTokenName(input.name)
+        integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
+        const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
+        const token = generateMcpToken()
+        const tokenHash = await sha256Hex(token)
+        const tokenPrefix = token.slice(0, MCP_TOKEN_PREFIX.length + 8)
+        const record: McpTokenSummary = await ctx.runMutation(internal.dashboardMcp.mint, {
+            ...input,
+            tokenHash,
+            tokenPrefix,
+            identity: { user: identity.user, servers: identity.servers },
+        })
+        return { token, record }
+    },
+})
+
+export const revokeRow = internalMutation({
+    args: {
+        sessionToken: v.string(),
+        serverId: v.string(),
+        tokenId: v.string(),
+        identity: renewalIdentity,
+    },
+    handler: async (ctx, { identity, ...input }): Promise<{ revoked: boolean }> => {
+        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
+        const session = await dashboardSession(ctx, input.sessionToken, input.serverId)
+        const id = ctx.db.normalizeId("dashboardMcpTokens", input.tokenId)
+        const row = id ? await ctx.db.get(id) : null
+        if (!row || row.serverId !== input.serverId) fail(404, "MCP token not found")
+        if (row.revokedAt !== undefined) return { revoked: false }
+        await ctx.db.patch(row._id, { revokedAt: Date.now() })
+        await recordAudit(
+            ctx,
+            input.serverId,
+            { userId: session.userId, name: session.userName, source: "website" },
+            {
+                kind: "setting",
+                feature: "mcp",
+                setting: "token",
+                summary: `Revoked MCP token "${row.name}" (${row.tokenPrefix}…)`,
+            },
+        )
+        return { revoked: true }
+    },
+})
+
+export const revoke = action({
+    args: { sessionToken: v.string(), serverId: v.string(), tokenId: v.string() },
+    handler: async (ctx, input): Promise<{ revoked: boolean }> => {
+        const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
+        return ctx.runMutation(internal.dashboardMcp.revokeRow, {
+            ...input,
+            identity: { user: identity.user, servers: identity.servers },
+        })
+    },
+})
+
+// --- Scoped MCP bearer-token endpoints (invoked by the /api/mcp server route) ---
+
+export interface McpOverviewResult {
+    serverId: string
+    tokenName: string
+    scope: McpTokenScope
+    general: DashboardGeneralView
+    sections: DashboardOverview["sections"]
+    allowedFamilies: readonly string[]
+    blockedFamilies: readonly string[]
+}
+
+export const readOverview = query({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<McpOverviewResult> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const row = await readGeneral(ctx, token.serverId)
+        return {
+            serverId: token.serverId,
+            tokenName: token.name,
+            scope: token.scope,
+            general: { serverId: token.serverId, ...generalView(row), revision: row?.revision ?? 0 },
+            sections: await readSetupSections(ctx, token.serverId),
+            allowedFamilies: MCP_ALLOWED_FAMILIES,
+            blockedFamilies: MCP_BLOCKED_FAMILIES,
+        }
+    },
+})
+
+export const readHealth = query({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<DashboardSetupCheck | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const row = await ctx.db
+            .query("dashboardSetupJobs")
+            .withIndex("by_server", (q) => q.eq("serverId", token.serverId))
+            .unique()
+        return row
+            ? {
+                  serverId: token.serverId,
+                  state: row.state,
+                  requestedAt: row.createdAt,
+                  ...(row.checkedAt !== undefined ? { checkedAt: row.checkedAt } : {}),
+                  problems: row.problems as SetupProblem[],
+              }
+            : null
+    },
+})
+
+export const requestHealth = mutation({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<{ requested: boolean; state: string }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const now = Date.now()
+        await touchLastUsed(ctx, token, now)
+        const row = await ctx.db
+            .query("dashboardSetupJobs")
+            .withIndex("by_server", (q) => q.eq("serverId", token.serverId))
+            .unique()
+        if (row && ((row.state === "queued" && row.expiresAt > now) || row.createdAt > now - SETUP_CHECK_INTERVAL_MS)) {
+            return { requested: false, state: row.state }
+        }
+        const next = { state: "queued" as const, createdAt: now, expiresAt: now + SETUP_CHECK_MS }
+        if (row) await ctx.db.patch(row._id, next)
+        else await ctx.db.insert("dashboardSetupJobs", { serverId: token.serverId, ...next, problems: [] })
+        await ctx.scheduler.runAt(next.expiresAt, internal.setupCheck.expire, { serverId: token.serverId })
+        await ringWork(ctx)
+        return { requested: true, state: "queued" }
+    },
+})
+
+export const readConfig = query({
+    args: {
+        bearerToken: v.string(),
+        family: v.string(),
+        cursors: v.optional(v.any()),
+    },
+    handler: async (
+        ctx,
+        { bearerToken, family: rawFamily, cursors },
+    ): Promise<DashboardConfigurationSnapshot | DashboardGeneralView | DashboardRolesView> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        if (rawFamily === "general") {
+            const row = await readGeneral(ctx, token.serverId)
+            return { serverId: token.serverId, ...generalView(row), revision: row?.revision ?? 0 }
+        }
+        if (rawFamily === "roles") {
+            const general = await readGeneral(ctx, token.serverId),
+                state = await readRolesSettings(ctx, token.serverId)
+            const panels = await ctx.db
+                .query("rolePanels")
+                .withIndex("by_server_name", (q) => q.eq("serverId", token.serverId))
+                .take(52)
+            const jobs = await ctx.db
+                .query("dashboardRoleJobs")
+                .withIndex("by_server", (q) => q.eq("serverId", token.serverId))
+                .order("desc")
+                .take(10)
+            return {
+                serverId: token.serverId,
+                general: { prefix: general?.prefix ?? "!" },
+                roles: {
+                    revision: state?.dashboardRevision ?? 0,
+                    settings: state?.config ?? defaultRolesSettings(),
+                    panels: panels.map(publicRolePanel),
+                    jobs: jobs.map(publicDashboardRoleJob),
+                },
+            }
+        }
+        const family = requireAllowedFamily(rawFamily)
+        const data = await configurationData(
+            ctx,
+            token.serverId,
+            family,
+            cursors as DashboardConfigurationCursors | undefined,
+        )
+        return {
+            family,
+            serverId: token.serverId,
+            configRevision: await configurationRevision(ctx, token.serverId, family),
+            ...data,
+            jobs: (
+                await ctx.db
+                    .query("dashboardConfigurationJobs")
+                    .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
+                    .order("desc")
+                    .take(10)
+            ).map(publicConfigurationJob),
+        } as DashboardConfigurationSnapshot
+    },
+})
+
+export const readAuditLog = query({
+    args: {
+        bearerToken: v.string(),
+        feature: v.optional(v.string()),
+        limit: v.optional(v.number()),
+    },
+    handler: async (
+        ctx,
+        { bearerToken, feature, limit = 15 },
+    ): Promise<{ serverId: string; entries: DashboardAuditEntry[] }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        integer(limit, 1, 25)
+        if (feature !== undefined) {
+            if (!/^[a-z-]{1,32}$/.test(feature)) fail(400, "Invalid audit feature")
+            if (feature === "private-data") fail(403, "Private data audit logs are blocked over MCP")
+        }
+        const source =
+            feature === undefined
+                ? ctx.db.query("auditLogEntries").withIndex("by_server", (q) => q.eq("serverId", token.serverId))
+                : ctx.db
+                      .query("auditLogEntries")
+                      .withIndex("by_server_feature", (q) => q.eq("serverId", token.serverId).eq("feature", feature))
+        // Filter out private-data audit records so MCP never exposes who viewed private moderation cases
+        const rows = (await source.order("desc").take(limit + 10))
+            .filter((row) => row.kind !== "private-data-viewed" && row.feature !== "private-data")
+            .slice(0, limit)
+        return {
+            serverId: token.serverId,
+            entries: rows.map((row) => ({
+                id: row._id,
+                kind: row.kind,
+                source: row.source,
+                actorId: row.actorId,
+                ...(row.actorName ? { actorName: row.actorName } : {}),
+                feature: row.feature as DashboardAuditFeature,
+                setting: row.setting,
+                summary: row.summary,
+                ...(row.detail ? { detail: true as const } : {}),
+                createdAt: row.createdAt,
+            })),
+        }
+    },
+})
+
+export interface McpBackupPlanSummary {
+    planId: string
+    backupId: string
+    state: string
+    match: boolean
+    createdAt: number
+    expiresAt: number
+    itemCount: number
+    warned: number
+    confirmedAt?: number
+}
+
+export const readBackups = query({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<{ serverId: string; plans: McpBackupPlanSummary[] }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const rows = await ctx.db
+            .query("backupPlans")
+            .withIndex("by_server", (q) => q.eq("serverId", token.serverId))
+            .order("desc")
+            .take(10)
+        return {
+            serverId: token.serverId,
+            plans: rows
+                .filter((row) => !row.forgotten)
+                .map((row) => ({
+                    planId: row._id,
+                    backupId: row.backupId,
+                    state: row.state ?? "ready",
+                    match: row.match,
+                    createdAt: row.createdAt,
+                    expiresAt: row.expiresAt,
+                    itemCount: row.itemCount,
+                    warned: row.warned ?? 0,
+                    ...(row.confirmedAt !== undefined ? { confirmedAt: row.confirmedAt } : {}),
+                })),
+        }
+    },
+})
+
+export const readJob = query({
+    args: { bearerToken: v.string(), jobId: v.string() },
+    handler: async (ctx, { bearerToken, jobId }): Promise<DashboardConfigurationJob | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const id = ctx.db.normalizeId("dashboardConfigurationJobs", jobId)
+        const row = id ? await ctx.db.get(id) : null
+        if (!row || row.serverId !== token.serverId) return null
+        if (isMcpBlockedFamily(row.family)) fail(403, "That configuration family is blocked over MCP")
+        return publicConfigurationJob(row)
+    },
+})
+
+export const updateGeneral = mutation({
+    args: {
+        bearerToken: v.string(),
+        expectedRevision: v.number(),
+        prefix: v.string(),
+        replyStyle: v.optional(v.union(v.literal("embed"), v.literal("text"))),
+    },
+    handler: async (ctx, { bearerToken, expectedRevision, prefix, replyStyle }): Promise<DashboardSaveResult> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read-write")
+        integer(expectedRevision, 0, Number.MAX_SAFE_INTEGER)
+        const now = Date.now()
+        await touchLastUsed(ctx, token, now)
+        const result = await writeGeneral(
+            ctx,
+            token.serverId,
+            { userId: token.createdByUserId, name: mcpActorName(token), source: "website" },
+            { prefix, replyStyle },
+            expectedRevision,
+        )
+        if (result.saved && result.revision !== expectedRevision) {
+            await admitMetadata(
+                ctx,
+                token.serverId,
+                metadataEvent(
+                    {
+                        category: "settings",
+                        type: "settings-change",
+                        source: { kind: "dashboard-setting", scope: "general", revision: result.revision },
+                        observedAt: now,
+                        actor: { kind: "configuration", userId: token.createdByUserId },
+                        resourceIds: [],
+                        changedFields: ["configuration"],
+                        count: 1,
+                        outcome: "accepted",
+                    },
+                    true,
+                ),
+            )
+            await ringWork(ctx)
+        }
+        return result
+    },
+})
+
+export const queueConfig = mutation({
+    args: {
+        bearerToken: v.string(),
+        family: v.string(),
+        requestId: v.string(),
+        expectedConfigRevision: v.number(),
+        operation: v.any(),
+    },
+    handler: async (
+        ctx,
+        { bearerToken, family: rawFamily, requestId, expectedConfigRevision, operation: rawOperation },
+    ): Promise<DashboardConfigurationQueueResult> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read-write")
+        const family = requireAllowedFamily(rawFamily)
+        const operation = configurationOperation(family, rawOperation)
+        integer(expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
+        if (!UUID_PATTERN.test(requestId)) fail(400, "Invalid requestId (expected lowercase UUID v4)")
+        const now = Date.now()
+        await touchLastUsed(ctx, token, now)
+        const revision = await configurationRevision(ctx, token.serverId, family)
+        const existing = await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_mcp_request", (q) =>
+                q.eq("mcpTokenId", token._id).eq("serverId", token.serverId).eq("requestId", requestId),
+            )
+            .unique()
+        if (existing) {
+            if (
+                existing.family !== family ||
+                existing.expectedConfigRevision !== expectedConfigRevision ||
+                canonicalJson(existing.operation) !== canonicalJson(operation)
+            )
+                fail(409, "Configuration request already used with different arguments")
+            return { queued: true, conflict: false, revision, jobId: existing._id }
+        }
+        if (revision !== expectedConfigRevision) return { queued: false, conflict: true, revision }
+        const retained = await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
+            .take(MCP_MAX_RETAINED_JOBS + 1)
+        if (retained.length >= MCP_MAX_RETAINED_JOBS) fail(429, "Dashboard configuration capacity reached")
+        if (retained.some((row) => row.state === "queued" && row.expiresAt > now))
+            fail(409, "A configuration change is already pending for this family")
+        const expiresAt = Math.min(now + MCP_JOB_EXPIRY_MS, token.expiresAt)
+        const id = await ctx.db.insert("dashboardConfigurationJobs", {
+            serverId: token.serverId,
+            family,
+            actorId: token.createdByUserId,
+            mcpTokenId: token._id,
+            requestId,
+            expectedConfigRevision: revision,
+            operation,
+            state: "queued",
+            createdAt: now,
+            expiresAt,
+            cleanupAt: now + MCP_JOB_RETENTION_MS,
+        })
+        await ctx.scheduler.runAt(expiresAt, internal.dashboardConfiguration.expire, { id })
+        await ctx.scheduler.runAt(now + MCP_JOB_RETENTION_MS, internal.dashboardConfiguration.cleanup, { id })
+        await ringWork(ctx)
+        return { queued: true, conflict: false, revision, jobId: id }
+    },
+})
+
+export async function cleanupMcpTokens(ctx: MutationCtx, now: number) {
+    const cutoff = now - MCP_RETENTION_GRACE_MS
+    const expired = await ctx.db
+        .query("dashboardMcpTokens")
+        .withIndex("by_expiry", (q) => q.lte("expiresAt", cutoff))
+        .take(MCP_CLEANUP_BATCH)
+    for (const row of expired) await ctx.db.delete(row._id)
+    return { more: expired.length === MCP_CLEANUP_BATCH }
+}

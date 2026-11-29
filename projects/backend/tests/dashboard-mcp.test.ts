@@ -1,0 +1,312 @@
+import assert from "node:assert/strict"
+import { test, beforeEach, afterEach, mock } from "node:test"
+import { api } from "../convex/_generated/api.js"
+import { MCP_BLOCKED_FAMILIES, MCP_MAX_TOKENS_PER_SERVER, MCP_TOKEN_PREFIX } from "@neonflux/contracts/mcp"
+import { cleanupMcpTokens } from "../convex/dashboardMcp.ts"
+import { convexBackend } from "./convex-backend.ts"
+import { botCall } from "./bot-service.ts"
+
+const modules = Object.fromEntries(
+    [
+        "dashboard",
+        "dashboardMcp",
+        "dashboardConfiguration",
+        "dashboardRoles",
+        "dashboardMetadata",
+        "dashboardMessages",
+        "generalSettings",
+        "setupCheck",
+        "auditLog",
+        "leveling",
+        "suggestions",
+        "metadataLogs",
+        "botService",
+        "_generated/api",
+        "_generated/server",
+    ].map((name) => [
+        `../convex/${name}.${name.startsWith("_generated") ? "js" : "ts"}`,
+        () => import(`../convex/${name}.${name.startsWith("_generated") ? "js" : "ts"}`),
+    ]),
+)
+
+const prior = { ...process.env }
+let now = Date.parse("2026-02-01T00:00:00Z")
+const secret = "synthetic-dashboard-mcp-test-secret"
+
+beforeEach(() => {
+    now = Date.parse("2026-02-01T00:00:00Z")
+    mock.timers.enable({ apis: ["setTimeout"] })
+    mock.method(Date, "now", () => now)
+    process.env.NEONFLUX_SERVER_ID = "10"
+    process.env.FLUXER_CLIENT_ID = "30"
+    process.env.NEONFLUX_BOT_API_SECRET = secret
+    delete process.env.NEONFLUX_SERVER_MODE
+    mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === "https://fluxer.app/.well-known/fluxer")
+            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+        if (url.endsWith("/v1/oauth2/@me"))
+            return Response.json({
+                application: { id: "30" },
+                scopes: ["identify", "guilds"],
+                user: { id: "20", username: "Manager", bot: false, system: false },
+            })
+        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+            return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
+        throw new Error(`Unexpected provider request: ${url}`)
+    })
+})
+
+afterEach(() => {
+    mock.restoreAll()
+    mock.timers.reset()
+    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"])
+        if (prior[key] === undefined) delete process.env[key]
+        else process.env[key] = prior[key]
+})
+
+const manager = {
+    originServerId: "10",
+    userId: "20",
+    roleIds: [],
+    isOwner: false,
+    isAdministrator: false,
+    nativePermissionAuthorized: true,
+}
+
+async function setupSession() {
+    const backend = convexBackend(modules)
+    const session = await backend.action(api.dashboard.admit, { accessToken: "synthetic-fluxer-oauth-token" })
+    return { backend, sessionToken: session.sessionToken }
+}
+
+test("mints hashed per-server MCP tokens, records audit logs, and enforces active cap", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const created = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Claude Desktop",
+        scope: "read",
+        ttlDays: 30,
+    })
+    assert.ok(created.token.startsWith(MCP_TOKEN_PREFIX))
+    assert.equal(created.token.length, MCP_TOKEN_PREFIX.length + 64)
+    assert.equal(created.record.name, "Claude Desktop")
+    assert.equal(created.record.scope, "read")
+
+    // Raw token is never stored in Convex
+    const stored = await backend.run((ctx) => ctx.db.query("dashboardMcpTokens").collect())
+    assert.equal(stored.length, 1)
+    assert.notEqual(stored[0]!.tokenHash, created.token)
+    assert.equal(stored[0]!.tokenHash.length, 64)
+
+    const listed = await backend.query(api.dashboardMcp.list, { sessionToken, serverId: "10" })
+    assert.equal(listed.tokens.length, 1)
+    assert.equal(listed.tokens[0]!.id, created.record.id)
+
+    const audit = await backend.query(api.auditLog.page, {
+        sessionToken,
+        serverId: "10",
+        feature: "mcp",
+        cursor: null,
+    })
+    assert.equal(audit.entries.length, 1)
+    assert.match(audit.entries[0]!.summary, /Created read MCP token "Claude Desktop"/)
+
+    // Active cap enforcement
+    for (let index = 1; index < MCP_MAX_TOKENS_PER_SERVER; index++) {
+        await backend.action(api.dashboardMcp.create, {
+            sessionToken,
+            serverId: "10",
+            name: `Client ${index}`,
+            scope: "read",
+            ttlDays: 7,
+        })
+    }
+    await assert.rejects(
+        () =>
+            backend.action(api.dashboardMcp.create, {
+                sessionToken,
+                serverId: "10",
+                name: "Over cap",
+                scope: "read",
+                ttlDays: 7,
+            }),
+        /at most 10 active MCP tokens/,
+    )
+})
+
+test("enforces read-only scope and blocks all security-sensitive families even for read-write tokens", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const readOnly = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Read Client",
+        scope: "read",
+        ttlDays: 30,
+    })
+    const readWrite = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Write Client",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+
+    const overview = await backend.query(api.dashboardMcp.readOverview, { bearerToken: readOnly.token })
+    assert.equal(overview.serverId, "10")
+    assert.equal(overview.scope, "read")
+
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.updateGeneral, {
+                bearerToken: readOnly.token,
+                expectedRevision: 0,
+                prefix: "?",
+            }),
+        /read-only/,
+    )
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.queueConfig, {
+                bearerToken: readOnly.token,
+                family: "leveling",
+                requestId: "11111111-1111-4111-8111-111111111111",
+                expectedConfigRevision: 0,
+                operation: { type: "settings", expectedRevision: 1, patch: { rewardMode: "replace" } },
+            }),
+        /read-only/,
+    )
+
+    // Every blocked security family is rejected on both reads and writes
+    for (const family of MCP_BLOCKED_FAMILIES) {
+        await assert.rejects(
+            () => backend.query(api.dashboardMcp.readConfig, { bearerToken: readWrite.token, family }),
+            /blocked over MCP/,
+        )
+        await assert.rejects(
+            () =>
+                backend.mutation(api.dashboardMcp.queueConfig, {
+                    bearerToken: readWrite.token,
+                    family,
+                    requestId: "22222222-2222-4222-8222-222222222222",
+                    expectedConfigRevision: 0,
+                    operation: { type: "off" },
+                }),
+            /blocked over MCP/,
+        )
+    }
+})
+
+test("executes MCP queued configuration jobs through liveGrant and invalidates immediately on revoke", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "T3 Code",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+
+    // General settings update with optimistic revision check
+    const updated = await backend.mutation(api.dashboardMcp.updateGeneral, {
+        bearerToken: rw.token,
+        expectedRevision: 0,
+        prefix: "?",
+        replyStyle: "text",
+    })
+    assert.equal(updated.saved, true)
+    assert.equal(updated.revision, 1)
+
+    // Queue a leveling config job via MCP and run it through bot claim + execute
+    const queued = await backend.mutation(api.dashboardMcp.queueConfig, {
+        bearerToken: rw.token,
+        family: "leveling",
+        requestId: "33333333-3333-4333-8333-333333333333",
+        expectedConfigRevision: 0,
+        operation: { type: "settings", expectedRevision: 1, patch: { rewardMode: "replace" } },
+    })
+    assert.equal(queued.queued, true)
+    assert.ok(queued.jobId)
+
+    const readyRes = await botCall(backend, "/dashboard-configuration/ready", { serverId: "10" })
+    const ready = (await readyRes.json()) as { jobs: Array<{ id: string }> }
+    assert.equal(readyRes.status, 200)
+    assert.equal(ready.jobs.length, 1)
+    assert.equal(ready.jobs[0]!.id, queued.jobId)
+
+    const claimRes = await botCall(backend, "/dashboard-configuration/claim", {
+        serverId: "10",
+        jobId: queued.jobId,
+    })
+    const claimed = (await claimRes.json()) as { job: { state: string } }
+    assert.equal(claimRes.status, 200)
+    assert.equal(claimed.job.state, "queued")
+
+    const execRes = await botCall(backend, "/dashboard-configuration/execute", {
+        serverId: "10",
+        originServerId: "10",
+        jobId: queued.jobId,
+        actorId: "20",
+        actor: manager,
+        managerAuthorized: true,
+        observedAt: now,
+    })
+    const executed = (await execRes.json()) as { job: { state: string } }
+    assert.equal(execRes.status, 200, JSON.stringify(executed))
+    assert.equal(executed.job.state, "applied")
+
+    const jobView = await backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: queued.jobId })
+    assert.equal(jobView?.state, "applied")
+
+    // Audit log attributes the change to the creator + MCP token label
+    const audit = await backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, limit: 10 })
+    assert.ok(audit.entries.some((entry) => entry.actorName === "Manager (MCP: T3 Code)"))
+
+    // Queue a second job, then revoke the token before the bot claims it
+    const queued2 = await backend.mutation(api.dashboardMcp.queueConfig, {
+        bearerToken: rw.token,
+        family: "leveling",
+        requestId: "44444444-4444-4444-8444-444444444444",
+        expectedConfigRevision: 1,
+        operation: { type: "settings", expectedRevision: 2, patch: { rewardMode: "stack" } },
+    })
+    assert.equal(queued2.queued, true)
+
+    const revoked = await backend.action(api.dashboardMcp.revoke, {
+        sessionToken,
+        serverId: "10",
+        tokenId: rw.record.id,
+    })
+    assert.equal(revoked.revoked, true)
+
+    // Revoked token cannot read or write, and its in-flight job fails on claim
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readOverview, { bearerToken: rw.token }),
+        /expired or revoked/,
+    )
+    const claimAfterRevokeRes = await botCall(backend, "/dashboard-configuration/claim", {
+        serverId: "10",
+        jobId: queued2.jobId,
+    })
+    const claimedAfterRevoke = (await claimAfterRevokeRes.json()) as { job: { state: string } }
+    assert.equal(claimAfterRevokeRes.status, 200)
+    assert.equal(claimedAfterRevoke.job.state, "failed")
+})
+
+test("retention pass removes expired MCP tokens after the 30-day grace window", async () => {
+    const { backend, sessionToken } = await setupSession()
+    await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Short lived",
+        scope: "read",
+        ttlDays: 1,
+    })
+    const stillKept = await backend.run((ctx) => cleanupMcpTokens(ctx, now + 15 * 86400000))
+    assert.equal(stillKept.more, false)
+    assert.equal((await backend.run((ctx) => ctx.db.query("dashboardMcpTokens").collect())).length, 1)
+
+    await backend.run((ctx) => cleanupMcpTokens(ctx, now + 35 * 86400000))
+    assert.equal((await backend.run((ctx) => ctx.db.query("dashboardMcpTokens").collect())).length, 0)
+})

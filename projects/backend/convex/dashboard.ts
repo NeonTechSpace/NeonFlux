@@ -254,15 +254,34 @@ export async function dashboardSession(ctx: QueryCtx | MutationCtx, token: strin
         fail(403, "Manage community permission required")
     return found
 }
-/** A queued job's session while its permission grant holds. The job and the session are live, and the session is the actor's and lists the server */
+/** A queued job's session or scoped MCP token while its permission grant holds */
 export async function liveGrant(
     ctx: QueryCtx | MutationCtx,
-    job: { sessionId: Doc<"dashboardSessions">["_id"]; actorId: string; serverId: string; expiresAt: number },
-) {
-    const found = await ctx.db.get(job.sessionId),
-        now = Date.now()
-    return job.expiresAt > now &&
-        found &&
+    job: {
+        sessionId?: Doc<"dashboardSessions">["_id"] | undefined
+        mcpTokenId?: Doc<"dashboardMcpTokens">["_id"] | undefined
+        actorId: string
+        serverId: string
+        expiresAt: number
+    },
+): Promise<{ userName: string } | null> {
+    const now = Date.now()
+    if (job.expiresAt <= now) return null
+    if (job.mcpTokenId) {
+        const token = await ctx.db.get(job.mcpTokenId)
+        return token &&
+            token.revokedAt === undefined &&
+            token.expiresAt > now &&
+            token.scope === "read-write" &&
+            token.serverId === job.serverId &&
+            token.createdByUserId === job.actorId &&
+            (await isServed(ctx, job.serverId))
+            ? { userName: `${token.createdByUserName} (MCP: ${token.name})` }
+            : null
+    }
+    if (!job.sessionId) return null
+    const found = await ctx.db.get(job.sessionId)
+    return found &&
         found.expiresAt > now &&
         found.lifetimeAt > now &&
         found.userId === job.actorId &&

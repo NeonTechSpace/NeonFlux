@@ -44,6 +44,7 @@ export async function memberJob(ctx: Read, serverId: string, jobId: unknown, act
 }
 // The member's dashboard session must still cover the server, as manager jobs require of their sessions
 export async function memberGrant(ctx: Read, job: Doc<"dashboardConfigurationJobs">, now = Date.now()) {
+    if (!job.sessionId) return false
     const session = await ctx.db.get(job.sessionId)
     return (
         job.expiresAt > now &&

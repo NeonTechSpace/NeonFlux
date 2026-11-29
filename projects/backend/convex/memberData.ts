@@ -638,6 +638,7 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
     memberAccessLists: STAFF_SETTING,
     roleSettings: STAFF_SETTING,
     generalSettings: STAFF_SETTING,
+    dashboardMcpTokens: STAFF,
     analyticsSettings: STAFF_SETTING,
     stickyMessages: STAFF_SETTING,
     sidebarLinks: STAFF_SETTING,

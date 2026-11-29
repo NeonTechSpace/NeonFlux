@@ -55,6 +55,7 @@ import type * as countersValidators from "../countersValidators.js";
 import type * as crons from "../crons.js";
 import type * as dashboard from "../dashboard.js";
 import type * as dashboardConfiguration from "../dashboardConfiguration.js";
+import type * as dashboardMcp from "../dashboardMcp.js";
 import type * as dashboardMessages from "../dashboardMessages.js";
 import type * as dashboardMetadata from "../dashboardMetadata.js";
 import type * as dashboardProvider from "../dashboardProvider.js";
@@ -279,6 +280,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   dashboard: typeof dashboard;
   dashboardConfiguration: typeof dashboardConfiguration;
+  dashboardMcp: typeof dashboardMcp;
   dashboardMessages: typeof dashboardMessages;
   dashboardMetadata: typeof dashboardMetadata;
   dashboardProvider: typeof dashboardProvider;

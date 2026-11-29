@@ -82,6 +82,7 @@ export const navigation = [
             ["audit", "Audit log"],
             ["backup", "Backup restore"],
             ["export", "Server export"],
+            ["mcp", "MCP access"],
         ],
     ],
 ] as const satisfies ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string]>]>
@@ -146,6 +147,7 @@ export const sectionIcons: Record<SectionId, string> = {
     helpdesk: "M4 5h16v11H9l-5 4zM9 9h6M9 12h4",
     recovery: "M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4M12 8v4l3 2",
     backup: "M4 7h16v13H4zM4 7l2-3h12l2 3M9 12h6",
+    mcp: "M12 3v4M12 17v4M4.9 6.5l3.5 2M15.6 15.5l3.5 2M19.1 6.5l-3.5 2M8.4 15.5l-3.5 2M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z",
 }
 export const Icon = ({ path }: { path: string }) => (
     <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -227,6 +229,7 @@ const loaders: Record<SectionId, () => Promise<Section>> = {
     backup: () => import("./backup-restore").then((module) => module.BackupSection),
     structure: () => import("./structure-editor").then((module) => module.StructureSection),
     export: () => import("./server-export").then((module) => module.ServerExportSection),
+    mcp: () => import("./mcp-settings").then((module) => module.McpSection),
 }
 /** Components that load their code the first time they are used and stay loaded. Sections and configuration forms load this way */
 export function lazyComponents<K extends string, C>(loaders: Record<K, () => Promise<C>>) {

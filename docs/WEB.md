@@ -432,3 +432,12 @@ Guide the spark shows particles streaming along a smooth current among particles
 - The bot grants the role only after the server confirms the answer. Staff can help a member with `!verify review <reference>`, using the reference from the member's link message. The page's **Request staff assistance** block shows the same reference until the request is solved or the page shows a final message, so a member on another device can pass it to staff
 
 The challenge is experimental. It targets solving from a single screenshot. It does not stop screen recordings, browser automation or scripts that read the frame data. Following a current can exclude people with motion-perception differences, vestibular conditions or motion sensitivity, so keep staff assistance available. The animation is designed to stay below the WCAG 2.3.1 flash thresholds. [The challenge evaluation guide](CAPTCHA.md) describes the design, evaluation and limits
+
+## MCP access
+
+The **MCP access** section under Insights manages scoped per-server bearer tokens for the stateless Streamable HTTP endpoint at `/api/mcp`. AI clients that support Streamable HTTP MCP connect with `Authorization: Bearer <token>` and control NeonFlux through typed tools without sharing browser cookies or bot secrets
+
+- Each token carries a label, a scope (`read` or `read-write`) and an expiry from 1 to 90 days (up to 10 active tokens per server). Only the SHA-256 hash and display prefix are stored, and the full token is shown once on creation
+- Read tokens call `neonflux_get_overview`, `neonflux_get_health` (including refreshing the bot check), `neonflux_list_families`, `neonflux_read_config`, `neonflux_get_audit_log`, `neonflux_list_backups` and `neonflux_get_job_status`
+- Read-write tokens also call `neonflux_update_general` and `neonflux_apply_config` through the same optimistic revision checks, bot permission proofs and audit log entries as the dashboard. Every queued job re-verifies the token creator's live Manage community permission on Fluxer before applying
+- Security-sensitive families (`antinuke`, `rights`, `lockdown`, `jail`, `moderation`, `alerts`) and private moderation cases stay blocked over MCP regardless of token scope. Revoking a token immediately invalidates new requests and any pending queued jobs, and expired tokens are removed 30 days after expiry by retention

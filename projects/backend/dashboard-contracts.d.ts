@@ -191,6 +191,7 @@ export type DashboardAuditFeature =
     | "private-data"
     | "export"
     | "structure"
+    | "mcp"
 /** actorName is present when the change came from the website, which knows the signed-in name */
 export interface DashboardAuditEntry {
     id: string
@@ -486,3 +487,12 @@ export interface DashboardVoiceMember {
 export interface DashboardMemberQueueResult {
     jobId: string
 }
+export type {
+    DashboardMcpView,
+    McpAllowedFamily,
+    McpBlockedFamily,
+    McpTokenCreateResult,
+    McpTokenScope,
+    McpTokenSummary,
+} from "@neonflux/contracts/mcp"
+export type { McpBackupPlanSummary, McpOverviewResult } from "./convex/dashboardMcp.ts"

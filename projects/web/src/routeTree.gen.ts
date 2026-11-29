@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as VerifyRouteImport } from './routes/verify'
+import { Route as ApiMcpRouteImport } from './routes/api.mcp'
 import { Route as ApiSessionRouteImport } from './routes/api.session'
 import { Route as ApiVerificationRouteImport } from './routes/api.verification'
 import { Route as AuthFluxerRouteImport } from './routes/auth.fluxer'
@@ -24,6 +25,11 @@ const IndexRoute = IndexRouteImport.update({
 const VerifyRoute = VerifyRouteImport.update({
   id: '/verify',
   path: '/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSessionRoute = ApiSessionRouteImport.update({
@@ -50,6 +56,7 @@ const AuthFluxerCallbackRoute = AuthFluxerCallbackRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/verify': typeof VerifyRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
@@ -58,6 +65,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/verify': typeof VerifyRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
@@ -67,6 +75,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/verify': typeof VerifyRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
@@ -77,6 +86,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/verify'
+    | '/api/mcp'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
@@ -85,6 +95,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/verify'
+    | '/api/mcp'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
@@ -93,6 +104,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/verify'
+    | '/api/mcp'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
@@ -102,6 +114,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   VerifyRoute: typeof VerifyRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiSessionRoute: typeof ApiSessionRoute
   ApiVerificationRoute: typeof ApiVerificationRoute
   AuthFluxerRoute: typeof AuthFluxerRouteWithChildren
@@ -121,6 +134,13 @@ declare module '@tanstack/react-router' {
       path: '/verify'
       fullPath: '/verify'
       preLoaderRoute: typeof VerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/session': {
@@ -169,6 +189,7 @@ const AuthFluxerRouteWithChildren = AuthFluxerRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   VerifyRoute: VerifyRoute,
+  ApiMcpRoute: ApiMcpRoute,
   ApiSessionRoute: ApiSessionRoute,
   ApiVerificationRoute: ApiVerificationRoute,
   AuthFluxerRoute: AuthFluxerRouteWithChildren,

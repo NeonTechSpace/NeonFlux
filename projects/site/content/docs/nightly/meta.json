@@ -54,6 +54,7 @@
                         "features/backup",
                         "features/analytics",
                         "features/structure-editor",
+                        "features/mcp",
                         "features/your-data"
                     ]
                 }

@@ -56,6 +56,7 @@ export const auditFeatures: Record<DashboardAuditFeature, string> = {
     "private-data": "Private cases",
     export: "Server export",
     structure: "Server structure",
+    mcp: "MCP access",
 }
 const kinds: Record<Exclude<DashboardAuditEntry["kind"], "setting">, string> = {
     "member-data-deleted": "Member deleted their own data",
