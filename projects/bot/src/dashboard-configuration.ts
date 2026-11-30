@@ -478,13 +478,20 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                             error.status < 500
                         )
                             return undo
-                        return request("/dashboard-configuration/claim", { serverId, jobId: job.id }).pipe(
+                        return request("/dashboard-configuration/fail", {
+                            serverId,
+                            jobId: job.id,
+                            ...tagFix(Cause.fail(error)),
+                        }).pipe(
+                            Effect.andThen(request("/dashboard-configuration/claim", { serverId, jobId: job.id })),
                             Effect.flatMap(
                                 Schema.decodeUnknownEffect(DashboardConfigurationClaim, {
                                     onExcessProperty: "error",
                                 }),
                             ),
-                            Effect.flatMap((checked) => (checked.job.state === "applied" ? Effect.void : undo)),
+                            Effect.flatMap((checked) =>
+                                checked.job.state === "failed" || checked.job.state === "conflict" ? undo : Effect.void,
+                            ),
                             Effect.catch(() => Effect.void),
                         )
                     }),

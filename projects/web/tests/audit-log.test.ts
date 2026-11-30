@@ -456,3 +456,142 @@ test("Unauthorized manager unmask attempt shows a refusal alert and leaves cases
     assert.match(ui.getByRole("alert").textContent ?? "", /private data role/)
     assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
 })
+
+test("Paging to older cases while unmasked enters checking before Convex pushes queued access, then unmasks the new page once fresh check passes", async () => {
+    let checkPassNo = 0
+    let usedPassNo = 0
+    const accessListeners = new Set<() => void>()
+    const privateCalls: DashboardPrivateView[] = []
+    let currentAccess: DashboardPrivateAccess = {
+        serverId: "2",
+        roleConfigured: true,
+        check: null,
+    }
+    const emitAccess = (next: DashboardPrivateAccess) => {
+        currentAccess = next
+        for (const listener of accessListeners) listener()
+    }
+    const client = {
+        watchQuery: (ref: unknown, args: { cursor?: string | null }) => {
+            const name = getFunctionName(ref as never)
+            if (name === "privateData:access") {
+                return {
+                    localQueryResult: () => currentAccess,
+                    onUpdate: (cb: () => void) => {
+                        accessListeners.add(cb)
+                        return () => accessListeners.delete(cb)
+                    },
+                }
+            }
+            assert.equal(name, "auditLog:timeline")
+            return {
+                localQueryResult: (): DashboardTimelinePage =>
+                    args.cursor === "page-2"
+                        ? { serverId: "2", entries: [caseEntry(11)], nextCursor: null }
+                        : { serverId: "2", entries: [caseEntry(12)], nextCursor: "page-2" },
+                onUpdate: () => () => {},
+            }
+        },
+        mutation: async (ref: unknown, args: { view?: DashboardPrivateView }): Promise<DashboardPrivateResult> => {
+            assert.equal(getFunctionName(ref as never), "privateData:view")
+            const view = args.view!
+            privateCalls.push(view)
+            if (view.type !== "timeline-unmask") return { status: "refused" }
+            // Mirror privateData.ts freshUnmask: each passed check may satisfy only one unmask batch
+            if (checkPassNo === 0 || usedPassNo === checkPassNo) {
+                // Push queued subscription update BEFORE the mutation promise resolves, exactly like Convex live queries
+                emitAccess({
+                    serverId: "2",
+                    roleConfigured: true,
+                    check: { state: "queued", requestedAt: Date.now() },
+                })
+                return { status: "checking" }
+            }
+            usedPassNo = checkPassNo
+            return {
+                status: "ok",
+                data: {
+                    type: "timeline-unmask",
+                    cases: Object.fromEntries(
+                        view.caseNos.map((caseNo) => [
+                            String(caseNo),
+                            {
+                                caseNo,
+                                targetId: String(50 + caseNo),
+                                reason: `Synthetic reason for #${caseNo}`,
+                                correctionCount: 0,
+                                erased: false,
+                                voided: false,
+                            },
+                        ]),
+                    ),
+                },
+            }
+        },
+    } as unknown as ConvexReactClient
+
+    const props = {
+        section: "audit",
+        client,
+        sessionToken: "synthetic-session",
+        serverId: "2",
+        userId: "20",
+        connected: true,
+        catalog: { serverId: "2", channels: [], roles: [] },
+        catalogLoading: false,
+        catalogError: false,
+        refreshCatalog: () => {},
+        sectionHref: () => "/",
+        openSection: () => {},
+    } satisfies SectionProps
+
+    const ui = render(createElement(AuditLogSection, props))
+
+    // 1. Unmask Page 1 (case #12)
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+    })
+    assert.ok(ui.getByText(/Checking your access with NeonFlux/))
+    checkPassNo = 1
+    await act(async () => {
+        emitAccess({
+            serverId: "2",
+            roleConfigured: true,
+            check: {
+                state: "passed",
+                requestedAt: Date.now(),
+                checkedAt: Date.now(),
+                validUntil: Date.now() + 120_000,
+            },
+        })
+    })
+    assert.ok(ui.getByText(/Member 62: Synthetic reason for #12/))
+
+    // 2. Click Older -> Page 2 (case #11). Mutation pushes check.state="queued" BEFORE resolving; must NOT reset to idle
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Older" }))
+    })
+    assert.ok(ui.getByText(/Checking your access with NeonFlux/), "Must stay in checking while fresh check runs")
+
+    // 3. Fresh bot check passes -> Page 2 (case #11) unmasks cleanly without re-clicking
+    checkPassNo = 2
+    await act(async () => {
+        emitAccess({
+            serverId: "2",
+            roleConfigured: true,
+            check: {
+                state: "passed",
+                requestedAt: Date.now() + 10,
+                checkedAt: Date.now() + 10,
+                validUntil: Date.now() + 120_000,
+            },
+        })
+    })
+    assert.ok(ui.getByText(/Member 61: Synthetic reason for #11/))
+    assert.deepEqual(privateCalls, [
+        { type: "timeline-unmask", caseNos: [12] },
+        { type: "timeline-unmask", caseNos: [12] },
+        { type: "timeline-unmask", caseNos: [11] },
+        { type: "timeline-unmask", caseNos: [11] },
+    ])
+})

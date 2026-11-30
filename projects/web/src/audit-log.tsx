@@ -316,11 +316,16 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
     useEffect(() => {
         if (!unmaskRequested || !visibleCaseNos.length) return
         if (visibleCaseNos.every((caseNo) => Object.hasOwn(unmaskedCases, String(caseNo)))) {
-            if (unmaskState !== "unmasked") setUnmaskState("unmasked")
-            return
+            if (check?.state === "passed") {
+                if (unmaskState !== "unmasked") setUnmaskState("unmasked")
+                return
+            }
+            if (check?.state === "queued") return
         }
+        if (check?.state === "queued" && unmaskState === "checking") return
         let active = true
         setUnmaskError("")
+        setUnmaskState("checking")
         client
             .mutation(dashboardApi.privateView, {
                 sessionToken,
@@ -334,10 +339,16 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                         setUnmaskState("checking")
                     } else if (result.status === "refused") {
                         setUnmaskedCases({})
+                        setDrawerCaseNo(null)
+                        setDrawerData(null)
+                        setDrawerError("")
                         setUnmaskState("refused")
                         setUnmaskRequested(false)
                     } else if (result.status === "failed") {
                         setUnmaskedCases({})
+                        setDrawerCaseNo(null)
+                        setDrawerData(null)
+                        setDrawerError("")
                         setUnmaskState("failed")
                         setUnmaskRequested(false)
                     } else if (result.status === "ok" && result.data.type === "timeline-unmask") {

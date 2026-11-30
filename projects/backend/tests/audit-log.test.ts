@@ -1419,3 +1419,86 @@ test("Filtered timeline pagination scans multiple chunks and advances nextCursor
     assert.equal(modChat.entries[0]!.kind, "moderation-case")
     assert.equal(modChat.entries[0]!.caseNo, 1)
 })
+
+test("Source-filtered merged timeline holds older entries behind an unscanned stream watermark so global order stays newest-first across pages", async () => {
+    const { t, args } = await fixture()
+    const base = start + 1_000_000
+    await t.run(async (ctx) => {
+        // 260 non-matching dashboard audit entries at base+1000..base+741 (more than 4 x 64 scan chunks)
+        for (let i = 0; i < 260; i++) {
+            const ts = base + 1000 - i
+            await ctx.db.insert("auditLogEntries", {
+                serverId: "10",
+                kind: "setting",
+                source: "dashboard",
+                actorId: "20",
+                feature: "leveling",
+                setting: "settings",
+                summary: `dash ${i}`,
+                createdAt: ts,
+                expiresAt: ts + AUDIT_RETENTION_MS,
+            })
+        }
+        // 1 matching "chat" audit entry at base+700 (buried past chunk 4!)
+        await ctx.db.insert("auditLogEntries", {
+            serverId: "10",
+            kind: "setting",
+            source: "chat",
+            actorId: "99",
+            feature: "leveling",
+            setting: "settings",
+            summary: "chat audit at 700",
+            createdAt: base + 700,
+            expiresAt: base + 700 + AUDIT_RETENTION_MS,
+        })
+        // 1 newer manual ("chat") case at base+900 (strictly newer than chunk 4 watermark base+745)
+        // and 3 older manual ("chat") cases at base+500..base+498 (older than base+700)
+        const caseTimestamps = [
+            [10, base + 900],
+            [9, base + 500],
+            [8, base + 499],
+            [7, base + 498],
+        ] as const
+        for (const [caseNo, ts] of caseTimestamps) {
+            await ctx.db.insert("moderationCases", {
+                serverId: "10",
+                caseNo,
+                sourceId: `manual:${caseNo}`,
+                action: "warn",
+                origin: "manual",
+                targetId: "55",
+                actorId: "99",
+                reason: `Chat case ${caseNo}`,
+                outcome: "succeeded",
+                logOutcome: "none",
+                notificationOutcome: "none",
+                erased: false,
+                voided: false,
+                blocksPublic: false,
+                correctionCount: 0,
+                createdAt: ts,
+                expiresAt: Number.MAX_SAFE_INTEGER,
+            })
+        }
+    })
+
+    const collected: Array<{ kind: string; createdAt: number }> = []
+    let cursor: string | null = null
+    for (let page = 0; page < 5; page++) {
+        const res: { entries: Array<{ kind: string; createdAt: number }>; nextCursor: string | null } = await t.query(
+            api.auditLog.timeline,
+            { ...args, stream: "all", source: "chat", cursor },
+        )
+        collected.push(...res.entries.map((e) => ({ kind: e.kind, createdAt: e.createdAt })))
+        cursor = res.nextCursor
+        if (cursor === null) break
+    }
+    assert.equal(cursor, null)
+    assert.deepEqual(collected, [
+        { kind: "moderation-case", createdAt: base + 900 },
+        { kind: "setting", createdAt: base + 700 },
+        { kind: "moderation-case", createdAt: base + 500 },
+        { kind: "moderation-case", createdAt: base + 499 },
+        { kind: "moderation-case", createdAt: base + 498 },
+    ])
+})

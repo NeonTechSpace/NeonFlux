@@ -333,7 +333,7 @@ export const work = serviceMutation({
             const context = cleanupContext(op.context),
                 settings = await deliverySettings(ctx, serverId)
             await metadataAutomation(ctx, serverId, context, op.channelId)
-            const loaded: Array<{ row: Doc<"metadataLogRecords">; valid: boolean }> = [],
+            const loaded: Array<{ row: Doc<"metadataLogRecords">; valid: boolean; releasable: boolean }> = [],
                 staleRecordNos: number[] = []
             for (const rawBinding of op.bindings) {
                 const b = metadataBinding(rawBinding)
@@ -343,44 +343,51 @@ export const work = serviceMutation({
                     .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("recordNo", b.recordNo))
                     .unique()
                 const d = row?.delivery
-                const ok =
+                const releasable =
                     !!row &&
                     !!d &&
-                    !!settings?.enabled &&
                     sameMetadataLogBinding(d, b) &&
-                    metadataDeliveryOpen(settings, row) &&
                     d.state === "reserved" &&
                     !!d.grant &&
                     d.batchId === op.batchId &&
                     d.grant.batchId === op.batchId &&
-                    d.moduleRevision === settings.revision &&
                     d.grant.botId === context.botId &&
-                    d.grant.dispatchExpiresAt > now &&
-                    d.claimedAt === undefined
+                    d.claimedAt === undefined &&
+                    row.claimToken === undefined
+                const ok =
+                    releasable &&
+                    !!settings?.enabled &&
+                    metadataDeliveryOpen(settings, row) &&
+                    d.moduleRevision === settings.revision &&
+                    !!d.grant &&
+                    d.grant.dispatchExpiresAt > now
                 if (!ok) staleRecordNos.push(b.recordNo)
-                if (row) loaded.push({ row, valid: ok })
+                if (row) loaded.push({ row, valid: ok, releasable })
             }
             if (staleRecordNos.length > 0) {
-                // Abort atomically before any Fluxer POST and release still-valid unclaimed reservations back to queued
-                // while preserving generation so generation-3 records can still complete via single-embed fallback
+                // Abort atomically before any Fluxer POST and release every unclaimed reservation in this batch back to queued
+                // while preserving generation so generation-3 records survive pause/resume revision bumps or route toggles
                 const releasedRecords: MetadataLogsRecord[] = []
                 for (const item of loaded) {
-                    if (!item.valid || !item.row.delivery) continue
+                    if (!item.releasable || !item.row.delivery) continue
                     const d = item.row.delivery
+                    const open =
+                        !!settings?.enabled && metadataDeliveryOpen(settings, item.row) && item.row.expiresAt > now
                     const reset: MetadataLogsDelivery = {
                         recordNo: d.recordNo,
                         routeRevision: d.routeRevision,
-                        moduleRevision: d.moduleRevision,
+                        moduleRevision: open ? settings.revision : d.moduleRevision,
                         generation: d.generation,
                         channelId: d.channelId,
                         ownerId: d.ownerId,
                         ...(d.routeEventType ? { routeEventType: d.routeEventType } : {}),
                         ...(d.batchDisabled ? { batchDisabled: true as const } : {}),
                         state: "queued",
-                        nextCheckAt: now,
+                        nextCheckAt: open ? now : item.row.expiresAt,
                     }
                     await deleteAttempt(ctx, item.row, d.generation)
-                    releasedRecords.push(await metadataDelivery(ctx, item.row, reset, { claimToken: undefined }))
+                    const saved = await metadataDelivery(ctx, item.row, reset, { claimToken: undefined })
+                    if (open) releasedRecords.push(saved)
                 }
                 if (releasedRecords.length > 0) await ringWork(ctx)
                 return {

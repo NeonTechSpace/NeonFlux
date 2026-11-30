@@ -374,7 +374,10 @@ export function executeMetadataLogBatch(
                 observedAt: yield* Clock.currentTimeMillis,
             },
         })
-        const invalidFallback = batchInvalid && outcomeResult.type === "outcome-batch" ? outcomeResult.records : []
+        const invalidFallback =
+            batchInvalid && outcomeResult.type === "outcome-batch"
+                ? outcomeResult.records.filter((r) => r.delivery?.state === "queued")
+                : []
         return {
             attempted: claimed.grants.length,
             sent: messageId ? claimed.grants.length : 0,

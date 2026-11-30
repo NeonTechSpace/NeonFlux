@@ -583,6 +583,7 @@ export const timeline = query({
 
         const auditItems: Array<{ entry: DashboardTimelineAuditEntry; cursorKey: { t: number; id: string } }> = []
         let auditHasMore = false
+        let auditExhausted = !wantAudit
         let auditScanCursor = cur.a
         if (wantAudit) {
             let exhausted = false
@@ -650,11 +651,13 @@ export const timeline = query({
                 }
                 if (!progressed) exhausted = true
             }
+            auditExhausted = exhausted
             auditHasMore = auditItems.length > AUDIT_PAGE_SIZE || !exhausted
         }
 
         const caseItems: Array<{ entry: DashboardTimelineCaseEntry; cursorKey: { t: number; no: number } }> = []
         let casesHasMore = false
+        let casesExhausted = !wantCases
         let caseScanCursor = cur.c
         if (wantCases) {
             let exhausted = false
@@ -700,6 +703,7 @@ export const timeline = query({
                 }
                 if (!progressed) exhausted = true
             }
+            casesExhausted = exhausted
             casesHasMore = caseItems.length > AUDIT_PAGE_SIZE || !exhausted
         }
 
@@ -711,6 +715,25 @@ export const timeline = query({
         while (merged.length < AUDIT_PAGE_SIZE && (ai < auditItems.length || ci < caseItems.length)) {
             const nextAudit = auditItems[ai],
                 nextCase = caseItems[ci]
+            // Never emit an entry from one stream that is older than the unscanned watermark of the other stream
+            if (
+                nextAudit === undefined &&
+                nextCase !== undefined &&
+                wantAudit &&
+                !auditExhausted &&
+                auditScanCursor &&
+                nextCase.entry.createdAt <= auditScanCursor.t
+            )
+                break
+            if (
+                nextCase === undefined &&
+                nextAudit !== undefined &&
+                wantCases &&
+                !casesExhausted &&
+                caseScanCursor &&
+                nextAudit.entry.createdAt < caseScanCursor.t
+            )
+                break
             const pickAudit =
                 nextAudit !== undefined &&
                 (nextCase === undefined || nextAudit.entry.createdAt >= nextCase.entry.createdAt)
@@ -724,8 +747,9 @@ export const timeline = query({
                 ci++
             }
         }
-        if (wantAudit && ai === auditItems.length && auditHasMore && auditScanCursor) lastAuditCursor = auditScanCursor
-        if (wantCases && ci === caseItems.length && casesHasMore && caseScanCursor) lastCaseCursor = caseScanCursor
+        if (wantAudit && ai === auditItems.length && !auditExhausted && auditScanCursor)
+            lastAuditCursor = auditScanCursor
+        if (wantCases && ci === caseItems.length && !casesExhausted && caseScanCursor) lastCaseCursor = caseScanCursor
 
         const hasMore = ai < auditItems.length || ci < caseItems.length || auditHasMore || casesHasMore
         const nextCursorObj: TimelineCursor = {

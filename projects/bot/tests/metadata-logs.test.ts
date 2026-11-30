@@ -3399,4 +3399,77 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
+
+    // 3. Aged batchInvalid records that outcome-batch settled as "uncertain" are NOT forwarded into single-embed fallback
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, { body: bot.fixtures.user() })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                let postCalls = 0
+                bot.rest.respond("POST /channels/:id/messages", () => {
+                    postCalls++
+                    return { status: 400, body: { code: "INVALID_FORM_BODY", message: "Invalid form body" } }
+                })
+                const agedUncertain: MetadataLogsRecord[] = pair.map((r) => ({
+                    ...r,
+                    delivery: {
+                        ...r.delivery!,
+                        state: "uncertain",
+                        claimedAt: now,
+                        finishedAt: now,
+                    },
+                }))
+                let singleReserveCalls = 0
+                const store: MetadataLogsStore = {
+                    admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
+                    manage: () => Effect.succeed({ duplicate: true }),
+                    query: () => Effect.succeed({ type: "record", record: pair[0]! }),
+                    work: (input): Effect.Effect<MetadataLogsWorkResult, MetadataLogsStoreError> => {
+                        const op = input.operation
+                        if (op.type === "discover") return Effect.succeed({ type: "work", records: pair })
+                        if (op.type === "reserve-batch")
+                            return Effect.succeed({
+                                type: "reserved-batch",
+                                batchId: "aged-batch",
+                                grants: makeGrants(op.bindings),
+                                skipped: [],
+                            })
+                        if (op.type === "claim-batch")
+                            return Effect.succeed({
+                                type: "claimed-batch",
+                                batchId: "aged-batch",
+                                claimed: true,
+                                grants: makeGrants(op.bindings),
+                                staleRecordNos: [],
+                            })
+                        if (op.type === "outcome-batch")
+                            return Effect.succeed({
+                                type: "outcome-batch",
+                                batchId: "aged-batch",
+                                records: agedUncertain,
+                            })
+                        if (op.type === "reserve") {
+                            singleReserveCalls++
+                            return Effect.fail(new MetadataLogsStoreError({ operation: "work", status: 409 }))
+                        }
+                        return Effect.succeed({ type: "record", record: agedUncertain[0]! })
+                    },
+                }
+                const pass = yield* processMetadataLogsPass(store, f.ids.guild, bot.client)
+                assert.equal(postCalls, 1)
+                assert.equal(singleReserveCalls, 0, "Uncertain aged records must not enter single-embed fallback")
+                assert.equal(pass.sent, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
 })

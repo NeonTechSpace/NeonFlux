@@ -1066,8 +1066,13 @@ test("Track C Commit 2 bot hooks: ticket panel-post nativeFirst/undo/replaced cl
     )
 })
 
-test("Ticket panel-post preserves bound message on ambiguous execute timeout when claim confirms applied, and deletes on definite 4xx rejection", async (t) => {
-    for (const scenario of ["ambiguous-applied", "definite-4xx"] as const) {
+test("Ticket panel-post fences ambiguous execute timeout with /fail before /claim, preserves applied/queued messages, and deletes on confirmed failed or definite 4xx", async (t) => {
+    for (const scenario of [
+        "ambiguous-applied",
+        "ambiguous-fenced-failed",
+        "ambiguous-still-queued",
+        "definite-4xx",
+    ] as const) {
         await Effect.runPromise(
             Effect.scoped(
                 Effect.gen(function* () {
@@ -1110,21 +1115,28 @@ test("Ticket panel-post preserves bound message on ambiguous execute timeout whe
                     }
                     const { native: _n, ...stored } = job
                     let claimCount = 0
+                    const callOrder: string[] = []
+                    let persistedState: "queued" | "applied" | "failed" = "queued"
                     mockBackend(t, (call) => {
+                        callOrder.push(call.path)
                         if (call.path === "/dashboard-configuration/ready") return { jobs: [job] }
                         if (call.path === "/dashboard-configuration/claim") {
                             claimCount++
                             if (claimCount === 1)
                                 return { job: stored, claimToken: "c".repeat(32), categoryDescription: "Billing help" }
-                            // Durable check after ambiguous /execute error confirms job committed as applied
-                            return { job: { ...stored, state: "applied" } }
+                            return { job: { ...stored, state: persistedState } }
                         }
                         if (call.path === "/dashboard-configuration/execute") {
                             if (scenario === "definite-4xx")
                                 return Response.json({ error: "Conflict" }, { status: 409 })
+                            if (scenario === "ambiguous-applied") persistedState = "applied"
                             throw new Error("Synthetic transport timeout after commit")
                         }
-                        if (call.path === "/dashboard-configuration/fail") return null
+                        if (call.path === "/dashboard-configuration/fail") {
+                            if (scenario === "ambiguous-fenced-failed" && persistedState === "queued")
+                                persistedState = "failed"
+                            return null
+                        }
                         throw new Error(`Unexpected path: ${call.path}`)
                     })
                     yield* processDashboardConfigurationPass(
@@ -1136,11 +1148,43 @@ test("Ticket panel-post preserves bound message on ambiguous execute timeout whe
                         bot.client,
                     )
                     if (scenario === "ambiguous-applied") {
-                        assert.equal(claimCount, 2, "Must check durable state via /claim after ambiguous error")
+                        assert.equal(
+                            claimCount,
+                            2,
+                            "Must check durable state via /claim after /fail on ambiguous error",
+                        )
+                        assert.deepEqual(callOrder.slice(0, 5), [
+                            "/dashboard-configuration/ready",
+                            "/dashboard-configuration/claim",
+                            "/dashboard-configuration/execute",
+                            "/dashboard-configuration/fail",
+                            "/dashboard-configuration/claim",
+                        ])
                         assert.deepEqual(
                             deletedIds,
                             [],
                             "Must NOT delete bound ticket panel message when already applied",
+                        )
+                    } else if (scenario === "ambiguous-fenced-failed") {
+                        assert.equal(claimCount, 2)
+                        assert.deepEqual(callOrder.slice(0, 5), [
+                            "/dashboard-configuration/ready",
+                            "/dashboard-configuration/claim",
+                            "/dashboard-configuration/execute",
+                            "/dashboard-configuration/fail",
+                            "/dashboard-configuration/claim",
+                        ])
+                        assert.deepEqual(
+                            deletedIds,
+                            [postedId],
+                            "Must delete uncommitted panel message once /fail + /claim confirm terminal failed state",
+                        )
+                    } else if (scenario === "ambiguous-still-queued") {
+                        assert.equal(claimCount, 2)
+                        assert.deepEqual(
+                            deletedIds,
+                            [],
+                            "Must NOT delete panel message if /claim still reports queued (in-flight execute could still commit)",
                         )
                     } else {
                         assert.equal(claimCount, 1, "Definite 4xx runs undo directly without extra /claim")

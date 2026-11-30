@@ -2818,6 +2818,87 @@ test("Batch claim isolation rejects single reserve/claim on batched reservations
         await f.read(await f.outcome(sg, "sent", `88810${idx}`))
         assert.equal((await f.show(rec.recordNo)).delivery?.state, "sent")
     }
+
+    // 4. Pausing and resuming logging between reserve-batch and claim-batch (bumping settings.revision) releases
+    // gen-3 records back to queued with fresh moduleRevision instead of letting them expire as failed gen-3
+    const prA = await makeGen2Failed()
+    const prB = await makeGen2Failed()
+    const prReserved = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(prA.delivery!), binding(prB.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.deepEqual(
+        prReserved.grants.map((g: MetadataLogsGrant) => g.generation),
+        [3, 3],
+    )
+    await f.module(false)
+    await f.module(true)
+    const prAborted = await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: prReserved.batchId,
+            bindings: prReserved.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: "e".repeat(32),
+        }),
+    )
+    assert.equal(prAborted.claimed, false)
+    assert.equal(prAborted.records.length, 2)
+    for (const [idx, rec] of (prAborted.records as MetadataLogsRecord[]).entries()) {
+        assert.equal(rec.delivery?.state, "queued")
+        assert.equal(rec.delivery?.generation, 3)
+        const sg = await f.reserve(rec)
+        assert.equal(sg.generation, 3)
+        assert.equal((await f.read(await f.claim(sg))).claimed, true)
+        await f.read(await f.outcome(sg, "sent", `88820${idx}`))
+        assert.equal((await f.show(rec.recordNo)).delivery?.state, "sent")
+    }
+
+    // 5. Claim-batch while logging is still paused parks gen-3 records as queued (not stuck reserved) so resuming delivers them
+    const pA = await makeGen2Failed()
+    const pB = await makeGen2Failed()
+    const pReserved = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(pA.delivery!), binding(pB.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    await f.module(false)
+    const pAborted = await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: pReserved.batchId,
+            bindings: pReserved.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: "d".repeat(32),
+        }),
+    )
+    assert.equal(pAborted.claimed, false)
+    assert.deepEqual(pAborted.records, [])
+    assert.equal((await f.show(pA.recordNo)).delivery?.state, "queued")
+    assert.equal((await f.show(pA.recordNo)).delivery?.generation, 3)
+    await f.module(true)
+    await f.backend.finishAllScheduledFunctions(() => t.mock.timers.tick(0))
+    const woken = await f.read(await f.work({ type: "discover" }))
+    const wokenNos = (woken.records as MetadataLogsRecord[]).map((r) => r.recordNo)
+    assert.ok(wokenNos.includes(pA.recordNo))
+    assert.ok(wokenNos.includes(pB.recordNo))
+    for (const [idx, no] of [pA.recordNo, pB.recordNo].entries()) {
+        const rec = await f.show(no)
+        const sg = await f.reserve(rec)
+        assert.equal(sg.generation, 3)
+        assert.equal((await f.read(await f.claim(sg))).claimed, true)
+        await f.read(await f.outcome(sg, "sent", `88830${idx}`))
+        assert.equal((await f.show(no)).delivery?.state, "sent")
+    }
 })
 
 test("metadataTone maps mod-appeal accepted/approved to positive tone and rejected/denied to danger tone", () => {
