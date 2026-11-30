@@ -4032,3 +4032,111 @@ button.secondary.copy-button.is-failed {
         display: none;
     }
 }
+.mcp-message-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface-2);
+}
+.mcp-filter-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+}
+.mcp-filter-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.mcp-filter-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+}
+.mcp-filter-switch {
+    display: inline-grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--field);
+}
+button.mcp-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 112px;
+    padding: 7px 14px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--faint);
+    font-size: 13px;
+    font-weight: 600;
+    transition:
+        color 160ms ease,
+        background-color 160ms ease,
+        border-color 160ms ease,
+        box-shadow 160ms ease,
+        opacity 160ms ease;
+}
+button.mcp-mode-btn.is-muted {
+    opacity: 0.48;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
+button.mcp-mode-btn.is-muted:hover:not(:disabled),
+button.mcp-mode-btn.is-muted:active:not(:disabled) {
+    opacity: 0.82;
+    transform: none;
+    background: rgb(255 255 255 / 4%);
+    border-color: var(--border);
+    box-shadow: none;
+    color: var(--muted);
+}
+button.mcp-mode-btn.is-allow.is-active,
+button.mcp-mode-btn.is-allow.is-active:hover:not(:disabled),
+button.mcp-mode-btn.is-allow.is-active:active:not(:disabled) {
+    opacity: 1;
+    transform: none;
+    color: #e6fbff;
+    background: linear-gradient(135deg, rgb(56 232 255 / 20%), rgb(76 110 245 / 28%));
+    border-color: rgb(56 232 255 / 65%);
+    box-shadow:
+        0 0 20px -2px rgb(56 232 255 / 42%),
+        inset 0 1px 0 rgb(255 255 255 / 22%);
+}
+button.mcp-mode-btn.is-deny.is-active,
+button.mcp-mode-btn.is-deny.is-active:hover:not(:disabled),
+button.mcp-mode-btn.is-deny.is-active:active:not(:disabled) {
+    opacity: 1;
+    transform: none;
+    color: #ffe4e8;
+    background: linear-gradient(135deg, rgb(225 29 72 / 26%), rgb(190 18 60 / 32%));
+    border-color: rgb(251 113 133 / 70%);
+    box-shadow:
+        0 0 20px -2px rgb(225 29 72 / 46%),
+        inset 0 1px 0 rgb(255 228 232 / 20%);
+}
+.mcp-mode-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.45;
+}
+button.mcp-mode-btn.is-active .mcp-mode-dot {
+    opacity: 1;
+    box-shadow: 0 0 8px currentColor;
+}

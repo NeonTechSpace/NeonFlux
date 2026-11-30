@@ -123,6 +123,7 @@ export const ServiceDashboardWork = Schema.Literals([
     "structure",
     "analytics",
     "voice",
+    "mcp",
 ])
 export type ServiceDashboardWork = typeof ServiceDashboardWork.Type
 const delay = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))
@@ -370,6 +371,8 @@ export const BOT_FUNCTIONS = {
     dashboardConfigurationClaim: "mutation",
     dashboardConfigurationExecute: "mutation",
     dashboardConfigurationFail: "mutation",
+    dashboardMcpReadReady: "query",
+    dashboardMcpReadAnswer: "mutation",
     dashboardMessagesReady: "query",
     dashboardMessagesReserve: "mutation",
     dashboardMessagesComplete: "mutation",

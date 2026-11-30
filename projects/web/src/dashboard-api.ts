@@ -64,6 +64,9 @@ export const dashboardApi = {
     mcpReadJob: api.dashboardMcp.readJob,
     mcpUpdateGeneral: api.dashboardMcp.updateGeneral,
     mcpQueueConfig: api.dashboardMcp.queueConfig,
+    mcpRequestChannelRead: api.dashboardMcp.requestChannelRead,
+    mcpRequestMessageRead: api.dashboardMcp.requestMessageRead,
+    mcpReadReadJob: api.dashboardMcp.readReadJob,
 }
 
 /** Stable per-session identity across rotating browser capability windows (`<sessionId>.<window>.<mac>`) */

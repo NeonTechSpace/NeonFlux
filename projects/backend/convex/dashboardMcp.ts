@@ -2,14 +2,24 @@ import { v } from "convex/values"
 import {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
+    MCP_DEFAULT_MESSAGE_LIMIT,
+    MCP_MAX_FILTER_CHANNELS,
+    MCP_MAX_MESSAGE_LIMIT,
     MCP_MAX_TOKENS_PER_SERVER,
     MCP_MAX_TTL_DAYS,
     MCP_MIN_TTL_DAYS,
     MCP_NAME_MAX_LENGTH,
     MCP_TOKEN_PREFIX,
+    McpReadAnswerRequest,
+    McpReadReadyRequest,
     isMcpAllowedFamily,
     isMcpBlockedFamily,
     type DashboardMcpView,
+    type McpChannelFilterMode,
+    type McpReadAnswerResult,
+    type McpReadJobWork,
+    type McpReadReadyResult,
+    type McpReadResult,
     type McpTokenCreateResult,
     type McpTokenScope,
     type McpTokenSummary,
@@ -33,7 +43,7 @@ import type {
 } from "../dashboard-contracts.js"
 import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
-import { isServed } from "./serviceGuard.ts"
+import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { recordAudit } from "./auditLog.ts"
 import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
 import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
@@ -47,7 +57,7 @@ import { publicDashboardRoleJob } from "./dashboardRoles.ts"
 import { admitMetadata } from "./metadataLogsStore.ts"
 import { metadataEvent } from "./metadataLogsDomain.ts"
 import { ringWork } from "./workSignal.ts"
-import { canonicalJson, fail, integer } from "./validation.ts"
+import { canonicalJson, decode, fail, integer, requireId } from "./validation.ts"
 
 const TOKEN_PATTERN = new RegExp(`^${MCP_TOKEN_PREFIX}[a-f0-9]{64}$`)
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -57,9 +67,13 @@ const MCP_CLEANUP_BATCH = 256
 const MCP_JOB_EXPIRY_MS = 120000
 const MCP_JOB_RETENTION_MS = DAY_MS
 const MCP_MAX_RETAINED_JOBS = 200
+const MCP_READ_JOB_EXPIRY_MS = 30000
+const MCP_READ_JOB_RETENTION_MS = 5 * 60000
+const MCP_MAX_PENDING_READ_JOBS = 4
 const encoder = new TextEncoder()
 
 const scopeValidator = v.union(v.literal("read"), v.literal("read-write"))
+const filterModeValidator = v.union(v.literal("allowlist"), v.literal("denylist"))
 
 function hexBytes(bytes: Uint8Array): string {
     let out = ""
@@ -85,12 +99,23 @@ function sanitizeTokenName(value: string): string {
     return trimmed
 }
 
+function sanitizeChannelIds(rawIds: readonly string[] | undefined): string[] {
+    if (!rawIds || rawIds.length === 0) return []
+    const unique = [...new Set(rawIds.map((value) => requireId(value.trim())))]
+    if (unique.length > MCP_MAX_FILTER_CHANNELS)
+        fail(400, `A channel filter can hold at most ${MCP_MAX_FILTER_CHANNELS} channels or categories`)
+    return unique
+}
+
 function publicToken(row: Doc<"dashboardMcpTokens">): McpTokenSummary {
     return {
         id: row._id,
         name: row.name,
         tokenPrefix: row.tokenPrefix,
         scope: row.scope,
+        readMessages: row.readMessages === true,
+        channelFilterMode: row.channelFilterMode ?? "allowlist",
+        channelIds: row.channelIds ?? [],
         createdByUserId: row.createdByUserId,
         createdByUserName: row.createdByUserName,
         createdAt: row.createdAt,
@@ -117,6 +142,11 @@ async function resolveMcpToken(
     if (requiredScope === "read-write" && row.scope !== "read-write")
         fail(403, "This MCP token is read-only. Create a read-write token to change settings")
     return row
+}
+
+function requireMessageReadToken(token: Doc<"dashboardMcpTokens">) {
+    if (token.readMessages !== true)
+        fail(403, "This MCP token does not allow reading channel messages. Enable Read messages when creating a token")
 }
 
 function requireAllowedFamily(family: string): DashboardConfigurationFamily {
@@ -167,6 +197,9 @@ export const mint = internalMutation({
         name: v.string(),
         scope: scopeValidator,
         ttlDays: v.number(),
+        readMessages: v.optional(v.boolean()),
+        channelFilterMode: v.optional(filterModeValidator),
+        channelIds: v.optional(v.array(v.string())),
         tokenHash: v.string(),
         tokenPrefix: v.string(),
         identity: renewalIdentity,
@@ -176,6 +209,11 @@ export const mint = internalMutation({
         const session = await dashboardSession(ctx, input.sessionToken, input.serverId)
         const label = sanitizeTokenName(input.name)
         integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
+        const readMessages = input.readMessages === true
+        if (readMessages && input.scope === "read-write")
+            fail(400, "Message-reading MCP tokens must be read-only to protect server settings from prompt injection")
+        const channelFilterMode: McpChannelFilterMode = input.channelFilterMode ?? "allowlist"
+        const channelIds = readMessages ? sanitizeChannelIds(input.channelIds) : []
         const now = Date.now()
         const existing = await ctx.db
             .query("dashboardMcpTokens")
@@ -194,11 +232,17 @@ export const mint = internalMutation({
             tokenHash: input.tokenHash,
             tokenPrefix: input.tokenPrefix,
             scope: input.scope,
+            ...(readMessages ? { readMessages: true, channelFilterMode, channelIds } : {}),
             createdByUserId: session.userId,
             createdByUserName: session.userName,
             createdAt: now,
             expiresAt,
         })
+        const messageNote = readMessages
+            ? channelIds.length
+                ? `, messages (${channelFilterMode}: ${channelIds.length})`
+                : ", messages (all readable)"
+            : ""
         await recordAudit(
             ctx,
             input.serverId,
@@ -207,7 +251,7 @@ export const mint = internalMutation({
                 kind: "setting",
                 feature: "mcp",
                 setting: "token",
-                summary: `Created ${input.scope} MCP token "${label}" (${input.tokenPrefix}…) for ${input.ttlDays} day${input.ttlDays === 1 ? "" : "s"}`,
+                summary: `Created ${input.scope} MCP token "${label}" (${input.tokenPrefix}…${messageNote}) for ${input.ttlDays} day${input.ttlDays === 1 ? "" : "s"}`,
             },
         )
         const created = (await ctx.db.get(id))!
@@ -222,10 +266,16 @@ export const create = action({
         name: v.string(),
         scope: scopeValidator,
         ttlDays: v.number(),
+        readMessages: v.optional(v.boolean()),
+        channelFilterMode: v.optional(filterModeValidator),
+        channelIds: v.optional(v.array(v.string())),
     },
     handler: async (ctx, input): Promise<McpTokenCreateResult> => {
         sanitizeTokenName(input.name)
         integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
+        if (input.readMessages === true && input.scope === "read-write")
+            fail(400, "Message-reading MCP tokens must be read-only to protect server settings from prompt injection")
+        if (input.readMessages === true) sanitizeChannelIds(input.channelIds)
         const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
         const token = generateMcpToken()
         const tokenHash = await sha256Hex(token)
@@ -287,6 +337,9 @@ export interface McpOverviewResult {
     serverId: string
     tokenName: string
     scope: McpTokenScope
+    readMessages: boolean
+    channelFilterMode: McpChannelFilterMode
+    channelIds: readonly string[]
     general: DashboardGeneralView
     sections: DashboardOverview["sections"]
     allowedFamilies: readonly string[]
@@ -302,6 +355,9 @@ export const readOverview = query({
             serverId: token.serverId,
             tokenName: token.name,
             scope: token.scope,
+            readMessages: token.readMessages === true,
+            channelFilterMode: token.channelFilterMode ?? "allowlist",
+            channelIds: token.channelIds ?? [],
             general: { serverId: token.serverId, ...generalView(row), revision: row?.revision ?? 0 },
             sections: await readSetupSections(ctx, token.serverId),
             allowedFamilies: MCP_ALLOWED_FAMILIES,
@@ -617,6 +673,173 @@ export const queueConfig = mutation({
     },
 })
 
+// --- Bot-backed live channel & message read queue ---
+
+async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">, work: McpReadJobWork) {
+    requireMessageReadToken(token)
+    const now = Date.now()
+    await touchLastUsed(ctx, token, now)
+    const pending = await ctx.db
+        .query("dashboardMcpReadJobs")
+        .withIndex("by_work", (q) => q.eq("serverId", token.serverId).eq("state", "queued"))
+        .take(MCP_MAX_PENDING_READ_JOBS + 1)
+    if (pending.filter((row) => row.expiresAt > now).length >= MCP_MAX_PENDING_READ_JOBS)
+        fail(429, "Too many live MCP message reads in flight. Try again in a moment")
+    const expiresAt = Math.min(now + MCP_READ_JOB_EXPIRY_MS, token.expiresAt)
+    const cleanupAt = now + MCP_READ_JOB_RETENTION_MS
+    const id = await ctx.db.insert("dashboardMcpReadJobs", {
+        serverId: token.serverId,
+        mcpTokenId: token._id,
+        actorId: token.createdByUserId,
+        work,
+        filterMode: token.channelFilterMode ?? "allowlist",
+        channelIds: token.channelIds ?? [],
+        state: "queued",
+        createdAt: now,
+        expiresAt,
+        cleanupAt,
+    })
+    await ctx.scheduler.runAt(expiresAt, internal.dashboardMcp.expireReadJob, { id })
+    await ctx.scheduler.runAt(cleanupAt, internal.dashboardMcp.cleanupReadJob, { id })
+    await ringWork(ctx)
+    return { jobId: id }
+}
+
+export const requestChannelRead = mutation({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<{ jobId: string }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        return enqueueReadJob(ctx, token, { type: "channels" })
+    },
+})
+
+export const requestMessageRead = mutation({
+    args: {
+        bearerToken: v.string(),
+        channelId: v.string(),
+        limit: v.optional(v.number()),
+        before: v.optional(v.string()),
+    },
+    handler: async (
+        ctx,
+        { bearerToken, channelId, limit = MCP_DEFAULT_MESSAGE_LIMIT, before },
+    ): Promise<{ jobId: string }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const targetId = requireId(channelId)
+        integer(limit, 1, MCP_MAX_MESSAGE_LIMIT)
+        const beforeId = before !== undefined ? requireId(before) : undefined
+        return enqueueReadJob(ctx, token, {
+            type: "messages",
+            channelId: targetId,
+            limit,
+            ...(beforeId !== undefined ? { before: beforeId } : {}),
+        })
+    },
+})
+
+export interface McpReadJobView {
+    id: string
+    state: "queued" | "done" | "failed"
+    result?: McpReadResult
+    error?: string
+}
+
+export const readReadJob = query({
+    args: { bearerToken: v.string(), jobId: v.string() },
+    handler: async (ctx, { bearerToken, jobId }): Promise<McpReadJobView | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const id = ctx.db.normalizeId("dashboardMcpReadJobs", jobId)
+        const row = id ? await ctx.db.get(id) : null
+        if (!row || row.serverId !== token.serverId || row.mcpTokenId !== token._id) return null
+        return {
+            id: row._id,
+            state: row.state,
+            ...(row.result !== undefined ? { result: row.result as McpReadResult } : {}),
+            ...(row.error !== undefined ? { error: row.error } : {}),
+        }
+    },
+})
+
+export const expireReadJob = internalMutation({
+    args: { id: v.id("dashboardMcpReadJobs") },
+    handler: async (ctx, { id }) => {
+        const row = await ctx.db.get(id)
+        if (row?.state === "queued" && row.expiresAt <= Date.now())
+            await ctx.db.patch(id, {
+                state: "failed",
+                error: "Bot did not answer this channel read in time. Check that NeonFlux is online",
+            })
+    },
+})
+
+export const cleanupReadJob = internalMutation({
+    args: { id: v.id("dashboardMcpReadJobs") },
+    handler: async (ctx, { id }) => {
+        const row = await ctx.db.get(id)
+        if (row && row.cleanupAt <= Date.now()) await ctx.db.delete(id)
+    },
+})
+
+async function activeReadToken(ctx: QueryCtx | MutationCtx, job: Doc<"dashboardMcpReadJobs">, now: number) {
+    if (job.expiresAt <= now) return false
+    const token = await ctx.db.get(job.mcpTokenId)
+    return Boolean(
+        token &&
+        token.revokedAt === undefined &&
+        token.expiresAt > now &&
+        token.readMessages === true &&
+        token.serverId === job.serverId &&
+        token.createdByUserId === job.actorId,
+    )
+}
+
+export const readJobsReady = serviceQuery({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<McpReadReadyResult> => {
+        const { serverId } = decode(McpReadReadyRequest, request)
+        const now = Date.now()
+        const rows = await ctx.db
+            .query("dashboardMcpReadJobs")
+            .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
+            .take(4)
+        const jobs: McpReadReadyResult["jobs"][number][] = []
+        for (const row of rows) {
+            if (!(await activeReadToken(ctx, row, now))) continue
+            jobs.push({
+                id: row._id,
+                actorId: row.actorId,
+                work: row.work as McpReadJobWork,
+                filterMode: row.filterMode,
+                channelIds: row.channelIds,
+                createdAt: row.createdAt,
+                expiresAt: row.expiresAt,
+            })
+        }
+        return { jobs }
+    },
+})
+
+export const answerReadJob = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<McpReadAnswerResult> => {
+        const input = decode(McpReadAnswerRequest, request)
+        const id = ctx.db.normalizeId("dashboardMcpReadJobs", input.jobId)
+        const row = id ? await ctx.db.get(id) : null
+        const now = Date.now()
+        if (!row || row.serverId !== input.serverId || row.state !== "queued") return { recorded: false }
+        if (!(await activeReadToken(ctx, row, now))) {
+            await ctx.db.patch(row._id, { state: "failed", error: "MCP token expired or was revoked" })
+            return { recorded: false }
+        }
+        if (input.ok) {
+            await ctx.db.patch(row._id, { state: "done", result: input.result })
+        } else {
+            await ctx.db.patch(row._id, { state: "failed", error: input.error })
+        }
+        return { recorded: true }
+    },
+})
+
 export async function cleanupMcpTokens(ctx: MutationCtx, now: number) {
     const cutoff = now - MCP_RETENTION_GRACE_MS
     const expired = await ctx.db
@@ -624,5 +847,10 @@ export async function cleanupMcpTokens(ctx: MutationCtx, now: number) {
         .withIndex("by_expiry", (q) => q.lte("expiresAt", cutoff))
         .take(MCP_CLEANUP_BATCH)
     for (const row of expired) await ctx.db.delete(row._id)
-    return { more: expired.length === MCP_CLEANUP_BATCH }
+    const staleJobs = await ctx.db
+        .query("dashboardMcpReadJobs")
+        .withIndex("by_cleanup", (q) => q.lte("cleanupAt", now))
+        .take(MCP_CLEANUP_BATCH)
+    for (const row of staleJobs) await ctx.db.delete(row._id)
+    return { more: expired.length === MCP_CLEANUP_BATCH || staleJobs.length === MCP_CLEANUP_BATCH }
 }

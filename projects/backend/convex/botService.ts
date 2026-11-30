@@ -95,6 +95,7 @@ import * as serverExport from "./serverExport.ts"
 import * as structure from "./structure.ts"
 import * as dashboardMetadata from "./dashboardMetadata.ts"
 import * as dashboardConfiguration from "./dashboardConfiguration.ts"
+import * as dashboardMcp from "./dashboardMcp.ts"
 import * as dashboardMessages from "./dashboardMessages.ts"
 import * as dashboardRoles from "./dashboardRoles.ts"
 import * as rolePicker from "./rolePicker.ts"
@@ -594,6 +595,8 @@ export const dashboardConfigurationReady = botQuery(65536, dashboardConfiguratio
 export const dashboardConfigurationClaim = botMutation(4096, dashboardConfiguration.claim)
 export const dashboardConfigurationExecute = botMutation(262144, dashboardConfiguration.execute)
 export const dashboardConfigurationFail = botMutation(65536, dashboardConfiguration.failJob)
+export const dashboardMcpReadReady = botQuery(4096, dashboardMcp.readJobsReady)
+export const dashboardMcpReadAnswer = botMutation(524288, dashboardMcp.answerReadJob)
 export const dashboardMessagesReady = botQuery(4096, dashboardMessages.ready)
 export const dashboardMessagesReserve = botMutation(4096, dashboardMessages.reserve)
 export const dashboardMessagesComplete = botMutation(4096, dashboardMessages.complete)

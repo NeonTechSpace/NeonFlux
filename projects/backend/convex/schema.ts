@@ -301,6 +301,9 @@ export default defineSchema({
         tokenHash: v.string(),
         tokenPrefix: v.string(),
         scope: v.union(v.literal("read"), v.literal("read-write")),
+        readMessages: v.optional(v.boolean()),
+        channelFilterMode: v.optional(v.union(v.literal("allowlist"), v.literal("denylist"))),
+        channelIds: v.optional(v.array(v.string())),
         createdByUserId: v.string(),
         createdByUserName: v.string(),
         createdAt: v.number(),
@@ -311,6 +314,25 @@ export default defineSchema({
         .index("by_token", ["tokenHash"])
         .index("by_server", ["serverId", "createdAt"])
         .index("by_expiry", ["expiresAt"]),
+    // Short-lived live channel/message read jobs executed by the running bot for message-reading MCP tokens
+    dashboardMcpReadJobs: defineTable({
+        serverId: v.string(),
+        mcpTokenId: v.id("dashboardMcpTokens"),
+        actorId: v.string(),
+        work: v.any(),
+        filterMode: v.union(v.literal("allowlist"), v.literal("denylist")),
+        channelIds: v.array(v.string()),
+        state: v.union(v.literal("queued"), v.literal("done"), v.literal("failed")),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+        cleanupAt: v.number(),
+        result: v.optional(v.any()),
+        error: v.optional(v.string()),
+    })
+        .index("by_server", ["serverId", "createdAt"])
+        .index("by_state", ["state", "createdAt"])
+        .index("by_work", ["serverId", "state", "createdAt"])
+        .index("by_cleanup", ["cleanupAt"]),
     dashboardMessageJobs: defineTable({
         serverId: v.string(),
         actorId: v.string(),

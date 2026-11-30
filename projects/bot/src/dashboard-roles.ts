@@ -233,6 +233,7 @@ export function startDashboardRolesWorker(
     syncPanel?: DashboardPanelSync,
     analyticsReloads?: Effect.Effect<void, unknown>,
     voiceRequests?: Effect.Effect<void, unknown>,
+    mcpReads?: Effect.Effect<void, unknown>,
 ) {
     return Effect.gen(function* () {
         // The passes the wakes since the last run asked for. A wake that names none runs every pass
@@ -331,6 +332,14 @@ export function startDashboardRolesWorker(
                             Cause.hasInterrupts(cause)
                                 ? Effect.failCause(cause)
                                 : warnFailure("Analytics switch reload paused", cause),
+                        ),
+                    )
+                if (mcpReads && has("mcp"))
+                    yield* mcpReads.pipe(
+                        Effect.catchCause((cause) =>
+                            Cause.hasInterrupts(cause)
+                                ? Effect.failCause(cause)
+                                : warnFailure("MCP channel reads paused", cause),
                         ),
                     )
             }

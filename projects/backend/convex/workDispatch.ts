@@ -36,6 +36,7 @@ const DASHBOARD_JOB_STATES = {
     dashboardPrivateAccessJobs: ["queued"],
     backupPreviewJobs: ["queued", "running"],
     dashboardStructureJobs: ["queued"],
+    dashboardMcpReadJobs: ["queued"],
 } as const satisfies { [T in DashboardJobTable]: readonly Doc<T>["state"][] }
 // The dashboard worker pass that acts on each job table's rows. Member requests share the configuration table under their own families
 const DASHBOARD_JOB_WORK: { [T in DashboardJobTable]: (row: Doc<T>) => ServiceDashboardWork } = {
@@ -56,6 +57,7 @@ const DASHBOARD_JOB_WORK: { [T in DashboardJobTable]: (row: Doc<T>) => ServiceDa
     dashboardPrivateAccessJobs: () => "private",
     backupPreviewJobs: () => "preview",
     dashboardStructureJobs: () => "structure",
+    dashboardMcpReadJobs: () => "mcp",
 }
 
 type Row = { _creationTime: number; serverId: string } & Record<string, unknown>

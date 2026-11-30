@@ -491,8 +491,13 @@ export type {
     DashboardMcpView,
     McpAllowedFamily,
     McpBlockedFamily,
+    McpChannelFilterMode,
+    McpReadChannel,
+    McpReadMessage,
+    McpReadResult,
+    McpReadThread,
     McpTokenCreateResult,
     McpTokenScope,
     McpTokenSummary,
 } from "@neonflux/contracts/mcp"
-export type { McpBackupPlanSummary, McpOverviewResult } from "./convex/dashboardMcp.ts"
+export type { McpBackupPlanSummary, McpOverviewResult, McpReadJobView } from "./convex/dashboardMcp.ts"

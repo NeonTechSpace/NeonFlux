@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import { test, beforeEach, afterEach, mock } from "node:test"
 import { api } from "../convex/_generated/api.js"
-import { MCP_BLOCKED_FAMILIES, MCP_MAX_TOKENS_PER_SERVER, MCP_TOKEN_PREFIX } from "@neonflux/contracts/mcp"
+import {
+    MCP_BLOCKED_FAMILIES,
+    MCP_MAX_TOKENS_PER_SERVER,
+    MCP_TOKEN_PREFIX,
+    mcpChannelAllowed,
+} from "@neonflux/contracts/mcp"
 import { cleanupMcpTokens } from "../convex/dashboardMcp.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
@@ -309,4 +314,113 @@ test("retention pass removes expired MCP tokens after the 30-day grace window", 
 
     await backend.run((ctx) => cleanupMcpTokens(ctx, now + 35 * 86400000))
     assert.equal((await backend.run((ctx) => ctx.db.query("dashboardMcpTokens").collect())).length, 0)
+})
+
+test("enforces read-only message tokens, whitelist/blacklist filter rules, and bot-backed message read jobs", async () => {
+    // Filter rules: empty allowlist or denylist allows everything; non-empty checks channel or parent ID
+    assert.equal(mcpChannelAllowed("allowlist", [], ["100", "200"]), true)
+    assert.equal(mcpChannelAllowed("denylist", [], ["100", "200"]), true)
+    assert.equal(mcpChannelAllowed("allowlist", ["200"], ["100", "200"]), true)
+    assert.equal(mcpChannelAllowed("allowlist", ["300"], ["100", "200"]), false)
+    assert.equal(mcpChannelAllowed("denylist", ["200"], ["100", "200"]), false)
+    assert.equal(mcpChannelAllowed("denylist", ["300"], ["100", "200"]), true)
+
+    const { backend, sessionToken } = await setupSession()
+
+    // Anti-injection wall: cannot combine readMessages with read-write
+    await assert.rejects(
+        () =>
+            backend.action(api.dashboardMcp.create, {
+                sessionToken,
+                serverId: "10",
+                name: "Unsafe Combo",
+                scope: "read-write",
+                ttlDays: 30,
+                readMessages: true,
+                channelFilterMode: "denylist",
+                channelIds: ["500"],
+            }),
+        /must be read-only/,
+    )
+
+    // Plain read token without readMessages cannot request channel/message reads
+    const plainRead = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Config Reader",
+        scope: "read",
+        ttlDays: 30,
+    })
+    await assert.rejects(
+        () => backend.mutation(api.dashboardMcp.requestChannelRead, { bearerToken: plainRead.token }),
+        /does not allow reading channel messages/,
+    )
+
+    // Message-reading token with blacklist
+    const msgToken = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Chat Reader",
+        scope: "read",
+        ttlDays: 30,
+        readMessages: true,
+        channelFilterMode: "denylist",
+        channelIds: ["500"],
+    })
+    assert.equal(msgToken.record.readMessages, true)
+    assert.equal(msgToken.record.channelFilterMode, "denylist")
+    assert.deepEqual(msgToken.record.channelIds, ["500"])
+
+    const queued = await backend.mutation(api.dashboardMcp.requestMessageRead, {
+        bearerToken: msgToken.token,
+        channelId: "100",
+        limit: 10,
+    })
+    const readyRes = await botCall(backend, "/dashboard-mcp/read-ready", { serverId: "10" })
+    const ready = (await readyRes.json()) as {
+        jobs: Array<{
+            id: string
+            filterMode: string
+            channelIds: string[]
+            work: { type: string; channelId?: string }
+        }>
+    }
+    assert.equal(readyRes.status, 200)
+    assert.equal(ready.jobs.length, 1)
+    assert.equal(ready.jobs[0]!.id, queued.jobId)
+    assert.equal(ready.jobs[0]!.filterMode, "denylist")
+    assert.deepEqual(ready.jobs[0]!.channelIds, ["500"])
+
+    const answerRes = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: queued.jobId,
+        ok: true,
+        result: {
+            type: "messages",
+            channelId: "100",
+            channelName: "lounge",
+            messages: [
+                {
+                    id: "900",
+                    channelId: "100",
+                    authorId: "77",
+                    authorName: "Alex",
+                    authorBot: false,
+                    content: "Hello NeonSpace",
+                    createdAt: "2026-02-01T00:00:00Z",
+                    attachmentCount: 0,
+                    embedCount: 0,
+                },
+            ],
+            hasMore: false,
+        },
+    })
+    assert.equal(answerRes.status, 200)
+
+    const jobView = await backend.query(api.dashboardMcp.readReadJob, {
+        bearerToken: msgToken.token,
+        jobId: queued.jobId,
+    })
+    assert.equal(jobView?.state, "done")
+    assert.equal(jobView?.result?.type, "messages")
 })
