@@ -26,6 +26,7 @@ type LogSettingsQueue = (
     expectedConfigRevision: number,
     requestId: string,
     expectedBase?: Record<string, unknown>,
+    expectedFieldRevs?: Record<string, number>,
 ) => Promise<DashboardMetadataQueueResult>
 export interface LogSettingsProps {
     remote: DashboardMetadataSnapshot
@@ -239,7 +240,7 @@ export function LogsSection({
                     catalogLoading={catalogLoading}
                     catalogError={catalogError}
                     defaultOwnerId={catalog?.ownerId}
-                    queue={(operation, expectedConfigRevision, requestId, expectedBase) =>
+                    queue={(operation, expectedConfigRevision, requestId, expectedBase, expectedFieldRevs) =>
                         client.action(dashboardApi.queueMetadata, {
                             sessionToken,
                             serverId,
@@ -247,6 +248,7 @@ export function LogsSection({
                             expectedConfigRevision,
                             operation,
                             ...(expectedBase ? { expectedBase } : {}),
+                            ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
                         })
                     }
                 />
@@ -270,7 +272,11 @@ export function LogSettings(props: LogSettingsProps) {
                 {...common}
                 title="Channel logs"
                 description="Post server events to staff channels. An event override wins over its group"
-                snapshot={{ revision, values: { enabled: settings.enabled } }}
+                snapshot={{
+                    revision,
+                    values: { enabled: settings.enabled },
+                    ...(props.remote.fieldMeta ? { fieldMeta: props.remote.fieldMeta } : {}),
+                }}
                 submitLabel="Request logging change"
                 operation={(values) => ({
                     type: "module",

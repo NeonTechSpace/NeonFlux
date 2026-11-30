@@ -228,6 +228,7 @@ export function RoleSettings(props: Props) {
         expectedRevision: number,
         publication?: { channelId: string; content: PublishingContent; edit?: true },
         expectedBase?: Record<string, unknown>,
+        expectedFieldRevs?: Record<string, number>,
     ): Promise<FormSaveResult> {
         const key = JSON.stringify({ section, expectedRevision, operation, publication: publication ?? null })
         if (requestRef.current?.key !== key) requestRef.current = { key, id: crypto.randomUUID() }
@@ -240,6 +241,7 @@ export function RoleSettings(props: Props) {
             expectedRevision,
             operation,
             ...(expectedBase && Object.keys(expectedBase).length ? { expectedBase } : {}),
+            ...(expectedFieldRevs && Object.keys(expectedFieldRevs).length ? { expectedFieldRevs } : {}),
             ...(publication ? { publication } : {}),
         })
         requestRef.current = undefined
@@ -282,7 +284,11 @@ export function RoleSettings(props: Props) {
                           ? "Assign default and reserved roles when members join or rejoin. Reservations stay configured until removed"
                           : "Use a published reaction panel to request an access role. Advanced verification adds a Turnstile browser check and a timed visual challenge in a private link"
                 }
-                snapshot={{ revision, values }}
+                snapshot={{
+                    revision,
+                    values,
+                    ...(remote.roles.fieldMeta ? { fieldMeta: remote.roles.fieldMeta } : {}),
+                }}
                 connected={connected}
                 fresh={fresh}
                 jobs={jobs}
@@ -290,7 +296,33 @@ export function RoleSettings(props: Props) {
                 submitLabel="Request change"
                 save={(draft, expectedRevision, meta) => {
                     const { patch, expectedBase } = settingsPatch(draft, section, meta)
-                    return queue({ type: "settings", patch }, expectedRevision, undefined, expectedBase)
+                    let expectedFieldRevs: Record<string, number> | undefined
+                    if (remote.roles.fieldMeta) {
+                        const picked: Record<string, number> = {}
+                        for (const patchKey of Object.keys(expectedBase)) {
+                            const formKey =
+                                patchKey === "panelsEnabled" ||
+                                patchKey === "autoroleEnabled" ||
+                                patchKey === "verificationEnabled"
+                                    ? "enabled"
+                                    : patchKey === "autoroleIds"
+                                      ? "roleIds"
+                                      : patchKey === "advancedVerificationEnabled"
+                                        ? "advanced"
+                                        : patchKey
+                            const rev = meta.baseFieldRevs[formKey] ?? meta.baseFieldRevs[patchKey]
+                            if (rev !== undefined && remote.roles.fieldMeta[patchKey] !== undefined)
+                                picked[patchKey] = rev
+                        }
+                        if (Object.keys(picked).length) expectedFieldRevs = picked
+                    }
+                    return queue(
+                        { type: "settings", patch },
+                        expectedRevision,
+                        undefined,
+                        expectedBase,
+                        expectedFieldRevs,
+                    )
                 }}
                 fields={(draft, edit, disabled) => (
                     <>

@@ -36,15 +36,27 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                     snapshot={{
                         revision: remote.revision,
                         values: { prefix: remote.prefix, replyStyle: remote.replyStyle },
+                        ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
                     }}
                     fieldLabels={{ prefix: "Command prefix", replyStyle: "Reply style" }}
                     connected={connected && !error}
                     fresh={fresh}
                     save={(values, expectedRevision, meta) => {
                         const expectedBase: Record<string, unknown> = {}
-                        if (meta.dirtyKeys.has("prefix")) expectedBase.prefix = String(meta.baseValues.prefix)
-                        if (meta.dirtyKeys.has("replyStyle"))
+                        const expectedFieldRevs: Record<string, number> = {}
+                        if (meta.dirtyKeys.has("prefix")) {
+                            expectedBase.prefix = String(meta.baseValues.prefix)
+                            if (remote.fieldMeta?.prefix !== undefined && meta.baseFieldRevs.prefix !== undefined)
+                                expectedFieldRevs.prefix = meta.baseFieldRevs.prefix
+                        }
+                        if (meta.dirtyKeys.has("replyStyle")) {
                             expectedBase.replyStyle = meta.baseValues.replyStyle === "text" ? "text" : "embed"
+                            if (
+                                remote.fieldMeta?.replyStyle !== undefined &&
+                                meta.baseFieldRevs.replyStyle !== undefined
+                            )
+                                expectedFieldRevs.replyStyle = meta.baseFieldRevs.replyStyle
+                        }
                         return client.action(dashboardApi.save, {
                             sessionToken,
                             serverId,
@@ -53,6 +65,7 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                             prefix: String(values.prefix),
                             replyStyle: values.replyStyle === "text" ? "text" : "embed",
                             ...(Object.keys(expectedBase).length ? { expectedBase } : {}),
+                            ...(Object.keys(expectedFieldRevs).length ? { expectedFieldRevs } : {}),
                         })
                     }}
                     fields={(values, edit, disabled) => (

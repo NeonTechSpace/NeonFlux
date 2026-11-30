@@ -4,6 +4,7 @@ import type { RolesRoleSnapshot } from "@neonflux/contracts/shared"
 import type { MutationCtx } from "./_generated/server.js"
 import type { ConfigurationIdentity } from "./validation.ts"
 import { bumpConfigurationRevision } from "./configurationRevision.ts"
+import { recordScopeFieldRevisions } from "./configurationScopeRevisions.ts"
 import { recordAudit } from "./auditLog.ts"
 import { canonicalBackupJson } from "./backupDomain.ts"
 import type { ValueChange } from "./valueDiff.ts"
@@ -497,6 +498,9 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     { userId: ownerId, source: "command" },
                     { prefix: item.value.prefix, replyStyle },
                     row?.revision ?? 0,
+                    undefined,
+                    undefined,
+                    "backup",
                 )
             if ((row?.nickname ?? null) !== nickname) {
                 await writeNickname(
@@ -506,12 +510,26 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     nickname,
                     (await configurationRevision(ctx, serverId, "nickname")) + 1,
                 )
-                await bumpConfigurationRevision(ctx, serverId, "nickname")
+                const nextNickRev = await bumpConfigurationRevision(ctx, serverId, "nickname")
+                await recordScopeFieldRevisions(ctx, serverId, "nickname", "settings", nextNickRev, ["nickname"], {
+                    actorId: ownerId,
+                    source: "backup",
+                    at: now,
+                })
             }
             break
         }
         case "analytics":
-            await writeAnalyticsEnabled(ctx, serverId, { userId: ownerId, source: "command" }, item.value.enabled)
+            await writeAnalyticsEnabled(
+                ctx,
+                serverId,
+                { userId: ownerId, source: "command" },
+                item.value.enabled,
+                undefined,
+                undefined,
+                undefined,
+                "backup",
+            )
             break
         case "voiceGenerator": {
             const { channelId, ...fields } = item.value
@@ -673,7 +691,17 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             break
     }
     const family = item.family === "access" ? item.value.feature : (feature[item.family] ?? undefined)
-    if (family) await bumpConfigurationRevision(ctx, serverId, family)
+    if (family) {
+        const nextRev = await bumpConfigurationRevision(ctx, serverId, family)
+        const restoredKeys = Object.keys((item.value ?? {}) as Record<string, unknown>).slice(0, 64)
+        if (restoredKeys.length) {
+            await recordScopeFieldRevisions(ctx, serverId, family, "settings", nextRev, restoredKeys, {
+                actorId: ownerId,
+                source: "backup",
+                at: now,
+            })
+        }
+    }
     // A restore confirmed by the owner records each written item in the audit log
     await recordAudit(
         ctx,

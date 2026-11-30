@@ -13,6 +13,7 @@ import { readRolesSettings, publicRolePanel } from "./rolesStore.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
 import { publicDashboardRoleJob } from "./dashboardRoles.ts"
 import { publicDashboardMessageJob } from "./dashboardMessages.ts"
+import { readScopeFieldRevisions } from "./configurationScopeRevisions.ts"
 import { readSetupSections } from "./setupCheck.ts"
 
 // One query per dashboard view, so the website subscribes only to what the open section shows
@@ -27,7 +28,8 @@ export const general = query({
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardGeneralView> => {
         await dashboardSession(ctx, sessionToken, serverId)
         const row = await readGeneral(ctx, serverId)
-        return { serverId, ...generalView(row), revision: row?.revision ?? 0 }
+        const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "general", "settings")
+        return { serverId, ...generalView(row), revision: row?.revision ?? 0, ...(fieldMeta ? { fieldMeta } : {}) }
     },
 })
 export const roles = query({
@@ -45,6 +47,12 @@ export const roles = query({
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .order("desc")
             .take(10)
+        const [reactionMeta, autoroleMeta, verificationMeta] = await Promise.all([
+            readScopeFieldRevisions(ctx, serverId, "roles", "settings:reaction"),
+            readScopeFieldRevisions(ctx, serverId, "roles", "settings:autorole"),
+            readScopeFieldRevisions(ctx, serverId, "roles", "settings:verification"),
+        ])
+        const mergedFieldMeta = { ...reactionMeta, ...autoroleMeta, ...verificationMeta }
         return {
             serverId,
             general: { prefix: general?.prefix ?? "!" },
@@ -53,6 +61,7 @@ export const roles = query({
                 settings: state?.config ?? defaultRolesSettings(),
                 panels: panels.map(publicRolePanel),
                 jobs: jobs.map(publicDashboardRoleJob),
+                ...(Object.keys(mergedFieldMeta).length ? { fieldMeta: mergedFieldMeta } : {}),
             },
         }
     },

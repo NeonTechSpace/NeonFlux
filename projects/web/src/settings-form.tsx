@@ -1,22 +1,21 @@
 import { useEffect, useReducer, useState } from "react"
 import type { ReactNode } from "react"
-import type { DashboardSaveResult, FieldConflictDetail } from "@neonflux/backend/dashboard-contracts"
+import type {
+    DashboardSaveResult,
+    FieldChangeSource,
+    FieldConflictDetail,
+    FieldRevisionMeta,
+} from "@neonflux/backend/dashboard-contracts"
 import { clearDraft, readDraft, rowForm, useDraftScope, writeDraft } from "./drafts"
+import { useEditingPresenceReporter } from "./editing-presence"
 import { jobWording } from "./job-status"
 import { requestError } from "./request-error"
 
+export type { FieldChangeSource, FieldRevisionMeta }
 export type FormValues = Record<string, string | boolean>
 type Values = FormValues
 export class FormInputError extends Error {}
 export type FormSaveResult = DashboardSaveResult | { queued: true; jobId: string; revision: number }
-export type FieldChangeSource = "dashboard" | "chat" | "mcp" | "preset" | "backup" | "system"
-export interface FieldRevisionMeta {
-    rev: number
-    actorId: string
-    actorName?: string
-    source: FieldChangeSource
-    at: number
-}
 export interface FieldConflict {
     key: string
     base: string | boolean | undefined
@@ -411,6 +410,7 @@ export function SettingsForm({
     onActivityChange,
 }: SettingsFormProps) {
     const scope = useDraftScope(),
+        reportPresence = useEditingPresenceReporter(),
         key = row ? rowForm(row, draftKey) : draftKey,
         // A form that only asks to confirm a removal keeps no draft, so a ticked box is never restored
         keepsDraft = Object.keys(snapshot.values).join() !== "confirm",
@@ -466,8 +466,17 @@ export function SettingsForm({
         }
     }, [scope, key, keepsDraft, draft, dirty, queued, fresh])
     useEffect(() => {
-        onActivityChange?.({ dirty: fresh && dirty, focused: fresh && focused })
-    }, [onActivityChange, fresh, dirty, focused])
+        const activeDirty = fresh && dirty
+        const activeFocused = fresh && focused
+        onActivityChange?.({ dirty: activeDirty, focused: activeFocused })
+        if (reportPresence) {
+            reportPresence(
+                key,
+                activeDirty || activeFocused ? { dirty: activeDirty, focused: activeFocused, scopeKey: title } : null,
+            )
+        }
+    }, [onActivityChange, reportPresence, key, title, fresh, dirty, focused])
+    useEffect(() => () => reportPresence?.(key, null), [reportPresence, key])
     const job = jobs?.find((value) => value.id === queued?.id)
     useEffect(() => {
         if (!queued || !job || job.state === "queued" || job.state === "configured") return

@@ -660,6 +660,8 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
         "Encrypted Fluxer OAuth token and verification throttle for a website sign-in, removed with its dashboard session",
     dashboardPrivateAccessJobs:
         "A website check of the member's own access to private cases. It is deleted within three minutes",
+    editingPresence:
+        "Ephemeral active dashboard editor presence rows expire within 60 seconds and are cleared on navigation or sign-out",
     dashboardConfigurationJobs: DASHBOARD_JOB,
     dashboardMessageJobs: DASHBOARD_JOB,
     dashboardRoleJobs: DASHBOARD_JOB,

@@ -4,6 +4,14 @@ import { auditedChange } from "./auditLog.ts"
 import { fail, type AuditActor } from "./validation.ts"
 import { bumpConfigurationRevision } from "./configurationRevision.ts"
 import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import {
+    deleteScopeFieldRevisions,
+    deletedScopeKeys,
+    extractChangedFieldKeys,
+    recordScopeFieldRevisions,
+    sourceFromAuditActor,
+    type FieldChangeSource,
+} from "./configurationScopeRevisions.ts"
 import { configurationData, type AuditFocus } from "./configurationSnapshot.ts"
 import { eventSettings } from "./eventsStore.ts"
 import { giveawaySettingsRow } from "./giveawaysStore.ts"
@@ -14,6 +22,8 @@ export type ConfigurationChange = {
     createdAt: number
     actor: AuditActor
     operation: unknown
+    fieldSource?: FieldChangeSource
+    fieldKeys?: readonly string[]
 }
 
 /**
@@ -95,7 +105,27 @@ export async function changeConfiguration<T>(
         },
         async () => {
             const result = await apply()
-            await bumpConfigurationRevision(ctx, serverId, family)
+            const nextRev = await bumpConfigurationRevision(ctx, serverId, family)
+            const deleted = deletedScopeKeys(family, change.operation)
+            if (deleted.length) {
+                for (const scopeKey of deleted) await deleteScopeFieldRevisions(ctx, serverId, family, scopeKey)
+            } else {
+                const keys = change.fieldKeys ?? extractChangedFieldKeys(family, change.operation)
+                if (keys.length) {
+                    const scopes = configurationScopes(family, change.operation).map((scope) =>
+                        scope === "*" ? "settings" : scope,
+                    )
+                    const fieldActor = {
+                        actorId: change.actor.userId,
+                        ...(change.actor.name ? { actorName: change.actor.name } : {}),
+                        source: sourceFromAuditActor(change.actor, change.fieldSource),
+                        at: Date.now(),
+                    }
+                    for (const scopeKey of [...new Set(scopes)]) {
+                        await recordScopeFieldRevisions(ctx, serverId, family, scopeKey, nextRev, keys, fieldActor)
+                    }
+                }
+            }
             return result
         },
     )

@@ -378,6 +378,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
             expectedConfigRevision: number,
             requestId: string,
             expectedBase?: Record<string, unknown>,
+            expectedFieldRevs?: Record<string, number>,
         ) =>
             client.action(dashboardApi.queueConfiguration, {
                 sessionToken,
@@ -387,6 +388,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 expectedConfigRevision,
                 requestId,
                 ...(expectedBase ? { expectedBase } : {}),
+                ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
             } as DashboardConfigurationRequest)
     }
     const remote = retention?.view,

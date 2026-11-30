@@ -67,6 +67,9 @@ export const dashboardApi = {
     mcpRequestChannelRead: api.dashboardMcp.requestChannelRead,
     mcpRequestMessageRead: api.dashboardMcp.requestMessageRead,
     mcpReadReadJob: api.dashboardMcp.readReadJob,
+    presenceList: api.dashboardPresence.list,
+    presenceHeartbeat: api.dashboardPresence.heartbeat,
+    presenceClear: api.dashboardPresence.clear,
 }
 
 /** Stable per-session identity across rotating browser capability windows (`<sessionId>.<window>.<mac>`) */

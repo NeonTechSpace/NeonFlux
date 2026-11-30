@@ -316,22 +316,43 @@ test("Prefix chat changes are shared immediately and stale browser saves preserv
         expectedRevision: 0,
     })
     assert.equal(response.status, 200)
-    assert.deepEqual(await t.query(api.dashboardViews.general, args), {
-        serverId: "10",
-        prefix: "?",
-        replyStyle: "embed",
-        revision: 1,
-    })
+    const generalAfterChat = await t.query(api.dashboardViews.general, args)
+    assert.deepEqual(
+        {
+            serverId: generalAfterChat.serverId,
+            prefix: generalAfterChat.prefix,
+            replyStyle: generalAfterChat.replyStyle,
+            revision: generalAfterChat.revision,
+        },
+        {
+            serverId: "10",
+            prefix: "?",
+            replyStyle: "embed",
+            revision: 1,
+        },
+    )
+    assert.equal(generalAfterChat.fieldMeta?.prefix?.rev, 1)
+    assert.equal(generalAfterChat.fieldMeta?.prefix?.source, "chat")
+    assert.equal(generalAfterChat.fieldMeta?.prefix?.actorId, "20")
     assert.deepEqual(
         await t.action(api.dashboard.save, { ...args, section: "general", expectedRevision: 0, prefix: "$" }),
         { saved: false, conflict: true, revision: 1 },
     )
-    assert.deepEqual(await t.query(api.dashboardViews.general, args), {
-        serverId: "10",
-        prefix: "?",
-        replyStyle: "embed",
-        revision: 1,
-    })
+    const generalAfterConflict = await t.query(api.dashboardViews.general, args)
+    assert.deepEqual(
+        {
+            serverId: generalAfterConflict.serverId,
+            prefix: generalAfterConflict.prefix,
+            replyStyle: generalAfterConflict.replyStyle,
+            revision: generalAfterConflict.revision,
+        },
+        {
+            serverId: "10",
+            prefix: "?",
+            replyStyle: "embed",
+            revision: 1,
+        },
+    )
     assert.deepEqual(
         await t.action(api.dashboard.save, { ...args, section: "general", expectedRevision: 1, prefix: "$" }),
         { saved: true, revision: 2 },

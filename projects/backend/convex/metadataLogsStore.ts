@@ -26,6 +26,12 @@ import {
 } from "./metadataLogsDomain.ts"
 import { canonicalJson, decode, fail, integer, type AuditActor } from "./validation.ts"
 import { auditedChange } from "./auditLog.ts"
+import { configurationScopes } from "./configurationScope.ts"
+import {
+    deleteScopeFieldRevisions,
+    recordScopeFieldRevisions,
+    sourceFromAuditActor,
+} from "./configurationScopeRevisions.ts"
 import { wakeMetadataDeliveries } from "./metadataLogsWork.ts"
 
 export type { MetadataConfigurationOperation } from "@neonflux/contracts/metadata-logs"
@@ -593,7 +599,41 @@ export function applyMetadataConfiguration(
         "logs",
         operation,
         async () => publicMetadataSettings(await readMetadataSettings(ctx, serverId)),
-        () => applyMetadata(ctx, serverId, operation, recipientOwner),
+        async () => {
+            const result = await applyMetadata(ctx, serverId, operation, recipientOwner)
+            const op = metadataConfigurationOperation(operation)
+            if (op.type === "event-clear") {
+                await deleteScopeFieldRevisions(ctx, serverId, "metadata", `event-route:${op.eventType}`)
+            } else {
+                const scopes = configurationScopes("metadata", op)
+                const keys =
+                    op.type === "channels"
+                        ? ["allChannels", "messageChannelIds", "excludedChannelIds"]
+                        : op.type === "route" || op.type === "clear"
+                          ? ["enabled", "channelId", "ownerId"]
+                          : op.type === "event-route"
+                            ? ["mode", "channelId", "ownerId"]
+                            : result.changedFields
+                const fieldActor = {
+                    actorId: actor.userId,
+                    ...(actor.name ? { actorName: actor.name } : {}),
+                    source: sourceFromAuditActor(actor),
+                    at: Date.now(),
+                }
+                for (const scopeKey of scopes) {
+                    await recordScopeFieldRevisions(
+                        ctx,
+                        serverId,
+                        "metadata",
+                        scopeKey,
+                        result.settings.configRevision,
+                        keys,
+                        fieldActor,
+                    )
+                }
+            }
+            return result
+        },
     )
 }
 /** Caller authorization is separate from the genuine native authority of a route owner */

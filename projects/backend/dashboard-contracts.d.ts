@@ -65,18 +65,43 @@ export type DashboardPrivateResult =
 export type DashboardExportStart = { status: "checking" | "refused" | "failed" | "ok" }
 /** expired means the owner's passed check ended, so the export continues after a new start */
 export type DashboardExportPage = { status: "expired" } | { status: "ok"; page: ServerExportPage }
+/** Canonical 6-value change source taxonomy shared across per-field revisions and sync conflict attribution */
+export type FieldChangeSource = "dashboard" | "chat" | "mcp" | "preset" | "backup" | "system"
+export interface FieldRevisionMeta {
+    rev: number
+    actorId: string
+    actorName?: string
+    source: FieldChangeSource
+    at: number
+}
+export interface EditingPresenceEntry {
+    tabId: string
+    userId: string
+    userName: string
+    dirty: boolean
+    scopeKey?: string
+    updatedAt: number
+    expiresAt: number
+}
 /** Dashboard views. Each section subscribes to the one view it shows */
 export interface DashboardGeneralView {
     serverId: string
     prefix: string
     replyStyle: "embed" | "text"
     revision: number
+    fieldMeta?: Record<string, FieldRevisionMeta>
 }
 /** The prefix is shown in the autorole chat command help */
 export interface DashboardRolesView {
     serverId: string
     general: { prefix: string }
-    roles: { revision: number; settings: RolesSettings; panels: RolesPanel[]; jobs: DashboardRoleJob[] }
+    roles: {
+        revision: number
+        settings: RolesSettings
+        panels: RolesPanel[]
+        jobs: DashboardRoleJob[]
+        fieldMeta?: Record<string, FieldRevisionMeta>
+    }
 }
 export interface DashboardMessagesView {
     serverId: string
@@ -228,6 +253,7 @@ export interface FieldConflictDetail {
     key: string
     currentValue: unknown
     aba?: boolean
+    meta?: FieldRevisionMeta
 }
 export type DashboardSaveResult =
     | { saved: true; revision: number; mergedFromRevision?: number }
@@ -243,6 +269,7 @@ export interface DashboardMetadataSnapshot {
     serverId: string
     settings: MetadataLogsSettings
     jobs: DashboardMetadataJob[]
+    fieldMeta?: Record<string, FieldRevisionMeta>
 }
 export interface DashboardMetadataQueueResult {
     queued: boolean
@@ -418,6 +445,7 @@ export type DashboardConfigurationRequest = DashboardConfigurationOperation & {
     requestId: string
     expectedConfigRevision: number
     expectedBase?: Record<string, unknown>
+    expectedFieldRevs?: Record<string, number>
 }
 export interface DashboardConfigurationQueueResult {
     queued: boolean
@@ -436,6 +464,7 @@ export type DashboardConfigurationSnapshot = {
         data: DashboardConfigurationDataMap[K]
         jobs: DashboardConfigurationJob[]
         nextCursors?: DashboardConfigurationCursors
+        fieldMeta?: Record<string, FieldRevisionMeta>
     }
 }[DashboardConfigurationFamily]
 
@@ -443,6 +472,7 @@ export interface DashboardAnalyticsSnapshot {
     serverId: string
     enabled: boolean
     revision: number
+    fieldMeta?: Record<string, FieldRevisionMeta>
     /** Thirty UTC days ending today, oldest first, with zero-filled gaps */
     members: Array<{ day: number; joins: number; leaves: number; onboarded: number }>
     /** Fourteen UTC days ending today, oldest first, with zero-filled gaps */

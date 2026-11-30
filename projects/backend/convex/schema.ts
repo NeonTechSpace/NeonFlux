@@ -160,6 +160,48 @@ export default defineSchema({
         // Deprecated: kept optional for schema compatibility, never read or written
         lastDashboardAt: v.optional(v.number()),
     }).index("by_family", ["serverId", "family"]),
+    // Per-scope monotonic field revisions and actor/source attribution (1 row per serverId+family+scopeKey, capped at 128 fields)
+    configurationScopeRevisions: defineTable({
+        serverId: v.string(),
+        family: v.string(),
+        scopeKey: v.string(),
+        revision: v.number(),
+        fields: v.record(
+            v.string(),
+            v.object({
+                rev: v.number(),
+                actorId: v.string(),
+                actorName: v.optional(v.string()),
+                source: v.union(
+                    v.literal("dashboard"),
+                    v.literal("chat"),
+                    v.literal("mcp"),
+                    v.literal("preset"),
+                    v.literal("backup"),
+                    v.literal("system"),
+                ),
+                at: v.number(),
+            }),
+        ),
+    })
+        .index("by_scope", ["serverId", "family", "scopeKey"])
+        .index("by_family", ["serverId", "family"]),
+    // Ephemeral active-editor presence per dashboard section (TTL 60s, written only while dirty or focused)
+    editingPresence: defineTable({
+        serverId: v.string(),
+        section: v.string(),
+        scopeKey: v.optional(v.string()),
+        sessionId: v.id("dashboardSessions"),
+        tabId: v.string(),
+        userId: v.string(),
+        userName: v.string(),
+        dirty: v.boolean(),
+        updatedAt: v.number(),
+        expiresAt: v.number(),
+    })
+        .index("by_server_section", ["serverId", "section", "expiresAt"])
+        .index("by_session_tab", ["sessionId", "serverId", "tabId"])
+        .index("by_expiry", ["expiresAt"]),
     // Unified bot runtime cache invalidation signal, see configurationReload.ts
     serverRuntimeReloads: defineTable({
         serverId: v.string(),
@@ -230,6 +272,7 @@ export default defineSchema({
         operation: v.any(),
         scopeKeys: v.optional(v.array(v.string())),
         expectedBase: v.optional(v.any()),
+        expectedFieldRevs: v.optional(v.record(v.string(), v.number())),
         state: v.union(v.literal("queued"), v.literal("applied"), v.literal("failed"), v.literal("conflict")),
         createdAt: v.number(),
         expiresAt: v.number(),
@@ -383,6 +426,7 @@ export default defineSchema({
         operation: v.any(),
         scopeKeys: v.optional(v.array(v.string())),
         expectedBase: v.optional(v.any()),
+        expectedFieldRevs: v.optional(v.record(v.string(), v.number())),
         state: v.union(
             v.literal("queued"),
             v.literal("configured"),
@@ -501,6 +545,7 @@ export default defineSchema({
         operation: v.any(),
         scopeKeys: v.optional(v.array(v.string())),
         expectedBase: v.optional(v.any()),
+        expectedFieldRevs: v.optional(v.record(v.string(), v.number())),
         state: v.union(v.literal("queued"), v.literal("applied"), v.literal("failed"), v.literal("conflict")),
         createdAt: v.number(),
         expiresAt: v.number(),

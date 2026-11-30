@@ -24,6 +24,7 @@ import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./da
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateRolesMerge, validExpectedBase } from "./configurationMerge.ts"
 import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import { validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
 import { applyRoleManagement, changeRoles } from "./roles.ts"
 import { mappings, rolesCritical } from "./rolesDomain.ts"
@@ -80,6 +81,7 @@ const args = {
     expectedRevision: v.number(),
     operation: v.any(),
     expectedBase: v.optional(v.any()),
+    expectedFieldRevs: v.optional(v.any()),
     publication: v.optional(v.object({ channelId: v.string(), content: v.any(), edit: v.optional(v.literal(true)) })),
 }
 type DashboardRoleQueueResult = {
@@ -125,9 +127,17 @@ export const enqueue = internalMutation({
             }
         }
         const expectedBase = validExpectedBase(input.expectedBase)
+        const expectedFieldRevs = validExpectedFieldRevs(input.expectedFieldRevs)
         let mergedFromRevision: number | undefined
         if (revision !== input.expectedRevision) {
-            const merge = await evaluateRolesMerge(ctx, input.serverId, op, expectedBase)
+            const merge = await evaluateRolesMerge(
+                ctx,
+                input.serverId,
+                op,
+                expectedBase,
+                expectedFieldRevs,
+                input.expectedRevision,
+            )
             if (!merge.mergeable)
                 return {
                     queued: false,
@@ -178,6 +188,7 @@ export const enqueue = internalMutation({
             operation: op,
             scopeKeys,
             ...(expectedBase ? { expectedBase } : {}),
+            ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
             state: "queued",
             createdAt: now,
             expiresAt,
@@ -267,7 +278,14 @@ export const execute = serviceMutation({
         integer(input.observedAt, now - 60000, now + 1000)
         const jobOp = job.operation as DashboardRoleOperation
         if ((state?.dashboardRevision ?? 0) !== job.expectedRevision) {
-            const merge = await evaluateRolesMerge(ctx, job.serverId, jobOp, job.expectedBase)
+            const merge = await evaluateRolesMerge(
+                ctx,
+                job.serverId,
+                jobOp,
+                job.expectedBase,
+                job.expectedFieldRevs,
+                job.expectedRevision,
+            )
             if (!merge.mergeable) {
                 const conflictKeys = merge.conflicts.map((item) => item.key)
                 await ctx.db.patch(job._id, {

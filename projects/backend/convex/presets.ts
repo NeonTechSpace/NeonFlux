@@ -11,6 +11,7 @@ import {
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { changeConfiguration, type ConfigurationChange } from "./configurationChange.ts"
+import { extractChangedFieldKeys } from "./configurationScopeRevisions.ts"
 import { config, readSettings, requireAdministrator } from "./moderationStore.ts"
 import { applyModerationConfiguration } from "./moderation.ts"
 import { readLeveling } from "./levelingStore.ts"
@@ -155,11 +156,12 @@ export async function applyPreset(
         now = Date.now()
     if (plan.token !== previewCode(code)) fail(409, "Settings changed since this preview")
     for (const [family, ops] of Object.entries(work) as Array<[PresetFamily, Array<Record<string, unknown>>]>) {
+        const fieldKeys = [...new Set(ops.flatMap((op) => extractChangedFieldKeys(family, op)))]
         await changeConfiguration(
             ctx,
             identity.serverId,
             family,
-            { ...change, operation: { type: "preset", name: preset.name } },
+            { ...change, operation: { type: "preset", name: preset.name }, fieldSource: "preset", fieldKeys },
             async () => {
                 for (const op of ops) {
                     if (family === "moderation") await applyModerationConfiguration(ctx, identity.serverId, op, now)

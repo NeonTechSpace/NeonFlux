@@ -584,6 +584,9 @@ export const updateGeneral = mutation({
             { userId: token.createdByUserId, name: mcpActorName(token), source: "website" },
             { prefix, replyStyle },
             expectedRevision,
+            undefined,
+            undefined,
+            "mcp",
         )
         if (result.saved && result.revision !== expectedRevision) {
             await admitMetadata(

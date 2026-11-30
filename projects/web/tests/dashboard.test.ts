@@ -101,6 +101,8 @@ function result(name: string, args: { serverId: string; family?: string }) {
             return { serverId: args.serverId, templates: [], cursor: null }
         case "dashboardConfiguration:snapshot":
             return args.family === "nickname" ? nickname(args.serverId) : undefined
+        case "dashboardPresence:list":
+            return []
     }
 }
 function harness(
@@ -186,7 +188,11 @@ test("Multi-server mode opens on a server picker, a server opens on its overview
     })
     assert.ok(ui.getByRole("region", { name: "General" }))
     assert.ok(ui.getByRole("region", { name: "Bot nickname" }))
-    assert.deepEqual(live(), ["dashboardConfiguration:snapshot:3:nickname", "dashboardViews:general:3"])
+    assert.deepEqual(live(), [
+        "dashboardConfiguration:snapshot:3:nickname",
+        "dashboardPresence:list:3",
+        "dashboardViews:general:3",
+    ])
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Switch server" }))
     })
@@ -273,17 +279,21 @@ test("Only the open section keeps live subscriptions, whichever sections were op
             )
         }
     assert.ok(
-        Math.max(...most.values()) <= 2,
-        `at most two live queries per section, found ${JSON.stringify(Object.fromEntries(most))}`,
+        Math.max(...most.values()) <= 3,
+        `at most three live queries per section (section queries plus scoped presence), found ${JSON.stringify(Object.fromEntries(most))}`,
     )
     await act(async () => {
         fireEvent.click(nav(ui, "Greetings"))
     })
-    assert.deepEqual(live(), ["dashboardConfiguration:snapshot:2:greetings", "dashboardViews:templates:2"])
+    assert.deepEqual(live(), [
+        "dashboardConfiguration:snapshot:2:greetings",
+        "dashboardPresence:list:2",
+        "dashboardViews:templates:2",
+    ])
     await act(async () => {
         fireEvent.click(nav(ui, "Reaction roles"))
     })
-    assert.deepEqual(live(), ["dashboardViews:roles:2"])
+    assert.deepEqual(live(), ["dashboardPresence:list:2", "dashboardViews:roles:2"])
 })
 test("Section links come from the address, keep the browser's own handling for modified clicks and ignore unknown values", async () => {
     const moves: DashboardLocation[] = []

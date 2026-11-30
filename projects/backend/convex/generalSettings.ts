@@ -20,6 +20,13 @@ import { configurationRevision } from "./configurationRevision.ts"
 import { changeConfiguration } from "./configurationChange.ts"
 import { validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
+import {
+    readScopeFieldRevisions,
+    recordScopeFieldRevisions,
+    sourceFromAuditActor,
+    validExpectedFieldRevs,
+    type FieldChangeSource,
+} from "./configurationScopeRevisions.ts"
 import { auditChanges, describeChange, recordAudit } from "./auditLog.ts"
 import { canonicalJson, decode, fail, fresh, type AuditActor } from "./validation.ts"
 
@@ -44,6 +51,8 @@ export async function writeGeneral(
     change: { prefix?: unknown; replyStyle?: unknown },
     expectedRevision: number,
     rawExpectedBase?: unknown,
+    rawExpectedFieldRevs?: unknown,
+    fieldSource?: FieldChangeSource,
 ): Promise<DashboardSaveResult> {
     if (change.prefix !== undefined && !validPrefix(change.prefix))
         fail(400, "Use one to five punctuation characters for the prefix")
@@ -52,6 +61,7 @@ export async function writeGeneral(
     const old = await readGeneral(ctx, serverId),
         revision = old?.revision ?? 0,
         before = generalView(old)
+    const expectedFieldRevs = validExpectedFieldRevs(rawExpectedFieldRevs)
     let effective = change
     let mergedFromRevision: number | undefined
     if (revision !== expectedRevision) {
@@ -62,10 +72,16 @@ export async function writeGeneral(
               >)
             : []
         if (!expectedBase || !baseKeys.length) return { saved: false, conflict: true, revision }
+        const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "general", "settings")
         const conflicts: FieldConflictDetail[] = []
         for (const key of baseKeys) {
+            const meta = fieldMeta?.[key]
+            const baseRev = expectedFieldRevs?.[key] ?? expectedRevision
+            const abaChanged = meta !== undefined && meta.rev > baseRev
             if (canonicalJson(before[key]) !== canonicalJson(expectedBase[key])) {
-                conflicts.push({ key, currentValue: before[key] })
+                conflicts.push({ key, currentValue: before[key], ...(meta ? { meta } : {}) })
+            } else if (abaChanged) {
+                conflicts.push({ key, currentValue: before[key], aba: true, meta })
             }
         }
         if (conflicts.length) return { saved: false, conflict: true, revision, conflicts }
@@ -86,6 +102,12 @@ export async function writeGeneral(
     const next = { ...after, revision: revision + 1, updatedAt: Date.now(), updatedBy: actor.userId }
     if (old) await ctx.db.patch(old._id, next)
     else await ctx.db.insert("generalSettings", { serverId, ...next })
+    await recordScopeFieldRevisions(ctx, serverId, "general", "settings", next.revision, changed, {
+        actorId: actor.userId,
+        ...(actor.name ? { actorName: actor.name } : {}),
+        source: sourceFromAuditActor(actor, fieldSource),
+        at: next.updatedAt,
+    })
     // A website or MCP change wakes the bot's reload pass so prefix and reply style caches refresh immediately
     if (actor.source === "website") await markRuntimeReload(ctx, serverId, "general")
     // The reply style is summarized as style

@@ -37,6 +37,7 @@ import { configurationOperation, configurationCritical } from "./configurationDo
 import { evaluateConfigurationMerge, isDirectCommitEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
 import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationNativeTarget, configurationNativeOperation } from "./configurationNative.ts"
 import { applyResponseConfiguration } from "./configurationResponses.ts"
@@ -120,6 +121,7 @@ const args = {
     expectedConfigRevision: v.number(),
     operation: v.any(),
     expectedBase: v.optional(v.any()),
+    expectedFieldRevs: v.optional(v.any()),
 }
 export const snapshot = query({
     args: {
@@ -136,12 +138,14 @@ export const snapshot = query({
                 input.serverId,
                 family,
                 input.cursors as DashboardConfigurationCursors | undefined,
-            )
+            ),
+            fieldMeta = await readScopeFieldRevisions(ctx, input.serverId, family, "settings")
         return {
             family,
             serverId: input.serverId,
             configRevision: await configurationRevision(ctx, input.serverId, family),
             ...data,
+            ...(fieldMeta ? { fieldMeta } : {}),
             jobs: (
                 await ctx.db
                     .query("dashboardConfigurationJobs")
@@ -191,10 +195,19 @@ export const enqueue = internalMutation({
             return { queued: true, conflict: false, revision, jobId: existing._id }
         }
         const expectedBase = validExpectedBase(input.expectedBase)
+        const expectedFieldRevs = validExpectedFieldRevs(input.expectedFieldRevs)
         let resolvedOperation: unknown = operation
         let mergedFromRevision: number | undefined
         if (revision !== input.expectedConfigRevision) {
-            const merge = await evaluateConfigurationMerge(ctx, input.serverId, family, operation, expectedBase)
+            const merge = await evaluateConfigurationMerge(
+                ctx,
+                input.serverId,
+                family,
+                operation,
+                expectedBase,
+                expectedFieldRevs,
+                input.expectedConfigRevision,
+            )
             if (!merge.mergeable)
                 return {
                     queued: false,
@@ -288,6 +301,7 @@ export const enqueue = internalMutation({
             operation,
             scopeKeys,
             ...(expectedBase ? { expectedBase } : {}),
+            ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
             state: "queued",
             createdAt,
             expiresAt,
@@ -590,7 +604,15 @@ async function resolveJobOperation(
     const family = configurationFamily(job.family),
         revision = await configurationRevision(ctx, job.serverId, family)
     if (revision === job.expectedConfigRevision) return { conflict: false, operation: job.operation }
-    const merge = await evaluateConfigurationMerge(ctx, job.serverId, family, job.operation, job.expectedBase)
+    const merge = await evaluateConfigurationMerge(
+        ctx,
+        job.serverId,
+        family,
+        job.operation,
+        job.expectedBase,
+        job.expectedFieldRevs,
+        job.expectedConfigRevision,
+    )
     if (merge.mergeable) return { conflict: false, operation: merge.operation }
     const conflictKeys = merge.conflicts.map((item) => item.key)
     await ctx.db.patch(job._id, {

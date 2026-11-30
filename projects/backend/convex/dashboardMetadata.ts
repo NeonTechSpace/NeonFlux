@@ -17,6 +17,7 @@ import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateMetadataMerge, isDirectCommitMetadataEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
 import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import {
     applyMetadataConfiguration,
     metadataConfigurationCritical,
@@ -49,14 +50,17 @@ const args = {
     expectedConfigRevision: v.number(),
     operation: v.any(),
     expectedBase: v.optional(v.any()),
+    expectedFieldRevs: v.optional(v.any()),
 }
 export const snapshot = query({
     args: { sessionToken: v.string(), serverId: v.string() },
     handler: async (ctx, input): Promise<DashboardMetadataSnapshot> => {
         await dashboardSession(ctx, input.sessionToken, input.serverId)
+        const fieldMeta = await readScopeFieldRevisions(ctx, input.serverId, "metadata", "settings")
         return {
             serverId: input.serverId,
             settings: publicMetadataSettings(await readMetadataSettings(ctx, input.serverId)),
+            ...(fieldMeta ? { fieldMeta } : {}),
             jobs: (
                 await ctx.db
                     .query("dashboardMetadataJobs")
@@ -107,10 +111,18 @@ export const enqueue = internalMutation({
             return { queued: true, conflict: false, revision, jobId: existing._id }
         }
         const expectedBase = validExpectedBase(input.expectedBase)
+        const expectedFieldRevs = validExpectedFieldRevs(input.expectedFieldRevs)
         let resolvedOperation = operation
         let mergedFromRevision: number | undefined
         if (revision !== input.expectedConfigRevision) {
-            const merge = await evaluateMetadataMerge(ctx, input.serverId, operation, expectedBase)
+            const merge = await evaluateMetadataMerge(
+                ctx,
+                input.serverId,
+                operation,
+                expectedBase,
+                expectedFieldRevs,
+                input.expectedConfigRevision,
+            )
             if (!merge.mergeable)
                 return {
                     queued: false,
@@ -197,6 +209,7 @@ export const enqueue = internalMutation({
             operation,
             scopeKeys,
             ...(expectedBase ? { expectedBase } : {}),
+            ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
             state: "queued",
             createdAt,
             expiresAt,
@@ -272,7 +285,14 @@ export const execute = serviceMutation({
         let operation = metadataConfigurationOperation(job.operation)
         const settings = publicMetadataSettings(await readMetadataSettings(ctx, job.serverId))
         if (settings.configRevision !== job.expectedConfigRevision) {
-            const merge = await evaluateMetadataMerge(ctx, job.serverId, operation, job.expectedBase)
+            const merge = await evaluateMetadataMerge(
+                ctx,
+                job.serverId,
+                operation,
+                job.expectedBase,
+                job.expectedFieldRevs,
+                job.expectedConfigRevision,
+            )
             if (!merge.mergeable) {
                 const conflictKeys = merge.conflicts.map((item) => item.key)
                 await ctx.db.patch(job._id, {

@@ -455,12 +455,25 @@ test("The reply style changes from chat and the website at the prefix's revision
         }),
         { saved: true, revision: 2 },
     )
-    assert.deepEqual(await t.query(api.dashboardViews.general, args), {
-        serverId: "10",
-        prefix: "!",
-        replyStyle: "embed",
-        revision: 2,
-    })
+    const general = await t.query(api.dashboardViews.general, args)
+    assert.deepEqual(
+        {
+            serverId: general.serverId,
+            prefix: general.prefix,
+            replyStyle: general.replyStyle,
+            revision: general.revision,
+        },
+        {
+            serverId: "10",
+            prefix: "!",
+            replyStyle: "embed",
+            revision: 2,
+        },
+    )
+    assert.equal(general.fieldMeta?.replyStyle?.rev, 2)
+    assert.equal(general.fieldMeta?.replyStyle?.source, "dashboard")
+    assert.equal(general.fieldMeta?.replyStyle?.actorId, "20")
+    assert.equal(general.fieldMeta?.replyStyle?.actorName, "Manager")
     const entries = (await page()).entries.map(({ source, feature, setting, summary }) => ({
         source,
         feature,

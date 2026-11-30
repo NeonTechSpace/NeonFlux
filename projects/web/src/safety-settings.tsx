@@ -164,7 +164,11 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 {...common}
                 title="Moderation and staff"
                 description="Configure moderation, appeals, staff roles and the existing moderation log destination"
-                snapshot={{ revision, values: settingValues }}
+                snapshot={{
+                    revision,
+                    values: settingValues,
+                    ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
+                }}
                 operation={(values, meta) => ({
                     type: "settings",
                     patch: changedSettings(

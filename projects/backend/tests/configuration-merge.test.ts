@@ -555,7 +555,19 @@ test("Phase 2: server-side expectedBase 3-way merge auto-merges disjoint fields 
     })
     assert.equal(collision.saved, false)
     assert.equal(collision.conflict, true)
-    assert.deepEqual(collision.conflicts, [{ key: "prefix", currentValue: "?" }])
+    assert.deepEqual(collision.conflicts, [
+        {
+            key: "prefix",
+            currentValue: "?",
+            meta: {
+                actorId: "20",
+                actorName: "Manager",
+                at: clock,
+                rev: 2,
+                source: "dashboard",
+            },
+        },
+    ])
 
     // Moderation pure-DB scalar 3-way merge via dashboardConfiguration.queue
     const mod1 = await backend.action(api.dashboardConfiguration.queue, {
@@ -592,7 +604,19 @@ test("Phase 2: server-side expectedBase 3-way merge auto-merges disjoint fields 
     })
     assert.equal(modCollision.conflict, true)
     assert.equal(modCollision.applied, undefined)
-    assert.deepEqual(modCollision.conflicts, [{ key: "appealsEnabled", currentValue: true }])
+    assert.deepEqual(modCollision.conflicts, [
+        {
+            key: "appealsEnabled",
+            currentValue: true,
+            meta: {
+                actorId: "20",
+                actorName: "Manager",
+                at: clock,
+                rev: 1,
+                source: "dashboard",
+            },
+        },
+    ])
 })
 
 test("Phase 2 security boundary: pure-DB OAuth ops direct-commit while admin/native ops and ALL MCP writes remain bot-routed", async () => {

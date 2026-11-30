@@ -360,3 +360,49 @@ test("Bug 7: fresh=false renders cached values read-only without corrupting draf
     assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, false)
     assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "?")
 })
+test("Phase 3: catches ABA toggle via fieldMeta.rev and displays human-readable actor and source attribution in conflict picker", async () => {
+    const initial = props({
+        fieldLabels: { prefix: "Command prefix" },
+        snapshot: {
+            revision: 1,
+            values: { prefix: "!" },
+            fieldMeta: { prefix: { rev: 1, actorId: "10", actorName: "Owner", source: "dashboard", at: 100 } },
+        },
+    })
+    const ui = render(createElement(SettingsForm, initial))
+    fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "$" } })
+
+    // Remote toggles "!" -> "?" -> "!" (ABA at rev 3 via chat): value equals base, but fieldMeta.rev (3) > baseFieldRev (1)
+    ui.rerender(
+        createElement(SettingsForm, {
+            ...initial,
+            snapshot: {
+                revision: 3,
+                values: { prefix: "!" },
+                fieldMeta: { prefix: { rev: 3, actorId: "42", actorName: "Alice", source: "chat", at: 300 } },
+            },
+        }),
+    )
+    assert.ok(ui.getByText("Changed elsewhere"))
+    assert.ok(ui.getByText("Changed and reverted by @Alice via chat"))
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, true)
+
+    // Resolving via "Keep mine" clears conflict and re-enables save
+    fireEvent.click(ui.getByRole("button", { name: /^Keep mine/ }))
+    assert.equal(ui.queryByText("Changed elsewhere"), null)
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, false)
+
+    // Non-ABA remote conflict from MCP shows exact attribution
+    ui.rerender(
+        createElement(SettingsForm, {
+            ...initial,
+            snapshot: {
+                revision: 4,
+                values: { prefix: "?" },
+                fieldMeta: { prefix: { rev: 4, actorId: "55", actorName: "Bob", source: "mcp", at: 400 } },
+            },
+        }),
+    )
+    assert.ok(ui.getByText("Changed elsewhere"))
+    assert.ok(ui.getByText("Changed by @Bob via MCP"))
+})

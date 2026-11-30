@@ -448,19 +448,28 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
                     <SettingsForm
                         title="Analytics"
                         description="Counts of member joins, member leaves and messages per channel for this server. Counts only, never per-member data. Days are UTC"
-                        snapshot={{ revision: remote.revision, values: { enabled: remote.enabled } }}
+                        snapshot={{
+                            revision: remote.revision,
+                            values: { enabled: remote.enabled },
+                            ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
+                        }}
                         fieldLabels={{ enabled: "Count server activity" }}
                         connected={connected && !error}
                         fresh={fresh}
-                        save={(values, expectedRevision, meta) =>
-                            client.action(dashboardApi.saveAnalytics, {
+                        save={(values, expectedRevision, meta) => {
+                            const expectedFieldRevs =
+                                remote.fieldMeta?.enabled !== undefined && meta.baseFieldRevs.enabled !== undefined
+                                    ? { enabled: meta.baseFieldRevs.enabled }
+                                    : undefined
+                            return client.action(dashboardApi.saveAnalytics, {
                                 sessionToken,
                                 serverId,
                                 expectedRevision,
                                 enabled: Boolean(values.enabled),
                                 expectedBase: { enabled: Boolean(meta.baseValues.enabled) },
+                                ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
                             })
-                        }
+                        }}
                         fields={(values, edit, disabled) => (
                             <>
                                 <label>

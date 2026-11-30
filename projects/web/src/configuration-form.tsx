@@ -19,6 +19,7 @@ export type ConfigurationQueue<F extends DashboardConfigurationFamily> = (
     expectedConfigRevision: number,
     requestId: string,
     expectedBase?: Record<string, unknown>,
+    expectedFieldRevs?: Record<string, number>,
 ) => Promise<DashboardConfigurationQueueResult>
 export interface ConfigSectionProps<F extends DashboardConfigurationFamily> {
     remote: Extract<DashboardConfigurationSnapshot, { family: F }>
@@ -52,6 +53,7 @@ type QueuedFormProps<O> = Omit<SettingsFormProps, "save"> & {
         expectedConfigRevision: number,
         requestId: string,
         expectedBase?: Record<string, unknown>,
+        expectedFieldRevs?: Record<string, number>,
     ) => Promise<DashboardConfigurationQueueResult>
     operation: (values: FormValues, meta: FormSaveMeta) => O
     expectedBase?: (meta: FormSaveMeta, operation: O) => Record<string, unknown> | undefined
@@ -64,8 +66,17 @@ export function QueuedForm<O>({ queue, operation, expectedBase, ...props }: Queu
         const next = operation(values, meta),
             base = expectedBase?.(meta, next),
             key = JSON.stringify({ next, expectedRevision })
+        let fieldRevs: Record<string, number> | undefined
+        if (base && props.snapshot.fieldMeta) {
+            const picked: Record<string, number> = {}
+            for (const fieldKey of Object.keys(base)) {
+                const rev = meta.baseFieldRevs[fieldKey]
+                if (rev !== undefined && props.snapshot.fieldMeta[fieldKey] !== undefined) picked[fieldKey] = rev
+            }
+            if (Object.keys(picked).length) fieldRevs = picked
+        }
         if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() }
-        const result = await queue(next, expectedRevision, request.current.id, base)
+        const result = await queue(next, expectedRevision, request.current.id, base, fieldRevs)
         request.current = undefined
         if (result.conflict)
             return {

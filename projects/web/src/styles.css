@@ -4189,3 +4189,41 @@ button.mcp-mode-btn.is-active .mcp-mode-dot {
     opacity: 1;
     box-shadow: 0 0 8px currentColor;
 }
+
+/* Ephemeral live editing presence bar (zero height when empty, non-jumping) */
+.presence-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.presence-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+}
+.presence-pill.dirty {
+    color: #fef3c7;
+    background: rgb(245 158 11 / 12%);
+    border-color: rgb(252 211 77 / 42%);
+}
+.presence-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--blue);
+    flex: none;
+}
+.presence-pill.dirty .presence-dot {
+    background: #fbbf24;
+    box-shadow: 0 0 8px rgb(251 191 36 / 70%);
+}

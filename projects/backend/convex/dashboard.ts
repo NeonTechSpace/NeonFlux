@@ -23,6 +23,7 @@ import { isServed } from "./serviceGuard.ts"
 import type { Doc } from "./_generated/dataModel.js"
 import { memberFeatures, privateDataRole, rolePickerEnabled } from "./memberAccess.ts"
 import { writeGeneral } from "./generalSettings.ts"
+import { clearSessionPresence } from "./dashboardPresence.ts"
 import { fail, failedWith } from "./validation.ts"
 import { constantTimeEqual } from "./serviceKey.ts"
 
@@ -238,6 +239,7 @@ async function readStoredAccessToken(ctx: QueryCtx | MutationCtx, session: Doc<"
     fail(401, "Sign in again")
 }
 async function deleteSessionRow(ctx: MutationCtx, sessionId: Doc<"dashboardSessions">["_id"]) {
+    await clearSessionPresence(ctx, sessionId)
     const secret = await ctx.db
         .query("dashboardSessionSecrets")
         .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
@@ -654,6 +656,7 @@ const saveArgs = {
     prefix: v.string(),
     replyStyle: v.optional(v.union(v.literal("embed"), v.literal("text"))),
     expectedBase: v.optional(v.any()),
+    expectedFieldRevs: v.optional(v.any()),
 }
 export const apply = internalMutation({
     args: { ...saveArgs, identity: renewalIdentity },
@@ -669,6 +672,8 @@ export const apply = internalMutation({
             { prefix: args.prefix, replyStyle: args.replyStyle },
             args.expectedRevision,
             args.expectedBase,
+            args.expectedFieldRevs,
+            "dashboard",
         )
         if (result.saved && result.revision !== args.expectedRevision) {
             await admitMetadata(

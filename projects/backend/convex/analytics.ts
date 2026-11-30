@@ -18,6 +18,13 @@ import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
 import { auditChanges, describeChange, recordAudit } from "./auditLog.ts"
 import { validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
+import {
+    readScopeFieldRevisions,
+    recordScopeFieldRevisions,
+    sourceFromAuditActor,
+    validExpectedFieldRevs,
+    type FieldChangeSource,
+} from "./configurationScopeRevisions.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { decode, fail, isId, type AuditActor } from "./validation.ts"
 import {
@@ -94,19 +101,33 @@ export async function writeAnalyticsEnabled(
     enabled: boolean,
     expectedRevision?: number,
     rawExpectedBase?: unknown,
+    rawExpectedFieldRevs?: unknown,
+    fieldSource?: FieldChangeSource,
 ): Promise<DashboardSaveResult> {
     const old = await readAnalyticsSettings(ctx, serverId),
         revision = old?.revision ?? 0,
         currentEnabled = old?.enabled ?? true
+    const expectedFieldRevs = validExpectedFieldRevs(rawExpectedFieldRevs)
     let mergedFromRevision: number | undefined
     if (expectedRevision !== undefined && expectedRevision !== revision) {
         const expectedBase = validExpectedBase(rawExpectedBase)
+        const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "analytics", "settings")
+        const meta = fieldMeta?.enabled
+        const baseRev = expectedFieldRevs?.enabled ?? expectedRevision
+        const abaChanged = meta !== undefined && meta.rev > baseRev
         if (!expectedBase || expectedBase.enabled !== currentEnabled)
             return {
                 saved: false,
                 conflict: true,
                 revision,
-                conflicts: [{ key: "enabled", currentValue: currentEnabled }],
+                conflicts: [{ key: "enabled", currentValue: currentEnabled, ...(meta ? { meta } : {}) }],
+            }
+        if (abaChanged)
+            return {
+                saved: false,
+                conflict: true,
+                revision,
+                conflicts: [{ key: "enabled", currentValue: currentEnabled, aba: true, meta }],
             }
         mergedFromRevision = expectedRevision
     }
@@ -122,6 +143,12 @@ export async function writeAnalyticsEnabled(
     }
     if (old) await ctx.db.patch(old._id, next)
     else await ctx.db.insert("analyticsSettings", { serverId, ...next })
+    await recordScopeFieldRevisions(ctx, serverId, "analytics", "settings", next.revision, ["enabled"], {
+        actorId: actor.userId,
+        ...(actor.name ? { actorName: actor.name } : {}),
+        source: sourceFromAuditActor(actor, fieldSource),
+        at: next.updatedAt,
+    })
     if (website) await markRuntimeReload(ctx, serverId, "analytics")
     await recordAudit(ctx, serverId, actor, {
         kind: "setting",
@@ -294,12 +321,14 @@ export const dashboard = query({
                 ? inRange
                 : await channelDays(ctx, input.serverId, input.channelId, rangeStart, today)
         const hours = new Map(hourRows.map((row) => [row.day, row.hours]))
+        const fieldMeta = await readScopeFieldRevisions(ctx, input.serverId, "analytics", "settings")
         // Oldest first and zero-filled, ending today
         const series = (length: number) => Array.from({ length }, (_, index) => today - (length - 1 - index) * DAY_MS)
         return {
             serverId: input.serverId,
             enabled: settings?.enabled ?? true,
             revision: settings?.revision ?? 0,
+            ...(fieldMeta ? { fieldMeta } : {}),
             members: series(30).map((day) => {
                 const row = members.get(day)
                 return { day, joins: row?.joins ?? 0, leaves: row?.leaves ?? 0, onboarded: row?.onboarded ?? 0 }
@@ -322,6 +351,7 @@ const saveArgs = {
     expectedRevision: v.number(),
     enabled: v.boolean(),
     expectedBase: v.optional(v.any()),
+    expectedFieldRevs: v.optional(v.any()),
 }
 export const applyDashboard = internalMutation({
     args: { ...saveArgs, identity: renewalIdentity },
@@ -337,6 +367,8 @@ export const applyDashboard = internalMutation({
             input.enabled,
             input.expectedRevision,
             input.expectedBase,
+            input.expectedFieldRevs,
+            "dashboard",
         )
     },
 })

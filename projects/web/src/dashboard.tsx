@@ -30,6 +30,7 @@ import {
 } from "./dashboard-sections"
 import type { SectionId, SectionProps } from "./dashboard-sections"
 import { DraftScopeProvider, clearAllDrafts, clearServerDrafts, useDraftSections } from "./drafts"
+import { EditingPresenceProvider } from "./editing-presence"
 import { DashboardTour, useDashboardTour } from "./dashboard-tour"
 
 const SIDEBAR_STORAGE_KEY = "neonflux:sidebar-collapsed"
@@ -1045,7 +1046,16 @@ export function ServerDashboard({
                                 className="section-content"
                                 key={`${session.user.id}:${serverId}:${section}:${draftResetKey}`}
                             >
-                                <Section {...props} />
+                                <EditingPresenceProvider
+                                    client={client}
+                                    sessionToken={props.sessionToken}
+                                    serverId={serverId}
+                                    section={section}
+                                    currentUserId={session.user.id}
+                                    connected={connected}
+                                >
+                                    <Section {...props} />
+                                </EditingPresenceProvider>
                             </div>
                         ) : sectionFailed ? (
                             <section className="panel">

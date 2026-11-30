@@ -47,6 +47,12 @@ import { requireAdministrator } from "./moderationStore.ts"
 import { decode, fail, integer, name, requireReadMember, source, type AuditActor } from "./validation.ts"
 import { auditedChange } from "./auditLog.ts"
 import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import {
+    deleteScopeFieldRevisions,
+    extractChangedFieldKeys,
+    recordScopeFieldRevisions,
+    sourceFromAuditActor,
+} from "./configurationScopeRevisions.ts"
 
 async function configReferences(
     ctx: MutationCtx,
@@ -168,6 +174,7 @@ async function withdrawBatch(ctx: MutationCtx, job: Doc<"roleWithdrawals">, now:
                         .first()
                     if (retained) fail(409, "Other panel revisions retained")
                     await ctx.db.delete(panel._id)
+                    await deleteScopeFieldRevisions(ctx, job.serverId, "roles", `panel:${panelName}`)
                 } else await ctx.db.patch(panel._id, { published: undefined, withdrawing: false })
                 // Bump dashboardRevision only on the terminal completion step that removes or unpublishes the panel
                 const state = await rolesState(ctx, job.serverId)
@@ -220,7 +227,41 @@ export function changeRoles(
     op: Record<string, unknown>,
     now: number,
 ) {
-    const apply = () => applyRoleManagement(ctx, identity, op, now)
+    const apply = async () => {
+        const result = await applyRoleManagement(ctx, identity, op, now)
+        if (!result.duplicate && AUDITED_ROLE_OPERATIONS.includes(String(op.type))) {
+            const state = await readRolesSettings(ctx, identity.serverId)
+            const nextRev = state?.dashboardRevision ?? 0
+            const scopes = configurationScopes("roles", op)
+            const keys = extractChangedFieldKeys("roles", op)
+            const fieldActor = {
+                actorId: actor.userId,
+                ...(actor.name ? { actorName: actor.name } : {}),
+                source: sourceFromAuditActor(actor),
+                at: now,
+            }
+            for (const scopeKey of scopes) {
+                const scopedKeys =
+                    scopeKey === "settings:autorole"
+                        ? keys.filter((k) => k === "autoroleEnabled" || k === "autoroleIds" || k === "reservations")
+                        : scopeKey === "settings:verification"
+                          ? keys.filter((k) => k === "verificationEnabled" || k === "advancedVerificationEnabled")
+                          : scopeKey === "settings:reaction"
+                            ? keys.filter((k) => k === "reactionEnabled")
+                            : keys
+                await recordScopeFieldRevisions(
+                    ctx,
+                    identity.serverId,
+                    "roles",
+                    scopeKey,
+                    nextRev,
+                    scopedKeys,
+                    fieldActor,
+                )
+            }
+        }
+        return result
+    }
     if (!AUDITED_ROLE_OPERATIONS.includes(String(op.type))) return apply()
     return auditedChange(
         ctx,
