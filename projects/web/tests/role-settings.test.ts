@@ -737,3 +737,99 @@ test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects
     )
     assert.ok(panelRegion.getByText("Changed elsewhere"))
 })
+
+test("Open role withdrawals can be continued and panels or autorole can be retired or deleted", async () => {
+    const requests: Array<{ section: string; operation: unknown }> = []
+    const client = {
+        action: async (_: unknown, args: { section: string; operation: unknown }) => {
+            requests.push({ section: args.section, operation: args.operation })
+            return { queued: true, conflict: false, revision: 4, jobId: "job1" }
+        },
+    } as unknown as ConvexReactClient
+    const remote = snapshot()
+    remote.roles.panels.push({
+        name: "colors",
+        kind: "reaction",
+        revision: 2,
+        enabled: true,
+        exclusive: false,
+        withdrawing: false,
+        mappings: [{ emoji: "🔴", roleId: "123", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+    })
+    remote.roles.withdrawals = [
+        {
+            withdrawalId: "w_panel",
+            scope: "panel",
+            panelName: "colors",
+            revision: 1,
+            step: 1,
+            deletePanel: false,
+            status: "blocked",
+        },
+        {
+            withdrawalId: "w_auto",
+            scope: "autorole",
+            revision: 1,
+            step: 1,
+            deletePanel: false,
+            status: "pending",
+        },
+    ]
+    const ui = render(
+        createElement(RoleSettings, {
+            section: "reaction",
+            remote,
+            sessionToken: "synthetic-session",
+            client,
+            connected: true,
+        }),
+    )
+    // Open withdrawal banner filters to reaction panel withdrawals and queues panel-retire on Continue removal
+    const banner = within(ui.getByRole("status", { name: "Open role withdrawals" }))
+    assert.ok(banner.getByText(/Panel colors revision 1: Blocked/))
+    assert.equal(banner.queryByText(/Autorole/), null)
+    await act(async () => {
+        fireEvent.click(banner.getByRole("button", { name: "Continue removal" }))
+    })
+    assert.deepEqual(requests[0], { section: "reaction", operation: { type: "panel-retire", name: "colors" } })
+
+    // Retire roles and Delete panel forms under panel details require confirmation
+    const retireRegion = within(ui.getByRole("region", { name: "Retire roles: colors", hidden: true }))
+    fireEvent.click(retireRegion.getByLabelText("Confirm retiring roles from colors"))
+    await act(async () => {
+        fireEvent.submit(retireRegion.getByRole("button", { name: "Retire roles", hidden: true }).closest("form")!)
+    })
+    assert.deepEqual(requests[1], { section: "reaction", operation: { type: "panel-retire", name: "colors" } })
+
+    const deleteRegion = within(ui.getByRole("region", { name: "Delete panel: colors", hidden: true }))
+    fireEvent.click(deleteRegion.getByLabelText("Confirm deleting panel colors"))
+    await act(async () => {
+        fireEvent.submit(deleteRegion.getByRole("button", { name: "Delete panel", hidden: true }).closest("form")!)
+    })
+    assert.deepEqual(requests[2], { section: "reaction", operation: { type: "panel-delete", name: "colors" } })
+    cleanup()
+
+    // Autorole section shows autorole withdrawal banner and Retire autorole (enabled once default & reserved roles are empty)
+    const uiAuto = render(
+        createElement(RoleSettings, {
+            section: "autorole",
+            remote,
+            sessionToken: "synthetic-session",
+            client,
+            connected: true,
+        }),
+    )
+    const autoBanner = within(uiAuto.getByRole("status", { name: "Open role withdrawals" }))
+    assert.ok(autoBanner.getByText(/Autorole revision 1: Pending/))
+    await act(async () => {
+        fireEvent.click(autoBanner.getByRole("button", { name: "Continue removal" }))
+    })
+    assert.deepEqual(requests[3], { section: "autorole", operation: { type: "autorole-retire" } })
+
+    const autoRetire = within(uiAuto.getByRole("region", { name: "Retire autorole" }))
+    fireEvent.click(autoRetire.getByLabelText("Confirm removing all roles granted by autorole"))
+    await act(async () => {
+        fireEvent.submit(autoRetire.getByRole("button", { name: "Retire autorole" }).closest("form")!)
+    })
+    assert.deepEqual(requests[4], { section: "autorole", operation: { type: "autorole-retire" } })
+})

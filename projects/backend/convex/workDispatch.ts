@@ -49,7 +49,9 @@ const DASHBOARD_JOB_WORK: { [T in DashboardJobTable]: (row: Doc<T>) => ServiceDa
                 ? "profile"
                 : row.family === "member-voice"
                   ? "voice"
-                  : "configuration",
+                  : row.family === "private-action"
+                    ? "private"
+                    : "configuration",
     dashboardMessageJobs: () => "messages",
     dashboardMetadataJobs: () => "metadata",
     dashboardRoleJobs: () => "roles",

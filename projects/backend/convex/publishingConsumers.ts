@@ -16,7 +16,7 @@ export const publishingSource = v.union(
     v.object({
         type: v.literal("dashboard-configuration"),
         jobId: v.string(),
-        family: v.literal("events"),
+        family: v.union(v.literal("events"), v.literal("publishing")),
         createdAt: v.number(),
     }),
     v.object({ type: v.literal("dashboard-message"), jobId: v.string(), createdAt: v.number() }),

@@ -9,10 +9,14 @@ import type { ServiceDashboardWork } from "@neonflux/contracts/service"
 import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Queue, Schema, Struct } from "effect"
 import type { BotConfig } from "./config.ts"
-import { createBackendRequest } from "./backend-http.ts"
+import { createBackendRequest, refusedReason } from "./backend-http.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
 import { causeFix } from "./permission-fix.ts"
-import { roleSnapshots, syncPanelReactions } from "./roles.ts"
+import { backgroundRoleWork, roleSnapshots, syncPanelReactions } from "./roles.ts"
+import { createRolesStore, rolesErrorMessage, RolesStoreError } from "./roles-store.ts"
+import { withdrawAutoroleRevisions, withdrawPanelRevisions } from "./role-management.ts"
+import { moderationActor } from "./moderation.ts"
+import { readSafetyAuthority } from "./safety-permissions.ts"
 import type { RolesPanel } from "@neonflux/contracts/roles"
 import { readPublishingAuthority } from "./publishing-permissions.ts"
 import { performPublishingGrant } from "./publishing.ts"
@@ -26,8 +30,95 @@ import { warnFailure } from "./contained.ts"
 // The bot reads only the grant. A reserved attempt is never sent again
 const reserveResult = DashboardPublishingReserveResult.mapFields(Struct.pick(["grant"]))
 export class DashboardRoleError extends Data.TaggedError("DashboardRoleError")<{
-    readonly stage: "authority" | "destination" | "result"
+    readonly stage: "authority" | "owner-admin" | "destination" | "result"
 }> {}
+const isWithdrawalJob = (job: DashboardRoleJob) =>
+    job.operation.type === "panel-retire" ||
+    job.operation.type === "panel-delete" ||
+    job.operation.type === "autorole-retire"
+const activeWithdrawals = new Set<string>()
+
+function runDashboardWithdrawal(config: BotConfig, client: Client, job: DashboardRoleJob) {
+    return Effect.gen(function* () {
+        if (!config.backend || activeWithdrawals.has(job.id)) return
+        const backend = config.backend,
+            request = createBackendRequest(backend),
+            serverId = config.serverId
+        activeWithdrawals.add(job.id)
+        const work = Effect.gen(function* () {
+            const authority = yield* readSafetyAuthority(client, serverId, job.actorId)
+            if (!authority.isOwner && !authority.isAdmin) {
+                yield* request("/dashboard-roles/fail", {
+                    serverId,
+                    jobId: job.id,
+                    reason: "Only the server owner or an Administrator can retire or delete role panels and autorole",
+                }).pipe(Effect.catch(() => Effect.void))
+                return
+            }
+            const actor = moderationActor(authority),
+                rolesStore = createRolesStore(backend),
+                now = yield* Clock.currentTimeMillis,
+                sourceId = String(BigInt(now) * 1000n + BigInt(Math.floor(Math.random() * 1000))),
+                source = { sourceId, createdAt: now }
+            let withdrawn
+            if (job.operation.type === "panel-retire" || job.operation.type === "panel-delete") {
+                const found = yield* rolesStore.query({
+                    serverId,
+                    actor,
+                    operation: { type: "panel-show", name: job.operation.name },
+                })
+                if (found.type !== "panel") return yield* Effect.fail(new DashboardRoleError({ stage: "result" }))
+                withdrawn = yield* withdrawPanelRevisions(
+                    rolesStore,
+                    serverId,
+                    client,
+                    actor,
+                    source,
+                    found.panel,
+                    job.operation.type === "panel-delete" ? true : undefined,
+                )
+            } else {
+                withdrawn = yield* withdrawAutoroleRevisions(rolesStore, serverId, client, actor, source)
+            }
+            if (withdrawn?.withdrawal.status === "complete") {
+                yield* request("/dashboard-roles/complete", { serverId, jobId: job.id }).pipe(
+                    Effect.flatMap(Schema.decodeUnknownEffect(DashboardRoleCompleteResult)),
+                )
+                return
+            }
+            const reason = !withdrawn
+                ? "Role removal could not start. Try again"
+                : withdrawn.withdrawal.status === "blocked"
+                  ? "Some role removals were blocked by permissions or unconfirmed changes. Click Continue removal to resume"
+                  : `Role removal did not finish (${withdrawn.withdrawal.remainingAtLeast}${withdrawn.withdrawal.hasMore ? "+" : ""} remaining). Click Continue removal to resume`
+            yield* request("/dashboard-roles/fail", { serverId, jobId: job.id, reason }).pipe(
+                Effect.catch(() => Effect.void),
+            )
+        }).pipe(
+            Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause)
+                    ? Effect.failCause(cause)
+                    : request("/dashboard-roles/fail", {
+                          serverId,
+                          jobId: job.id,
+                          ...causeFix(cause, undefined, (error) =>
+                              error instanceof RolesStoreError
+                                  ? rolesErrorMessage(error)
+                                  : error instanceof RolePermissionError
+                                    ? rolePermissionFix(error)
+                                    : refusedReason(error as { code?: string; reason?: string }),
+                          ),
+                      }).pipe(Effect.catch(() => Effect.void)),
+            ),
+            Effect.ensuring(
+                Effect.sync(() => {
+                    activeWithdrawals.delete(job.id)
+                }),
+            ),
+        )
+        yield* backgroundRoleWork(client, serverId, work)
+    })
+}
 export type DashboardPanelPublisher = (job: DashboardRoleJob) => Effect.Effect<unknown, unknown>
 /** Updates the reactions of a panel the website changed. The bot passes one that also reports the cleared emojis with a reaction check */
 export type DashboardPanelSync = (panel: RolesPanel) => Effect.Effect<unknown, unknown>
@@ -62,7 +153,8 @@ function processDashboardRolesPass(
             yield* Effect.gen(function* () {
                 if ((yield* Clock.currentTimeMillis) >= job.expiresAt) return
                 if (job.state === "configured") {
-                    if (publish) yield* publish(job)
+                    if (isWithdrawalJob(job)) yield* runDashboardWithdrawal(config, client, job)
+                    else if (publish) yield* publish(job)
                     return
                 }
                 if (job.state !== "queued") return
@@ -91,9 +183,11 @@ function processDashboardRolesPass(
                     member: authority.actor,
                     roles: authority.roles,
                 })
-                const managerAuthorized =
-                    authority.isOwner || (bits & (Permissions.Administrator | Permissions.ManageGuild)) !== 0n
+                const adminAuthorized = authority.isOwner || (bits & Permissions.Administrator) !== 0n
+                const managerAuthorized = adminAuthorized || (bits & Permissions.ManageGuild) !== 0n
                 if (!managerAuthorized) return yield* Effect.fail(new DashboardRoleError({ stage: "authority" }))
+                if (isWithdrawalJob(job) && !adminAuthorized)
+                    return yield* Effect.fail(new DashboardRoleError({ stage: "owner-admin" }))
                 const roles = roleSnapshots(authority)
                 if (job.publication) {
                     const channel = yield* client.channels.fetch(job.publication.channelId, { timeoutMs: 5000 })
@@ -106,6 +200,7 @@ function processDashboardRolesPass(
                     jobId: job.id,
                     actorId: job.actorId,
                     managerAuthorized,
+                    adminAuthorized,
                     observedAt: yield* Clock.currentTimeMillis,
                     roles,
                 }).pipe(
@@ -129,7 +224,10 @@ function processDashboardRolesPass(
                     executed.result.type === "panel"
                 )
                     yield* syncSaved(sync, executed.result.panel)
-                if (current.state === "configured" && publish) yield* publish(current)
+                if (current.state === "configured") {
+                    if (isWithdrawalJob(current)) yield* runDashboardWithdrawal(config, client, current)
+                    else if (publish) yield* publish(current)
+                }
             }).pipe(
                 Effect.catchCause((cause) =>
                     Cause.hasInterrupts(cause)
@@ -138,7 +236,11 @@ function processDashboardRolesPass(
                               serverId,
                               jobId: job.id,
                               ...causeFix(cause, job.publication?.channelId, (error) =>
-                                  error instanceof RolePermissionError ? rolePermissionFix(error) : undefined,
+                                  error instanceof DashboardRoleError && error.stage === "owner-admin"
+                                      ? "Only the server owner or an Administrator can retire or delete role panels and autorole"
+                                      : error instanceof RolePermissionError
+                                        ? rolePermissionFix(error)
+                                        : refusedReason(error as { code?: string; reason?: string }),
                               ),
                           }).pipe(Effect.catch(() => Effect.void)),
                 ),

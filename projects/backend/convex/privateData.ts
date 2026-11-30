@@ -1,27 +1,43 @@
-import { v } from "convex/values"
+import { ConvexError, v } from "convex/values"
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
 import type { Doc } from "./_generated/dataModel.js"
 import {
     PrivateAccessReadyRequest,
     PrivateAccessRecordRequest,
+    PrivateDataActionOperation,
+    PrivateDataExecuteRequest,
     type PrivateAccessReady,
     type PrivateAccessRecordResult,
+    type PrivateDataActionJob,
+    type PrivateDataExecuteResult,
 } from "@neonflux/contracts/private-data"
+import type { ModerationActionGrant } from "@neonflux/contracts/moderation"
 import type {
     DashboardPrivateAccess,
+    DashboardPrivateActionQueueResult,
     DashboardPrivateData,
     DashboardPrivateResult,
     DashboardPrivateView,
     DashboardTimelineUnmaskedCase,
 } from "../dashboard-contracts.js"
 import { antiNukeIncidentPage } from "./antiNuke.ts"
+import { applyAppealDecision } from "./appeals.ts"
 import { recordAudit } from "./auditLog.ts"
-import { privateSession } from "./dashboard.ts"
+import { liveGrant, privateSession } from "./dashboard.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { privateDataRole } from "./memberAccess.ts"
-import { caseByNo, correctionPage, publicAppeal, publicCase } from "./moderationStore.ts"
-import { decode, fail, integer, requireId } from "./validation.ts"
+import { applyCaseErase, applyCaseReasonOrVoid } from "./moderation.ts"
+import { actor, authorize } from "./moderationDomain.ts"
+import {
+    caseByNo,
+    config,
+    correctionPage,
+    publicAppeal,
+    publicCase,
+    state as moderationState,
+} from "./moderationStore.ts"
+import { canonicalJson, decode, fail, integer, requireId } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 
 // Private cases, appeals and member history on the website. Only the server owner and members holding the server's private data role
@@ -37,6 +53,11 @@ export const PRIVATE_ACCESS_MS = 120000
 export const PRIVATE_CHECK_INTERVAL_MS = 10000
 const PRIVATE_PAGE_SIZE = 25
 const CHECKS_PER_PASS = 10
+const ACTIONS_PER_PASS = 4
+const PRIVATE_ACTION_MS = 60000
+const PRIVATE_ACTION_RETENTION_MS = 86400000
+const PRIVATE_ACTION_RATE = 10
+const PRIVATE_ACTION_QUEUE = 50
 
 const readCheck = (ctx: Pick<QueryCtx, "db">, serverId: string, userId: string) =>
     ctx.db
@@ -44,12 +65,46 @@ const readCheck = (ctx: Pick<QueryCtx, "db">, serverId: string, userId: string) 
         .withIndex("by_member", (q) => q.eq("serverId", serverId).eq("userId", userId))
         .unique()
 
+function publicPrivateActionJob(row: Doc<"dashboardConfigurationJobs">): PrivateDataActionJob {
+    return {
+        id: row._id,
+        actorId: row.actorId,
+        operation: row.operation as PrivateDataActionOperation,
+        state: row.state === "queued" || row.state === "applied" ? row.state : "failed",
+        createdAt: row.createdAt,
+        expiresAt: row.expiresAt,
+        ...(row.error ? { error: row.error } : {}),
+    }
+}
+
+function privateActionSummary(op: PrivateDataActionOperation): string {
+    switch (op.type) {
+        case "case-reason":
+            return `Updated reason on case #${op.caseNo}`
+        case "case-void":
+            return `Voided case #${op.caseNo}`
+        case "case-erase":
+            return `Erased text of case #${op.caseNo}`
+        case "appeal-approve":
+            return `Approved appeal #${op.appealNo}`
+        case "appeal-reject":
+            return `Rejected appeal #${op.appealNo}`
+    }
+}
+
 const sessionArgs = { sessionToken: v.string(), serverId: v.string() }
 export const access = query({
     args: sessionArgs,
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardPrivateAccess> => {
         const session = await privateSession(ctx, sessionToken, serverId),
-            row = await readCheck(ctx, serverId, session.userId)
+            row = await readCheck(ctx, serverId, session.userId),
+            actionRows = await ctx.db
+                .query("dashboardConfigurationJobs")
+                .withIndex("by_family_actor", (q) =>
+                    q.eq("serverId", serverId).eq("family", "private-action").eq("actorId", session.userId),
+                )
+                .order("desc")
+                .take(10)
         return {
             serverId,
             roleConfigured: (await privateDataRole(ctx, serverId)) !== null,
@@ -58,9 +113,15 @@ export const access = query({
                       state: row.state,
                       requestedAt: row.createdAt,
                       ...(row.checkedAt !== undefined ? { checkedAt: row.checkedAt } : {}),
-                      ...(row.state === "passed" ? { validUntil: row.checkedAt! + PRIVATE_ACCESS_MS } : {}),
+                      ...(row.state === "passed"
+                          ? {
+                                validUntil: row.checkedAt! + PRIVATE_ACCESS_MS,
+                                ...(row.owner === true ? { owner: true } : {}),
+                            }
+                          : {}),
                   }
                 : null,
+            ...(actionRows.length ? { actions: actionRows.map(publicPrivateActionJob) } : {}),
         }
     },
 })
@@ -315,6 +376,72 @@ export const view = mutation({
         return { status: "ok", data }
     },
 })
+/** Queues one private case or appeal action for the bot to verify fresh against the private data role and staff authority */
+export const queueAction = mutation({
+    args: { ...sessionArgs, requestId: v.string(), operation: v.any() },
+    handler: async (
+        ctx,
+        { sessionToken, serverId, requestId, operation },
+    ): Promise<DashboardPrivateActionQueueResult> => {
+        const session = await privateSession(ctx, sessionToken, serverId)
+        const op = decode(PrivateDataActionOperation, operation, "Invalid private action")
+        const check = await privateCheck(ctx, serverId, session.userId)
+        if ("status" in check) return check
+        if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId))
+            fail(400, "Invalid request")
+        const existing = await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_request", (q) =>
+                q.eq("sessionId", session._id).eq("serverId", serverId).eq("requestId", requestId),
+            )
+            .unique()
+        if (existing) {
+            if (existing.family !== "private-action" || canonicalJson(existing.operation) !== canonicalJson(op))
+                fail(409, "Request already used")
+            return { status: "queued", jobId: existing._id }
+        }
+        const now = Date.now()
+        const recent = await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_family_actor", (q) =>
+                q
+                    .eq("serverId", serverId)
+                    .eq("family", "private-action")
+                    .eq("actorId", session.userId)
+                    .gt("createdAt", now - PRIVATE_ACTION_MS),
+            )
+            .take(PRIVATE_ACTION_RATE + 1)
+        if (recent.some((row) => row.state === "queued" && row.expiresAt > now))
+            fail(429, "Wait for your earlier action to finish")
+        if (recent.length >= PRIVATE_ACTION_RATE) fail(429, "Too many requests. Wait a minute and try again")
+        const queued = await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_family_work", (q) =>
+                q.eq("serverId", serverId).eq("family", "private-action").eq("state", "queued"),
+            )
+            .take(PRIVATE_ACTION_QUEUE)
+        if (queued.length >= PRIVATE_ACTION_QUEUE) fail(429, "The bot is busy. Try again in a minute")
+        const expiresAt = Math.min(now + PRIVATE_ACTION_MS, session.expiresAt, session.lifetimeAt),
+            cleanupAt = now + PRIVATE_ACTION_RETENTION_MS
+        const id = await ctx.db.insert("dashboardConfigurationJobs", {
+            serverId,
+            family: "private-action",
+            actorId: session.userId,
+            sessionId: session._id,
+            requestId,
+            expectedConfigRevision: 0,
+            operation: op,
+            state: "queued",
+            createdAt: now,
+            expiresAt,
+            cleanupAt,
+        })
+        await ctx.scheduler.runAt(expiresAt, internal.dashboardConfiguration.expire, { id })
+        await ctx.scheduler.runAt(cleanupAt, internal.dashboardConfiguration.cleanup, { id })
+        await ringWork(ctx)
+        return { status: "queued", jobId: id }
+    },
+})
 const memberArgs = { serverId: v.string(), userId: v.string() }
 export const expire = internalMutation({
     args: memberArgs,
@@ -342,11 +469,22 @@ export const ready = serviceQuery({
             .query("dashboardPrivateAccessJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
             .take(2 * CHECKS_PER_PASS)
+        const actionRows = await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_family_work", (q) =>
+                q.eq("serverId", serverId).eq("family", "private-action").eq("state", "queued"),
+            )
+            .take(2 * ACTIONS_PER_PASS)
+        const actions = actionRows
+            .filter((row) => row.expiresAt > now)
+            .slice(0, ACTIONS_PER_PASS)
+            .map(publicPrivateActionJob)
         return {
             checks: rows
                 .filter((row) => row.expiresAt > now)
                 .slice(0, CHECKS_PER_PASS)
                 .map((row) => ({ userId: row.userId })),
+            ...(actions.length ? { actions } : {}),
         }
     },
 })
@@ -372,5 +510,125 @@ export const record = serviceMutation({
         // A server export needs the owner, so the check keeps whether the viewer was
         await ctx.db.patch(row._id, { state, checkedAt: now, owner: answer?.isOwner === true })
         return { recorded: true }
+    },
+})
+/** Executes one queued private case or appeal action after the bot verifies fresh Fluxer membership and roles */
+export const executeAction = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<PrivateDataExecuteResult> => {
+        const input = decode(PrivateDataExecuteRequest, request, "Invalid private action execution"),
+            now = Date.now(),
+            id = ctx.db.normalizeId("dashboardConfigurationJobs", input.jobId),
+            job = id ? await ctx.db.get(id) : null
+        if (!job || job.serverId !== input.serverId || job.family !== "private-action" || job.actorId !== input.actorId)
+            fail(403, "Private action grant mismatch")
+        if (job.state !== "queued" || job.expiresAt <= now) return { recorded: false }
+        if ("failed" in input) {
+            await ctx.db.patch(job._id, {
+                state: "failed",
+                error: "The bot could not verify your permissions right now. Try again shortly",
+            })
+            return { recorded: true }
+        }
+        if (
+            input.originServerId !== input.serverId ||
+            input.actor.originServerId !== input.serverId ||
+            input.actor.userId !== job.actorId
+        )
+            fail(403, "Native evidence server mismatch")
+        integer(input.observedAt, Math.max(0, now - 60000), now + 60000)
+        if (!(await liveGrant(ctx, job))) {
+            await ctx.db.patch(job._id, {
+                state: "failed",
+                error: "Your sign-in ended before the bot finished this action",
+            })
+            return { recorded: true }
+        }
+        const who = actor(input.actor)
+        const role = await privateDataRole(ctx, input.serverId)
+        const hasPrivateAccess = who.isOwner || (input.present && role !== null && who.roleIds.includes(role))
+        if (!hasPrivateAccess) {
+            await ctx.db.patch(job._id, {
+                state: "failed",
+                error: "Only the server owner or members with the private data role can do this",
+            })
+            return { recorded: true }
+        }
+        if (!input.present) {
+            await ctx.db.patch(job._id, { state: "failed", error: "You are no longer in this server" })
+            return { recorded: true }
+        }
+        if (input.actorTimedOut) {
+            await ctx.db.patch(job._id, {
+                state: "failed",
+                error: "Timed-out members cannot change cases or appeals",
+            })
+            return { recorded: true }
+        }
+        const op = decode(PrivateDataActionOperation, job.operation)
+        const settings = config(await moderationState(ctx, input.serverId))
+        let grant: ModerationActionGrant | undefined
+        try {
+            if (op.type === "case-erase") {
+                authorize(who, settings, "cases", false)
+                if (!who.isOwner) fail(403, "Owner permission required")
+                await applyCaseErase(ctx, {
+                    serverId: input.serverId,
+                    actorId: who.userId,
+                    caseNo: op.caseNo,
+                    source: "dashboard",
+                    skipAudit: true,
+                })
+            } else if (op.type === "case-reason" || op.type === "case-void") {
+                authorize(who, settings, "cases", false)
+                const result = await applyCaseReasonOrVoid(ctx, {
+                    serverId: input.serverId,
+                    sourceId: `private:${op.caseNo}`,
+                    settings,
+                    who,
+                    operation: op,
+                    now,
+                })
+                if ("grant" in result && result.grant) grant = result.grant
+            } else {
+                authorize(who, settings, "appeals", false)
+                await applyAppealDecision(ctx, {
+                    serverId: input.serverId,
+                    settings,
+                    actorId: who.userId,
+                    appealNo: op.appealNo,
+                    decision: op.type === "appeal-approve" ? "accepted" : "rejected",
+                    reason: op.reason,
+                    now,
+                })
+            }
+        } catch (error) {
+            if (
+                error instanceof ConvexError &&
+                typeof error.data === "object" &&
+                error.data !== null &&
+                "error" in error.data &&
+                typeof error.data.error === "string"
+            ) {
+                await ctx.db.patch(job._id, { state: "failed", error: error.data.error.slice(0, 512) })
+                return { recorded: true }
+            }
+            throw error
+        }
+        const session = job.sessionId ? await ctx.db.get(job.sessionId) : null
+        await recordAudit(
+            ctx,
+            input.serverId,
+            { userId: job.actorId, ...(session?.userName ? { name: session.userName } : {}), source: "dashboard" },
+            {
+                kind: "setting",
+                feature: "private-data",
+                setting: op.type,
+                summary: privateActionSummary(op),
+            },
+            { mirror: false },
+        )
+        await ctx.db.patch(job._id, { state: "applied" })
+        return { recorded: true, ...(grant ? { grant } : {}) }
     },
 })

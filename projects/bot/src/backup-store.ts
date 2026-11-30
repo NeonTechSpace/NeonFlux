@@ -4,6 +4,7 @@ import {
     BackupOutcomeClaimResult,
     BackupPreviewFailedResult,
     BackupPreviewReadyResult,
+    BackupPreviewReconciledResult,
     BackupPreviewResult,
     BackupQueryResult,
     BackupRunStepResult,
@@ -66,6 +67,10 @@ export interface BackupStore {
         requestedAt: number,
         failure: BackupPreviewFailedRequest["failure"],
     ): Effect.Effect<BackupPreviewFailedResult, BackupStoreError>
+    previewReconciled(
+        serverId: string,
+        requestedAt: number,
+    ): Effect.Effect<BackupPreviewReconciledResult, BackupStoreError>
     runStep(input: BackupRunStepRequest): Effect.Effect<BackupRunStepResult, BackupStoreError>
     /** Takes the outcome a run from chat that ended for lack of progress owes the owner, once */
     outcomeClaim(serverId: string, requestedAt: number): Effect.Effect<BackupOutcomeClaimResult, BackupStoreError>
@@ -188,6 +193,8 @@ export function createBackupStore(config: BackendConfig): BackupStore {
         previewReady: (serverId) => call("preview-ready", { serverId }, BackupPreviewReadyResult, () => true),
         previewFailed: (serverId, requestedAt, failure) =>
             call("preview-failed", { serverId, requestedAt, failure }, BackupPreviewFailedResult, () => true),
+        previewReconciled: (serverId, requestedAt) =>
+            call("preview-reconciled", { serverId, requestedAt }, BackupPreviewReconciledResult, () => true),
         runStep: (input) => call("run-step", input, BackupRunStepResult, () => true),
         outcomeClaim: (serverId, requestedAt) =>
             call("outcome-claim", { serverId, requestedAt }, BackupOutcomeClaimResult, () => true),

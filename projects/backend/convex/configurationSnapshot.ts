@@ -6,14 +6,16 @@ import { configurationCursor, configurationCursorKey } from "./configurationCurs
 import { definition } from "./responses.ts"
 import { MAX_DEFINITIONS } from "./responseDomain.ts"
 import { config, publicRule, readSettings } from "./moderationStore.ts"
-import { publicDraft } from "./publishing.ts"
+import { publicDraft, publicPost } from "./publishing.ts"
 import { defaultGreetings } from "./greetingsDomain.ts"
 import { defaultTickets } from "./ticketDomain.ts"
+import { categoryPanel, publicPanel } from "./tickets.ts"
 import { defaultLevelingSettings, levelingRewardMode } from "./levelingDomain.ts"
 import { milestoneSettings, publicMilestoneRoute } from "./milestonesStore.ts"
-import { suggestionSettings, publicSuggestionSettings } from "./suggestionsStore.ts"
+import { publicSuggestion, publicSuggestionSettings, suggestionSettings } from "./suggestionsStore.ts"
 import { cleanupSettings, publicCleanupPolicy, publicCleanupSettings } from "./cleanupStore.ts"
-import { eventResume, eventSettings, publicEvent } from "./eventsStore.ts"
+import { eventResume, eventSettings, liveOccurrences, publicEvent } from "./eventsStore.ts"
+import { CIVIL_WINDOW } from "@neonflux/contracts/civil"
 import { scheduleSettings, publicSchedule, recentScheduleDeliveries, upcomingSchedule } from "./schedulesStore.ts"
 import { publicVoiceGenerator, readVoiceGenerators, readVoiceRooms } from "./voice.ts"
 import { readCommandRules } from "./commandRules.ts"
@@ -46,16 +48,30 @@ import { feedView } from "./feedStore.ts"
 import { boardView } from "./boardsStore.ts"
 import { counterView } from "./countersStore.ts"
 import { readReminderSettings } from "./remindersStore.ts"
-import type { GiveawayView } from "@neonflux/contracts/giveaways"
-import { giveawayAuditView, giveawayView } from "./giveawaysStore.ts"
+import { GIVEAWAY_VIEW, type GiveawayView } from "@neonflux/contracts/giveaways"
+import {
+    giveawayAuditView,
+    newestGiveaways,
+    publicGiveaway,
+    readGiveawaySettings,
+    runningGiveaways,
+} from "./giveawaysStore.ts"
 
 // Website page cursors, one per list. configurationCursorKey checks each against its server, family and list
 const Cursors = Schema.Struct(
     Object.fromEntries(
-        ["rules", "watchlist", "drafts", "categories", "policies", "events", "schedules"].map((list) => [
-            list,
-            Schema.optionalKey(Schema.String),
-        ]),
+        [
+            "rules",
+            "watchlist",
+            "drafts",
+            "posts",
+            "categories",
+            "suggestions",
+            "policies",
+            "events",
+            "schedules",
+            "giveaways",
+        ].map((list) => [list, Schema.optionalKey(Schema.String)]),
     ),
 )
 const AUDIT_LIST_ROWS = 1000
@@ -66,8 +82,10 @@ const AUDIT_LIST_ROWS = 1000
 export type AuditFocus = {
     watchlist?: string[]
     drafts?: Array<readonly [string, string]>
+    posts?: number[]
     events?: number[]
     schedules?: number[]
+    suggestions?: number[]
     ticketCategories?: string[]
     giveaways?: number[]
 }
@@ -93,7 +111,10 @@ export async function configurationData(
         const result = configurationCursorKey(`${serverId}:${family}:${collection}`, cursors[collection])
         if (
             result !== undefined &&
-            typeof result !== (["events", "schedules"].includes(collection) ? "number" : "string")
+            typeof result !==
+                (["events", "schedules", "giveaways", "suggestions", "posts"].includes(collection)
+                    ? "number"
+                    : "string")
         )
             fail(400, "Invalid configuration cursor key")
         return result
@@ -204,9 +225,33 @@ export async function configurationData(
                     )
                     if (rows.length > size) break
                 }
+            const beforePostNo = key("posts") as number | undefined
+            const postRows = focus.posts
+                ? await keyed(focus.posts, (postNo) =>
+                      ctx.db
+                          .query("publishingPosts")
+                          .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", postNo))
+                          .unique(),
+                  )
+                : whole
+                  ? undefined
+                  : page(
+                        "posts",
+                        await ctx.db
+                            .query("publishingPosts")
+                            .withIndex("by_server_post", (q) =>
+                                beforePostNo === undefined
+                                    ? q.eq("serverId", serverId)
+                                    : q.eq("serverId", serverId).lt("postNo", beforePostNo),
+                            )
+                            .order("desc")
+                            .take(size + 1),
+                        (row) => row.postNo,
+                    )
             data = {
                 settings: { enabled: row?.enabled ?? true },
                 drafts: page("drafts", rows, (row) => `${row.kind}:${row.name}`).map(publicDraft),
+                ...(postRows ? { posts: await Promise.all(postRows.map((postRow) => publicPost(ctx, postRow))) } : {}),
             }
             break
         }
@@ -221,18 +266,9 @@ export async function configurationData(
                     )?.config ?? defaultGreetings(),
             }
             break
-        case "tickets":
-            data = {
-                settings:
-                    (
-                        await ctx.db
-                            .query("ticketSettings")
-                            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                            .unique()
-                    )?.config ?? defaultTickets(),
-                // A server may have any number of categories, so the audit log reads only the one a change names, or none
-                // for a settings change
-                categories: (whole
+        case "tickets": {
+            const categories = (
+                whole
                     ? await keyed(focus.ticketCategories ?? [], (name) =>
                           ctx.db
                               .query("ticketCategories")
@@ -251,9 +287,26 @@ export async function configurationData(
                               .take(size + 1),
                           (row) => row.config.name,
                       )
-                ).map((row) => row.config),
+            ).map((row) => row.config)
+            const panelRows = await keyed(
+                whole ? (focus.ticketCategories ?? []) : categories.map((category) => category.name),
+                (categoryName) => categoryPanel(ctx, serverId, categoryName),
+            )
+            data = {
+                settings:
+                    (
+                        await ctx.db
+                            .query("ticketSettings")
+                            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                            .unique()
+                    )?.config ?? defaultTickets(),
+                // A server may have any number of categories, so the audit log reads only the one a change names, or none
+                // for a settings change
+                categories,
+                panels: panelRows.map(publicPanel),
             }
             break
+        }
         case "leveling": {
             const config =
                 (
@@ -284,9 +337,38 @@ export async function configurationData(
             }
             break
         }
-        case "suggestions":
-            data = { settings: publicSuggestionSettings(await suggestionSettings(ctx, serverId)) }
+        case "suggestions": {
+            const beforeNo = key("suggestions") as number | undefined
+            const suggestionRows = focus.suggestions
+                ? await keyed(focus.suggestions, (suggestionNo) =>
+                      ctx.db
+                          .query("suggestions")
+                          .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("suggestionNo", suggestionNo))
+                          .unique(),
+                  )
+                : whole
+                  ? undefined
+                  : page(
+                        "suggestions",
+                        await ctx.db
+                            .query("suggestions")
+                            .withIndex("by_number", (q) =>
+                                beforeNo === undefined
+                                    ? q.eq("serverId", serverId)
+                                    : q.eq("serverId", serverId).lt("suggestionNo", beforeNo),
+                            )
+                            .order("desc")
+                            .take(size + 1),
+                        (row) => row.suggestionNo,
+                    )
+            data = {
+                settings: publicSuggestionSettings(await suggestionSettings(ctx, serverId)),
+                ...(suggestionRows
+                    ? { suggestions: suggestionRows.filter((row) => !row.forgetting).map(publicSuggestion) }
+                    : {}),
+            }
             break
+        }
         case "cleanup":
             data = {
                 settings: publicCleanupSettings(await cleanupSettings(ctx, serverId)),
@@ -305,33 +387,53 @@ export async function configurationData(
             }
             break
         case "events": {
-            const row = await eventSettings(ctx, serverId)
+            const row = await eventSettings(ctx, serverId),
+                now = Date.now()
+            const eventRows = focus.events
+                ? await keyed(focus.events, (eventNo) =>
+                      ctx.db
+                          .query("events")
+                          .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("eventNo", eventNo))
+                          .unique(),
+                  )
+                : page(
+                      "events",
+                      await ctx.db
+                          .query("events")
+                          .withIndex("by_number", (q) =>
+                              key("events") === undefined
+                                  ? q.eq("serverId", serverId)
+                                  : q.eq("serverId", serverId).gt("eventNo", key("events") as number),
+                          )
+                          .take(size + 1),
+                      (row) => row.eventNo,
+                  )
             data = {
                 settings: {
                     enabled: row?.enabled ?? false,
                     revision: row?.revision ?? 1,
                     threads: row?.threads ?? false,
                 },
-                events: (focus.events
-                    ? await keyed(focus.events, (eventNo) =>
-                          ctx.db
-                              .query("events")
-                              .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("eventNo", eventNo))
-                              .unique(),
-                      )
-                    : page(
-                          "events",
-                          await ctx.db
-                              .query("events")
-                              .withIndex("by_number", (q) =>
-                                  key("events") === undefined
-                                      ? q.eq("serverId", serverId)
-                                      : q.eq("serverId", serverId).gt("eventNo", key("events") as number),
-                              )
-                              .take(size + 1),
-                          (row) => row.eventNo,
-                      )
-                ).map((row) => ({ ...publicEvent(row), ...eventResume(row, Date.now()) })),
+                events: await Promise.all(
+                    eventRows.map(async (eventRow) => {
+                        const base = { ...publicEvent(eventRow), ...eventResume(eventRow, now) }
+                        if (whole) return base
+                        const occurrences = (await liveOccurrences(ctx, eventRow))
+                            .filter((occ) => occ.date.endsAt > now)
+                            .slice(0, CIVIL_WINDOW)
+                            .map((occ) => ({
+                                occurrenceNo: occ.occurrenceNo,
+                                localMinute: occ.date.localMinute,
+                                startsAt: occ.date.startsAt,
+                                endsAt: occ.date.endsAt,
+                                offsetMinutes: occ.date.offsetMinutes,
+                                state: occ.state,
+                                going: occ.going,
+                                waitlisted: occ.waitlisted,
+                            }))
+                        return { ...base, occurrences }
+                    }),
+                ),
             }
             break
         }
@@ -482,12 +584,24 @@ export async function configurationData(
         case "reminders":
             data = { settings: await readReminderSettings(ctx, serverId) }
             break
-        case "giveaways":
+        case "giveaways": {
             // Only the audit log and the export read this whole, and neither is a dashboard view
-            data = whole
-                ? ((await giveawayAuditView(ctx, serverId, focus.giveaways ?? [])) as unknown as GiveawayView)
-                : await giveawayView(ctx, serverId)
+            if (whole) {
+                data = (await giveawayAuditView(ctx, serverId, focus.giveaways ?? [])) as unknown as GiveawayView
+                break
+            }
+            const beforeNo = key("giveaways") as number | undefined
+            const rows = await newestGiveaways(ctx, serverId, GIVEAWAY_VIEW + 1, beforeNo)
+            const shown = rows.length > GIVEAWAY_VIEW ? rows.slice(0, GIVEAWAY_VIEW) : rows
+            if (rows.length > GIVEAWAY_VIEW)
+                nextCursors.giveaways = configurationCursor(`${serverId}:${family}:giveaways`, shown.at(-1)!.giveawayNo)
+            data = {
+                settings: await readGiveawaySettings(ctx, serverId),
+                running: (await runningGiveaways(ctx, serverId)).length,
+                giveaways: await Promise.all(shown.map((row) => publicGiveaway(ctx, row))),
+            }
             break
+        }
         case "counters":
             data = await counterView(ctx, serverId)
             break

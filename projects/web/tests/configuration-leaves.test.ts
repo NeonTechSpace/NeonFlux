@@ -1928,3 +1928,303 @@ test("Schedule forget supports selecting recent settled occurrences, typing occu
         confirm: "forget",
     })
 })
+
+test("Track C Commit 2 leaf UI forms queue leveling XP ops, ticket panels, suggestions status/forget, event move and publishing posts", async () => {
+    // 1. Leveling adjust, reset-member, reset-server (requiring RESET)
+    const leveling = setup(LevelingSettings, "leveling", {
+        settings: {
+            enabled: true,
+            xpPerMessage: 20,
+            cooldownSeconds: 60,
+            levelUp: { channelId: null, rewardsOnly: false },
+            excludedChannelIds: [],
+            excludedRoleIds: [],
+            mappings: [],
+            revision: 1,
+            mappingRevision: 1,
+            scoreEpoch: 1,
+        },
+    })
+    const adjust = section(leveling.ui, "Adjust member XP")
+    fireEvent.change(adjust.getByLabelText("Member ID"), { target: { value: "501" } })
+    fireEvent.change(adjust.getByLabelText("New total XP"), { target: { value: "250" } })
+    fireEvent.change(adjust.getByLabelText("Reason"), { target: { value: "Event prize" } })
+    await submit(adjust)
+    assert.deepEqual(leveling.calls[0]?.operation, {
+        type: "adjust",
+        userId: "501",
+        xp: 250,
+        reason: "Event prize",
+    })
+
+    const resetMember = section(leveling.ui, "Reset member XP")
+    fireEvent.change(resetMember.getByLabelText("Reset member ID"), { target: { value: "501" } })
+    fireEvent.change(resetMember.getByLabelText("Reset member reason"), { target: { value: "Abuse" } })
+    fireEvent.click(resetMember.getByLabelText("Confirm resetting this member's XP to zero"))
+    await submit(resetMember)
+    assert.deepEqual(leveling.calls[1]?.operation, {
+        type: "reset-member",
+        userId: "501",
+        confirm: "reset-member",
+        reason: "Abuse",
+    })
+
+    const resetServer = section(leveling.ui, "Reset server XP")
+    fireEvent.change(resetServer.getByLabelText("Server reset reason"), { target: { value: "Season 2" } })
+    fireEvent.change(resetServer.getByLabelText("Type RESET to confirm"), { target: { value: "nope" } })
+    await submit(resetServer)
+    assert.equal(leveling.calls.length, 2)
+    assert.match(resetServer.getByRole("alert").textContent ?? "", /Type RESET/)
+    fireEvent.change(resetServer.getByLabelText("Type RESET to confirm"), { target: { value: "RESET" } })
+    await submit(resetServer)
+    assert.deepEqual(leveling.calls[2]?.operation, {
+        type: "reset-server",
+        confirm: "reset-server",
+        reason: "Season 2",
+    })
+    leveling.ui.unmount()
+
+    // 2. Tickets reaction panel post, repost (same channel), and remove
+    const tickets = setup(TicketSettings, "tickets", {
+        settings: {
+            enabled: true,
+            retentionDays: 30,
+        },
+        categories: [
+            {
+                name: "billing",
+                enabled: true,
+                visibility: "private",
+                description: "Billing help",
+                parentId: "789",
+                supportRoleIds: ["55"],
+                questions: [],
+                cannedReplies: [],
+                revision: 2,
+            },
+        ],
+        panels: [{ categoryName: "billing", channelId: "123", messageId: "777", createdAt: 1 }],
+    })
+    const panelPost = section(tickets.ui, "Reaction panel: billing")
+    await clickOnce(panelPost, "Repost reaction panel")
+    assert.deepEqual(tickets.calls[0]?.operation, {
+        type: "panel-post",
+        categoryName: "billing",
+        channelId: "123",
+    })
+    const panelRemove = section(tickets.ui, "Remove reaction panel: billing")
+    await clickOnce(panelRemove, "Remove reaction panel")
+    assert.deepEqual(tickets.calls[1]?.operation, { type: "panel-remove", categoryName: "billing" })
+    tickets.ui.unmount()
+
+    // 3. Suggestions staff status and terminal-only forget
+    const suggestions = setup(SuggestionSettings, "suggestions", {
+        settings: {
+            enabled: true,
+            channelId: "123",
+            revision: 1,
+            suggestions: 2,
+            voters: 15,
+            staffReceipts: 0,
+            memberReceipts: 0,
+            dirty: 0,
+            blocked: 0,
+        },
+        suggestions: [
+            {
+                suggestionNo: 1,
+                revision: 1,
+                authorId: "88",
+                channelId: "123",
+                text: "Add dark theme",
+                state: "under-review",
+                up: 4,
+                down: 1,
+                voters: 5,
+                desiredRevision: 1,
+                publishedRevision: 1,
+                cardGeneration: 1,
+                cardState: "current",
+                cardStale: false,
+                forgetting: false,
+                createdAt: 1,
+                updatedAt: 2,
+            },
+            {
+                suggestionNo: 2,
+                revision: 3,
+                authorId: "88",
+                channelId: "123",
+                text: "Shipped idea",
+                state: "completed",
+                reason: "Done",
+                up: 10,
+                down: 0,
+                voters: 10,
+                desiredRevision: 3,
+                publishedRevision: 3,
+                cardGeneration: 1,
+                cardState: "current",
+                cardStale: false,
+                forgetting: false,
+                createdAt: 1,
+                updatedAt: 5,
+            },
+        ],
+    })
+    // Non-terminal suggestion has status form but NO forget form
+    assert.equal(suggestions.ui.queryByRole("region", { name: "Forget suggestion #1", hidden: true }), null)
+    const statusForm = section(suggestions.ui, "Update status for suggestion #1")
+    fireEvent.change(statusForm.getByLabelText("Status for suggestion #1"), { target: { value: "planned" } })
+    fireEvent.change(statusForm.getByLabelText("Status reason for suggestion #1"), { target: { value: "Reviewing" } })
+    await submit(statusForm)
+    assert.deepEqual(suggestions.calls[0]?.operation, {
+        type: "status",
+        suggestionNo: 1,
+        expectedRevision: 1,
+        state: "planned",
+        reason: "Reviewing",
+    })
+    const forgetSug = section(suggestions.ui, "Forget suggestion #2")
+    fireEvent.click(forgetSug.getByLabelText("Confirm forgetting suggestion #2"))
+    await submit(forgetSug)
+    assert.deepEqual(suggestions.calls[1]?.operation, {
+        type: "forget",
+        suggestionNo: 2,
+        expectedRevision: 3,
+        confirm: true,
+    })
+    suggestions.ui.unmount()
+
+    // 4. Events single-date move
+    const events = setup(EventSettings, "events", {
+        settings: { enabled: true, revision: 1, threads: false },
+        events: [
+            {
+                ...event,
+                state: "open",
+                occurrences: [
+                    {
+                        occurrenceNo: 1,
+                        localMinute: "2027-01-10T09:00",
+                        startsAt: Date.parse("2027-01-10T09:00Z"),
+                        endsAt: Date.parse("2027-01-10T10:00Z"),
+                        offsetMinutes: 0,
+                        state: "open",
+                        going: 3,
+                        waitlisted: 0,
+                    },
+                ],
+            },
+        ],
+    })
+    await openEditors(events.ui)
+    const moveForm = section(events.ui, "Move date #1 (2027-01-10T09:00)")
+    fireEvent.change(moveForm.getByLabelText("New date and time for occurrence #1"), {
+        target: { value: "2027-01-11T10:30" },
+    })
+    await submit(moveForm)
+    assert.deepEqual(events.calls[0]?.operation, {
+        type: "move",
+        eventNo: 4,
+        expectedRevision: 3,
+        occurrenceNo: 1,
+        localMinute: "2027-01-11T10:30",
+        fold: "reject",
+    })
+    events.ui.unmount()
+
+    // 5. Publishing posts: edit sent post, resolve uncertain post (failed + sent), forget settled post
+    const pub = setup(PublishingSettings, "publishing", {
+        settings: { enabled: true },
+        drafts: [
+            {
+                kind: "draft",
+                name: "announcement",
+                revision: 2,
+                content: { content: "Updated announcement" },
+                canonicalContent: { content: "Updated announcement" },
+                createdAt: 1,
+                updatedAt: 2,
+            },
+        ],
+        posts: [
+            {
+                postNo: 10,
+                generation: 1,
+                channelId: "123",
+                botId: "1",
+                messageId: "888",
+                attempt: {
+                    attemptId: "attempt-10",
+                    postNo: 10,
+                    generation: 1,
+                    sourceId: "src-10",
+                    actorId: "99",
+                    botId: "1",
+                    action: "send",
+                    channelId: "123",
+                    messageId: "888",
+                    content: { content: "Old" },
+                    canonicalContent: { content: "Old" },
+                    dispatchExpiresAt: 180001,
+                    nativeDeadlineMs: 5000,
+                    outcome: "sent",
+                    createdAt: 1,
+                },
+                outcome: "sent",
+                createdAt: 1,
+                updatedAt: 2,
+            },
+            {
+                postNo: 11,
+                generation: 2,
+                channelId: "123",
+                botId: "1",
+                attempt: {
+                    attemptId: "attempt-11",
+                    postNo: 11,
+                    generation: 2,
+                    sourceId: "src-11",
+                    actorId: "99",
+                    botId: "1",
+                    action: "send",
+                    channelId: "123",
+                    content: { content: "Maybe" },
+                    canonicalContent: { content: "Maybe" },
+                    dispatchExpiresAt: 180001,
+                    nativeDeadlineMs: 5000,
+                    outcome: "uncertain",
+                    createdAt: 1,
+                },
+                outcome: "uncertain",
+                createdAt: 1,
+                updatedAt: 3,
+            },
+        ],
+    })
+    const editPost = section(pub.ui, "Edit post #10")
+    await submit(editPost)
+    assert.deepEqual(pub.calls[0]?.operation, {
+        type: "edit",
+        kind: "draft",
+        name: "announcement",
+        expectedRevision: 2,
+        postNo: 10,
+        expectedGeneration: 1,
+    })
+    const forgetPost = section(pub.ui, "Forget post #10")
+    await clickOnce(forgetPost, "Forget post")
+    assert.deepEqual(pub.calls[1]?.operation, { type: "forget", postNo: 10, expectedGeneration: 1 })
+    const resolvePost = section(pub.ui, "Resolve outcome for post #11")
+    fireEvent.change(resolvePost.getByLabelText("Outcome for post #11"), { target: { value: "sent" } })
+    fireEvent.change(resolvePost.getByLabelText("Posted message ID for post #11"), { target: { value: "999" } })
+    await submit(resolvePost)
+    assert.deepEqual(pub.calls[2]?.operation, {
+        type: "resolve",
+        postNo: 11,
+        expectedGeneration: 2,
+        outcome: "sent",
+        messageId: "999",
+    })
+})

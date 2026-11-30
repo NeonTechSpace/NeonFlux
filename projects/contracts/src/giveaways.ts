@@ -144,9 +144,10 @@ export const GiveawayQueryResult = Schema.Struct({
     nextBeforeNo: Schema.optionalKey(Int(1)),
 })
 export type GiveawayQueryResult = typeof GiveawayQueryResult.Type
-/** The dashboard's view: Settings and the newest giveaways */
+/** The dashboard's view: Settings, total running count and one page of the newest giveaways */
 export const GiveawayView = Schema.Struct({
     settings: GiveawaySettings,
+    running: Schema.optionalKey(Int(0, GIVEAWAY_RUNNING)),
     giveaways: List(Giveaway, GIVEAWAY_VIEW),
 })
 export type GiveawayView = typeof GiveawayView.Type

@@ -268,6 +268,121 @@ export function processRoleWithdrawal(
     })
 }
 
+/**
+ * Withdraws every retained revision of a panel or autorole, oldest first, stopping at the first incomplete revision.
+ * Running again continues from where it stopped since finished revisions complete as a no-op
+ */
+function withdrawRevisions(
+    store: RolesStore,
+    serverId: string,
+    client: Client,
+    actor: ReturnType<typeof moderationActor>,
+    source: RolesSource,
+    current: number,
+    operation: (revision: number, last: boolean) => RolesManageOperation,
+    panelName?: string,
+) {
+    const query = (op: RolesQueryRequest["operation"]) => store.query({ serverId, actor, operation: op })
+    const manage = (op: RolesManageOperation) =>
+        store.manage({
+            serverId,
+            actor,
+            messageId: source.sourceId,
+            createdAt: source.createdAt,
+            operation: op,
+        })
+    const runOne = (withdrawal: RolesWithdrawal) =>
+        processRoleWithdrawal(
+            store,
+            serverId,
+            client,
+            actor.userId,
+            source,
+            withdrawal,
+            (op) => manage(op),
+            (cursor) =>
+                query({
+                    type: "withdrawal-show",
+                    withdrawalId: withdrawal.withdrawalId,
+                    ...(cursor === undefined ? {} : { cursor }),
+                }),
+        )
+    return Effect.gen(function* () {
+        const earlier = new Set<number>()
+        let cursor: string | undefined
+        do {
+            const found = yield* query({
+                type: "configuration-list",
+                ...(panelName === undefined ? {} : { name: panelName }),
+                ...(cursor === undefined ? {} : { cursor }),
+            })
+            if (found.type !== "configurations") break
+            for (const reference of found.references) earlier.add(Number(reference.consumerKey.split(":").at(-1)))
+            cursor = found.nextCursor
+        } while (cursor !== undefined)
+        earlier.delete(current)
+        for (const revision of [...earlier].sort((a, b) => a - b)) {
+            const older = yield* manage(operation(revision, false))
+            if (older.duplicate || older.type !== "withdrawal") return undefined
+            const settled = yield* runOne(older.withdrawal)
+            if (settled.withdrawal.status !== "complete") return settled
+        }
+        const last = yield* manage(operation(current, true))
+        return last.duplicate || last.type !== "withdrawal" ? undefined : yield* runOne(last.withdrawal)
+    })
+}
+
+export function withdrawPanelRevisions(
+    store: RolesStore,
+    serverId: string,
+    client: Client,
+    actor: ReturnType<typeof moderationActor>,
+    source: RolesSource,
+    panel: Pick<RolesPanel, "name" | "revision" | "published">,
+    deletePanel?: true,
+) {
+    return withdrawRevisions(
+        store,
+        serverId,
+        client,
+        actor,
+        source,
+        panel.published?.revision ?? panel.revision,
+        (revision, last) => ({
+            type: "withdraw",
+            name: panel.name,
+            revision,
+            ...(last && deletePanel ? { deletePanel } : {}),
+        }),
+        panel.name,
+    )
+}
+
+export function withdrawAutoroleRevisions(
+    store: RolesStore,
+    serverId: string,
+    client: Client,
+    actor: ReturnType<typeof moderationActor>,
+    source: RolesSource,
+) {
+    return Effect.gen(function* () {
+        const found = yield* store.query({ serverId, actor, operation: { type: "settings" } })
+        if (found.type !== "settings") return yield* Effect.fail(new RoleHandlingError({ stage: "identity" }))
+        return yield* withdrawRevisions(
+            store,
+            serverId,
+            client,
+            actor,
+            source,
+            found.settings.revision,
+            (revision) => ({
+                type: "autorole-withdraw",
+                revision,
+            }),
+        )
+    })
+}
+
 export function handleRoleCommand(
     store: RolesStore,
     publishing: PublishingStore | undefined,
@@ -408,59 +523,9 @@ export function handleRoleCommand(
                         ...(cursor === undefined ? {} : { cursor }),
                     }),
             )
-        // A fresh panel message and autorole edits leave the grants of earlier revisions behind, so retiring or deleting a panel or
-        // autorole withdraws every revision that still has configuration, earlier ones first, and stops at the first
-        // not done. Running it again continues where it stopped, since a finished revision only runs again as a no-op
-        const withdrawRevisions = (
-            current: number,
-            operation: (revision: number, last: boolean) => RolesManageOperation,
-            panelName?: string,
-        ) =>
-            Effect.gen(function* () {
-                const earlier = new Set<number>()
-                let cursor: string | undefined
-                do {
-                    const found = yield* query({
-                        type: "configuration-list",
-                        ...(panelName === undefined ? {} : { name: panelName }),
-                        ...(cursor === undefined ? {} : { cursor }),
-                    })
-                    if (found.type !== "configurations") break
-                    for (const reference of found.references)
-                        earlier.add(Number(reference.consumerKey.split(":").at(-1)))
-                    cursor = found.nextCursor
-                } while (cursor !== undefined)
-                earlier.delete(current)
-                for (const revision of [...earlier].sort((a, b) => a - b)) {
-                    const older = yield* manage(operation(revision, false))
-                    if (older.duplicate || older.type !== "withdrawal") return undefined
-                    const settled = yield* processWithdrawal(older.withdrawal)
-                    if (settled.withdrawal.status !== "complete") return settled
-                }
-                const last = yield* manage(operation(current, true))
-                return last.duplicate || last.type !== "withdrawal"
-                    ? undefined
-                    : yield* processWithdrawal(last.withdrawal)
-            })
         const withdrawPanel = (panel: RolesPanel, deletePanel?: true) =>
-            withdrawRevisions(
-                panel.published?.revision ?? panel.revision,
-                (revision, last) => ({
-                    type: "withdraw",
-                    name: panel.name,
-                    revision,
-                    ...(last && deletePanel ? { deletePanel } : {}),
-                }),
-                panel.name,
-            )
-        const withdrawAutorole = Effect.gen(function* () {
-            const found = yield* query({ type: "settings" })
-            if (found.type !== "settings") return yield* Effect.fail(new RoleHandlingError({ stage: "identity" }))
-            return yield* withdrawRevisions(found.settings.revision, (revision) => ({
-                type: "autorole-withdraw",
-                revision,
-            }))
-        })
+            withdrawPanelRevisions(store, config.serverId, client, actor, source, panel, deletePanel)
+        const withdrawAutorole = withdrawAutoroleRevisions(store, config.serverId, client, actor, source)
         // Each operation of a chat command is its own source, so a redelivered message applies nothing twice
         const evaluateCommand = (userId: string, operation: RolesEvaluateOperation, index: number) =>
             evaluateRoleRequest(

@@ -9,7 +9,7 @@ import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, NumberField, StringList, TemplatePicker } from "./configuration-fields"
 import { idValue, idsValue, nameValue, numberValue, stringsValue, templateValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
-import { selectableRoles } from "./catalog-options"
+import { publicationChannels, selectableRoles } from "./catalog-options"
 import type { FormValues } from "./settings-form"
 function categoryValues(category?: TicketCategory): FormValues {
     return {
@@ -72,11 +72,17 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
             />
             {categories.map((category) => {
                 const { missing, card } = rowCard(common, props.removedDefinitions, category.name)
+                const panel = data.panels?.find((row) => row.categoryName === category.name)
+                const panelChannel = panel
+                    ? (props.catalog?.channels.find((channel) => channel.id === panel.channelId)?.name ??
+                      `channel ${panel.channelId}`)
+                    : undefined
                 return (
                     <details key={category.name}>
                         <summary>
                             {category.name}: {category.visibility === "private" ? "Private" : "Public"},{" "}
                             {category.enabled ? "Enabled" : "Disabled"}
+                            {panelChannel ? `, panel in ${panelChannel}` : ""}
                         </summary>
                         <div className="role-section">
                             {missing && (
@@ -222,6 +228,54 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                                     </>
                                 )}
                             />
+                            <ConfigForm<"tickets">
+                                {...card}
+                                draftKey={`ticket-panel-post:${category.name}`}
+                                title={`Reaction panel: ${category.name}`}
+                                description={
+                                    panel
+                                        ? `Active panel in ${panelChannel}. Posting again replaces the old panel message. Needs Owner or Administrator`
+                                        : "Post a reaction message so members can open a ticket by reacting. NeonFlux needs View channel, Send messages, Add reactions and Read message history there"
+                                }
+                                submitLabel={panel ? "Repost reaction panel" : "Post reaction panel"}
+                                submitUnchanged={Boolean(panel)}
+                                resetAfterApplied
+                                snapshot={{
+                                    revision,
+                                    values: { channelId: panel?.channelId ?? "" },
+                                    context: panel?.messageId ?? "",
+                                }}
+                                operation={(values) => ({
+                                    type: "panel-post",
+                                    categoryName: category.name,
+                                    channelId: idValue(values.channelId, "reaction panel channel"),
+                                })}
+                                fields={(values, edit, disabled) => (
+                                    <SearchPicker
+                                        catalog
+                                        label={`Reaction panel channel for ${category.name}`}
+                                        options={publicationChannels(props.catalog)}
+                                        loading={props.catalogLoading}
+                                        allowManual={props.catalogError}
+                                        value={values.channelId ? [String(values.channelId)] : []}
+                                        disabled={disabled}
+                                        onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                                    />
+                                )}
+                            />
+                            {panel && (
+                                <ConfigForm<"tickets">
+                                    {...card}
+                                    draftKey={`ticket-panel-remove:${category.name}`}
+                                    title={`Remove reaction panel: ${category.name}`}
+                                    description="Delete the active reaction panel message for this category. Needs Owner or Administrator"
+                                    submitUnchanged
+                                    snapshot={{ revision, values: {}, context: panel.messageId }}
+                                    submitLabel="Remove reaction panel"
+                                    operation={() => ({ type: "panel-remove", categoryName: category.name })}
+                                    fields={() => null}
+                                />
+                            )}
                             <ConfigForm<"tickets">
                                 {...card}
                                 title={`Delete ticket category: ${category.name}`}

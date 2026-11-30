@@ -1096,3 +1096,77 @@ test("a valid worst-case segment request is above the old route limit and below 
     ).plan as BackupPlan
     assert.deepEqual([done.state, done.itemCount], ["ready", 100])
 })
+
+test("Owner can forget a settled check and reconcile unconfirmed channels from the website", async (t) => {
+    const b = await backend(t),
+        owner = await b.session("10", "a".repeat(64)),
+        manager = await b.session("20", "b".repeat(64)),
+        creatable = b.channel("100")
+    const plan = await b.preview(b.manifest([], [], [creatable]), b.proof([creatable]))
+
+    // Non-owner and mismatched planHash are refused
+    await assert.rejects(
+        b.db.mutation(api.backup.restoreForget, { ...manager, planId: plan.planId, planHash: plan.planHash }),
+    )
+    await assert.rejects(
+        b.db.mutation(api.backup.restoreForget, { ...owner, planId: plan.planId, planHash: "0".repeat(64) }),
+    )
+    // Reconcile is refused when no uncertain items exist
+    await assert.rejects(
+        b.db.mutation(api.backup.restoreReconcile, { ...owner, planId: plan.planId, planHash: plan.planHash }),
+    )
+
+    // Simulate an uncertain channel creation on the plan
+    await b.db.run(async (ctx) => {
+        const planId = ctx.db.normalizeId("backupPlans", plan.planId)!
+        const item = await ctx.db
+            .query("backupItems")
+            .withIndex("by_plan", (q) => q.eq("planId", planId))
+            .first()
+        await ctx.db.patch(item!._id, { state: "uncertain" })
+        await ctx.db.patch(planId, { stateCounts: { uncertain: 1 } })
+    })
+    // Forget is refused while an unresolved uncertain channel anchor remains
+    await assert.rejects(
+        b.db.mutation(api.backup.restoreForget, { ...owner, planId: plan.planId, planHash: plan.planHash }),
+    )
+    // Reconcile queues a reconcile job, exposes reconciling: true in restoreView and reconcile: true + plan in previewReady
+    b.advance(BACKUP_PREVIEW_INTERVAL_MS)
+    assert.equal(
+        await b.db.mutation(api.backup.restoreReconcile, { ...owner, planId: plan.planId, planHash: plan.planHash }),
+        true,
+    )
+    const viewWhileReconciling = await b.view(owner)
+    assert.equal(viewWhileReconciling.state, "queued")
+    assert.equal(viewWhileReconciling.reconciling, true)
+    const readyJob = await b.ready()
+    assert.equal(readyJob?.reconcile, true)
+    assert.equal((readyJob?.plan as { planId?: string } | undefined)?.planId, plan.planId)
+
+    // previewReconciled marks the job done and clears reconciling
+    const reconciledRes = await b.http("/backup/preview-reconciled", {
+        serverId: "1",
+        requestedAt: readyJob!.requestedAt,
+    })
+    assert.equal(reconciledRes.status, 200)
+    assert.deepEqual(await reconciledRes.json(), { recorded: true })
+    const viewAfterReconcile = await b.view(owner)
+    assert.equal(viewAfterReconcile.state, "done")
+    assert.equal(viewAfterReconcile.reconciling, undefined)
+
+    // Once settled, owner forgets the check cleanly and restoreView returns null
+    await b.db.run(async (ctx) => {
+        const planId = ctx.db.normalizeId("backupPlans", plan.planId)!
+        const item = await ctx.db
+            .query("backupItems")
+            .withIndex("by_plan", (q) => q.eq("planId", planId))
+            .first()
+        await ctx.db.patch(item!._id, { state: "created" })
+        await ctx.db.patch(planId, { stateCounts: { created: 1 } })
+    })
+    assert.deepEqual(
+        await b.db.mutation(api.backup.restoreForget, { ...owner, planId: plan.planId, planHash: plan.planHash }),
+        { forgotten: true },
+    )
+    assert.equal(await b.db.query(api.backup.restoreView, owner), null)
+})

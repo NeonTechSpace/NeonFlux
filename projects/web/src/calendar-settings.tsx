@@ -303,6 +303,87 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                         />
                                     )}
                                 />
+                                {!calendarLocked && (event.occurrences?.length ?? 0) > 0 && (
+                                    <section className="panel" aria-label={`Upcoming dates for ${event.name}`}>
+                                        <h3>Move a single date</h3>
+                                        <p className="muted">
+                                            Move one upcoming occurrence without changing the rest of the repeat. Going
+                                            and Maybe RSVPs are notified by DM
+                                        </p>
+                                        <div className="role-section">
+                                            {(event.occurrences ?? []).map((occurrence) => (
+                                                <ConfigForm<"events">
+                                                    key={occurrence.occurrenceNo}
+                                                    {...card}
+                                                    draftKey={`event-move:${event.eventNo}:${occurrence.occurrenceNo}`}
+                                                    title={`Move date #${occurrence.occurrenceNo} (${occurrence.localMinute})`}
+                                                    description={`Current attendance: ${occurrence.going} going, ${occurrence.waitlisted} waitlisted. Enter the new local date and time in ${event.calendar?.zone ?? "UTC"}`}
+                                                    submitLabel={`Move date #${occurrence.occurrenceNo}`}
+                                                    resetAfterApplied
+                                                    snapshot={{
+                                                        revision,
+                                                        values: {
+                                                            localMinute: occurrence.localMinute,
+                                                            fold: event.calendar?.fold ?? "reject",
+                                                        },
+                                                        context: `${event.revision}:${occurrence.startsAt}`,
+                                                    }}
+                                                    operation={(values) => {
+                                                        const localMinute = String(values.localMinute ?? "")
+                                                            .trim()
+                                                            .replace(" ", "T")
+                                                        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localMinute))
+                                                            throw new FormInputError(
+                                                                "Choose a valid local date and time",
+                                                            )
+                                                        return {
+                                                            type: "move",
+                                                            ...binding,
+                                                            occurrenceNo: occurrence.occurrenceNo,
+                                                            localMinute,
+                                                            fold: values.fold as "reject" | "earlier" | "later",
+                                                        }
+                                                    }}
+                                                    fields={(values, edit, disabled) => (
+                                                        <>
+                                                            <label>
+                                                                New date and time for occurrence #
+                                                                {occurrence.occurrenceNo}
+                                                                <input
+                                                                    required
+                                                                    type="datetime-local"
+                                                                    step={60}
+                                                                    value={String(values.localMinute)}
+                                                                    disabled={disabled}
+                                                                    onChange={(input) =>
+                                                                        edit("localMinute", input.target.value)
+                                                                    }
+                                                                />
+                                                            </label>
+                                                            <label>
+                                                                Daylight-saving fold for occurrence #
+                                                                {occurrence.occurrenceNo}
+                                                                <select
+                                                                    value={String(values.fold)}
+                                                                    disabled={disabled}
+                                                                    onChange={(input) =>
+                                                                        edit("fold", input.target.value)
+                                                                    }
+                                                                >
+                                                                    <option value="reject">
+                                                                        Reject ambiguous time
+                                                                    </option>
+                                                                    <option value="earlier">Use earlier offset</option>
+                                                                    <option value="later">Use later offset</option>
+                                                                </select>
+                                                            </label>
+                                                        </>
+                                                    )}
+                                                />
+                                            ))}
+                                        </div>
+                                    </section>
+                                )}
                                 <ConfigForm<"events">
                                     {...card}
                                     title={`Event capacity ${event.name}`}

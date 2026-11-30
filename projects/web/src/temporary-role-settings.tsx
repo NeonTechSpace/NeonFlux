@@ -6,7 +6,7 @@ import {
 import type { TemporaryRoleProblem } from "@neonflux/contracts/temporary-roles"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { durationText, durationValue, idsValue } from "./configuration-values"
+import { durationText, durationValue, idValue, idsValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
@@ -74,30 +74,86 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
             <section className="panel" aria-labelledby="temporary-grants">
                 <h2 id="temporary-grants">Active temporary roles</h2>
                 <p className="muted">
-                    Staff with Manage roles give a role for a set time in chat with !temprole add @member @role 7d, and
-                    renew, shorten or end it with !temprole set and remove. NeonFlux removes each role when its time
-                    ends
+                    Staff with Manage roles give a role for a set time here or in chat with !temprole add @member @role
+                    7d, and renew, shorten or end it with !temprole set and remove. NeonFlux removes each role when its
+                    time ends
                 </p>
                 {data.grants.length ? (
-                    <ul>
+                    <div className="role-section">
                         {data.grants.map((grant) => (
-                            <li key={grant.grantId}>
-                                {`Member ${grant.userId}: ${roleName(grant.roleId)}, `}
-                                {grant.problem ? (
-                                    // NeonFlux tries a grant again only once it has ended, except one that waits for its member
-                                    <strong>
-                                        {grant.endsAt > now && grant.problem === "waiting"
-                                            ? `ends ${localTime(grant.endsAt)}. ${problems.waiting}`
-                                            : grant.endsAt > now
-                                              ? `ends ${localTime(grant.endsAt)} and needs attention. ${problems[grant.problem]}`
-                                              : `ended ${localTime(grant.endsAt)} and not removed yet. ${problems[grant.problem]}`}
-                                    </strong>
-                                ) : (
-                                    `ends ${localTime(grant.endsAt)}`
-                                )}
-                            </li>
+                            <details key={grant.grantId}>
+                                <summary>
+                                    {`Member ${grant.userId}: ${roleName(grant.roleId)}, `}
+                                    {grant.problem ? (
+                                        // NeonFlux tries a grant again only once it has ended, except one that waits for its member
+                                        <strong>
+                                            {grant.endsAt > now && grant.problem === "waiting"
+                                                ? `ends ${localTime(grant.endsAt)}. ${problems.waiting}`
+                                                : grant.endsAt > now
+                                                  ? `ends ${localTime(grant.endsAt)} and needs attention. ${problems[grant.problem]}`
+                                                  : `ended ${localTime(grant.endsAt)} and not removed yet. ${problems[grant.problem]}`}
+                                        </strong>
+                                    ) : (
+                                        `ends ${localTime(grant.endsAt)}`
+                                    )}
+                                </summary>
+                                <div className="role-section">
+                                    <ConfigForm<"temproles">
+                                        {...common}
+                                        draftKey={`grant-set:${grant.grantId}`}
+                                        title={`Change duration for member ${grant.userId}`}
+                                        description={`Replace the remaining time of ${roleName(grant.roleId)} from now. Needs Manage roles and a role ranked above it`}
+                                        submitLabel="Change duration"
+                                        resetAfterApplied
+                                        snapshot={{ revision, values: { duration: "" }, context: grant.endsAt }}
+                                        operation={(values) => ({
+                                            type: "set",
+                                            userId: grant.userId,
+                                            roleId: grant.roleId,
+                                            durationSeconds: durationValue(
+                                                values.duration,
+                                                TEMPORARY_ROLE_MIN_SECONDS,
+                                                TEMPORARY_ROLE_MAX_SECONDS,
+                                                "duration",
+                                                { rangeText: "from 1 minute to 100 years" },
+                                            ),
+                                        })}
+                                        fields={(values, edit, disabled) => (
+                                            <label>
+                                                New duration
+                                                <input
+                                                    required
+                                                    maxLength={16}
+                                                    value={String(values.duration)}
+                                                    disabled={disabled}
+                                                    onChange={(event) => edit("duration", event.target.value)}
+                                                />
+                                                <span className="field-help">
+                                                    Use s, m, h, d or w, such as 30m, 12h, 7d or 2w, from 1 minute to
+                                                    100 years
+                                                </span>
+                                            </label>
+                                        )}
+                                    />
+                                    <ConfigForm<"temproles">
+                                        {...common}
+                                        draftKey={`grant-remove:${grant.grantId}`}
+                                        title={`Remove ${roleName(grant.roleId)} from member ${grant.userId}`}
+                                        description="End this temporary role grant early and remove the role from the member. Needs Manage roles and a role ranked above it"
+                                        submitLabel="Remove grant"
+                                        submitUnchanged
+                                        snapshot={{ revision, values: {}, context: grant.endsAt }}
+                                        operation={() => ({
+                                            type: "remove",
+                                            userId: grant.userId,
+                                            roleId: grant.roleId,
+                                        })}
+                                        fields={() => null}
+                                    />
+                                </div>
+                            </details>
                         ))}
-                    </ul>
+                    </div>
                 ) : (
                     <p>No temporary roles are active</p>
                 )}
@@ -105,6 +161,61 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
                     <p className="muted">Showing the 100 that end first. !temprole list pages through all of them</p>
                 )}
             </section>
+            <ConfigForm<"temproles">
+                {...common}
+                title="Grant temporary role"
+                description="Give a role to a member for a set time. Leave duration empty to use the role's configured default duration. Needs Manage roles and a role ranked above the target role"
+                submitLabel="Grant temporary role"
+                resetAfterApplied
+                snapshot={{ revision, values: { userId: "", roleId: "[]", duration: "" } }}
+                operation={(values) => {
+                    const userId = idValue(values.userId, "member ID")
+                    const [roleId] = idsValue(values.roleId, 1, "role")
+                    if (!roleId) throw new FormInputError("Choose a role")
+                    const durationSeconds = temporaryDuration(values.duration, "duration")
+                    return {
+                        type: "add",
+                        userId,
+                        roleId,
+                        ...(durationSeconds !== null ? { durationSeconds } : {}),
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <label>
+                            Member ID
+                            <input
+                                required
+                                inputMode="numeric"
+                                maxLength={19}
+                                value={String(values.userId)}
+                                disabled={disabled}
+                                onChange={(event) => edit("userId", event.target.value)}
+                            />
+                        </label>
+                        <SearchPicker
+                            {...picks}
+                            label="Grant role"
+                            options={roles}
+                            value={JSON.parse(String(values.roleId)) as string[]}
+                            disabled={disabled}
+                            onChange={(next) => edit("roleId", JSON.stringify(next))}
+                        />
+                        <label>
+                            Grant duration (optional)
+                            <input
+                                maxLength={16}
+                                value={String(values.duration)}
+                                disabled={disabled}
+                                onChange={(event) => edit("duration", event.target.value)}
+                            />
+                            <span className="field-help">
+                                Use s, m, h, d or w, such as 30m, 12h, 7d or 2w, from 1 minute to 100 years
+                            </span>
+                        </label>
+                    </>
+                )}
+            />
             {data.settings.roles.map((row) => {
                 const { card } = rowCard(common, props.removedDefinitions, `role:${row.roleId}`)
                 return (

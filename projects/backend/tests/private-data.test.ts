@@ -453,6 +453,11 @@ test("timeline-unmask enforces live role/owner authorization, validates caseNos 
     const { t, view, ready, record, audit } = await fixture()
     await setRole(t, "40")
     await t.run(async (ctx) => {
+        const ms = await ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", "10"))
+            .unique()
+        if (ms) await ctx.db.patch(ms._id, { nextCaseNo: 2, nextAppealNo: 2 })
         await ctx.db.insert("moderationCases", {
             serverId: "10",
             caseNo: 1,
@@ -541,4 +546,270 @@ test("timeline-unmask enforces live role/owner authorization, validates caseNos 
     assert.equal(entries[0]!.setting, "Timeline unmask")
     assert.equal(entries[0]!.summary, "Unmasked 2 cases in timeline")
     assert.ok(!JSON.stringify(entries).includes("Synthetic unmasked reason"))
+})
+
+test("Private case and appeal actions enforce privateDataRoleId plus staff/owner authority, exclude dashboardConfiguration, deliver case-void grants and keep audit free of private text", async () => {
+    const { t, args, view, record, audit } = await fixture()
+    await setRole(t, "40")
+    // Configure cases staff role "41" and appeals staff role "42"
+    const setupStaff = await botCall(t, "/moderation/manage", {
+        serverId: "10",
+        messageId: "3001",
+        createdAt: now,
+        actor: owner,
+        operation: { type: "settings", patch: { staffRoleIds: { cases: ["41"], appeals: ["42"] } } },
+    })
+    assert.equal(setupStaff.status, 200)
+    await t.run(async (ctx) => {
+        const ms = await ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", "10"))
+            .unique()
+        if (ms) await ctx.db.patch(ms._id, { nextCaseNo: 2, nextAppealNo: 2 })
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 1,
+            sourceId: "3010",
+            action: "warn",
+            origin: "manual",
+            actorId: "99",
+            targetId: "55",
+            reason: "Secret warning reason",
+            createdAt: now,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+            outcome: "succeeded",
+            logOutcome: "none",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+        })
+        await ctx.db.insert("moderationAppeals", {
+            serverId: "10",
+            appealNo: 1,
+            caseNo: 1,
+            userId: "55",
+            text: "Secret member appeal body",
+            createdAt: now,
+            status: "open",
+            erased: false,
+        })
+    })
+    // Pass private access check for non-owner user "20" holding privateDataRoleId "40"
+    await view()
+    await record(member(["40"]))
+
+    // Queue case-reason and verify workDispatch wakes "private", NOT "configuration", and dashboardConfiguration.ready excludes it
+    const q1 = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000101",
+        operation: { type: "case-reason", caseNo: 1, reason: "Updated confidential reason" },
+    })
+    assert.equal(q1.status, "queued")
+    const configReady = await (await botCall(t, "/dashboard-configuration/ready", { serverId: "10" })).json()
+    assert.equal(configReady.jobs.length, 0)
+    const privateReady = await (await botCall(t, "/private-data/ready", { serverId: "10" })).json()
+    assert.equal(privateReady.actions?.length, 1)
+    assert.equal(privateReady.actions[0].id, q1.jobId)
+
+    // Timed-out actor is refused
+    const timedOutRes = await (
+        await botCall(t, "/private-data/execute", {
+            originServerId: "10",
+            serverId: "10",
+            jobId: q1.jobId,
+            actorId: "20",
+            observedAt: now,
+            actor: {
+                originServerId: "10",
+                userId: "20",
+                roleIds: ["40", "41"],
+                isOwner: false,
+                isAdministrator: false,
+                nativePermissionAuthorized: true,
+            },
+            present: true,
+            actorTimedOut: true,
+        })
+    ).json()
+    assert.equal(timedOutRes.recorded, true)
+    assert.match((await t.query(api.privateData.access, args)).actions?.[0]?.error ?? "", /Timed-out/)
+
+    // Manager WITHOUT privateDataRoleId "40" is refused even with Administrator
+    const qNoPrivate = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000102",
+        operation: { type: "case-reason", caseNo: 1, reason: "Updated confidential reason" },
+    })
+    assert.equal(qNoPrivate.status, "queued")
+    await botCall(t, "/private-data/execute", {
+        originServerId: "10",
+        serverId: "10",
+        jobId: qNoPrivate.jobId,
+        actorId: "20",
+        observedAt: now,
+        actor: {
+            originServerId: "10",
+            userId: "20",
+            roleIds: ["41"],
+            isOwner: false,
+            isAdministrator: true,
+            nativePermissionAuthorized: true,
+        },
+        present: true,
+        actorTimedOut: false,
+    })
+    assert.match((await t.query(api.privateData.access, args)).actions?.[0]?.error ?? "", /private data role/)
+
+    // Non-admin holding privateDataRoleId "40" + cases role "41" succeeds on case-reason and case-void (returning log grant)
+    const qReason = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000103",
+        operation: { type: "case-reason", caseNo: 1, reason: "Updated confidential reason" },
+    })
+    assert.equal(qReason.status, "queued")
+    const rReason = await (
+        await botCall(t, "/private-data/execute", {
+            originServerId: "10",
+            serverId: "10",
+            jobId: qReason.jobId,
+            actorId: "20",
+            observedAt: now,
+            actor: {
+                originServerId: "10",
+                userId: "20",
+                roleIds: ["40", "41"],
+                isOwner: false,
+                isAdministrator: false,
+                nativePermissionAuthorized: true,
+            },
+            present: true,
+            actorTimedOut: false,
+        })
+    ).json()
+    assert.equal(rReason.recorded, true)
+    assert.equal(rReason.grant, undefined)
+
+    const qVoid = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000104",
+        operation: { type: "case-void", caseNo: 1 },
+    })
+    assert.equal(qVoid.status, "queued")
+    const rVoid = await (
+        await botCall(t, "/private-data/execute", {
+            originServerId: "10",
+            serverId: "10",
+            jobId: qVoid.jobId,
+            actorId: "20",
+            observedAt: now,
+            actor: {
+                originServerId: "10",
+                userId: "20",
+                roleIds: ["40", "41"],
+                isOwner: false,
+                isAdministrator: false,
+                nativePermissionAuthorized: true,
+            },
+            present: true,
+            actorTimedOut: false,
+        })
+    ).json()
+    assert.equal(rVoid.recorded, true)
+    assert.equal(rVoid.grant?.action, "log")
+    assert.equal(rVoid.grant?.sourceId, "private:1")
+
+    // Appeal approval needs privateDataRoleId "40" + appeals role "42"
+    const qAppeal = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000105",
+        operation: { type: "appeal-approve", appealNo: 1, reason: "Confidential appeal approval note" },
+    })
+    assert.equal(qAppeal.status, "queued")
+    await botCall(t, "/private-data/execute", {
+        originServerId: "10",
+        serverId: "10",
+        jobId: qAppeal.jobId,
+        actorId: "20",
+        observedAt: now,
+        actor: {
+            originServerId: "10",
+            userId: "20",
+            roleIds: ["40", "42"],
+            isOwner: false,
+            isAdministrator: false,
+            nativePermissionAuthorized: true,
+        },
+        present: true,
+        actorTimedOut: false,
+    })
+    assert.equal((await t.query(api.privateData.access, args)).actions?.[0]?.state, "applied")
+
+    // Non-owner cannot case-erase, while owner can
+    const qEraseDenied = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000106",
+        operation: { type: "case-erase", caseNo: 1, confirm: "erase" },
+    })
+    assert.equal(qEraseDenied.status, "queued")
+    await botCall(t, "/private-data/execute", {
+        originServerId: "10",
+        serverId: "10",
+        jobId: qEraseDenied.jobId,
+        actorId: "20",
+        observedAt: now,
+        actor: {
+            originServerId: "10",
+            userId: "20",
+            roleIds: ["40", "41"],
+            isOwner: false,
+            isAdministrator: true,
+            nativePermissionAuthorized: true,
+        },
+        present: true,
+        actorTimedOut: false,
+    })
+    assert.match((await t.query(api.privateData.access, args)).actions?.[0]?.error ?? "", /Owner permission required/)
+
+    const qEraseOwner = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000107",
+        operation: { type: "case-erase", caseNo: 1, confirm: "erase" },
+    })
+    assert.equal(qEraseOwner.status, "queued")
+    await botCall(t, "/private-data/execute", {
+        originServerId: "10",
+        serverId: "10",
+        jobId: qEraseOwner.jobId,
+        actorId: "20",
+        observedAt: now,
+        actor: {
+            originServerId: "10",
+            userId: "20",
+            roleIds: [],
+            isOwner: true,
+            isAdministrator: false,
+            nativePermissionAuthorized: true,
+        },
+        present: true,
+        actorTimedOut: false,
+    })
+    assert.equal((await t.query(api.privateData.access, args)).actions?.[0]?.state, "applied")
+
+    // Audit entries have feature "private-data", ZERO private text, and ZERO metadataLogRecords Bot Config mirroring
+    const entries = await audit()
+    const actionEntries = entries.filter((entry) => entry.kind === "setting" && entry.feature === "private-data")
+    assert.deepEqual(actionEntries.map((entry) => entry.setting).sort(), [
+        "appeal-approve",
+        "case-erase",
+        "case-reason",
+        "case-void",
+    ])
+    const serialized = JSON.stringify(entries)
+    assert.ok(!serialized.includes("Updated confidential reason"))
+    assert.ok(!serialized.includes("Confidential appeal approval note"))
+    assert.ok(!serialized.includes("Secret warning reason"))
+    const mirrored = await t.run((ctx) => ctx.db.query("metadataLogRecords").take(50))
+    assert.ok(!mirrored.some((row) => JSON.stringify(row).includes("private-data")))
 })

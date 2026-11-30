@@ -123,7 +123,7 @@ export async function recordAudit(
             ...(detail.more ? { more: detail.more } : {}),
             expiresAt,
         })
-    if (redacted.kind === "setting" && options?.mirror !== false) {
+    if (redacted.kind === "setting" && redacted.feature !== "private-data" && options?.mirror !== false) {
         const fluxer = projectAuditForFluxer(redacted)
         const admitted = await admitMetadata(
             ctx,
@@ -239,10 +239,14 @@ const BOOKKEEPING = new Set([
 // autoresponders, may share a name, so their kind is part of it
 const IDENTITY = [
     "giveawayNo",
+    "suggestionNo",
+    "postNo",
     "youtubeChannelId",
     "twitchChannelId",
     "accountId",
+    "userId:roleId",
     "kind:name",
+    "categoryName",
     "name",
     "kind",
     "route",
@@ -356,6 +360,8 @@ export function operationLabel(operation: unknown): string {
         "eventNo",
         "scheduleNo",
         "giveawayNo",
+        "suggestionNo",
+        "postNo",
         "userId",
     ]
         .map((key) => named[key])
@@ -370,7 +376,7 @@ export function operationLabel(operation: unknown): string {
 
 // Operations whose effect lives outside the stored snapshot (such as Fluxer role order or an explicit reset) still record an entry
 const EXPLICIT_AUDIT_FEATURES = new Set<DashboardAuditFeature>(["memberlist"])
-const EXPLICIT_AUDIT_OPERATIONS = new Set(["reset", "reset-server", "reset-member", "restore"])
+const EXPLICIT_AUDIT_OPERATIONS = new Set(["reset", "reset-server", "reset-member", "adjust", "restore"])
 
 function operationType(operation: unknown): string | undefined {
     const op = record(operation)

@@ -16,6 +16,7 @@ import { jailSetupContext } from "./jailDomain.ts"
 import { rightsOperation } from "./rightsDomain.ts"
 import { rightsOwnerOnly } from "@neonflux/contracts/rights"
 import { validateEventCalendar } from "./eventsDomain.ts"
+import { resolveCivilInstant } from "./civilDomain.ts"
 import { cleanupContext } from "./cleanupDomain.ts"
 import { cleanupAuthority } from "./cleanupStore.ts"
 import { ticketContext } from "./ticketDomain.ts"
@@ -82,9 +83,56 @@ export async function configurationNativeTarget(
         add(op.allowRoleIds, roles)
         add(op.blockRoleIds, roles)
     }
-    // Clearing a deleted role's defaults needs no proof that the role exists
-    if (family === "temproles" && (op.defaultSeconds !== null || op.maxSeconds !== null))
-        roles.add(requireId(op.roleId))
+    // Clearing a deleted role's defaults needs no proof that the role exists. Member grants need Manage roles, and
+    // add/set check the member and role fresh while remove still works after a role is deleted
+    if (family === "temproles") {
+        if (op.type === "role") {
+            if (op.defaultSeconds !== null || op.maxSeconds !== null) roles.add(requireId(op.roleId))
+        } else {
+            target.requiresManageRoles = true
+            if (op.type === "add" || op.type === "set") {
+                target.userId = requireId(op.userId)
+                roles.add(requireId(op.roleId))
+            }
+        }
+    }
+    if (family === "publishing") {
+        if (op.type === "edit") {
+            const postRow = await ctx.db
+                .query("publishingPosts")
+                .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", Number(op.postNo)))
+                .unique()
+            const draftRow = await ctx.db
+                .query("publishingDrafts")
+                .withIndex("by_server_kind_name", (q) =>
+                    q
+                        .eq("serverId", serverId)
+                        .eq("kind", op.kind as "draft" | "template")
+                        .eq("name", String(op.name).trim().toLowerCase()),
+                )
+                .unique()
+            if (postRow) {
+                target.channelId = postRow.channelId
+                target.hasEmbed = !draftRow || draftRow.content.embed !== undefined
+            }
+            target.requiresOwnerAdmin = true
+        } else if (op.type === "resolve") {
+            target.requiresOwnerAdmin = true
+            if (op.outcome === "sent") {
+                const postRow = await ctx.db
+                    .query("publishingPosts")
+                    .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", Number(op.postNo)))
+                    .unique()
+                const attempt = postRow?.attemptId ? await ctx.db.get(postRow.attemptId) : null
+                const messageId =
+                    typeof op.messageId === "string"
+                        ? requireId(op.messageId)
+                        : (attempt?.messageId ?? postRow?.messageId)
+                if (postRow && messageId)
+                    target.publishingPost = { channelId: postRow.channelId, messageId, botId: postRow.botId }
+            }
+        }
+    }
     if (family === "leveling") {
         add(patch.onlyChannelIds, channels)
         add(patch.excludedChannelIds, channels)
@@ -93,6 +141,8 @@ export async function configurationNativeTarget(
         if (patch.levelUp && typeof object(patch.levelUp).channelId === "string")
             channels.add(requireId(object(patch.levelUp).channelId))
         if (Array.isArray(op.mappings)) op.mappings.forEach((map) => roles.add(requireId(object(map).roleId)))
+        if (op.type === "adjust" || op.type === "reset-member" || op.type === "reset-server")
+            target.requiresOwnerAdmin = true
     }
     if (family === "tickets") {
         const current =
@@ -113,6 +163,12 @@ export async function configurationNativeTarget(
             add(fields.supportRoleIds ?? current?.config.supportRoleIds ?? [], roles)
             if (fields.supportRoleIds !== undefined && !sameIds(fields.supportRoleIds, current?.config.supportRoleIds))
                 staffChange = true
+        }
+        if (op.type === "panel-post") {
+            channels.add(requireId(op.channelId))
+            target.requiresOwnerAdmin = true
+        } else if (op.type === "panel-remove") {
+            target.requiresOwnerAdmin = true
         }
     }
     if (family === "greetings" && !configurationCritical(family, raw)) {
@@ -151,12 +207,16 @@ export async function configurationNativeTarget(
             template?: { name: string; revision: number }
             content?: { embed?: unknown }
             configured?: boolean
+            calendar?: { zone: string; durationMinutes?: number }
         } | null = null
-        if (family === "events" && op.eventNo !== undefined)
+        if (family === "events" && op.eventNo !== undefined) {
             saved = await ctx.db
                 .query("events")
                 .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("eventNo", Number(op.eventNo)))
                 .unique()
+            if (op.type === "move" && saved?.calendar?.durationMinutes !== undefined)
+                target.eventMove = { zone: saved.calendar.zone, durationMinutes: saved.calendar.durationMinutes }
+        }
         if (family === "schedules" && op.scheduleNo !== undefined)
             saved = await ctx.db
                 .query("schedules")
@@ -284,7 +344,8 @@ export async function configurationNativeTarget(
     if (
         op.type === "policy-delete" ||
         op.type === "forget" ||
-        (family === "suggestions" && op.type === "configure" && op.channelId === null) ||
+        (family === "suggestions" && (op.type === "status" || (op.type === "configure" && op.channelId === null))) ||
+        (family === "events" && op.type === "move") ||
         (family === "moderation" && patch.defcon !== undefined) ||
         (family === "memberlist" && op.type === "reset") ||
         family === "onboarding" ||
@@ -410,11 +471,57 @@ export async function configurationNativeOperation(
             !context.botAuthorized
         )
             fail(403, "Current administrator and destination required")
+    } else if (family === "publishing" && op.type === "edit" && target.channelId) {
+        context = composerContext(input.context)
+        if (
+            context.actor.userId !== input.actorId ||
+            context.channelId !== target.channelId ||
+            !administrator(context.actor) ||
+            !context.actor.nativePermissionAuthorized ||
+            !context.actorAuthorized ||
+            !context.botAuthorized
+        )
+            fail(403, "Current administrator and destination required")
     } else if (family === "greetings" && target.channelId) {
         context = composerContext(input.context)
         if (context.actor.userId !== input.actorId || context.channelId !== target.channelId || !context.botAuthorized)
             fail(403, "Greeting destination unavailable")
     } else if (input.context !== undefined) fail(400, "Unexpected native context")
+    if (family === "temproles" && (op.type === "add" || op.type === "set")) {
+        if (!input.temporaryMember) fail(403, "Temporary role member context required")
+        op.context = input.temporaryMember
+    } else if (input.temporaryMember !== undefined) fail(400, "Unexpected temporary role member context")
+    if (family === "tickets" && op.type === "panel-post") {
+        if (!input.ticketPanelPost || input.ticketPanelPost.channelId !== op.channelId)
+            fail(403, "Ticket panel post proof required")
+        op.messageId = input.ticketPanelPost.messageId
+    } else if (input.ticketPanelPost !== undefined) fail(400, "Unexpected ticket panel post")
+    if (family === "publishing" && op.type === "resolve" && op.outcome === "sent") {
+        if (!input.verifiedPublishing) fail(403, "Verified publishing message required")
+        if (op.messageId !== undefined && input.verifiedPublishing.messageId !== op.messageId)
+            fail(409, "Publishing message mismatch")
+        op.messageId = input.verifiedPublishing.messageId
+        op.channelId = input.verifiedPublishing.channelId
+        op.botId = input.verifiedPublishing.botId
+        op.content = input.verifiedPublishing.content
+    } else if (input.verifiedPublishing !== undefined) fail(400, "Unexpected publishing verification")
+    if (family === "events" && op.type === "move") {
+        if (!target.eventMove || !input.eventDate) fail(403, "Resolved event date required")
+        const resolved = resolveCivilInstant(
+            String(op.localMinute),
+            target.eventMove.zone,
+            op.fold as "reject" | "earlier" | "later",
+        )
+        if (
+            input.eventDate.localMinute !== String(op.localMinute) ||
+            input.eventDate.startsAt !== resolved.instantAt ||
+            input.eventDate.offsetMinutes !== resolved.offsetMinutes ||
+            input.eventDate.endsAt - input.eventDate.startsAt !== target.eventMove.durationMinutes * 60000
+        )
+            fail(403, "Resolved event date mismatch")
+        op.date = input.eventDate
+        delete op.localMinute
+    } else if (input.eventDate !== undefined) fail(400, "Unexpected event date proof")
     if (family === "cleanup" && target.ownerId && target.channelId && context)
         await cleanupAuthority(
             ctx,

@@ -14,8 +14,8 @@ function unique<T>(rows: T[], key: (row: T) => string): T[] {
 type FamilyData<F extends DashboardConfigurationFamily> = Extract<DashboardConfigurationSnapshot, { family: F }>["data"]
 type RowIdentities = {
     [F in DashboardConfigurationFamily]?: {
-        [K in keyof FamilyData<F> & DashboardConfigurationCollection]: (
-            row: FamilyData<F>[K] extends readonly (infer Row)[] ? Row : never,
+        [K in keyof FamilyData<F> & DashboardConfigurationCollection]?: (
+            row: NonNullable<FamilyData<F>[K]> extends readonly (infer Row)[] ? Row : never,
         ) => string
     }
 }
@@ -23,19 +23,22 @@ type RowIdentities = {
 const rowIdentities = {
     responses: { definitions: (row) => `${row.kind}:${row.name}` },
     moderation: { rules: (row) => `rule:${row.name}`, watchlist: (row) => `watchlist:${row.userId}` },
-    publishing: { drafts: (row) => `${row.kind}:${row.name}` },
+    publishing: { drafts: (row) => `${row.kind}:${row.name}`, posts: (row) => `post:${row.postNo}` },
     tickets: { categories: (row) => row.name },
     milestones: { routes: (row) => row.kind },
+    suggestions: { suggestions: (row) => `suggestion:${row.suggestionNo}` },
     cleanup: { policies: (row) => row.channelId },
     events: { events: (row) => String(row.eventNo) },
     schedules: { schedules: (row) => String(row.scheduleNo) },
+    giveaways: { giveaways: (row) => `giveaway:${row.giveawayNo}` },
 } satisfies RowIdentities
 /** The identities of a family's paged collections, by collection name */
 export const identitiesOf = (family: DashboardConfigurationFamily) =>
     // oxlint-disable-next-line typescript/no-explicit-any -- Each family's rows have their own type, and only any lets a parameter accept all of them
     (rowIdentities as Partial<Record<string, Record<string, (row: any) => string>>>)[family]
 /** A snapshot's data by collection name */
-const collectionsOf = (snapshot: DashboardConfigurationSnapshot) => snapshot.data as Record<string, unknown[]>
+const collectionsOf = (snapshot: DashboardConfigurationSnapshot) =>
+    snapshot.data as Record<string, unknown[] | undefined>
 function mergePages(
     first: DashboardConfigurationSnapshot,
     all: DashboardConfigurationSnapshot[],
@@ -43,11 +46,13 @@ function mergePages(
     const identities = identitiesOf(first.family)
     if (!identities) return first
     const data = { ...first.data } as Record<string, unknown[]>
-    for (const [collection, identity] of Object.entries(identities))
-        data[collection] = unique(
-            all.flatMap((page) => (page.family === first.family ? collectionsOf(page)[collection]! : [])),
+    for (const [collection, identity] of Object.entries(identities)) {
+        const merged = unique(
+            all.flatMap((page) => (page.family === first.family ? (collectionsOf(page)[collection] ?? []) : [])),
             identity,
         )
+        if (merged.length || collectionsOf(first)[collection] !== undefined) data[collection] = merged
+    }
     return { ...first, data } as DashboardConfigurationSnapshot
 }
 /** The most later pages of one collection that stay loaded and live beside the first page. Loading another drops the earliest of them */

@@ -18,6 +18,8 @@ import {
     type DashboardConfigurationReadyResult,
 } from "@neonflux/contracts/dashboard"
 import type { EventsDeliveryGrant, EventsContext } from "@neonflux/contracts/events"
+import type { PublishingGrant } from "@neonflux/contracts/publishing-base"
+import type { TemporaryRoleGrant } from "@neonflux/contracts/temporary-roles"
 import type { TicketPanel } from "@neonflux/contracts/tickets"
 import type {
     DashboardConfigurationQueueResult,
@@ -45,6 +47,7 @@ import { applyModerationConfiguration } from "./moderation.ts"
 import { applyPublishingConfiguration } from "./publishing.ts"
 import { applyGreetingConfiguration } from "./greetings.ts"
 import { applyTicketConfiguration } from "./tickets.ts"
+import { findCategory } from "./ticketStore.ts"
 import { applyLevelingConfiguration } from "./leveling.ts"
 import { applyMilestonesManagement } from "./milestones.ts"
 import { applySuggestionsConfiguration } from "./suggestions.ts"
@@ -94,9 +97,15 @@ function randomClaimToken(): string {
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-// Website member requests share the table and have their own workers, see rolePicker.ts and memberContent.ts
-const memberFamily = (family: string): family is "member" | "member-showcase" | "member-profile" | "member-voice" =>
-    family === "member" || family === "member-showcase" || family === "member-profile" || family === "member-voice"
+// Website member requests and private case actions share the table and have their own workers, see rolePicker.ts, memberContent.ts and privateData.ts
+const memberFamily = (
+    family: string,
+): family is "member" | "member-showcase" | "member-profile" | "member-voice" | "private-action" =>
+    family === "member" ||
+    family === "member-showcase" ||
+    family === "member-profile" ||
+    family === "member-voice" ||
+    family === "private-action"
 export function publicConfigurationJob(row: Doc<"dashboardConfigurationJobs">): DashboardConfigurationJob {
     return {
         id: row._id,
@@ -331,7 +340,7 @@ export const ready = serviceQuery({
     handler: async (ctx, { request }): Promise<DashboardConfigurationReadyResult> => {
         const input = decode(DashboardReadyRequest, request),
             now = Date.now()
-        // Member requests have their own bounded queue and worker route, see rolePicker.ts
+        // Member requests and private actions have their own bounded queues and worker routes, see rolePicker.ts and privateData.ts
         const rows = await ctx.db
             .query("dashboardConfigurationJobs")
             .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "queued"))
@@ -341,6 +350,7 @@ export const ready = serviceQuery({
                     q.neq(q.field("family"), "member-showcase"),
                     q.neq(q.field("family"), "member-profile"),
                     q.neq(q.field("family"), "member-voice"),
+                    q.neq(q.field("family"), "private-action"),
                 ),
             )
             .take(4)
@@ -389,13 +399,16 @@ async function applyOperation(
         case "moderation":
             return applyModerationConfiguration(ctx, serverId, op, now)
         case "publishing":
-            return applyPublishingConfiguration(ctx, serverId, op, now)
+            return applyPublishingConfiguration(ctx, serverId, op, now, identity, context as EventsContext | undefined)
         case "greetings":
             return applyGreetingConfiguration(ctx, serverId, op, now)
         case "tickets":
             return applyTicketConfiguration(ctx, serverId, op)
         case "leveling":
-            return applyLevelingConfiguration(ctx, serverId, op, now)
+            return applyLevelingConfiguration(ctx, serverId, op, now, {
+                actorId: identity.actorId,
+                createdAt: identity.createdAt,
+            })
         case "milestones":
             return applyMilestonesManagement(ctx, identity, context as EventsContext | undefined, op, now)
         case "suggestions":
@@ -439,7 +452,7 @@ async function applyOperation(
         case "memberlist":
             return {}
         case "temproles":
-            return applyTemporaryRoleConfiguration(ctx, serverId, op)
+            return applyTemporaryRoleConfiguration(ctx, serverId, op, identity.actorId, now)
         // Invite jobs carry the list the bot read after it revoked or refreshed, see configurationNative.ts
         case "alerts":
             return applyAlertsManagement(
@@ -644,10 +657,16 @@ export const claim = serviceMutation({
             claimToken,
         })
         const link = job.family === "sidebar" ? await readSidebarLink(ctx, job.serverId) : null
+        const op = object(resolved.operation)
+        const category =
+            job.family === "tickets" && op.type === "panel-post"
+                ? await findCategory(ctx, job.serverId, String(op.categoryName).trim().toLowerCase())
+                : null
         return {
             job: publicConfigurationJob((await ctx.db.get(job._id))!),
             claimToken,
             ...(link ? { channelId: link.channelId } : {}),
+            ...(category ? { categoryDescription: category.config.description } : {}),
         }
     },
 })
@@ -694,12 +713,22 @@ export const execute = serviceMutation({
                       () => apply(ctx, job, resolved.operation, input, change),
                   )
         await ctx.db.patch(job._id, { state: "applied", leaseExpiresAt: undefined, claimToken: undefined })
-        // Only event jobs return a grant, the card post of a published event, and only a ticket category delete a panel
         return {
             job: publicConfigurationJob((await ctx.db.get(job._id))!),
-            ...("grant" in result && result.grant ? { grant: result.grant as EventsDeliveryGrant } : {}),
+            ...(family === "events" && "grant" in result && result.grant
+                ? { grant: result.grant as EventsDeliveryGrant }
+                : {}),
+            ...(family === "publishing" && "grant" in result && result.grant
+                ? { publishingGrant: result.grant as PublishingGrant }
+                : {}),
             ...(family === "tickets" && "panel" in result && result.panel
                 ? { ticketPanel: result.panel as TicketPanel }
+                : {}),
+            ...(family === "tickets" && "replaced" in result && result.replaced
+                ? { replacedTicketPanel: result.replaced as TicketPanel }
+                : {}),
+            ...(family === "temproles" && "grant" in result && result.grant
+                ? { temporaryGrant: result.grant as TemporaryRoleGrant }
                 : {}),
         }
     },
@@ -710,7 +739,8 @@ export const failJob = serviceMutation({
         const input = decode(DashboardConfigurationFailRequest, request),
             id = ctx.db.normalizeId("dashboardConfigurationJobs", input.jobId),
             job = id ? await ctx.db.get(id) : null
-        if (!job || job.serverId !== input.serverId) fail(403, "Configuration grant mismatch")
+        if (!job || job.serverId !== input.serverId || memberFamily(job.family))
+            fail(403, "Configuration grant mismatch")
         // The bot names the fix when it knows it, such as a forum without room for the suggestion status tags
         if (job.state === "queued")
             await ctx.db.patch(job._id, {
@@ -744,13 +774,13 @@ export async function dashboardConfigurationPublishingFence(
         job = id ? await ctx.db.get(id) : null
     if (
         !job ||
-        job.family !== "events" ||
+        (job.family !== "events" && job.family !== "publishing") ||
         job.serverId !== attempt.serverId ||
         job.actorId !== input.actorId ||
         job.createdAt !== attempt.source.createdAt ||
         job.state !== "applied" ||
         !(await liveGrant(ctx, job)) ||
-        (await configurationRevision(ctx, job.serverId, "events")) !== job.expectedConfigRevision + 1
+        (await configurationRevision(ctx, job.serverId, job.family)) !== job.expectedConfigRevision + 1
     )
         fail(403, "Configuration publishing permission expired or changed")
 }

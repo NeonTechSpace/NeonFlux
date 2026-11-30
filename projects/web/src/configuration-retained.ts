@@ -14,8 +14,8 @@ interface List {
 }
 /* oxlint-enable typescript/no-explicit-any */
 const top = (key: string, identity: List["identity"]): List => ({
-    rows: (data) => data[key],
-    put: (data, rows) => ({ ...data, [key]: rows }),
+    rows: (data) => data[key] ?? [],
+    put: (data, rows) => (data[key] !== undefined || rows.length ? { ...data, [key]: rows } : data),
     identity,
 })
 const inSettings = (key: string, identity: List["identity"]): List => ({
@@ -36,7 +36,6 @@ const unpaged: Partial<Record<DashboardConfigurationFamily, List[]>> = {
     feeds: [top("subscriptions", (row) => `feed:${row.provider}:${row.accountId}`)],
     counters: [top("counters", (row) => `counter:${row.channelId}`)],
     boards: [top("boards", (row) => `board:${row.name}`)],
-    giveaways: [top("giveaways", (row) => `giveaway:${row.giveawayNo}`)],
 }
 
 /** Adds the rows that left the snapshot back while keep says one of their forms holds an unsaved edit */

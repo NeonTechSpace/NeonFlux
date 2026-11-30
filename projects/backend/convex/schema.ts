@@ -274,6 +274,7 @@ export default defineSchema({
             v.literal("member-showcase"),
             v.literal("member-profile"),
             v.literal("member-voice"),
+            v.literal("private-action"),
         ),
         actorId: v.string(),
         sessionId: v.optional(v.id("dashboardSessions")),
@@ -617,6 +618,8 @@ export default defineSchema({
         planId: v.optional(v.id("backupPlans")),
         // Whether the next refresh also plans the deletion of channels the archive does not hold
         match: v.boolean(),
+        // Reconciles unconfirmed channels of planId without rebuilding the check or running new items
+        reconcile: v.optional(v.literal(true)),
         // A run started from chat, whose outcome the bot posts in the DM when it ends
         notify: v.optional(v.literal(true)),
         // Such a run ended for lack of progress and the bot has not taken its outcome to post yet

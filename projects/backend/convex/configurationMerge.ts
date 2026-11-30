@@ -49,7 +49,11 @@ export async function isDirectCommitEligible(
         target.channelId ||
         target.ownerId ||
         target.parentId !== undefined ||
-        target.requiresOwnerAdmin
+        target.requiresOwnerAdmin ||
+        target.requiresManageRoles ||
+        target.userId !== undefined ||
+        target.eventMove !== undefined ||
+        target.publishingPost !== undefined
     )
         return false
     const raw = object(operation),
@@ -59,8 +63,9 @@ export async function isDirectCommitEligible(
     if (op.calendar !== undefined) return false
     switch (family) {
         case "reminders":
-        case "publishing":
             return true
+        case "publishing":
+            return type !== "edit" && type !== "forget" && type !== "resolve"
         case "responses":
         case "commandrules":
             return true
@@ -96,7 +101,7 @@ export async function isDirectCommitEligible(
                 (type === "action" && op.enabled === false)
             )
         case "temproles":
-            return op.defaultSeconds === null && op.maxSeconds === null
+            return type === "role" && op.defaultSeconds === null && op.maxSeconds === null
         case "giveaways":
             return type === "settings" && typeof patch.requiredRoleId !== "string"
         case "youtube":

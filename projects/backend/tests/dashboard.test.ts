@@ -1891,3 +1891,104 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
     process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = "not-64-hex-chars"
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.sessionToken }), status(503))
 })
+
+test("Dashboard role panel-retire, panel-delete and autorole-retire require adminAuthorized, allow configured withdrawals and expose open withdrawals in roles view", async () => {
+    const t = backend()
+    const { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    const now = Date.now()
+    // Seed a reaction panel + an open withdrawal to verify dashboardViews.roles exposes withdrawals
+    await t.run(async (ctx) => {
+        await ctx.db.insert("rolePanels", {
+            serverId: "10",
+            name: "colors",
+            kind: "reaction",
+            revision: 1,
+            enabled: true,
+            exclusive: false,
+            mappings: [{ emoji: "✅", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+            withdrawing: false,
+        })
+        await ctx.db.insert("roleWithdrawals", {
+            serverId: "10",
+            consumerKey: "panel:colors:1",
+            step: 1,
+            status: "blocked",
+            deletePanel: false,
+            createdAt: now,
+        })
+    })
+    const view = await t.query(api.dashboardViews.roles, { sessionToken, serverId: "10" })
+    assert.equal(view.roles.withdrawals?.length, 1)
+    assert.equal(view.roles.withdrawals?.[0]?.panelName, "colors")
+    assert.equal(view.roles.withdrawals?.[0]?.status, "blocked")
+
+    // Queue panel-retire
+    const queued = await t.action(api.dashboardRoles.queue, {
+        sessionToken,
+        serverId: "10",
+        section: "reaction",
+        requestId: "00000000-0000-4000-8000-000000000201",
+        expectedRevision: view.roles.revision,
+        operation: { type: "panel-retire", name: "colors" },
+    })
+    assert.equal(queued.queued, true)
+    assert(queued.jobId)
+
+    // Execute without adminAuthorized is refused with 403
+    await assert.rejects(
+        t.mutation(internal.dashboardRoles.execute, {
+            request: {
+                serverId: "10",
+                originServerId: "10",
+                jobId: queued.jobId,
+                actorId: "20",
+                managerAuthorized: true,
+                adminAuthorized: false,
+                observedAt: now,
+                roles: [],
+            },
+        }),
+        status(403),
+    )
+
+    // Execute with adminAuthorized transitions to configured
+    const configured = await t.mutation(internal.dashboardRoles.execute, {
+        request: {
+            serverId: "10",
+            originServerId: "10",
+            jobId: queued.jobId,
+            actorId: "20",
+            managerAuthorized: true,
+            adminAuthorized: true,
+            observedAt: now,
+            roles: [],
+        },
+    })
+    assert.equal(configured.job.state, "configured")
+
+    // While configured, roles.manage withdraw is NOT blocked by overlapping active dashboard job check
+    const withdrawn = await t.mutation(internal.roles.manage, {
+        request: {
+            serverId: "10",
+            messageId: "5001",
+            createdAt: now,
+            actor: {
+                originServerId: "10",
+                userId: "20",
+                roleIds: [],
+                isOwner: false,
+                isAdministrator: true,
+                nativePermissionAuthorized: true,
+            },
+            operation: { type: "withdraw", name: "colors", revision: 1 },
+        },
+    })
+    assert.equal(withdrawn.duplicate, false)
+    assert.equal(withdrawn.type, "withdrawal")
+
+    // Completing the withdrawal job marks it applied
+    const completed = await t.mutation(internal.dashboardRoles.complete, {
+        request: { serverId: "10", jobId: queued.jobId },
+    })
+    assert.equal(completed.job.state, "applied")
+})

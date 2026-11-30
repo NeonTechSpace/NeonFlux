@@ -52,6 +52,7 @@ import {
     type LevelingRead,
 } from "./levelingStore.ts"
 import { decode, fail, listsChannel, source } from "./validation.ts"
+import { ringWork } from "./workSignal.ts"
 async function admission(
     ctx: LevelingRead,
     serverId: string,
@@ -256,8 +257,7 @@ export const manage = serviceMutation({
                 fail(409, "Leveling source binding changed")
             return { duplicate: true }
         }
-        const state = await levelingState(ctx, identity.serverId),
-            config = state.config
+        await levelingState(ctx, identity.serverId)
         let result: LevelingManageResult
         if (op.type === "settings" || op.type === "mappings") {
             result = await changeConfiguration(
@@ -272,38 +272,11 @@ export const manage = serviceMutation({
                 },
                 () => applyLevelingConfiguration(ctx, identity.serverId, op, now),
             )
-        } else if (op.type === "adjust" || op.type === "reset-member") {
-            const userId = op.userId,
-                profile = await ensureProfile(ctx, identity.serverId, userId)
-            // Corrections apply in source command order, so a delayed older correction cannot restore a superseded score
-            if (op.type === "adjust" && identity.createdAt < (profile.correctedAt ?? 0))
-                fail(409, "A newer correction was already applied")
-            const xp = op.type === "adjust" ? op.xp : 0
-            const record = await correctProfile(ctx, identity.serverId, config, who.userId, profile, {
-                type: op.type,
-                xp,
-                reason: op.reason,
-                correctedAt: identity.createdAt,
-                ...(op.type === "reset-member" ? { resetAt: now } : {}),
+        } else if (op.type === "adjust" || op.type === "reset-member" || op.type === "reset-server") {
+            result = await applyLevelingConfiguration(ctx, identity.serverId, op, now, {
+                actorId: who.userId,
+                createdAt: identity.createdAt,
             })
-            await queueLeveling(ctx, identity.serverId, userId, now)
-            result = {
-                duplicate: false,
-                type: "profile",
-                profile: publicProfile(config, userId, (await ctx.db.get(profile._id))!),
-                audit: record,
-            }
-        } else if (op.type === "reset-server") {
-            const settings = { ...config, scoreEpoch: advance(config.scoreEpoch) },
-                record = await audit(ctx, identity.serverId, who.userId, {
-                    type: "reset-server",
-                    scoreEpoch: settings.scoreEpoch,
-                    reason: op.reason,
-                })
-            await ctx.db.patch(state._id, { config: settings, resetAt: Math.max(now, state.resetAt ?? 0) })
-            await dropRankCounts(ctx, state)
-            await startLevelingSweep(ctx, identity.serverId)
-            result = { duplicate: false, type: "reset", settings, audit: record }
         } else {
             if (op.userId !== undefined) {
                 if (await readProfile(ctx, identity.serverId, op.userId))
@@ -460,12 +433,13 @@ export const query = serviceQuery({
     },
 })
 
-// Chat, dashboard jobs and presets change settings and role rewards through here
+// Chat, dashboard jobs and presets change settings, role rewards and XP corrections through here
 export async function applyLevelingConfiguration(
     ctx: MutationCtx,
     serverId: string,
     value: unknown,
     now: number,
+    actor?: { actorId: string; createdAt: number },
 ): Promise<LevelingManageResult> {
     const op = decode(LevelingManageOperation, value),
         identity = { serverId },
@@ -476,8 +450,10 @@ export async function applyLevelingConfiguration(
         if (op.expectedRevision !== config.revision) fail(409, "Leveling settings changed")
         const settings = settingsPatch(config, op.patch)
         await ctx.db.patch(state._id, { config: settings })
-        if ((!config.enabled && settings.enabled) || levelingRewardMode(config) !== levelingRewardMode(settings))
+        if ((!config.enabled && settings.enabled) || levelingRewardMode(config) !== levelingRewardMode(settings)) {
             await startLevelingSweep(ctx, identity.serverId)
+            await ringWork(ctx)
+        }
         result = { duplicate: false, type: "settings", settings }
     } else if (op.type === "mappings") {
         if (op.expectedMappingRevision !== config.mappingRevision) fail(409, "Leveling mappings changed")
@@ -507,7 +483,44 @@ export async function applyLevelingConfiguration(
         const settings = { ...config, mappingRevision: advance(config.mappingRevision), mappings }
         await ctx.db.patch(state._id, { config: settings })
         await startLevelingSweep(ctx, identity.serverId)
+        await ringWork(ctx)
         result = { duplicate: false, type: "settings", settings }
+    } else if (op.type === "adjust" || op.type === "reset-member") {
+        if (!actor) fail(403, "Administrator permission required")
+        const userId = op.userId,
+            profile = await ensureProfile(ctx, identity.serverId, userId)
+        // Corrections apply in source order, so a delayed older correction cannot restore a superseded score
+        if (op.type === "adjust" && actor.createdAt < (profile.correctedAt ?? 0))
+            fail(409, "A newer correction was already applied")
+        const xp = op.type === "adjust" ? op.xp : 0
+        const record = await correctProfile(ctx, identity.serverId, config, actor.actorId, profile, {
+            type: op.type,
+            xp,
+            reason: op.reason,
+            correctedAt: actor.createdAt,
+            ...(op.type === "reset-member" ? { resetAt: now } : {}),
+        })
+        await queueLeveling(ctx, identity.serverId, userId, now)
+        await ringWork(ctx)
+        result = {
+            duplicate: false,
+            type: "profile",
+            profile: publicProfile(config, userId, (await ctx.db.get(profile._id))!),
+            audit: record,
+        }
+    } else if (op.type === "reset-server") {
+        if (!actor) fail(403, "Administrator permission required")
+        const settings = { ...config, scoreEpoch: advance(config.scoreEpoch) },
+            record = await audit(ctx, identity.serverId, actor.actorId, {
+                type: "reset-server",
+                scoreEpoch: settings.scoreEpoch,
+                reason: op.reason,
+            })
+        await ctx.db.patch(state._id, { config: settings, resetAt: Math.max(now, state.resetAt ?? 0) })
+        await dropRankCounts(ctx, state)
+        await startLevelingSweep(ctx, identity.serverId)
+        await ringWork(ctx)
+        result = { duplicate: false, type: "reset", settings, audit: record }
     } else fail(400, "Invalid leveling configuration")
     return result
 }

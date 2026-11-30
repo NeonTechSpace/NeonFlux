@@ -1366,6 +1366,16 @@ export function processBackupJobPass(
                 yield* postOutcome(store, config, client, job, plan, failure).pipe(Effect.catch(() => Effect.void))
             return
         }
+        // A website reconcile request checks unconfirmed channel creations and marks the job done
+        if (job.reconcile && job.plan) {
+            const failure = yield* reconcileBackupPlan(store, config, client, job.plan, job.channelId).pipe(
+                Effect.as(undefined),
+                Effect.catch((error) => Effect.succeed(previewFailure(error))),
+            )
+            if (failure) yield* store.previewFailed(config.serverId, job.requestedAt, failure)
+            else yield* store.previewReconciled(config.serverId, job.requestedAt)
+            return
+        }
         if (job.plan) {
             yield* runBackupJob(store, config, client, job, job.plan, syncPanel)
             return

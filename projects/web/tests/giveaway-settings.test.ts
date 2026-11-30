@@ -184,6 +184,40 @@ test("At the running limit the start form says so", () => {
     assert.ok(ui.getByText(/runs the maximum of 25 giveaways/))
 })
 
+test("Giveaway running count reflects server-wide total across pages and exposes pagination", async () => {
+    const pages: Array<{ collection: string; cursor?: string | undefined }> = []
+    const props = {
+        remote: {
+            family: "giveaways",
+            serverId: "2",
+            configRevision: 4,
+            jobs: [],
+            nextCursors: { giveaways: "cursor-page-2" },
+            data: {
+                settings,
+                running: 25,
+                giveaways: [giveaway({ giveawayNo: 30 }), giveaway({ giveawayNo: 29, state: "ended", phase: "done" })],
+            },
+        },
+        connected: true,
+        catalog,
+        loadPage: (collection: string, cursor?: string) => pages.push({ collection, cursor }),
+        queue: async (_operation: DashboardConfigurationOperationMap["giveaways"], revision: number) => ({
+            queued: true,
+            conflict: false,
+            revision,
+            jobId: "job1",
+        }),
+    } as unknown as ConfigSectionProps<"giveaways">
+    const ui = render(createElement(GiveawaySettingsSection, props))
+    assert.ok(ui.getByText(/runs the maximum of 25 giveaways/))
+    assert.equal(ui.queryByRole("region", { name: "Start a giveaway", hidden: true }), null)
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Load more giveaways", hidden: true }))
+    })
+    assert.deepEqual(pages, [{ collection: "giveaways", cursor: "cursor-page-2" }])
+})
+
 test("The reminder section shows only the switch and the limit", async () => {
     const calls: Array<DashboardConfigurationOperationMap["reminders"]> = []
     const props = {

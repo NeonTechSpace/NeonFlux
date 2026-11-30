@@ -116,6 +116,9 @@ export const evaluationKey = (value: Record<string, unknown>): string => canonic
 export const rolesCritical = (op: { type: string; patch?: Record<string, unknown> }) =>
     op.type.startsWith("withdraw") ||
     op.type === "autorole-withdraw" ||
+    op.type === "autorole-retire" ||
+    op.type === "panel-retire" ||
+    op.type === "panel-delete" ||
     (op.type === "settings" &&
         Object.entries(op.patch ?? {}).every(
             ([key, value]) =>

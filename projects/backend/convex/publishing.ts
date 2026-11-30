@@ -15,6 +15,7 @@ import {
 import {
     PublishingConfigurationOperation,
     PublishingDispatchRequest,
+    PublishingManageOperation,
     PublishingManageRequest,
     PublishingObserveRequest,
     PublishingOutcomeRequest,
@@ -23,7 +24,6 @@ import {
     type PublishingDispatchPolicy,
     type PublishingDispatchResult,
     type PublishingDraft,
-    type PublishingManageOperation,
     type PublishingManageResult,
     type PublishingObserveResult,
     type PublishingOutcomeResult,
@@ -646,7 +646,7 @@ export const dispatch = serviceMutation({
             await dashboardMessagePublishingFence(ctx, attempt, input.dashboardContext)
         else if (attempt.source?.type === "dashboard-configuration") {
             await dashboardConfigurationPublishingFence(ctx, attempt, input.dashboardContext)
-            await eventPublishingFence(ctx, attempt, input.eventContext)
+            if (attempt.consumer?.type === "event") await eventPublishingFence(ctx, attempt, input.eventContext)
         } else if (attempt.source?.type === "dashboard-role")
             await dashboardPublishingFence(ctx, attempt, input.dashboardContext)
         else if (input.dashboardContext !== undefined) fail(400, "Unexpected dashboard context")
@@ -1020,7 +1020,100 @@ export async function applyPublishingConfiguration(
     serverId: string,
     value: unknown,
     now: number,
+    identity?: {
+        actorId: string
+        createdAt: number
+        source: { kind: "job"; jobId: Doc<"dashboardConfigurationJobs">["_id"] }
+    },
+    context?: { botId: string; channelId: string; botAuthorized: boolean; actorAuthorized: boolean },
 ): Promise<PublishingManageResult> {
+    const raw = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>
+    if (raw.type === "forget") {
+        const op = decode(PublishingManageOperation, raw)
+        if (op.type !== "forget") fail(400, "Invalid publishing operation")
+        const row = await post(ctx, serverId, op.postNo, op.expectedGeneration)
+        if (row.consumer) fail(409, "Tracked post retained by publishing consumer")
+        await protectedPanelPost(ctx, serverId, row.postNo)
+        await protectedShowcasePost(ctx, serverId, row.postNo)
+        if (
+            await ctx.db
+                .query("publishingAttempts")
+                .withIndex("by_server_post_unresolved", (q) =>
+                    q.eq("serverId", serverId).eq("postNo", row.postNo).eq("unresolved", true),
+                )
+                .first()
+        )
+            fail(409, "Unresolved tracked post preserved")
+        await ctx.db.delete(row._id)
+        return { duplicate: false, type: "forgotten", postNo: row.postNo }
+    }
+    if (raw.type === "resolve") {
+        const op = decode(PublishingManageOperation, raw)
+        if (op.type !== "resolve") fail(400, "Invalid publishing operation")
+        const row = await post(ctx, serverId, op.postNo, op.expectedGeneration)
+        await protectedPanelPost(ctx, serverId, row.postNo)
+        const attempt = row.attemptId ? await ctx.db.get(row.attemptId) : null
+        if (!attempt || attempt.outcome !== "uncertain" || !attempt.unresolved)
+            fail(409, "That post has no unknown outcome to resolve, because it is already known", "REFUSED")
+        const messageId = op.outcome === "sent" ? op.messageId : undefined
+        if (messageId && (attempt.messageId ?? row.messageId ?? messageId) !== messageId)
+            fail(409, "Tracked message changed")
+        if (
+            op.outcome === "sent" &&
+            (op.channelId !== attempt.channelId ||
+                op.botId !== attempt.botId ||
+                !equalPublishingContent(canonicalPublishingContent(op.content), attempt.canonicalContent))
+        )
+            fail(409, "Publishing observation mismatch")
+        await settle(ctx, row, attempt, op.outcome, now, messageId)
+        return { duplicate: false, type: "resolved", post: await publicPost(ctx, (await ctx.db.get(row._id))!) }
+    }
+    if (raw.type === "edit") {
+        if (!identity || !context) fail(403, "Publishing channel permission required")
+        const op = decode(PublishingManageOperation, {
+            ...raw,
+            context: {
+                botId: context.botId,
+                channelId: context.channelId,
+                botAuthorized: context.botAuthorized,
+                actorAuthorized: context.actorAuthorized,
+            },
+        })
+        if (op.type !== "edit") fail(400, "Invalid publishing operation")
+        const current = await state(ctx, serverId)
+        if (!current.enabled) fail(403, "Publishing disabled")
+        const selected = await draft(ctx, serverId, op.kind, op.name, op.expectedRevision)
+        const content = publishingContent(selected.content, true)
+        if (!context.botAuthorized || !context.actorAuthorized) fail(403, "Publishing channel permission required")
+        const existing = await post(ctx, serverId, op.postNo, op.expectedGeneration)
+        if (!(await livePanelPost(ctx, serverId, existing.postNo, existing.messageId)))
+            await protectedPanelPost(ctx, serverId, existing.postNo)
+        await protectedShowcasePost(ctx, serverId, existing.postNo)
+        if (existing.consumer) fail(409, "Tracked post retained by publishing consumer")
+        const previousAttempt = existing.attemptId ? await ctx.db.get(existing.attemptId) : null
+        if (previousAttempt?.unresolved !== false || !existing.messageId || !existing.confirmedCanonicalContent)
+            fail(409, "Tracked post cannot be edited")
+        if (context.channelId !== existing.channelId || context.botId !== existing.botId)
+            fail(409, "Publishing destination changed")
+        const reserved = await reservePublishing(ctx, {
+            serverId,
+            actorId: identity.actorId,
+            botId: context.botId,
+            channelId: context.channelId,
+            sourceId: identity.source.jobId,
+            source: {
+                type: "dashboard-configuration",
+                jobId: identity.source.jobId,
+                family: "publishing",
+                createdAt: identity.createdAt,
+            },
+            provenance: { type: "draft", kind: selected.kind, name: selected.name, revision: selected.revision },
+            content,
+            draft: { kind: selected.kind, name: selected.name, revision: selected.revision },
+            existing,
+        })
+        return { duplicate: false, type: "post", ...reserved }
+    }
     const op = decode(PublishingConfigurationOperation, value),
         current = await state(ctx, serverId)
     if (op.type === "settings") {

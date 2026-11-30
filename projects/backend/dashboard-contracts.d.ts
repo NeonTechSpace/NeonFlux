@@ -33,8 +33,12 @@ export interface DashboardPrivateAccess {
         requestedAt: number
         checkedAt?: number
         validUntil?: number
+        owner?: boolean
     } | null
+    actions?: PrivateDataActionJob[]
 }
+export type DashboardPrivateActionQueueResult =
+    { status: "checking" | "refused" | "failed" } | { status: "queued"; jobId: string }
 /** One view of private data. Every view that returns data is recorded in the audit log */
 export type DashboardPrivateView =
     | { type: "cases"; beforeCaseNo?: number }
@@ -106,6 +110,15 @@ export interface DashboardGeneralView {
     fieldMeta?: Record<string, FieldRevisionMeta>
 }
 /** The prefix is shown in the autorole chat command help */
+export interface DashboardRoleWithdrawalSummary {
+    withdrawalId: string
+    scope: "panel" | "autorole"
+    panelName?: string
+    revision: number
+    deletePanel: boolean
+    status: "pending" | "blocked" | "complete"
+    step: number
+}
 export interface DashboardRolesView {
     serverId: string
     general: { prefix: string }
@@ -113,6 +126,7 @@ export interface DashboardRolesView {
         revision: number
         settings: RolesSettings
         panels: RolesPanel[]
+        withdrawals?: DashboardRoleWithdrawalSummary[]
         jobs: DashboardRoleJob[]
         fieldMeta?: Record<string, FieldRevisionMeta>
     }
@@ -151,6 +165,7 @@ export type DashboardBackupChangedItem = DashboardBackupItem & { changes: Backup
 export interface DashboardBackupRestore {
     state: "queued" | "running" | "waiting" | "done" | "failed"
     failure?: BackupPreviewFailure
+    reconciling?: true
     plan: {
         planId: string
         planHash: string
@@ -375,7 +390,7 @@ import type {
     BackupPreviewFailure,
 } from "@neonflux/contracts/backup"
 import type { CleanupPolicy, CleanupSettings } from "@neonflux/contracts/cleanup"
-import type { EventsDefinition, EventsSettings } from "@neonflux/contracts/events"
+import type { EventsDefinition, EventsOccurrence, EventsSettings } from "@neonflux/contracts/events"
 import type { GeneralNickname } from "@neonflux/contracts/general"
 import type { GreetingsSettings } from "@neonflux/contracts/greetings"
 import type { HelpDeskAnswer, HelpDeskSettings } from "@neonflux/contracts/helpdesk"
@@ -395,7 +410,10 @@ import type { OnboardingSettings } from "@neonflux/contracts/onboarding"
 import type { PresetPlan } from "@neonflux/contracts/presets"
 import type { Profile, ProfileJob, ProfileSettings } from "@neonflux/contracts/profiles"
 import type { CommandRulesState } from "@neonflux/contracts/command-rules"
+import type { PrivateDataActionJob, PrivateDataActionOperation } from "@neonflux/contracts/private-data"
+export type { PrivateDataActionJob, PrivateDataActionOperation }
 import type { PublishingDraft, PublishingSettings } from "@neonflux/contracts/publishing"
+import type { PublishingPost } from "@neonflux/contracts/publishing-base"
 import type { ResponseDefinition } from "@neonflux/contracts/responses"
 import type {
     RolePickerJob,
@@ -410,9 +428,9 @@ import type { MemberAccessLists } from "@neonflux/contracts/shared"
 import type { Showcase, ShowcaseJob, ShowcaseSettings } from "@neonflux/contracts/showcases"
 import type { SidebarLink } from "@neonflux/contracts/sidebar"
 import type { StickyMessage } from "@neonflux/contracts/sticky"
-import type { SuggestionsSettings } from "@neonflux/contracts/suggestions"
+import type { SuggestionsDefinition, SuggestionsSettings } from "@neonflux/contracts/suggestions"
 import type { TemporaryRoleGrant, TemporaryRoleSettings } from "@neonflux/contracts/temporary-roles"
-import type { TicketCategory, TicketSettings } from "@neonflux/contracts/tickets"
+import type { TicketCategory, TicketPanel, TicketSettings } from "@neonflux/contracts/tickets"
 import type { VoiceGenerator, VoiceJob, VoiceRoom } from "@neonflux/contracts/voice"
 import type { YoutubeView } from "@neonflux/contracts/youtube"
 import type { TwitchView } from "@neonflux/contracts/twitch"
@@ -435,14 +453,33 @@ export interface DashboardConfigurationDataMap {
         rules: AutomodRule[]
         watchlist: WatchlistEntry[]
     }
-    publishing: { settings: PublishingSettings; drafts: PublishingDraft[] }
+    publishing: { settings: PublishingSettings; drafts: PublishingDraft[]; posts?: PublishingPost[] }
     greetings: { settings: GreetingsSettings }
-    tickets: { settings: TicketSettings; categories: TicketCategory[] }
+    tickets: { settings: TicketSettings; categories: TicketCategory[]; panels?: TicketPanel[] }
     leveling: { settings: LevelingSettings }
     milestones: { settings: MilestonesSettings; routes: MilestonesRoute[] }
-    suggestions: { settings: SuggestionsSettings }
+    suggestions: { settings: SuggestionsSettings; suggestions?: SuggestionsDefinition[] }
     cleanup: { settings: CleanupSettings; policies: CleanupPolicy[] }
-    events: { settings: EventsSettings; events: EventsDefinition[] }
+    events: {
+        settings: EventsSettings
+        events: Array<
+            EventsDefinition & {
+                occurrences?: Array<
+                    Pick<
+                        EventsOccurrence,
+                        | "occurrenceNo"
+                        | "localMinute"
+                        | "startsAt"
+                        | "endsAt"
+                        | "offsetMinutes"
+                        | "state"
+                        | "going"
+                        | "waitlisted"
+                    >
+                >
+            }
+        >
+    }
     schedules: {
         settings: SchedulesSettings
         schedules: Array<
@@ -486,7 +523,18 @@ export interface DashboardConfigurationDataMap {
     commandrules: CommandRulesState
 }
 export type DashboardConfigurationCollection =
-    "definitions" | "rules" | "watchlist" | "drafts" | "categories" | "routes" | "policies" | "events" | "schedules"
+    | "definitions"
+    | "rules"
+    | "watchlist"
+    | "drafts"
+    | "posts"
+    | "categories"
+    | "routes"
+    | "suggestions"
+    | "policies"
+    | "events"
+    | "schedules"
+    | "giveaways"
 export type DashboardConfigurationCursors = Partial<Record<DashboardConfigurationCollection, string>>
 export type DashboardConfigurationRequest = DashboardConfigurationOperation & {
     sessionToken: string

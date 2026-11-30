@@ -273,8 +273,61 @@ export function RoleSettings(props: Props) {
               : { enabled: settings.verificationEnabled, advanced: settings.advancedVerificationEnabled ?? false }),
     }
     const pending = jobs.some((job) => job.state === "queued" || job.state === "configured")
+    const sectionPanelNames = new Set(
+        livePanels
+            .filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification"))
+            .map((panel) => panel.name),
+    )
+    const sectionWithdrawals = (remote.roles.withdrawals ?? []).filter((row) =>
+        section === "autorole"
+            ? row.scope === "autorole"
+            : row.scope === "panel" && (!row.panelName || sectionPanelNames.has(row.panelName)),
+    )
+    const [resumeError, setResumeError] = useState(""),
+        [resumingId, setResumingId] = useState("")
+    const resumeWithdrawal = (withdrawal: NonNullable<DashboardRolesView["roles"]["withdrawals"]>[number]) => {
+        setResumeError("")
+        setResumingId(withdrawal.withdrawalId)
+        const operation: DashboardRoleOperation =
+            withdrawal.scope === "autorole"
+                ? { type: "autorole-retire" }
+                : withdrawal.deletePanel
+                  ? { type: "panel-delete", name: withdrawal.panelName ?? "" }
+                  : { type: "panel-retire", name: withdrawal.panelName ?? "" }
+        queue(operation, revision)
+            .catch(() => setResumeError("Could not queue role removal. Try again"))
+            .finally(() => setResumingId(""))
+    }
     return (
         <div className="role-section">
+            {sectionWithdrawals.length > 0 && (
+                <section className="panel notice" role="status" aria-label="Open role withdrawals">
+                    <h2>Role removal in progress</h2>
+                    <ul className="request-list">
+                        {sectionWithdrawals.map((row) => (
+                            <li key={row.withdrawalId}>
+                                {row.scope === "autorole"
+                                    ? `Autorole revision ${row.revision}`
+                                    : `Panel ${row.panelName ?? "unknown"} revision ${row.revision}${row.deletePanel ? " (deleting panel)" : ""}`}
+                                : {row.status === "blocked" ? "Blocked, needs retry" : "Pending"}{" "}
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    disabled={!connected || pending || resumingId === row.withdrawalId}
+                                    onClick={() => resumeWithdrawal(row)}
+                                >
+                                    Continue removal
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                    {resumeError && (
+                        <p className="notice error" role="alert">
+                            {resumeError}
+                        </p>
+                    )}
+                </section>
+            )}
             <SettingsForm
                 title={names[section]}
                 description={
@@ -398,6 +451,35 @@ export function RoleSettings(props: Props) {
                     </>
                 )}
             />
+            {section === "autorole" && (
+                <SettingsForm
+                    title="Retire autorole"
+                    description="Remove roles that NeonFlux previously granted through autorole. Clear default and reserved roles above first. Needs Owner or Administrator"
+                    snapshot={{ revision, values: { confirm: false } }}
+                    connected={
+                        connected && settings.autoroleIds.length === 0 && (settings.reservations?.length ?? 0) === 0
+                    }
+                    fresh={fresh}
+                    jobs={jobs}
+                    resetAfterApplied
+                    submitLabel="Retire autorole"
+                    save={(draft, expectedRevision) => {
+                        if (!draft.confirm) throw new FormInputError("Confirm retiring autorole")
+                        return queue({ type: "autorole-retire" }, expectedRevision)
+                    }}
+                    fields={(draft, edit, disabled) => (
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(draft.confirm)}
+                                disabled={disabled}
+                                onChange={(event) => edit("confirm", event.target.checked)}
+                            />
+                            Confirm removing all roles granted by autorole
+                        </label>
+                    )}
+                />
+            )}
             {section !== "autorole" && (
                 <>
                     {missing.some((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification")) && (
@@ -421,77 +503,155 @@ export function RoleSettings(props: Props) {
                     {panels
                         .filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification"))
                         .map((panel) => (
-                            <SettingsForm
-                                key={panel.name}
-                                title={`Panel: ${panel.name}`}
-                                description={
-                                    panel.withdrawing
-                                        ? "This panel is being withdrawn. Further changes wait for the withdrawal to finish"
-                                        : panel.published
-                                          ? `Published in ${props.catalog?.channels.find((channel) => channel.id === panel.published!.channelId)?.name ?? `channel ${panel.published.channelId}`}. ${postedInPlace(panel) ? "Changes apply to this message, and reactions whose role is unchanged stay" : "A change waits for a new panel message"}${panel.published.pendingClear?.length ? `. Reactions to update: ${panel.published.pendingClear.join(" ")}` : ""}`
-                                          : "Configured but not yet published. Choose a channel and request publication to make this panel available"
-                                }
-                                snapshot={{
-                                    revision,
-                                    values: panelValues(panel),
-                                    context: {
-                                        panelRevision: panel.revision,
-                                        withdrawing: panel.withdrawing,
-                                        published: panel.published
-                                            ? {
-                                                  revision: panel.published.revision,
-                                                  channelId: panel.published.channelId,
-                                                  messageId: panel.published.messageId,
-                                              }
-                                            : null,
-                                    },
-                                }}
-                                connected={connected && !panel.withdrawing && !missingNames.has(panel.name)}
-                                fresh={fresh}
-                                jobs={jobs}
-                                resetAfterApplied
-                                submitLabel="Request panel change"
-                                save={(draft, expectedRevision, meta) => {
-                                    const { patch, expectedBase } = panelPatch(draft, panel, section, meta),
-                                        posted = postedInPlace(panel),
-                                        choice = posted ? String(draft.message) : "new"
-                                    if (posted && choice !== "new" && patch.exclusive === true && !panel.exclusive)
-                                        throw new FormInputError("Switching to one choice needs a new panel message")
-                                    return queue(
-                                        {
-                                            type: "panel-update",
-                                            name: panel.name,
-                                            expectedRevision: panel.revision,
-                                            patch,
-                                            ...(posted && choice !== "new" ? { inPlace: true as const } : {}),
+                            <div className="role-section" key={panel.name}>
+                                <SettingsForm
+                                    title={`Panel: ${panel.name}`}
+                                    description={
+                                        panel.withdrawing
+                                            ? "This panel is being withdrawn. Further changes wait for the withdrawal to finish"
+                                            : panel.published
+                                              ? `Published in ${props.catalog?.channels.find((channel) => channel.id === panel.published!.channelId)?.name ?? `channel ${panel.published.channelId}`}. ${postedInPlace(panel) ? "Changes apply to this message, and reactions whose role is unchanged stay" : "A change waits for a new panel message"}${panel.published.pendingClear?.length ? `. Reactions to update: ${panel.published.pendingClear.join(" ")}` : ""}`
+                                              : "Configured but not yet published. Choose a channel and request publication to make this panel available"
+                                    }
+                                    snapshot={{
+                                        revision,
+                                        values: panelValues(panel),
+                                        context: {
+                                            panelRevision: panel.revision,
+                                            withdrawing: panel.withdrawing,
+                                            published: panel.published
+                                                ? {
+                                                      revision: panel.published.revision,
+                                                      channelId: panel.published.channelId,
+                                                      messageId: panel.published.messageId,
+                                                  }
+                                                : null,
                                         },
-                                        expectedRevision,
-                                        choice === "edit"
-                                            ? {
-                                                  channelId: panel.published!.channelId,
-                                                  content: validateMessage(JSON.parse(String(draft.content))),
-                                                  edit: true,
-                                              }
-                                            : publication(
-                                                  posted && choice === "new" ? { ...draft, publish: true } : draft,
-                                              ),
-                                        expectedBase,
-                                    )
-                                }}
-                                fields={(draft, edit, disabled) => (
-                                    <PanelFields
-                                        values={draft}
-                                        edit={edit}
-                                        disabled={disabled || panel.withdrawing}
-                                        existing
-                                        {...(postedInPlace(panel) ? { posted: { exclusive: panel.exclusive } } : {})}
-                                        section={section}
-                                        catalog={props.catalog}
-                                        catalogLoading={props.catalogLoading}
-                                        catalogError={props.catalogError}
-                                    />
+                                    }}
+                                    connected={connected && !panel.withdrawing && !missingNames.has(panel.name)}
+                                    fresh={fresh}
+                                    jobs={jobs}
+                                    resetAfterApplied
+                                    submitLabel="Request panel change"
+                                    save={(draft, expectedRevision, meta) => {
+                                        const { patch, expectedBase } = panelPatch(draft, panel, section, meta),
+                                            posted = postedInPlace(panel),
+                                            choice = posted ? String(draft.message) : "new"
+                                        if (posted && choice !== "new" && patch.exclusive === true && !panel.exclusive)
+                                            throw new FormInputError(
+                                                "Switching to one choice needs a new panel message",
+                                            )
+                                        return queue(
+                                            {
+                                                type: "panel-update",
+                                                name: panel.name,
+                                                expectedRevision: panel.revision,
+                                                patch,
+                                                ...(posted && choice !== "new" ? { inPlace: true as const } : {}),
+                                            },
+                                            expectedRevision,
+                                            choice === "edit"
+                                                ? {
+                                                      channelId: panel.published!.channelId,
+                                                      content: validateMessage(JSON.parse(String(draft.content))),
+                                                      edit: true,
+                                                  }
+                                                : publication(
+                                                      posted && choice === "new" ? { ...draft, publish: true } : draft,
+                                                  ),
+                                            expectedBase,
+                                        )
+                                    }}
+                                    fields={(draft, edit, disabled) => (
+                                        <PanelFields
+                                            values={draft}
+                                            edit={edit}
+                                            disabled={disabled || panel.withdrawing}
+                                            existing
+                                            {...(postedInPlace(panel)
+                                                ? { posted: { exclusive: panel.exclusive } }
+                                                : {})}
+                                            section={section}
+                                            catalog={props.catalog}
+                                            catalogLoading={props.catalogLoading}
+                                            catalogError={props.catalogError}
+                                        />
+                                    )}
+                                />
+                                {!missingNames.has(panel.name) && (
+                                    <details>
+                                        <summary>Retire or delete panel {panel.name}</summary>
+                                        <div className="role-section">
+                                            <SettingsForm
+                                                title={`Retire roles: ${panel.name}`}
+                                                description="Remove roles granted by this panel and unpublish it without deleting the panel configuration. Needs Owner or Administrator"
+                                                snapshot={{
+                                                    revision,
+                                                    values: { confirm: false },
+                                                    context: panel.revision,
+                                                }}
+                                                connected={connected}
+                                                fresh={fresh}
+                                                jobs={jobs}
+                                                resetAfterApplied
+                                                submitLabel="Retire roles"
+                                                save={(draft, expectedRevision) => {
+                                                    if (!draft.confirm)
+                                                        throw new FormInputError(`Confirm retiring panel ${panel.name}`)
+                                                    return queue(
+                                                        { type: "panel-retire", name: panel.name },
+                                                        expectedRevision,
+                                                    )
+                                                }}
+                                                fields={(draft, edit, disabled) => (
+                                                    <label>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={Boolean(draft.confirm)}
+                                                            disabled={disabled}
+                                                            onChange={(event) => edit("confirm", event.target.checked)}
+                                                        />
+                                                        Confirm retiring roles from {panel.name}
+                                                    </label>
+                                                )}
+                                            />
+                                            <SettingsForm
+                                                title={`Delete panel: ${panel.name}`}
+                                                description="Remove all roles granted by this panel across every revision and delete the panel. Needs Owner or Administrator"
+                                                snapshot={{
+                                                    revision,
+                                                    values: { confirm: false },
+                                                    context: panel.revision,
+                                                }}
+                                                connected={connected}
+                                                fresh={fresh}
+                                                jobs={jobs}
+                                                resetAfterApplied
+                                                submitLabel="Delete panel"
+                                                save={(draft, expectedRevision) => {
+                                                    if (!draft.confirm)
+                                                        throw new FormInputError(`Confirm deleting panel ${panel.name}`)
+                                                    return queue(
+                                                        { type: "panel-delete", name: panel.name },
+                                                        expectedRevision,
+                                                    )
+                                                }}
+                                                fields={(draft, edit, disabled) => (
+                                                    <label>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={Boolean(draft.confirm)}
+                                                            disabled={disabled}
+                                                            onChange={(event) => edit("confirm", event.target.checked)}
+                                                        />
+                                                        Confirm deleting panel {panel.name}
+                                                    </label>
+                                                )}
+                                            />
+                                        </div>
+                                    </details>
                                 )}
-                            />
+                            </div>
                         ))}
                     {(section === "reaction"
                         ? livePanels.filter((panel) => panel.kind === "reaction").length < 50
@@ -554,7 +714,15 @@ export function RoleSettings(props: Props) {
                             .map((job) => (
                                 <li key={job.id}>
                                     <strong>
-                                        {job.operation.type === "settings" ? "Settings" : job.operation.name}
+                                        {job.operation.type === "settings"
+                                            ? "Settings"
+                                            : job.operation.type === "autorole-retire"
+                                              ? "Retire autorole"
+                                              : job.operation.type === "panel-retire"
+                                                ? `Retire ${job.operation.name}`
+                                                : job.operation.type === "panel-delete"
+                                                  ? `Delete ${job.operation.name}`
+                                                  : job.operation.name}
                                     </strong>
                                     : <JobStatus state={job.state} error={job.error} />
                                 </li>

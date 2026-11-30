@@ -3201,3 +3201,54 @@ test("a website refresh answers the request it was given and keeps the mode the 
         ),
     )
 })
+
+test("a website reconcile job checks unconfirmed channels and reports previewReconciled", async () => {
+    const reconciled: number[] = []
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
+                    p = platform(bot)
+                yield* bot.ready()
+                const plan = syntheticPlan({
+                    planId: "plan-rec",
+                    itemCount: 1,
+                    counts: { create: 1, update: 0, delete: 0, skip: 0, blocked: 0 },
+                    createdAt: 1,
+                    expiresAt: 100000,
+                })
+                const store = {
+                    previewReady: () =>
+                        Effect.succeed({
+                            job: {
+                                ownerId: f.ids.user,
+                                channelId: p.dmId,
+                                messageId: "500",
+                                requestedAt: 9001,
+                                match: false,
+                                reconcile: true as const,
+                                plan,
+                            },
+                        }),
+                    query: (input: { operation: { type: string } }) =>
+                        input.operation.type === "plan"
+                            ? Effect.succeed({ type: "plan" as const, plan })
+                            : Effect.succeed({ type: "unconfirmed" as const, items: [] }),
+                    previewFailed: (_serverId: string, _requestedAt: number, failure: string) =>
+                        Effect.sync(() => assert.fail(`Unexpected previewFailed: ${failure}`)),
+                    previewReconciled: (_serverId: string, requestedAt: number) =>
+                        Effect.sync(() => {
+                            reconciled.push(requestedAt)
+                            return { recorded: true }
+                        }),
+                } as unknown as BackupStore
+                yield* processBackupJobPass(
+                    store,
+                    { serverId: f.ids.guild } as Parameters<typeof processBackupJobPass>[1],
+                    bot.client,
+                )
+            }),
+        ),
+    )
+    assert.deepEqual(reconciled, [9001])
+})

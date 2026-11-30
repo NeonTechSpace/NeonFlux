@@ -137,6 +137,113 @@ function recoveryScope(row: { origin: string; action: string }): StaffClass {
         : "moderation"
 }
 
+export async function applyCaseReasonOrVoid(
+    ctx: MutationCtx,
+    input: {
+        serverId: string
+        sourceId: string
+        settings: ModerationSettings
+        who: ReturnType<typeof actor>
+        operation: { type: "case-reason"; caseNo: number; reason: string } | { type: "case-void"; caseNo: number }
+        now: number
+    },
+) {
+    const { serverId, sourceId, settings, who, operation: op, now } = input
+    const row = await caseByNo(ctx, serverId, op.caseNo)
+    if (row.erased) fail(409, "Case cannot be corrected")
+    if (op.type === "case-void" && row.voided) fail(409, "Case already voided")
+    if (op.type === "case-void" && row.action !== "warn")
+        fail(409, "Only a warning can be voided. Case " + row.caseNo + " is not one", "REFUSED")
+    const reason = op.type === "case-reason" ? op.reason : row.reason
+    await ctx.db.insert("moderationCorrections", {
+        caseId: row._id,
+        actorId: who.userId,
+        createdAt: now,
+        previousReason: row.reason,
+        reason,
+        type: op.type === "case-reason" ? "reason" : "void",
+        serverId,
+        caseNo: row.caseNo,
+        ...(row.targetId ? { targetId: row.targetId } : {}),
+    })
+    await ctx.db.patch(row._id, {
+        reason,
+        voided: op.type === "case-void" ? true : row.voided,
+        correctionCount: row.correctionCount + 1,
+    })
+    if (op.type === "case-void") {
+        return reserveAction(ctx, {
+            serverId,
+            sourceId,
+            settings,
+            actor: who,
+            input: {
+                type: "log",
+                ...(row.targetId ? { targetId: row.targetId } : {}),
+                reason: `Case ${row.caseNo} voided`,
+                linkedCaseNo: row.caseNo,
+            },
+            context: {
+                botActionAuthorized: true,
+                actorCanManageTarget: true,
+                botCanManageTarget: true,
+                targetProtected: false,
+                botId: who.userId,
+            },
+            origin: "manual",
+            now,
+        })
+    }
+    return { case: publicCase((await ctx.db.get(row._id))!) }
+}
+
+export async function applyCaseErase(
+    ctx: MutationCtx,
+    input: {
+        serverId: string
+        actorId: string
+        actorName?: string
+        caseNo: number
+        source: "chat" | "dashboard"
+        skipAudit?: boolean
+    },
+) {
+    const { serverId, actorId, actorName, caseNo, source: auditSource, skipAudit } = input
+    const row = await caseByNo(ctx, serverId, caseNo)
+    // The case reads as erased at once, and a case with many corrections finishes deleting them in the next runs
+    if ((await deleteCorrections(ctx, row._id, CORRECTION_BATCH)).more)
+        await ctx.scheduler.runAfter(0, internal.moderationRetention.eraseCorrections, { caseId: row._id })
+    await ctx.db.patch(row._id, {
+        reason: "[Erased by owner]",
+        erased: true,
+        correctionCount: 0,
+        ...(row.grant ? { grant: { ...row.grant, reason: "[Erased by owner]" } } : {}),
+    })
+    const appeals = await ctx.db
+        .query("moderationAppeals")
+        .withIndex("by_case_user", (q) => q.eq("serverId", serverId).eq("caseNo", row.caseNo))
+        .take(21)
+    for (const appeal of appeals)
+        await ctx.db.patch(appeal._id, {
+            text: "[Erased by owner]",
+            decisionReason: "[Erased by owner]",
+            erased: true,
+        })
+    if (!skipAudit)
+        await recordAudit(
+            ctx,
+            serverId,
+            { userId: actorId, ...(actorName ? { name: actorName } : {}), source: auditSource },
+            {
+                kind: "setting",
+                feature: "moderation",
+                setting: "erase",
+                summary: `Erased text of case #${row.caseNo}`,
+            },
+        )
+    return { cases: 1, appeals: appeals.length }
+}
+
 export const manage = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<ModerationManageResult> => {
@@ -224,87 +331,24 @@ export const manage = serviceMutation({
             return { duplicate: false, type: "case", ...result }
         }
         if (op.type === "case-reason" || op.type === "case-void") {
-            const row = await caseByNo(ctx, identity.serverId, op.caseNo)
-            if (row.erased) fail(409, "Case cannot be corrected")
-            if (op.type === "case-void" && row.voided) fail(409, "Case already voided")
-            if (op.type === "case-void" && row.action !== "warn")
-                fail(409, "Only a warning can be voided. Case " + row.caseNo + " is not one", "REFUSED")
-            const reason = op.type === "case-reason" ? op.reason : row.reason
-            await ctx.db.insert("moderationCorrections", {
-                caseId: row._id,
-                actorId: who.userId,
-                createdAt: now,
-                previousReason: row.reason,
-                reason,
-                type: op.type === "case-reason" ? "reason" : "void",
+            const result = await applyCaseReasonOrVoid(ctx, {
                 serverId: identity.serverId,
-                caseNo: row.caseNo,
-                ...(row.targetId ? { targetId: row.targetId } : {}),
+                sourceId: identity.messageId,
+                settings,
+                who,
+                operation: op,
+                now,
             })
-            await ctx.db.patch(row._id, {
-                reason,
-                voided: op.type === "case-void" ? true : row.voided,
-                correctionCount: row.correctionCount + 1,
-            })
-            if (op.type === "case-void") {
-                const result = await reserveAction(ctx, {
-                    serverId: identity.serverId,
-                    sourceId: identity.messageId,
-                    settings,
-                    actor: who,
-                    input: {
-                        type: "log",
-                        ...(row.targetId ? { targetId: row.targetId } : {}),
-                        reason: `Case ${row.caseNo} voided`,
-                        linkedCaseNo: row.caseNo,
-                    },
-                    context: {
-                        botActionAuthorized: true,
-                        actorCanManageTarget: true,
-                        botCanManageTarget: true,
-                        targetProtected: false,
-                        botId: who.userId,
-                    },
-                    origin: "manual",
-                    now,
-                })
-                return { duplicate: false, type: "case", ...result }
-            }
-            return { duplicate: false, type: "case", case: publicCase((await ctx.db.get(row._id))!) }
+            return { duplicate: false, type: "case", ...result }
         }
         if (op.type === "erase") {
-            const row = await caseByNo(ctx, identity.serverId, op.caseNo)
-            // The case reads as erased at once, and a case with many corrections finishes deleting them in the next runs
-            if ((await deleteCorrections(ctx, row._id, CORRECTION_BATCH)).more)
-                await ctx.scheduler.runAfter(0, internal.moderationRetention.eraseCorrections, { caseId: row._id })
-            await ctx.db.patch(row._id, {
-                reason: "[Erased by owner]",
-                erased: true,
-                correctionCount: 0,
-                ...(row.grant ? { grant: { ...row.grant, reason: "[Erased by owner]" } } : {}),
+            const result = await applyCaseErase(ctx, {
+                serverId: identity.serverId,
+                actorId: who.userId,
+                caseNo: op.caseNo,
+                source: "chat",
             })
-            const appeals = await ctx.db
-                .query("moderationAppeals")
-                .withIndex("by_case_user", (q) => q.eq("serverId", identity.serverId).eq("caseNo", row.caseNo))
-                .take(21)
-            for (const appeal of appeals)
-                await ctx.db.patch(appeal._id, {
-                    text: "[Erased by owner]",
-                    decisionReason: "[Erased by owner]",
-                    erased: true,
-                })
-            await recordAudit(
-                ctx,
-                identity.serverId,
-                { userId: who.userId, source: "chat" },
-                {
-                    kind: "setting",
-                    feature: "moderation",
-                    setting: "erase",
-                    summary: `Erased text of case #${row.caseNo}`,
-                },
-            )
-            return { duplicate: false, type: "erased", cases: 1, appeals: appeals.length }
+            return { duplicate: false, type: "erased", ...result }
         }
         fail(400, "Invalid operation")
     },

@@ -1,9 +1,9 @@
 import { useState } from "react"
 import { isId } from "@neonflux/contracts/common"
-import { LEVELING_LIMITS as limits, levelingRewardMode } from "@neonflux/contracts/leveling"
+import { LEVELING_LIMITS as limits, LEVELING_XP_CAP, levelingRewardMode } from "@neonflux/contracts/leveling"
 import type { LevelingMapping, LevelingRewardMode } from "@neonflux/contracts/leveling"
 import type { MilestonesKind } from "@neonflux/contracts/publishing-base"
-import { ConfigForm, rowCard } from "./configuration-form"
+import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, NumberField, TemplatePicker } from "./configuration-fields"
 import { idValue, idsValue, numberValue, templateValue } from "./configuration-values"
@@ -268,6 +268,156 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                         </>
                     )
                 }}
+            />
+            <ConfigForm<"leveling">
+                {...common}
+                title="Adjust member XP"
+                description="Set a member's total XP to an exact value. Reward roles update on the next leveling pass. Needs Owner or Administrator"
+                submitLabel="Adjust XP"
+                resetAfterApplied
+                snapshot={{ revision, values: { userId: "", xp: "0", reason: "" } }}
+                operation={(values) => {
+                    const reason = String(values.reason ?? "").trim()
+                    if (!reason || reason.length > 500)
+                        throw new FormInputError("Enter a reason of 1 to 500 characters")
+                    return {
+                        type: "adjust",
+                        userId: idValue(values.userId, "member ID"),
+                        xp: numberValue(values.xp, 0, LEVELING_XP_CAP, "member XP"),
+                        reason,
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <label>
+                            Member ID
+                            <input
+                                required
+                                inputMode="numeric"
+                                maxLength={19}
+                                value={String(values.userId)}
+                                disabled={disabled}
+                                onChange={(event) => edit("userId", event.target.value)}
+                            />
+                        </label>
+                        <NumberField
+                            label="New total XP"
+                            value={String(values.xp)}
+                            onChange={(value) => edit("xp", value)}
+                            disabled={disabled}
+                            min={0}
+                            max={LEVELING_XP_CAP}
+                        />
+                        <label>
+                            Reason
+                            <input
+                                required
+                                maxLength={500}
+                                value={String(values.reason)}
+                                disabled={disabled}
+                                onChange={(event) => edit("reason", event.target.value)}
+                            />
+                        </label>
+                    </>
+                )}
+            />
+            <ConfigForm<"leveling">
+                {...common}
+                title="Reset member XP"
+                description="Set one member's XP back to zero. Needs Owner or Administrator"
+                submitLabel="Reset member XP"
+                resetAfterApplied
+                snapshot={{ revision, values: { userId: "", reason: "", confirm: false } }}
+                operation={(values) => {
+                    if (!values.confirm) throw new FormInputError("Confirm resetting this member's XP")
+                    const reason = String(values.reason ?? "").trim()
+                    if (!reason || reason.length > 500)
+                        throw new FormInputError("Enter a reason of 1 to 500 characters")
+                    return {
+                        type: "reset-member",
+                        userId: idValue(values.userId, "member ID"),
+                        confirm: "reset-member" as const,
+                        reason,
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <label>
+                            Reset member ID
+                            <input
+                                required
+                                inputMode="numeric"
+                                maxLength={19}
+                                value={String(values.userId)}
+                                disabled={disabled}
+                                onChange={(event) => edit("userId", event.target.value)}
+                            />
+                        </label>
+                        <label>
+                            Reset member reason
+                            <input
+                                required
+                                maxLength={500}
+                                value={String(values.reason)}
+                                disabled={disabled}
+                                onChange={(event) => edit("reason", event.target.value)}
+                            />
+                        </label>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.confirm)}
+                                disabled={disabled}
+                                onChange={(event) => edit("confirm", event.target.checked)}
+                            />
+                            Confirm resetting this member's XP to zero
+                        </label>
+                    </>
+                )}
+            />
+            <ConfigForm<"leveling">
+                {...common}
+                title="Reset server XP"
+                description="Clear all member XP scores across the server and start a new score epoch. Needs Owner or Administrator"
+                submitLabel="Reset server XP"
+                resetAfterApplied
+                snapshot={{ revision, values: { reason: "", confirmText: "" } }}
+                operation={(values) => {
+                    if (String(values.confirmText ?? "").trim() !== "RESET")
+                        throw new FormInputError("Type RESET to confirm resetting all server XP")
+                    const reason = String(values.reason ?? "").trim()
+                    if (!reason || reason.length > 500)
+                        throw new FormInputError("Enter a reason of 1 to 500 characters")
+                    return {
+                        type: "reset-server",
+                        confirm: "reset-server" as const,
+                        reason,
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <label>
+                            Server reset reason
+                            <input
+                                required
+                                maxLength={500}
+                                value={String(values.reason)}
+                                disabled={disabled}
+                                onChange={(event) => edit("reason", event.target.value)}
+                            />
+                        </label>
+                        <label>
+                            Type RESET to confirm
+                            <input
+                                required
+                                maxLength={16}
+                                value={String(values.confirmText)}
+                                disabled={disabled}
+                                onChange={(event) => edit("confirmText", event.target.value)}
+                            />
+                        </label>
+                    </>
+                )}
             />
         </div>
     )
@@ -609,6 +759,150 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                     fields={() => null}
                 />
             )}
+            {(data.suggestions?.length ?? 0) > 0 && (
+                <section className="panel" aria-labelledby="tracked-suggestions-title">
+                    <h2 id="tracked-suggestions-title">Tracked suggestions</h2>
+                    <p className="muted">
+                        Review member suggestions, update their status with a reason or forget closed ones. Updating a
+                        status queues a card refresh automatically
+                    </p>
+                    <div className="role-section">
+                        {(data.suggestions ?? []).map((row) => {
+                            const { missing, card } = rowCard(
+                                common,
+                                props.removedDefinitions,
+                                `suggestion:${row.suggestionNo}`,
+                            )
+                            const editable = row.state !== "withdrawn" && !row.forgetting
+                            return (
+                                <details key={row.suggestionNo}>
+                                    <summary>
+                                        #{row.suggestionNo} ({row.state}, +{row.up} / -{row.down}):{" "}
+                                        {row.text.slice(0, 80)}
+                                        {row.text.length > 80 ? "…" : ""}
+                                    </summary>
+                                    <div className="role-section">
+                                        {missing && (
+                                            <p className="notice" role="status">
+                                                Not in loaded pages. This draft is kept for copying. Load remaining
+                                                pages to check whether it moved
+                                            </p>
+                                        )}
+                                        <p>{row.text}</p>
+                                        {row.reason && <p className="muted">Latest reason: {row.reason}</p>}
+                                        {editable && (
+                                            <ConfigForm<"suggestions">
+                                                {...card}
+                                                draftKey={`suggestion-status:${row.suggestionNo}`}
+                                                title={`Update status for suggestion #${row.suggestionNo}`}
+                                                description="Choose a staff status and enter a reason. Needs Owner or Administrator"
+                                                submitLabel="Save status"
+                                                resetAfterApplied
+                                                snapshot={{
+                                                    revision,
+                                                    values: {
+                                                        state: row.state,
+                                                        reason: row.reason ?? "",
+                                                    },
+                                                    context: row.revision,
+                                                }}
+                                                operation={(values) => {
+                                                    const reason = String(values.reason ?? "").trim()
+                                                    if (!reason || reason.length > 500)
+                                                        throw new FormInputError(
+                                                            "Enter a reason of 1 to 500 characters",
+                                                        )
+                                                    return {
+                                                        type: "status",
+                                                        suggestionNo: row.suggestionNo,
+                                                        expectedRevision: row.revision,
+                                                        state: values.state as
+                                                            "under-review" | "planned" | "completed" | "declined",
+                                                        reason,
+                                                    }
+                                                }}
+                                                fields={(values, edit, disabled) => (
+                                                    <>
+                                                        <ChoiceField
+                                                            label={`Status for suggestion #${row.suggestionNo}`}
+                                                            value={String(values.state)}
+                                                            onChange={(value) => edit("state", value)}
+                                                            disabled={disabled}
+                                                            options={[
+                                                                { value: "under-review", label: "Under review" },
+                                                                { value: "planned", label: "Planned" },
+                                                                { value: "completed", label: "Completed" },
+                                                                { value: "declined", label: "Declined" },
+                                                            ]}
+                                                        />
+                                                        <label>
+                                                            Status reason for suggestion #{row.suggestionNo}
+                                                            <input
+                                                                required
+                                                                maxLength={500}
+                                                                value={String(values.reason)}
+                                                                disabled={disabled}
+                                                                onChange={(event) => edit("reason", event.target.value)}
+                                                            />
+                                                        </label>
+                                                    </>
+                                                )}
+                                            />
+                                        )}
+                                        {!row.forgetting &&
+                                            (row.state === "completed" ||
+                                                row.state === "declined" ||
+                                                row.state === "withdrawn") && (
+                                                <ConfigForm<"suggestions">
+                                                    {...card}
+                                                    draftKey={`suggestion-forget:${row.suggestionNo}`}
+                                                    title={`Forget suggestion #${row.suggestionNo}`}
+                                                    description="Remove this tracked suggestion and its vote records once settled. Needs Owner or Administrator"
+                                                    submitLabel="Forget suggestion"
+                                                    snapshot={{
+                                                        revision,
+                                                        values: { confirm: false },
+                                                        context: row.revision,
+                                                    }}
+                                                    operation={(values) => {
+                                                        if (!values.confirm)
+                                                            throw new FormInputError(
+                                                                `Confirm forgetting suggestion #${row.suggestionNo}`,
+                                                            )
+                                                        return {
+                                                            type: "forget",
+                                                            suggestionNo: row.suggestionNo,
+                                                            expectedRevision: row.revision,
+                                                            confirm: true as const,
+                                                        }
+                                                    }}
+                                                    fields={(values, edit, disabled) => (
+                                                        <label>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={Boolean(values.confirm)}
+                                                                disabled={disabled}
+                                                                onChange={(event) =>
+                                                                    edit("confirm", event.target.checked)
+                                                                }
+                                                            />
+                                                            Confirm forgetting suggestion #{row.suggestionNo}
+                                                        </label>
+                                                    )}
+                                                />
+                                            )}
+                                    </div>
+                                </details>
+                            )
+                        })}
+                    </div>
+                </section>
+            )}
+            <ConfigurationPages
+                nextCursors={props.remote.nextCursors}
+                loadPage={props.loadPage}
+                loading={props.loadingPage}
+            />
         </div>
     )
 }

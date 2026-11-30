@@ -39,7 +39,7 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
                 }
                 return scopes.size ? [...scopes] : ["settings"]
             }
-            if (type === "autorole-withdraw") return ["settings:autorole"]
+            if (type === "autorole-withdraw" || type === "autorole-retire") return ["settings:autorole"]
             const panel = lower(op.name)
             if (panel) return [`panel:${panel}`]
             return ["*"]
@@ -92,6 +92,7 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
         }
         case "publishing": {
             if (type === "settings") return ["settings"]
+            if (typeof op.postNo === "number") return [`post:${op.postNo}`]
             const scopes: string[] = []
             const fromKind = lower(op.kind),
                 fromName = lower(op.name)
@@ -187,18 +188,28 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
         case "memberlist":
         case "sidebar":
             return ["*"]
+        case "leveling": {
+            if (type === "reset-server") return ["*"]
+            if (type === "reset-member" || type === "adjust") {
+                const userId = lower(op.userId)
+                return userId ? [`member:${userId}`] : ["*"]
+            }
+            return ["settings"]
+        }
+        case "suggestions": {
+            if (typeof op.suggestionNo === "number") return [`suggestion:${op.suggestionNo}`]
+            return ["settings"]
+        }
         case "antinuke":
         case "jail":
         case "rights":
         case "nickname":
         case "onboarding":
-        case "leveling":
         case "lfg":
         case "alerts":
         case "reminders":
         case "showcase":
         case "profile":
-        case "suggestions":
             return ["settings"]
     }
 }
@@ -218,6 +229,7 @@ export async function hasOverlappingActiveDashboardJob(
     family: DashboardConfigurationFamily | "roles" | "metadata",
     scopeKeys: readonly string[],
     now = Date.now(),
+    options?: { allowConfiguredRoleWithdrawal?: boolean },
 ): Promise<boolean> {
     if (family === "roles") {
         for (const state of ["queued", "configured"] as const) {
@@ -225,7 +237,21 @@ export async function hasOverlappingActiveDashboardJob(
                 .query("dashboardRoleJobs")
                 .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", state))
                 .take(20)
-            if (rows.some((row) => row.expiresAt > now && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys))) return true
+            if (
+                rows.some((row) => {
+                    if (row.expiresAt <= now || !scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) return false
+                    if (state === "configured" && options?.allowConfiguredRoleWithdrawal) {
+                        const type =
+                            row.operation && typeof row.operation === "object" && "type" in row.operation
+                                ? String((row.operation as { type?: unknown }).type)
+                                : ""
+                        if (type === "panel-retire" || type === "panel-delete" || type === "autorole-retire")
+                            return false
+                    }
+                    return true
+                })
+            )
+                return true
         }
         return false
     }

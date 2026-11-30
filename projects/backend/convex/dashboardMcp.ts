@@ -558,6 +558,20 @@ export const readBackups = query({
     },
 })
 
+const MCP_INTERNAL_FAMILIES = new Set(["member", "member-showcase", "member-profile", "member-voice", "private-action"])
+
+function isMcpBlockedOperation(family: DashboardConfigurationFamily, operation: unknown): boolean {
+    const type =
+        operation && typeof operation === "object" && "type" in operation
+            ? String((operation as { type?: unknown }).type)
+            : ""
+    if (family === "temproles" && type !== "role") return true
+    if (family === "leveling" && (type === "reset-server" || type === "reset-member" || type === "adjust")) return true
+    if (family === "tickets" && type === "panel-post") return true
+    if (family === "publishing" && type === "edit") return true
+    return false
+}
+
 export const readJob = query({
     args: { bearerToken: v.string(), jobId: v.string() },
     handler: async (ctx, { bearerToken, jobId }): Promise<DashboardConfigurationJob | null> => {
@@ -565,7 +579,8 @@ export const readJob = query({
         const id = ctx.db.normalizeId("dashboardConfigurationJobs", jobId)
         const row = id ? await ctx.db.get(id) : null
         if (!row || row.serverId !== token.serverId) return null
-        if (isMcpBlockedFamily(row.family)) fail(403, "That configuration family is blocked over MCP")
+        if (MCP_INTERNAL_FAMILIES.has(row.family) || isMcpBlockedFamily(row.family))
+            fail(403, "That configuration family is blocked over MCP")
         return publicConfigurationJob(row)
     },
 })
@@ -611,6 +626,7 @@ export const queueConfig = mutation({
         const token = await resolveMcpToken(ctx, bearerToken, "read-write")
         const family = requireAllowedFamily(rawFamily)
         const operation = configurationOperation(family, rawOperation)
+        if (isMcpBlockedOperation(family, operation)) fail(403, "That operation is blocked over MCP")
         integer(expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
         if (!UUID_PATTERN.test(requestId)) fail(400, "Invalid requestId (expected lowercase UUID v4)")
         const now = Date.now()

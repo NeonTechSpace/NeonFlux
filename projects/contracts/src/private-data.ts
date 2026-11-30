@@ -1,12 +1,42 @@
 import { Schema } from "effect"
-import { Id, Ids, List } from "./common.ts"
+import { Id, Ids, Int, List, Millis, Str, Text, Token, origin } from "./common.ts"
+import { ModerationActionGrant } from "./moderation.ts"
+import { ModerationActor } from "./shared.ts"
 
-// The bot's live checks of website viewers' access to private cases
+// The bot's live checks of website viewers' access to private cases and private case or appeal actions
+
+const optional = Schema.optionalKey
+const caseNo = Int(1),
+    appealNo = Int(1),
+    reason = Text(500)
+
+/** Private case and appeal actions queued behind privateDataRoleId and re-verified by the bot before execution */
+export const PrivateDataActionOperation = Schema.Union([
+    Schema.Struct({ type: Schema.Literal("case-reason"), caseNo, reason }),
+    Schema.Struct({ type: Schema.Literal("case-void"), caseNo }),
+    Schema.Struct({ type: Schema.Literal("case-erase"), caseNo, confirm: Schema.Literal("erase") }),
+    Schema.Struct({ type: Schema.Literal("appeal-approve"), appealNo, reason }),
+    Schema.Struct({ type: Schema.Literal("appeal-reject"), appealNo, reason }),
+])
+export type PrivateDataActionOperation = typeof PrivateDataActionOperation.Type
+export const PrivateDataActionJob = Schema.Struct({
+    id: Token,
+    actorId: Id,
+    operation: PrivateDataActionOperation,
+    state: Schema.Literals(["queued", "applied", "failed"]),
+    createdAt: Millis,
+    expiresAt: Millis,
+    error: optional(Str(512)),
+})
+export type PrivateDataActionJob = typeof PrivateDataActionJob.Type
 
 export const PrivateAccessReadyRequest = Schema.Struct({ serverId: Id })
 export type PrivateAccessReadyRequest = typeof PrivateAccessReadyRequest.Type
-/** Website viewers waiting for the bot to check their access to private cases, see /private-data/ready */
-export const PrivateAccessReady = Schema.Struct({ checks: List(Schema.Struct({ userId: Id }), 10) })
+/** Website viewers waiting for the bot to check their access to private cases, and queued private case or appeal actions */
+export const PrivateAccessReady = Schema.Struct({
+    checks: List(Schema.Struct({ userId: Id }), 10),
+    actions: optional(List(PrivateDataActionJob, 4)),
+})
 export type PrivateAccessReady = typeof PrivateAccessReady.Type
 const read = { originServerId: Schema.String, isOwner: Schema.Boolean, present: Schema.Boolean, roleIds: Ids(1000) },
     failed = { failed: Schema.Literal(true) }
@@ -25,3 +55,23 @@ export type PrivateAccessRecordRequest = typeof PrivateAccessRecordRequest.Type
 /** recorded is false for a late answer, since the website already reports that the bot did not answer */
 export const PrivateAccessRecordResult = Schema.Struct({ recorded: Schema.Boolean })
 export type PrivateAccessRecordResult = typeof PrivateAccessRecordResult.Type
+export const PrivateDataExecuteRequest = Schema.Union([
+    Schema.Struct({
+        ...origin,
+        serverId: Id,
+        jobId: Token,
+        actorId: Id,
+        observedAt: Millis,
+        actor: ModerationActor,
+        present: Schema.Boolean,
+        actorTimedOut: Schema.Boolean,
+    }),
+    Schema.Struct({ serverId: Id, jobId: Token, actorId: Id, failed: Schema.Literal(true) }),
+])
+export type PrivateDataExecuteRequest = typeof PrivateDataExecuteRequest.Type
+/** grant is set for a voided warning case so the bot delivers its moderation log entry */
+export const PrivateDataExecuteResult = Schema.Struct({
+    recorded: Schema.Boolean,
+    grant: optional(ModerationActionGrant),
+})
+export type PrivateDataExecuteResult = typeof PrivateDataExecuteResult.Type

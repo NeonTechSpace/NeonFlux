@@ -166,6 +166,9 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
         [wait, setWait] = useState(false),
         [confirmFailed, setConfirmFailed] = useState(false),
         [confirming, setConfirming] = useState(false),
+        [actionFailed, setActionFailed] = useState(""),
+        [forgetting, setForgetting] = useState(false),
+        [reconcilingAction, setReconcilingAction] = useState(false),
         [identical, setIdentical] = useState(false),
         [cursors, setCursors] = useState<string[]>([]),
         asked = useRef(false)
@@ -224,6 +227,45 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
             .catch(() => setConfirmFailed(true))
             .finally(() => setConfirming(false))
     }
+    const forget = () => {
+        if (!plan) return
+        setForgetting(true)
+        setActionFailed("")
+        client
+            .mutation(dashboardApi.forgetBackupRestore, {
+                sessionToken,
+                serverId,
+                planId: plan.planId,
+                planHash: plan.planHash,
+            })
+            .catch(() =>
+                setActionFailed("This check could not be forgotten. Wait for running or unconfirmed items to settle"),
+            )
+            .finally(() => setForgetting(false))
+    }
+    const reconcile = () => {
+        if (!plan) return
+        setReconcilingAction(true)
+        setActionFailed("")
+        setWait(false)
+        client
+            .mutation(dashboardApi.reconcileBackupRestore, {
+                sessionToken,
+                serverId,
+                planId: plan.planId,
+                planHash: plan.planHash,
+            })
+            .then((queued) => setWait(!queued))
+            .catch(() => setActionFailed("Could not start reconciling unconfirmed channels. Check again"))
+            .finally(() => setReconcilingAction(false))
+    }
+    const uncertainCount = plan?.states.uncertain ?? 0
+    const forgettable =
+        Boolean(plan) &&
+        !plan?.building &&
+        (plan?.states.reserved ?? 0) === 0 &&
+        (plan?.states.claimed ?? 0) === 0 &&
+        uncertainCount === 0
     const busy =
         data?.state === "queued" ||
         data?.state === "running" ||
@@ -309,7 +351,11 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                 ) : (
                     <>
                         {data.state === "queued" && (
-                            <p role="status">Asking NeonFlux to read the archive and the server again…</p>
+                            <p role="status">
+                                {data.reconciling
+                                    ? "Asking NeonFlux to check unconfirmed channels…"
+                                    : "Asking NeonFlux to read the archive and the server again…"}
+                            </p>
                         )}
                         {plan?.building && data.state !== "failed" && (
                             <p role="status">
@@ -370,7 +416,32 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                     >
                                         Check again
                                     </button>
+                                    {uncertainCount > 0 && (
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            disabled={busy || !connected || reconcilingAction}
+                                            onClick={reconcile}
+                                        >
+                                            Reconcile unconfirmed channels
+                                        </button>
+                                    )}
+                                    {forgettable && (
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            disabled={busy || !connected || forgetting}
+                                            onClick={forget}
+                                        >
+                                            Forget check
+                                        </button>
+                                    )}
                                 </div>
+                                {actionFailed && (
+                                    <p className="notice error" role="alert">
+                                        {actionFailed}
+                                    </p>
+                                )}
                             </>
                         )}
                         {!plan && (

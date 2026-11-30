@@ -1461,7 +1461,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             : undefined,
                         setup ? processSetupCheckPass(setup, config.serverId, client) : undefined,
                         stores.privateData
-                            ? processPrivateAccessPass(stores.privateData, config.serverId, client)
+                            ? processPrivateAccessPass(stores.privateData, config.serverId, client, moderation)
                             : undefined,
                         backups ? processBackupJobPass(backups, config, client, syncPanel(client)) : undefined,
                         stores.showcases && publishing

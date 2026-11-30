@@ -40,6 +40,7 @@ import {
     suggestionVote,
 } from "./suggestionsStore.ts"
 import { forgetSuggestion } from "./suggestionsCleanup.ts"
+import { ringWork } from "./workSignal.ts"
 import { decode, fail, integer, source, type ConfigurationIdentity } from "./validation.ts"
 import { composerContext } from "./publishingContext.ts"
 
@@ -597,6 +598,40 @@ export async function applySuggestionsConfiguration(
             type: "settings",
             settings: publicSuggestionSettings((await ctx.db.get(state._id))!),
         }
+    }
+    if (op.type === "status" || op.type === "forget") {
+        const row = await suggestionRow(
+            ctx,
+            identity.serverId,
+            op.suggestionNo,
+            op.expectedRevision,
+            op.type === "forget",
+        )
+        if (op.type === "forget") {
+            const result = await forgetSuggestion(ctx, row)
+            return {
+                duplicate: false,
+                type: "forgotten",
+                suggestionNo: row.suggestionNo,
+                revision: row.revision,
+                ...result,
+            }
+        }
+        if (row.forgetting || expiredSuggestion(row)) fail(409, "Suggestion history closed")
+        if (row.state === "withdrawn") fail(409, "A withdrawn suggestion stays withdrawn", "REFUSED")
+        const retainUntil = terminalSuggestion(op.state) ? Date.now() + 180 * SUGGESTIONS_DAY : undefined
+        await ctx.db.patch(row._id, {
+            state: op.state,
+            reason: op.reason,
+            statusBy: identity.actorId,
+            statusAt: Date.now(),
+            revision: advanceSuggestion(row.revision),
+            historyExpiresAt: retainUntil,
+            cleanupAt: retainUntil,
+        })
+        await dirtySuggestion(ctx, row)
+        await ringWork(ctx)
+        return { duplicate: false, type: "suggestion", suggestion: publicSuggestion((await ctx.db.get(row._id))!) }
     }
     fail(400, "Invalid suggestion configuration")
 }

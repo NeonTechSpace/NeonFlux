@@ -1,8 +1,8 @@
 import { Schema, Struct } from "effect"
-import { Id, Ids, Int, List, Millis, STRUCTURE_CHANNELS, Str, Text, Token, origin } from "./common.ts"
-import { MemberAccessOperation, ModerationActor, RolesRoleSnapshot } from "./shared.ts"
-import { PublishingAttempt, PublishingContent, PublishingGrant } from "./publishing-base.ts"
-import { civilIntent } from "./civil.ts"
+import { Id, Ids, Int, List, Millis, NameInput, STRUCTURE_CHANNELS, Str, Text, Token, origin } from "./common.ts"
+import { MemberAccessOperation, ModerationActor, RolesMemberContext, RolesRoleSnapshot } from "./shared.ts"
+import { PublishingAttempt, PublishingContent, PublishingGrant, PublishingKind } from "./publishing-base.ts"
+import { CivilFoldPolicy, CivilLocalMinute, CivilZoneName, civilIntent } from "./civil.ts"
 import { DashboardPublishingContext, PublishingConfigurationOperation } from "./publishing.ts"
 import { AlertsDashboardContext, AlertsDashboardOperation } from "./alerts.ts"
 import { AntiNukeDashboardContext, AntiNukeDashboardOperation } from "./anti-nuke.ts"
@@ -16,6 +16,7 @@ import {
     EventsContext,
     EventsDeliveryGrant,
     EventsManageOperation,
+    EventsResolvedDate,
     eventsDurationProblem,
 } from "./events.ts"
 import { validNickname } from "./general.ts"
@@ -39,7 +40,7 @@ import { ShowcaseOperation } from "./showcases.ts"
 import { SidebarDashboardContext, SidebarDashboardOperation } from "./sidebar.ts"
 import { StickyOperation } from "./sticky.ts"
 import { SuggestionsManageOperation } from "./suggestions.ts"
-import { TemporaryRoleOperation } from "./temporary-roles.ts"
+import { TemporaryRoleGrant, TemporaryRoleOperation } from "./temporary-roles.ts"
 import { TicketConfigurationOperation, TicketContext, TicketPanel } from "./tickets.ts"
 import { VoiceDashboardContext, VoiceManageOperation } from "./voice.ts"
 import { YoutubeOperation } from "./youtube.ts"
@@ -125,9 +126,11 @@ export type DashboardScheduleCalendar = typeof DashboardScheduleCalendar.Type
 
 const responseChanges = ["update", "enable", "disable", "delete", "module", "create"] as const
 const [ticketSettings, categoryCreate, categoryUpdate, ...ticketChanges] = TicketConfigurationOperation.members
-const [levelingSettings, levelingMappings] = LevelingManageOperation.members
+const [levelingSettings, levelingMappings, levelingAdjust, levelingResetMember, levelingResetServer] =
+    LevelingManageOperation.members
 const [milestoneSettings, milestoneConfigure, milestoneSwitch] = MilestonesManageOperation.members
-const [suggestionConfigure, suggestionSettings] = SuggestionsManageOperation.members
+const [suggestionConfigure, suggestionSettings, suggestionStatus, , , suggestionForget] =
+    SuggestionsManageOperation.members
 const [cleanupModule, cleanupConfigure, cleanupEnable, cleanupExclude, cleanupExclusions] =
     CleanupManageOperation.members
 const [
@@ -140,7 +143,6 @@ const [
     eventReminders,
     eventTemplate,
     ,
-    // The hole above skips moving one date, which stays in chat
     eventPublish,
     eventForget,
 ] = EventsManageOperation.members
@@ -155,7 +157,7 @@ const [
     scheduleForget,
 ] = SchedulesManageOperation.members
 const [generatorAdd, generatorSet, generatorRemove] = VoiceManageOperation.members
-const temporaryRole = TemporaryRoleOperation.members[3],
+const [temporaryRoleAdd, temporaryRoleSet, temporaryRoleRemove, temporaryRole] = TemporaryRoleOperation.members,
     accessSet = MemberAccessOperation.members[0]
 
 /** Each family's operation schema. Families whose chat commands use other operations name the ones the website sends */
@@ -179,21 +181,47 @@ export const DashboardConfigurationOperationMap = {
         "watchlist-remove",
         "private-role",
     ]),
-    publishing: PublishingConfigurationOperation,
+    publishing: Schema.Union([
+        ...PublishingConfigurationOperation.members,
+        op("edit", {
+            kind: PublishingKind,
+            name: NameInput,
+            expectedRevision: Int(1),
+            postNo: Int(1),
+            expectedGeneration: Int(1),
+        }),
+        op("forget", { postNo: Int(1), expectedGeneration: Int(1) }),
+        op("resolve", {
+            postNo: Int(1),
+            expectedGeneration: Int(1),
+            outcome: Schema.Literals(["sent", "failed"]),
+            messageId: optional(Id),
+        }),
+    ]),
     greetings: GreetingsManageRequest.fields.operation,
     tickets: Schema.Union([
         ticketSettings,
         categoryCreate.mapFields(Struct.omit(["roles"])),
         categoryUpdate.mapFields(Struct.omit(["roles"])),
         ...ticketChanges,
+        op("panel-post", { categoryName: NameInput, channelId: Id }),
+        op("panel-remove", { categoryName: NameInput }),
     ]),
-    leveling: Schema.Union([levelingSettings, levelingMappings.mapFields(Struct.omit(["roles"]))]),
+    leveling: Schema.Union([
+        levelingSettings,
+        levelingMappings.mapFields(Struct.omit(["roles"])),
+        levelingAdjust,
+        levelingResetMember,
+        levelingResetServer,
+    ]),
     milestones: Schema.Union([milestoneSettings, milestoneConfigure, milestoneSwitch]),
     suggestions: Schema.Union([
         suggestionSettings,
         Schema.Struct({ ...suggestionConfigure.fields, ownerId: optional(Id) }).check(
             Schema.makeFilter((v) => v.channelId === null || v.ownerId !== undefined),
         ),
+        suggestionStatus,
+        suggestionForget,
     ]),
     cleanup: Schema.Union([
         cleanupModule,
@@ -212,6 +240,13 @@ export const DashboardConfigurationOperationMap = {
         eventCapacity,
         eventReminders,
         eventTemplate,
+        op("move", {
+            eventNo: Int(1),
+            expectedRevision: Int(1),
+            occurrenceNo: Int(1),
+            localMinute: CivilLocalMinute,
+            fold: CivilFoldPolicy,
+        }),
         EventsConfigurationOperation.members[1],
         Schema.Struct({ ...eventPublish.fields, type: Schema.Literals(["publish", "cancel"]) }),
         eventForget,
@@ -242,12 +277,17 @@ export const DashboardConfigurationOperationMap = {
     /** The bot creates the link channel for an add request, in the chosen category or at the top level */
     sidebar: SidebarDashboardOperation,
     memberlist: MemberListOperation,
-    /** Sets both durations of one role. Two nulls remove the role's defaults */
-    temproles: Schema.Struct({
-        ...temporaryRole.fields,
-        defaultSeconds: temporaryRole.fields.defaultSeconds.schema,
-        maxSeconds: temporaryRole.fields.maxSeconds.schema,
-    }),
+    /** Sets both durations of one role (two nulls remove its defaults), or adds, changes or ends one member grant */
+    temproles: Schema.Union([
+        Schema.Struct({
+            ...temporaryRole.fields,
+            defaultSeconds: temporaryRole.fields.defaultSeconds.schema,
+            maxSeconds: temporaryRole.fields.maxSeconds.schema,
+        }),
+        temporaryRoleAdd,
+        temporaryRoleSet,
+        temporaryRoleRemove,
+    ]),
     /** The bot reads the server's invites for a refresh, and revokes the one ref names before it reads them again */
     alerts: AlertsDashboardOperation,
     helpdesk: HelpDeskOperation,
@@ -315,6 +355,10 @@ export const DashboardConfigurationNativeTarget = Schema.Struct({
     roleIds: optional(Ids(1000).check(Schema.isUnique())),
     hasEmbed: optional(Schema.Boolean),
     requiresOwnerAdmin: optional(Schema.Boolean),
+    requiresManageRoles: optional(Schema.Boolean),
+    userId: optional(Id),
+    eventMove: optional(Schema.Struct({ zone: CivilZoneName, durationMinutes: Int(1) })),
+    publishingPost: optional(Schema.Struct({ channelId: Id, messageId: Id, botId: Id })),
 })
 export type DashboardConfigurationNativeTarget = typeof DashboardConfigurationNativeTarget.Type
 export const DashboardConfigurationReadyJob = perFamily({ ...jobFields, native: DashboardConfigurationNativeTarget })
@@ -341,6 +385,16 @@ const executeFields = {
     /** Role picker saves only. The server's current role names, stored with the menus as a display fallback */
     display: RolePickerManageRequest.fields.display,
     calendar: optional(Schema.Union([EventsCalendar, SchedulesCalendar])),
+    /** Single-date event moves only. The resolved date in the event's zone and length */
+    eventDate: optional(EventsResolvedDate),
+    /** Temporary role member add and set only. Fresh target member and role hierarchy snapshot */
+    temporaryMember: optional(RolesMemberContext),
+    /** Ticket reaction panel post only. The message the bot posted before execution */
+    ticketPanelPost: optional(Schema.Struct({ channelId: Id, messageId: Id })),
+    /** Publishing uncertain sent resolution only. The bot's fresh read back of the message */
+    verifiedPublishing: optional(
+        Schema.Struct({ channelId: Id, messageId: Id, botId: Id, content: PublishingContent }),
+    ),
     /** Each channel and role of the native target, its channel and its parent */
     references: optional(List(DashboardConfigurationReference, 2 * STRUCTURE_CHANNELS + 2 + 1000)),
 }
@@ -361,18 +415,25 @@ export const DashboardConfigurationExecuteInput = Schema.Struct({
     ),
 })
 export type DashboardConfigurationExecuteInput = typeof DashboardConfigurationExecuteInput.Type
-/** grant is the card post of a published event, and ticketPanel the panel of a deleted ticket category, whose message the bot removes */
+/**
+ * grant is the card post of a published event, publishingGrant a standalone tracked post edit, ticketPanel the posted or removed
+ * ticket reaction panel, replacedTicketPanel a panel replaced by a new post, and temporaryGrant a temporary role grant to settle
+ */
 export const DashboardConfigurationExecuteResult = Schema.Struct({
     job: DashboardConfigurationJob,
     grant: optional(EventsDeliveryGrant),
+    publishingGrant: optional(PublishingGrant),
     ticketPanel: optional(TicketPanel),
+    replacedTicketPanel: optional(TicketPanel),
+    temporaryGrant: optional(TemporaryRoleGrant),
 })
 export type DashboardConfigurationExecuteResult = typeof DashboardConfigurationExecuteResult.Type
-/** The job's current state, a lease token when claimed, and for a dashboard link change the channel the link is recorded as now */
+/** The job's current state, a lease token when claimed, a dashboard link channel, or a ticket category description for panel-post */
 export const DashboardConfigurationClaim = Schema.Struct({
     job: DashboardConfigurationJob,
     claimToken: optional(Token),
     channelId: optional(Id),
+    categoryDescription: optional(Str(1000)),
 })
 export type DashboardConfigurationClaim = typeof DashboardConfigurationClaim.Type
 export const DashboardConfigurationReadyResult = Schema.Struct({ jobs: readyJobs(DashboardConfigurationReadyJob) })
@@ -442,6 +503,9 @@ export const DashboardRoleOperation = Schema.Union([
         patch: panelUpdate.fields.patch.check(Schema.makeFilter((patch) => Object.keys(patch).length > 0)),
         inPlace: panelUpdate.fields.inPlace,
     }),
+    op("panel-retire", { name: panelUpdate.fields.name }),
+    op("panel-delete", { name: panelUpdate.fields.name }),
+    op("autorole-retire", {}),
 ])
 export type DashboardRoleOperation = typeof DashboardRoleOperation.Type
 export const DashboardRoleJob = Schema.Struct({
@@ -468,6 +532,7 @@ export const DashboardRoleExecuteRequest = Schema.Struct({
     jobId: Token,
     actorId: Id,
     managerAuthorized: Schema.Boolean,
+    adminAuthorized: optional(Schema.Boolean),
     observedAt: Millis,
     roles: List(RolesRoleSnapshot, 1000),
 })

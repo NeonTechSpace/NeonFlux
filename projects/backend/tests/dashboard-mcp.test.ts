@@ -521,3 +521,76 @@ test("MCP readAuditLog blocks sensitive families and private-data, filters them 
     assert.ok(!JSON.stringify(auditPage).includes("Private moderation text"))
     assert.ok(!JSON.stringify(auditPage).includes("Timeline unmask"))
 })
+
+test("MCP queueConfig blocks temproles grants, leveling XP/resets, tickets panel-post and publishing edit, and readJob blocks private-action", async () => {
+    const backend = convexBackend(modules)
+    const { sessionToken } = await backend.action(api.dashboard.admit, {
+        accessToken: "synthetic-mcp-provider-token",
+    })
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "RW Agent",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+    const blockedCases: Array<[string, Record<string, unknown>]> = [
+        ["temproles", { type: "add", userId: "55", roleId: "40", durationSeconds: 3600 }],
+        ["temproles", { type: "set", userId: "55", roleId: "40", durationSeconds: 3600 }],
+        ["temproles", { type: "remove", userId: "55", roleId: "40" }],
+        ["leveling", { type: "adjust", userId: "55", xp: 100, reason: "MCP attempt" }],
+        ["leveling", { type: "reset-member", userId: "55", confirm: "reset-member", reason: "MCP attempt" }],
+        ["leveling", { type: "reset-server", confirm: "reset-server", reason: "MCP attempt" }],
+        ["tickets", { type: "panel-post", categoryName: "support", channelId: "50" }],
+        [
+            "publishing",
+            { type: "edit", kind: "draft", name: "news", expectedRevision: 1, postNo: 1, expectedGeneration: 1 },
+        ],
+    ]
+    let idx = 1
+    for (const [family, operation] of blockedCases) {
+        const requestId = `00000000-0000-4000-8000-0000000003${String(idx++).padStart(2, "0")}`
+        await assert.rejects(
+            () =>
+                backend.mutation(api.dashboardMcp.queueConfig, {
+                    bearerToken: rw.token,
+                    family,
+                    requestId,
+                    expectedConfigRevision: 0,
+                    operation,
+                }),
+            /blocked over MCP/,
+        )
+    }
+    // temproles role default operation stays allowed over MCP
+    const allowedTempRole = await backend.mutation(api.dashboardMcp.queueConfig, {
+        bearerToken: rw.token,
+        family: "temproles",
+        requestId: "00000000-0000-4000-8000-000000000399",
+        expectedConfigRevision: 0,
+        operation: { type: "role", roleId: "40", defaultSeconds: 3600, maxSeconds: null },
+    })
+    assert.equal(allowedTempRole.queued, true)
+
+    // readJob refuses private-action jobs on dashboardConfigurationJobs
+    const privateJobId = await backend.run(async (ctx) => {
+        const session = await ctx.db.query("dashboardSessions").first()
+        return ctx.db.insert("dashboardConfigurationJobs", {
+            serverId: "10",
+            family: "private-action",
+            actorId: "20",
+            sessionId: session!._id,
+            requestId: "00000000-0000-4000-8000-000000000099",
+            expectedConfigRevision: 0,
+            operation: { type: "case-void", caseNo: 1 },
+            state: "queued",
+            createdAt: Date.now(),
+            expiresAt: Date.now() + 60000,
+            cleanupAt: Date.now() + 86400000,
+        })
+    })
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: privateJobId }),
+        /blocked over MCP/,
+    )
+})

@@ -444,3 +444,108 @@ test("Pressing the member whose history is open stays on that history", async ()
     assert.equal(live.views.length, asked)
     assert.equal(ui.queryByText("Loading…") === null, true)
 })
+
+test("Private case actions queue edit, void, owner-only erase and appeal decisions, and reload when applied", async () => {
+    let access: DashboardPrivateAccess = { serverId: "2", roleConfigured: true, check: passed, actions: [] }
+    const listeners = new Set<() => void>()
+    const views: DashboardPrivateView[] = []
+    const queuedActions: unknown[] = []
+    let nextJob = 1
+    const client = {
+        connectionState: () => ({ isWebSocketConnected: true }),
+        subscribeToConnectionState: () => () => {},
+        watchQuery: () => ({
+            localQueryResult: () => access,
+            onUpdate: (listener: () => void) => {
+                listeners.add(listener)
+                return () => listeners.delete(listener)
+            },
+        }),
+        mutation: async (ref: unknown, args: Record<string, unknown>) => {
+            const name = getFunctionName(ref as never)
+            if (name === "privateData:queueAction") {
+                queuedActions.push(args.operation)
+                return { status: "queued", jobId: `job-${nextJob++}` }
+            }
+            views.push(args.view as DashboardPrivateView)
+            if ((args.view as DashboardPrivateView).type === "case") {
+                return {
+                    status: "ok",
+                    data: {
+                        type: "case",
+                        case: record(3, { action: "warn", voided: false }),
+                        corrections: [],
+                        appeals: [appealOf(7, 3, "open")],
+                    },
+                }
+            }
+            return { status: "ok", data: { type: "cases", cases: [record(3)] } }
+        },
+    } as unknown as ConvexReactClient
+    const publish = async (next: Partial<DashboardPrivateAccess>) => {
+        access = { ...access, ...next }
+        await act(async () => {
+            listeners.forEach((listener) => listener())
+        })
+    }
+    const ui = render(createElement(PrivateCasesSection, { client, sessionToken: "synthetic-session", serverId: "2" }))
+    await act(async () => {})
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Case 3" }))
+    })
+    // Non-owner does not see Erase case
+    assert.equal(ui.queryByRole("button", { name: "Erase case" }), null)
+
+    // Edit reason
+    fireEvent.change(ui.getByLabelText("New case reason"), { target: { value: "Clarified reason" } })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Edit reason" }))
+    })
+    assert.deepEqual(queuedActions[0], { type: "case-reason", caseNo: 3, reason: "Clarified reason" })
+
+    // When job-1 transitions to applied in live access.actions, view reloads automatically
+    const viewsBeforeApplied = views.length
+    await publish({
+        actions: [
+            {
+                id: "job-1",
+                actorId: "99",
+                operation: { type: "case-reason", caseNo: 3, reason: "Clarified reason" },
+                state: "applied",
+                createdAt: 10,
+                expiresAt: 1000,
+            },
+        ],
+    })
+    assert.equal(views.length, viewsBeforeApplied + 1)
+
+    // Void warning
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Void warning" }))
+    })
+    assert.deepEqual(queuedActions[1], { type: "case-void", caseNo: 3 })
+
+    // Appeal decision requires reason and queues accept/reject
+    const acceptBtn = ui.getByRole("button", { name: "Approve appeal #7" }) as HTMLButtonElement
+    assert.equal(acceptBtn.disabled, true)
+    fireEvent.change(ui.getByLabelText("Decision reason for appeal #7"), { target: { value: "Reviewed evidence" } })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Approve appeal #7" }))
+    })
+    assert.deepEqual(queuedActions[2], {
+        type: "appeal-approve",
+        appealNo: 7,
+        reason: "Reviewed evidence",
+    })
+
+    // Owner sees Erase case and must type ERASE
+    await publish({ check: { ...passed, owner: true }, actions: [] })
+    const eraseBtn = ui.getByRole("button", { name: "Erase case" }) as HTMLButtonElement
+    assert.equal(eraseBtn.disabled, true)
+    fireEvent.change(ui.getByLabelText("Type ERASE to erase case text"), { target: { value: "ERASE" } })
+    assert.equal(eraseBtn.disabled, false)
+    await act(async () => {
+        fireEvent.click(eraseBtn)
+    })
+    assert.deepEqual(queuedActions[3], { type: "case-erase", caseNo: 3, confirm: "erase" })
+})

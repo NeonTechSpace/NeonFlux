@@ -155,6 +155,7 @@ export const errorTags: ReadonlySet<string> = new Set([
         "CleanupPermissionError",
         "CleanupStoreError",
         "ComposerPermissionError",
+        "DashboardActionProblemError",
         "DashboardConfigurationError",
         "DashboardMetadataError",
         "DashboardRoleError",

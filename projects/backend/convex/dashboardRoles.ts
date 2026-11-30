@@ -58,10 +58,17 @@ const sectionSettings: Record<"reaction" | "autorole" | "verification", string[]
     autorole: ["autoroleEnabled", "humansOnly", "autoroleIds", "reservations"],
     verification: ["verificationEnabled", "advancedVerificationEnabled"],
 }
+const isWithdrawalOperation = (op: DashboardRoleOperation) =>
+    op.type === "panel-retire" || op.type === "panel-delete" || op.type === "autorole-retire"
+
 function operation(value: unknown, section: "reaction" | "autorole" | "verification"): DashboardRoleOperation {
     const op = decode(DashboardRoleOperation, value)
     if (op.type === "settings") {
         if (Object.keys(op.patch).some((key) => !sectionSettings[section].includes(key))) fail(400, "Invalid request")
+        return op
+    }
+    if (op.type === "autorole-retire") {
+        if (section !== "autorole") fail(400, "Wrong role section")
         return op
     }
     if (section === "autorole") fail(400, "Autorole has no reaction panel")
@@ -101,7 +108,7 @@ export const enqueue = internalMutation({
         integer(input.expectedRevision, 0, Number.MAX_SAFE_INTEGER)
         if (input.publication) {
             requireId(input.publication.channelId)
-            if (op.type === "settings") fail(400, "Invalid panel message")
+            if (op.type === "settings" || isWithdrawalOperation(op)) fail(400, "Invalid panel message")
             input.publication.content = publishingContent(input.publication.content, true)
         }
         if (input.requestId !== undefined) {
@@ -169,12 +176,20 @@ export const enqueue = internalMutation({
             )
                 fail(400, "Invalid panel message")
         }
+        if (op.type === "panel-retire" || op.type === "panel-delete") {
+            const panel = await ctx.db
+                .query("rolePanels")
+                .withIndex("by_server_name", (q) => q.eq("serverId", input.serverId).eq("name", op.name))
+                .unique()
+            if (!panel || panel.kind !== (input.section === "reaction" ? "reaction" : "verification"))
+                fail(400, "Wrong panel section")
+        }
         if (input.publication?.edit && op.type !== "panel-update") fail(400, "Invalid panel message")
         const now = Date.now(),
             scopeKeys = configurationScopes("roles", op)
         if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "roles", scopeKeys, now))
             fail(409, "A role configuration change is still pending")
-        const ttlMs = input.publication ? ROLE_PUBLICATION_EXPIRY_MS : ROLE_JOB_EXPIRY_MS,
+        const ttlMs = input.publication || isWithdrawalOperation(op) ? ROLE_PUBLICATION_EXPIRY_MS : ROLE_JOB_EXPIRY_MS,
             expiresAt = Math.min(now + ttlMs, session.expiresAt)
         const id = await ctx.db.insert("dashboardRoleJobs", {
             serverId: input.serverId,
@@ -298,8 +313,12 @@ export const execute = serviceMutation({
             .query("moderationSettings")
             .withIndex("by_server", (q) => q.eq("serverId", job.serverId))
             .unique()
-        if (moderation?.config.defcon === 1 && !rolesCritical(job.operation as DashboardRoleOperation))
-            fail(403, "DEFCON restriction")
+        if (moderation?.config.defcon === 1 && !rolesCritical(jobOp)) fail(403, "DEFCON restriction")
+        if (isWithdrawalOperation(jobOp)) {
+            if (input.adminAuthorized !== true) fail(403, "Owner or Administrator permission required")
+            await ctx.db.patch(job._id, { state: "configured" })
+            return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result: null }
+        }
         const result = await changeRoles(
             ctx,
             { serverId: job.serverId, jobId: job._id },
@@ -323,7 +342,7 @@ export const failJob = serviceMutation({
                 state: "failed",
                 error: job.attemptId
                     ? "Panel publication could not be confirmed. Its exact attempt is retained without replay"
-                    : job.state === "configured"
+                    : job.state === "configured" && job.publication
                       ? `The panel was not published${input.reason ? `: ${input.reason}` : ""}. Publish it from the panel's own form`
                       : (input.reason ?? "Fresh native role or channel permissions could not be verified"),
             })
@@ -437,7 +456,15 @@ export const complete = serviceMutation({
         const input = decode(DashboardJobRequest, request),
             id = ctx.db.normalizeId("dashboardRoleJobs", input.jobId),
             job = id ? await ctx.db.get(id) : null
-        if (!job || job.serverId !== input.serverId || !job.attemptId) fail(409, "Dashboard panel job changed")
+        if (!job || job.serverId !== input.serverId) fail(409, "Dashboard panel job changed")
+        const jobOp = job.operation as DashboardRoleOperation
+        if (isWithdrawalOperation(jobOp)) {
+            if (job.state === "applied") return { job: publicDashboardRoleJob(job) }
+            if (job.state !== "configured") fail(409, "Dashboard role withdrawal job changed")
+            await ctx.db.patch(job._id, { state: "applied" })
+            return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!) }
+        }
+        if (!job.attemptId) fail(409, "Dashboard panel job changed")
         const attempt = await ctx.db.get(job.attemptId)
         if (!attempt || attempt.source?.type !== "dashboard-role" || attempt.source.jobId !== job._id)
             fail(409, "Dashboard publication changed")

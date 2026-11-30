@@ -54,6 +54,10 @@ function setup(data: DashboardConfigurationDataMap["temproles"]) {
     return { ui: render(createElement(TemporaryRoleSettings, props)), calls }
 }
 const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+const summaries = (ui: ReturnType<typeof render>, name: string) =>
+    Array.from(ui.getByRole("region", { name, hidden: true }).querySelectorAll("details > summary")).map(
+        (item) => item.textContent,
+    )
 async function submit(form: ReturnType<typeof within>) {
     await act(async () => {
         fireEvent.submit(
@@ -77,13 +81,10 @@ test("Active grants show their role, end time and any problem that keeps a role 
     })
     const list = section(ui, "Active temporary roles")
     const end = localTime(grant.endsAt)
-    assert.deepEqual(
-        list.getAllByRole("listitem").map((item) => item.textContent),
-        [
-            `Member 70: Event winner, ends ${localTime(grant.endsAt + 3600000)}`,
-            `Member 70: Helper, ended ${end} and not removed yet. NeonFlux lacks Manage roles. Grant it to the NeonFlux role`,
-        ],
-    )
+    assert.deepEqual(summaries(ui, "Active temporary roles"), [
+        `Member 70: Event winner, ends ${localTime(grant.endsAt + 3600000)}`,
+        `Member 70: Helper, ended ${end} and not removed yet. NeonFlux lacks Manage roles. Grant it to the NeonFlux role`,
+    ])
     assert.ok(list.getByText(/Showing the 100 that end first/))
 })
 
@@ -94,14 +95,9 @@ test("A problem recorded before the end time is not shown as an ended grant", (t
         grants: [{ ...grant, problem: "refused" }],
         more: false,
     })
-    assert.deepEqual(
-        section(ui, "Active temporary roles")
-            .getAllByRole("listitem")
-            .map((item) => item.textContent),
-        [
-            `Member 70: Event winner, ends ${localTime(grant.endsAt)} and needs attention. Fluxer refused the role change`,
-        ],
-    )
+    assert.deepEqual(summaries(ui, "Active temporary roles"), [
+        `Member 70: Event winner, ends ${localTime(grant.endsAt)} and needs attention. Fluxer refused the role change`,
+    ])
 })
 
 test("A grant that waits for its member says why and that NeonFlux tries again", (test) => {
@@ -111,14 +107,9 @@ test("A grant that waits for its member says why and that NeonFlux tries again",
         grants: [{ ...grant, problem: "waiting" }],
         more: false,
     })
-    assert.deepEqual(
-        section(ui, "Active temporary roles")
-            .getAllByRole("listitem")
-            .map((item) => item.textContent),
-        [
-            `Member 70: Event winner, ends ${localTime(grant.endsAt)}. Waits for the member, who needs to accept the rules, or a timeout, quarantine or the DEFCON level blocks the role. NeonFlux tries again within 10 minutes`,
-        ],
-    )
+    assert.deepEqual(summaries(ui, "Active temporary roles"), [
+        `Member 70: Event winner, ends ${localTime(grant.endsAt)}. Waits for the member, who needs to accept the rules, or a timeout, quarantine or the DEFCON level blocks the role. NeonFlux tries again within 10 minutes`,
+    ])
 })
 
 test("Editing the longest duration keeps a default that is not a whole number of minutes", async () => {
@@ -168,4 +159,28 @@ test("Role defaults queue both durations with the shared configuration revision,
     fireEvent.change(existing.getByLabelText("Default duration"), { target: { value: "" } })
     await submit(existing)
     assert.deepEqual(calls[1]?.operation, { type: "role", roleId: "41", defaultSeconds: null, maxSeconds: null })
+})
+
+test("Temporary role member grants queue add, set and remove operations", async () => {
+    const { ui, calls } = setup({
+        settings: { roles: [{ roleId: "41", defaultSeconds: 3600 }] },
+        grants: [grant],
+        more: false,
+    })
+    const addForm = section(ui, "Grant temporary role")
+    fireEvent.change(addForm.getByLabelText("Member ID"), { target: { value: "88" } })
+    const picker = addForm.getByRole("combobox", { name: "Grant role", hidden: true })
+    fireEvent.change(picker, { target: { value: "Event" } })
+    fireEvent.keyDown(picker, { key: "Enter" })
+    await submit(addForm)
+    assert.deepEqual(calls[0]?.operation, { type: "add", userId: "88", roleId: "41" })
+
+    const setForm = section(ui, "Change duration for member 70")
+    fireEvent.change(setForm.getByLabelText(/New duration/), { target: { value: "2d" } })
+    await submit(setForm)
+    assert.deepEqual(calls[1]?.operation, { type: "set", userId: "70", roleId: "41", durationSeconds: 172800 })
+
+    const removeForm = section(ui, "Remove Event winner from member 70")
+    await submit(removeForm)
+    assert.deepEqual(calls[2]?.operation, { type: "remove", userId: "70", roleId: "41" })
 })

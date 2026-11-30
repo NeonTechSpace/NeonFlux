@@ -5,6 +5,8 @@ import {
     type AppealMemberResult,
     type AppealStaffResult,
 } from "@neonflux/contracts/appeal"
+import type { ModerationSettings } from "@neonflux/contracts/moderation"
+import type { MutationCtx } from "./_generated/server.js"
 import { serviceMutation } from "./serviceGuard.ts"
 import { actor, authorize, retentionUntil } from "./moderationDomain.ts"
 import { caseByNo, config, publicAppeal, receipt, state } from "./moderationStore.ts"
@@ -174,6 +176,55 @@ export const member = serviceMutation({
         return { duplicate: false, type: "appeal", appeal: publicAppeal((await ctx.db.get(row._id))!) }
     },
 })
+export async function applyAppealDecision(
+    ctx: MutationCtx,
+    input: {
+        serverId: string
+        settings: ModerationSettings
+        actorId: string
+        appealNo: number
+        decision: "accepted" | "rejected"
+        reason: string
+        now: number
+    },
+) {
+    const { serverId, settings, actorId, appealNo, decision, reason, now } = input
+    const row = await ctx.db
+        .query("moderationAppeals")
+        .withIndex("by_server_appeal", (q) => q.eq("serverId", serverId).eq("appealNo", appealNo))
+        .unique()
+    if (!row) fail(404, "Appeal not found")
+    if (row.status !== "open") fail(409, "Appeal already closed")
+    await ctx.db.patch(row._id, {
+        status: decision,
+        decisionReason: row.erased ? "[Erased by owner]" : reason,
+        decidedAt: now,
+        decidedBy: actorId,
+        expiresAt: retentionUntil(settings, now),
+    })
+    const admitted = await admitMetadata(
+        ctx,
+        serverId,
+        metadataEvent(
+            {
+                category: "moderation",
+                type: "mod-appeal",
+                source: { kind: "mod-appeal", appealNo: row.appealNo, stage: "decided" },
+                observedAt: now,
+                actor: { kind: "configuration", userId: actorId },
+                resourceIds: [row.userId],
+                changedFields: [],
+                count: 1,
+                outcome: "accepted",
+                details: { appealNo: row.appealNo, caseNo: row.caseNo, action: decision },
+            },
+            true,
+        ),
+    )
+    if (admitted.admitted) await ringWork(ctx)
+    return publicAppeal((await ctx.db.get(row._id))!)
+}
+
 export const staff = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<AppealStaffResult> => {
@@ -214,40 +265,26 @@ export const staff = serviceMutation({
                     .take(11),
             )
         }
-        const row = await ctx.db
-            .query("moderationAppeals")
-            .withIndex("by_server_appeal", (q) => q.eq("serverId", identity.serverId).eq("appealNo", op.appealNo))
-            .unique()
-        if (!row) fail(404, "Appeal not found")
-        if (op.type === "show") return { duplicate: false, type: "appeal", appeal: publicAppeal(row) }
-        if (row.status !== "open") fail(409, "Appeal already closed")
-        await ctx.db.patch(row._id, {
-            status: op.decision,
-            decisionReason: row.erased ? "[Erased by owner]" : op.reason,
-            decidedAt: now,
-            decidedBy: who.userId,
-            expiresAt: retentionUntil(settings, now),
-        })
-        const admitted = await admitMetadata(
-            ctx,
-            identity.serverId,
-            metadataEvent(
-                {
-                    category: "moderation",
-                    type: "mod-appeal",
-                    source: { kind: "mod-appeal", appealNo: row.appealNo, stage: "decided" },
-                    observedAt: now,
-                    actor: { kind: "configuration", userId: who.userId },
-                    resourceIds: [row.userId],
-                    changedFields: [],
-                    count: 1,
-                    outcome: "accepted",
-                    details: { appealNo: row.appealNo, caseNo: row.caseNo, action: op.decision },
-                },
-                true,
-            ),
-        )
-        if (admitted.admitted) await ringWork(ctx)
-        return { duplicate: false, type: "appeal", appeal: publicAppeal((await ctx.db.get(row._id))!) }
+        if (op.type === "show") {
+            const row = await ctx.db
+                .query("moderationAppeals")
+                .withIndex("by_server_appeal", (q) => q.eq("serverId", identity.serverId).eq("appealNo", op.appealNo))
+                .unique()
+            if (!row) fail(404, "Appeal not found")
+            return { duplicate: false, type: "appeal", appeal: publicAppeal(row) }
+        }
+        return {
+            duplicate: false,
+            type: "appeal",
+            appeal: await applyAppealDecision(ctx, {
+                serverId: identity.serverId,
+                settings,
+                actorId: who.userId,
+                appealNo: op.appealNo,
+                decision: op.decision,
+                reason: op.reason,
+                now,
+            }),
+        }
     },
 })

@@ -1,13 +1,13 @@
-import type { EventsCalendar } from "@neonflux/contracts/events"
+import type { EventsCalendar, EventsResolvedDate } from "@neonflux/contracts/events"
 import type { SchedulesCalendar } from "@neonflux/contracts/schedules"
-import type { RolesRoleSnapshot } from "@neonflux/contracts/shared"
+import type { RolesMemberContext, RolesRoleSnapshot } from "@neonflux/contracts/shared"
 import {
     DashboardConfigurationClaim,
     DashboardConfigurationExecuteResult,
     DashboardConfigurationReadyResult,
 } from "@neonflux/contracts/dashboard"
 import type * as D from "@neonflux/contracts/dashboard"
-import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
+import { hierarchy, Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Schema } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import type { BotConfig } from "./config.ts"
@@ -22,10 +22,17 @@ import {
 import { readCleanupContext } from "./cleanup-permissions.ts"
 import { readRoleAuthority } from "./role-permissions.ts"
 import { readTicketAuthority } from "./ticket-permissions.ts"
-import { postChannel, readEventsContext } from "./publishing-permissions.ts"
+import {
+    postChannel,
+    readEventsContext,
+    readPublishingAuthority,
+    verifyPublishingMessage,
+} from "./publishing-permissions.ts"
+import { publishingMessageContent } from "./publishing-content.ts"
 import { readSchedulesContext } from "./schedule-permissions.ts"
 import { readWelcomeDestination } from "./welcome-permissions.ts"
 import { roleSnapshots } from "./roles.ts"
+import { createRolesStore } from "./roles-store.ts"
 import { moderationActor } from "./moderation.ts"
 import { createEventCalendar } from "./event-calendar.ts"
 import { createScheduleCalendar } from "./schedule-calendar.ts"
@@ -41,16 +48,25 @@ import { AntiNukeHandlingError, prepareAntiNukeDashboardJob } from "./antinuke-m
 import { createAntiNukeStore } from "./antinuke-store.ts"
 import { LockdownHandlingError, prepareLockdownDashboardJob } from "./lockdown-management.ts"
 import { JailDashboardError, prepareJailDashboardJob } from "./jail-management.ts"
+import { TICKET_PANEL_EMOJI, ticketPanelContent } from "./ticket-management.ts"
 import { ticketPanelIndexes } from "./ticket-panels.ts"
+import { createTemporaryRoleStore } from "./temprole-store.ts"
+import { settleTemporaryRole } from "./temprole-worker.ts"
 import { causeFix } from "./permission-fix.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { ensureSuggestionTags, readSuggestionForum, SuggestionTagError } from "./suggestion-forum.ts"
 import { forgetEventCards, rememberEventCard, seedEventReactions } from "./event-reactions.ts"
 import { rememberLfgChannel } from "./lfg-worker.ts"
 import { reloadServerRuntime } from "./runtime-reload.ts"
+import { NO_MENTIONS } from "./reply-style.ts"
+import { warnFailure } from "./contained.ts"
 
 export class DashboardConfigurationError extends Data.TaggedError("DashboardConfigurationError")<{
     readonly stage: "identity" | "reference" | "bot" | "authority" | "owner-admin" | "result" | "binding"
+}> {}
+
+class DashboardActionProblemError extends Data.TaggedError("DashboardActionProblemError")<{
+    readonly problem: string
 }> {}
 
 export function readDashboardHumanIdentity(client: Client, userId: string) {
@@ -126,10 +142,27 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
         } else if (job.family === "greetings" && target.channelId) {
             yield* readWelcomeDestination(client, serverId, target.channelId, target.hasEmbed === true)
             context = yield* readEventsContext(client, serverId, job.actorId, target.channelId)
+        } else if (job.family === "publishing" && job.operation.type === "edit" && target.channelId) {
+            context = yield* readEventsContext(client, serverId, job.actorId, target.channelId, {
+                staff: true,
+                write: true,
+                hasEmbed: target.hasEmbed === true,
+                forum: false,
+            })
         }
         if (job.family === "tickets") {
             const proof = yield* readTicketAuthority(client, serverId, job.actorId, {
                 ...(target.parentId ? { parentId: target.parentId } : {}),
+                ...(job.operation.type === "panel-post"
+                    ? {
+                          channelId: job.operation.channelId,
+                          botPermission:
+                              Permissions.ViewChannel |
+                              Permissions.SendMessages |
+                              Permissions.AddReactions |
+                              Permissions.ReadMessageHistory,
+                      }
+                    : {}),
                 roleIds: target.roleIds ?? [],
             })
             context = proof.context
@@ -172,16 +205,21 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
                 return yield* Effect.fail(new DashboardConfigurationError({ stage: "reference" }))
             references.push({ id: channelId, type: "channel", serverId, exists: true })
         }
-        // A lockdown needs what !lockdown needs of the same member, so the website promises no more than chat allows
+        // A lockdown or temporary role grant needs Manage roles of the same member, so the website promises no more than chat allows
         const lockdownFamily = job.family === "lockdown"
+        const needsManageRoles = lockdownFamily || target.requiresManageRoles === true
         const authority = yield* readSafetyAuthority(
             client,
             serverId,
             job.actorId,
-            lockdownFamily ? { permission: Permissions.ManageRoles } : {},
+            needsManageRoles ? { permission: Permissions.ManageRoles } : {},
         )
         if (lockdownFamily && !authority.nativePermissionAuthorized)
             return yield* Effect.fail(new LockdownHandlingError({ problem: "A lockdown needs Manage roles" }))
+        if (target.requiresManageRoles && !authority.nativePermissionAuthorized)
+            return yield* Effect.fail(
+                new DashboardActionProblemError({ problem: "Managing temporary role grants needs Manage roles" }),
+            )
         yield* readDashboardHumanIdentity(client, job.actorId)
         const self = yield* readNativeAccount(client)
         if (self?.id !== authority.botId || !nativeBotAccount(self))
@@ -196,6 +234,85 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
         if (!managerAuthorized) return yield* Effect.fail(new DashboardConfigurationError({ stage: "authority" }))
         if (target.requiresOwnerAdmin && !authority.isOwner && !authority.isAdmin)
             return yield* Effect.fail(new DashboardConfigurationError({ stage: "owner-admin" }))
+        if (job.family === "temproles" && job.operation.type === "remove") {
+            const roleId = job.operation.roleId
+            const role = authority.roles.find((row) => row.id === roleId)
+            if (
+                role &&
+                !hierarchy.canManageRole({
+                    guild: authority.guild,
+                    actor: authority.actor,
+                    role,
+                    roles: authority.roles,
+                })
+            )
+                return yield* Effect.fail(
+                    new DashboardActionProblemError({
+                        problem: "Your highest role must rank above that role to remove it",
+                    }),
+                )
+        }
+        let temporaryMember: RolesMemberContext | undefined
+        if (
+            job.family === "temproles" &&
+            (job.operation.type === "add" || job.operation.type === "set") &&
+            target.userId
+        ) {
+            const checked = yield* readRoleAuthority(client, serverId, job.actorId, {
+                targetId: target.userId,
+                roleIds: [job.operation.roleId],
+                configuration: true,
+            })
+            const member = checked.target ?? checked.actor
+            if (member.userId !== target.userId || member.communicationDisabledUntil === undefined)
+                return yield* Effect.fail(new DashboardConfigurationError({ stage: "identity" }))
+            temporaryMember = {
+                originServerId: member.guildId,
+                userId: target.userId,
+                joinedAt: member.joinedAt,
+                roleIds: [...member.roleIds],
+                isBot: member.isBot,
+                timeoutUntil: member.communicationDisabledUntil,
+                botId: checked.botId,
+                botAuthorized: checked.botPermissionAuthorized,
+                roles: roleSnapshots(checked),
+            }
+        }
+        let verifiedPublishing: D.DashboardConfigurationExecuteRequest["verifiedPublishing"]
+        if (job.family === "publishing" && job.operation.type === "resolve" && target.publishingPost) {
+            const fresh = yield* readPublishingAuthority(
+                client,
+                serverId,
+                job.actorId,
+                target.publishingPost.channelId,
+                false,
+                true,
+            )
+            const native = yield* client.messages.fetch(
+                { channelId: target.publishingPost.channelId, id: target.publishingPost.messageId },
+                { timeoutMs: 5000 },
+            )
+            yield* verifyPublishingMessage(native, {
+                serverId,
+                channelId: target.publishingPost.channelId,
+                messageId: target.publishingPost.messageId,
+                botId: fresh.botId,
+                verifiedChannel: fresh.channel!,
+            })
+            const content = publishingMessageContent(native)
+            if (!content)
+                return yield* Effect.fail(
+                    new DashboardActionProblemError({
+                        problem: "NeonFlux could not read the published message content",
+                    }),
+                )
+            verifiedPublishing = {
+                channelId: native.channelId,
+                messageId: native.id,
+                botId: native.author.id,
+                content,
+            }
+        }
         for (const roleId of target.roleIds ?? [])
             references.push({
                 id: roleId,
@@ -205,6 +322,21 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
             })
         const observedAt = yield* Clock.currentTimeMillis
         const calendar = resolveCalendar(job, observedAt)
+        let eventDate: EventsResolvedDate | undefined
+        if (job.family === "events" && job.operation.type === "move" && target.eventMove) {
+            const resolved = createEventCalendar(
+                job.operation.localMinute,
+                target.eventMove.zone,
+                target.eventMove.durationMinutes,
+                job.operation.fold,
+                { type: "none" },
+            ).dates[0]!
+            if (resolved.startsAt <= observedAt)
+                return yield* Effect.fail(
+                    new DashboardActionProblemError({ problem: "The new event date must be in the future" }),
+                )
+            eventDate = resolved
+        }
         const request: D.DashboardConfigurationExecuteRequest = {
             serverId,
             originServerId: authority.guild.id,
@@ -216,6 +348,9 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
             ...(context ? { context } : {}),
             ...(roles ? { roles } : {}),
             ...(calendar ? { calendar } : {}),
+            ...(eventDate ? { eventDate } : {}),
+            ...(temporaryMember ? { temporaryMember } : {}),
+            ...(verifiedPublishing ? { verifiedPublishing } : {}),
             ...(references.length ? { references } : {}),
             // Role picker saves store the menu roles' current names with the menus
             ...(job.family === "rolepicker" ? { display: rolePickerDisplay(serverId, authority.roles) } : {}),
@@ -229,6 +364,7 @@ const nativeFirst = (job: D.DashboardConfigurationReadyJob) =>
     job.family === "voice" ||
     job.family === "sidebar" ||
     job.family === "memberlist" ||
+    (job.family === "tickets" && job.operation.type === "panel-post") ||
     (job.family === "alerts" && job.operation.type === "invite-revoke") ||
     (job.family === "antinuke" && job.operation.type === "restore") ||
     (job.family === "jail" && job.operation.type === "setup")
@@ -238,7 +374,8 @@ const tagFix = (cause: Cause.Cause<unknown>) =>
     causeFix(cause, undefined, (error) =>
         error instanceof DashboardConfigurationError && error.stage === "owner-admin"
             ? "Only the server owner or an Administrator can make this change"
-            : error instanceof JailDashboardError ||
+            : error instanceof DashboardActionProblemError ||
+                error instanceof JailDashboardError ||
                 error instanceof AntiNukeHandlingError ||
                 error instanceof LockdownHandlingError ||
                 error instanceof VoiceDashboardError
@@ -293,20 +430,49 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     input.actor,
                 )
                 const jail = yield* prepareJailDashboardJob(client, serverId, job)
+                const ticketPanelOp =
+                    job.family === "tickets" && job.operation.type === "panel-post" ? job.operation : undefined
+                const ticketPanel = ticketPanelOp
+                    ? yield* Effect.gen(function* () {
+                          const categoryName = ticketPanelOp.categoryName
+                          const channelId = ticketPanelOp.channelId
+                          const posted = yield* client.messages.send(
+                              channelId,
+                              {
+                                  content: ticketPanelContent(categoryName, claim?.categoryDescription ?? ""),
+                                  allowedMentions: NO_MENTIONS,
+                              },
+                              { timeoutMs: 5000 },
+                          )
+                          yield* client.messages
+                              .addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 })
+                              .pipe(Effect.ignore)
+                          return {
+                              ticketPanelPost: { channelId, messageId: posted.id },
+                              undo: client.messages
+                                  .delete({ id: posted.id, channelId }, { timeoutMs: 5000 })
+                                  .pipe(Effect.ignore),
+                          }
+                      })
+                    : undefined
                 const native = voice ?? sidebar ?? alerts ?? lockdown ?? antiNuke ?? jail
                 const executePayload = {
                     ...input,
                     ...(claim?.claimToken ? { claimToken: claim.claimToken } : {}),
                     ...(native?.context ? { context: native.context } : {}),
+                    ...(ticketPanel ? { ticketPanelPost: ticketPanel.ticketPanelPost } : {}),
                 }
                 const result = yield* request("/dashboard-configuration/execute", executePayload).pipe(
                     Effect.flatMap(
                         Schema.decodeUnknownEffect(DashboardConfigurationExecuteResult, { onExcessProperty: "error" }),
                     ),
-                    Effect.tapError(() => native?.undo ?? Effect.void),
+                    Effect.tapError(() =>
+                        (native?.undo ?? Effect.void).pipe(Effect.andThen(ticketPanel?.undo ?? Effect.void)),
+                    ),
                 )
                 if (voice) yield* finishVoiceDashboardJob(serverId, result.job.state, voice)
                 else if (native && result.job.state !== "applied") yield* native.undo
+                if (ticketPanel && result.job.state !== "applied") yield* ticketPanel.undo
                 // Features that keep settings in memory pick up an applied change at once. Alerts reload only for the changes
                 // they read, not for an invite revocation
                 if (
@@ -327,13 +493,28 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     job.operation.patch.channelId !== undefined
                 )
                     rememberLfgChannel(client, serverId, job.operation.patch.channelId)
-                // A deleted ticket category's panel goes with it, as in chat: its message once and its entry in the panel index
+                // Ticket panels update their index and clean up old or removed panel messages once applied
                 if (job.family === "tickets" && result.job.state === "applied" && result.ticketPanel) {
                     const panel = result.ticketPanel
-                    yield* client.messages
-                        .delete({ id: panel.messageId, channelId: panel.channelId }, { timeoutMs: 5000 })
-                        .pipe(Effect.ignore)
-                    yield* ticketPanelIndexes.get(serverId)?.removed(panel) ?? Effect.void
+                    if (job.operation.type === "panel-post") {
+                        if (result.replacedTicketPanel) {
+                            yield* client.messages
+                                .delete(
+                                    {
+                                        id: result.replacedTicketPanel.messageId,
+                                        channelId: result.replacedTicketPanel.channelId,
+                                    },
+                                    { timeoutMs: 5000 },
+                                )
+                                .pipe(Effect.ignore)
+                        }
+                        yield* ticketPanelIndexes.get(serverId)?.saved(panel, result.replacedTicketPanel) ?? Effect.void
+                    } else {
+                        yield* client.messages
+                            .delete({ id: panel.messageId, channelId: panel.channelId }, { timeoutMs: 5000 })
+                            .pipe(Effect.ignore)
+                        yield* ticketPanelIndexes.get(serverId)?.removed(panel) ?? Effect.void
+                    }
                 }
                 if (
                     result.job.id !== job.id ||
@@ -344,6 +525,23 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     result.job.state === "queued"
                 )
                     return yield* Effect.fail(new DashboardConfigurationError({ stage: "result" }))
+                // Temporary role member grants settle immediately once the backend records them
+                if (job.family === "temproles" && result.job.state === "applied" && result.temporaryGrant) {
+                    yield* settleTemporaryRole(
+                        createTemporaryRoleStore(backend),
+                        createRolesStore(backend),
+                        serverId,
+                        client,
+                        result.temporaryGrant,
+                        job.actorId,
+                    ).pipe(
+                        Effect.catchCause((cause) =>
+                            Cause.hasInterrupts(cause)
+                                ? Effect.failCause(cause)
+                                : warnFailure("Temporary role grant did not settle immediately", cause),
+                        ),
+                    )
+                }
                 // The backend recorded the desired nickname, so the bot applies it as itself and reports what Fluxer kept
                 if (job.family === "nickname" && result.job.state === "applied") {
                     const nickname = job.operation.type === "set" ? job.operation.nickname : null
@@ -353,13 +551,53 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                         yield* applyNativeNickname(client, serverId, nickname),
                     )
                 }
+                if (result.publishingGrant) {
+                    if (
+                        !publishing ||
+                        result.job.state !== "applied" ||
+                        job.family !== "publishing" ||
+                        job.operation.type !== "edit" ||
+                        result.publishingGrant.action !== "edit" ||
+                        result.publishingGrant.postNo !== job.operation.postNo ||
+                        result.publishingGrant.actorId !== job.actorId ||
+                        result.publishingGrant.channelId !== job.native.channelId ||
+                        result.publishingGrant.botId !== input.context?.botId ||
+                        result.publishingGrant.source?.type !== "dashboard-configuration" ||
+                        result.publishingGrant.source.family !== "publishing" ||
+                        result.publishingGrant.source.jobId !== job.id ||
+                        result.publishingGrant.source.createdAt !== job.createdAt
+                    )
+                        return yield* Effect.fail(new DashboardConfigurationError({ stage: "binding" }))
+                    const grant = result.publishingGrant
+                    yield* performPublishingGrant(
+                        publishing,
+                        serverId,
+                        grant.actorId,
+                        client,
+                        grant,
+                        undefined,
+                        undefined,
+                        () =>
+                            nativeProof(config, client, job).pipe(
+                                Effect.map((proof) => ({
+                                    originServerId: proof.originServerId!,
+                                    jobId: job.id,
+                                    actorId: job.actorId,
+                                    managerAuthorized: proof.managerAuthorized,
+                                    observedAt: proof.observedAt,
+                                    botId: grant.botId,
+                                    channelId: grant.channelId,
+                                })),
+                            ),
+                    )
+                }
                 if (result.grant) {
                     if (
                         !publishing ||
                         result.job.state !== "applied" ||
                         job.family !== "events" ||
                         !("eventNo" in job.operation) ||
-                        !["publish", "calendar", "content", "capacity", "reminders", "template"].includes(
+                        !["publish", "calendar", "content", "capacity", "reminders", "template", "move"].includes(
                             job.operation.type,
                         ) ||
                         result.grant.consumer?.type !== "event" ||

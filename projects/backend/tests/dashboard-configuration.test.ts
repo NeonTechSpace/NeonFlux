@@ -1008,3 +1008,529 @@ test("Voice generator-add honors panel false, suggestions clear channel works at
     assert.equal(schedAfter.data.schedules.length, 1)
     assert.deepEqual(schedAfter.data.schedules[0]!.deliveries, [])
 })
+
+test("Track C Commit 2: leveling XP/resets, giveaways pagination, temproles grants, ticket panels, suggestions, events move and publishing posts", async () => {
+    const f = await fixture()
+    const admin = { ...manager, isAdministrator: true, nativePermissionAuthorized: true }
+
+    // 1. Leveling adjust, reset-member, reset-server: never direct-commits, requires Owner/Admin, explicit audit for adjust, resets work at DEFCON 1
+    await f.apply("leveling", { type: "settings", expectedRevision: 1, patch: { enabled: true } })
+    const adjustQueued = await f.queue("leveling", {
+        type: "adjust",
+        userId: "55",
+        xp: 500,
+        reason: "Event bonus",
+    })
+    assert.equal(adjustQueued.queued, true)
+    assert(adjustQueued.jobId)
+    const adjustNonAdmin = await botCall(f.t, "/dashboard-configuration/execute", {
+        serverId: "10",
+        originServerId: "10",
+        jobId: adjustQueued.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        actor: manager,
+    })
+    assert.equal(adjustNonAdmin.status, 403)
+    await f.execute(adjustQueued.jobId, { actor: admin })
+    const levelingAudit = await f.t.run((ctx) =>
+        ctx.db
+            .query("auditLogEntries")
+            .withIndex("by_server_feature_created", (q) => q.eq("serverId", "10").eq("feature", "leveling"))
+            .order("desc")
+            .take(5),
+    )
+    assert.ok(levelingAudit.some((entry) => entry.setting.startsWith("adjust")))
+    const profileAfterAdjust = await f.t.run((ctx) =>
+        ctx.db
+            .query("levelingProfiles")
+            .filter((q) => q.and(q.eq(q.field("serverId"), "10"), q.eq(q.field("userId"), "55")))
+            .unique(),
+    )
+    assert.equal(profileAfterAdjust?.xp, 500)
+
+    // DEFCON 1 allows reset-member and reset-server but blocks adjust
+    await f.apply("moderation", { type: "settings", patch: { defcon: 1 } }, { actor: admin })
+    const resetMemberQueued = await f.queue("leveling", {
+        type: "reset-member",
+        userId: "55",
+        confirm: "reset-member",
+        reason: "Score cleanup",
+    })
+    assert.equal(resetMemberQueued.queued, true)
+    await f.execute(resetMemberQueued.jobId!, { actor: admin })
+    const resetServerQueued = await f.queue("leveling", {
+        type: "reset-server",
+        confirm: "reset-server",
+        reason: "New season",
+    })
+    assert.equal(resetServerQueued.queued, true)
+    await f.execute(resetServerQueued.jobId!, { actor: admin })
+    const afterServerReset = await f.snapshot("leveling")
+    if (afterServerReset.family !== "leveling") throw new Error("Wrong family")
+    assert.equal(afterServerReset.data.settings.scoreEpoch, 2)
+    await f.apply("moderation", { type: "settings", patch: { defcon: 3 } }, { actor: admin })
+
+    // 2. Giveaways >25 pagination preserves true running count on every page
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("giveawaySettings", {
+            serverId: "10",
+            enabled: true,
+            requiredRoleId: null,
+            nextGiveawayNo: 29,
+        })
+        for (let n = 1; n <= 28; n++) {
+            await ctx.db.insert("giveaways", {
+                serverId: "10",
+                giveawayNo: n,
+                hostId: "20",
+                channelId: "50",
+                prize: `Prize ${n}`,
+                winnerCount: 1,
+                endsAt: now + n * 60000,
+                createdAt: now + n,
+                state: n <= 20 ? "running" : "ended",
+                phase: n <= 20 ? "wait" : "done",
+                due: false,
+                nextCheckAt: now + n * 60000,
+                draws: 0,
+                drawCount: 0,
+                expiresAt: now + 86400000,
+            })
+        }
+    })
+    const gPage1 = await f.snapshot("giveaways")
+    if (gPage1.family !== "giveaways") throw new Error("Wrong family")
+    assert.equal(gPage1.data.giveaways.length, 25)
+    assert.equal(gPage1.data.running, 20)
+    assert.ok(gPage1.nextCursors?.giveaways)
+    const gPage2 = await f.snapshot("giveaways", { giveaways: gPage1.nextCursors!.giveaways! })
+    if (gPage2.family !== "giveaways") throw new Error("Wrong family")
+    assert.equal(gPage2.data.giveaways.length, 3)
+    assert.equal(gPage2.data.running, 20)
+    assert.equal(gPage2.nextCursors?.giveaways, undefined)
+
+    // 3. Temporary role member grants (add/set/remove): requiresManageRoles, never direct-commits, returns temporaryGrant, remove works at DEFCON 1
+    const tempTarget = await f.t.run((ctx) =>
+        configurationNativeTarget(ctx, "10", "temproles", {
+            type: "add",
+            userId: "55",
+            roleId: "40",
+            durationSeconds: 3600,
+        }),
+    )
+    assert.equal(tempTarget.requiresManageRoles, true)
+    assert.equal(tempTarget.userId, "55")
+    const tempMember = {
+        originServerId: "10",
+        userId: "55",
+        joinedAt: "2026-01-01T00:00:00.000Z",
+        roleIds: [],
+        isBot: false,
+        timeoutUntil: null,
+        botId: "60",
+        botAuthorized: true,
+        roles: [
+            {
+                originServerId: "10",
+                roleId: "40",
+                permissions: "0",
+                botCanManage: true,
+                actorCanManage: true,
+            },
+        ],
+    }
+    const tempAddJob = await f.queue("temproles", {
+        type: "add",
+        userId: "55",
+        roleId: "40",
+        durationSeconds: 3600,
+    })
+    assert.equal(tempAddJob.queued, true)
+    const tempAddExec = await f.execute(tempAddJob.jobId!, {
+        actor: admin,
+        references: f.references([], ["40"]),
+        temporaryMember: tempMember,
+    })
+    assert.equal(tempAddExec.temporaryGrant?.userId, "55")
+    assert.equal(tempAddExec.temporaryGrant?.roleId, "40")
+    const tempSetJob = await f.queue("temproles", {
+        type: "set",
+        userId: "55",
+        roleId: "40",
+        durationSeconds: 7200,
+    })
+    assert.equal(tempSetJob.queued, true)
+    const tempSetExec = await f.execute(tempSetJob.jobId!, {
+        actor: admin,
+        references: f.references([], ["40"]),
+        temporaryMember: tempMember,
+    })
+    assert.ok(tempSetExec.temporaryGrant!.endsAt > tempAddExec.temporaryGrant!.endsAt)
+    await f.apply("moderation", { type: "settings", patch: { defcon: 1 } }, { actor: admin })
+    const tempRemoveJob = await f.queue("temproles", { type: "remove", userId: "55", roleId: "40" })
+    assert.equal(tempRemoveJob.queued, true)
+    const tempRemoveExec = await f.execute(tempRemoveJob.jobId!, { actor: admin })
+    assert.equal(tempRemoveExec.temporaryGrant?.roleId, "40")
+    await f.apply("moderation", { type: "settings", patch: { defcon: 3 } }, { actor: admin })
+
+    // 4. Ticket reaction panels: claim returns categoryDescription, panel-post saves & replaces, snapshot includes panels, panel-remove works at DEFCON 1
+    const ticketContext = {
+        observedAt: now,
+        actor: { ...admin, ...member("20"), privateChannelVerified: false, canSend: true },
+        botId: "999",
+        botAuthorized: true,
+    }
+    await f.apply(
+        "tickets",
+        {
+            type: "category-create",
+            name: "billing",
+            visibility: "private",
+            description: "Billing help",
+            parentId: null,
+            supportRoleIds: [],
+        },
+        {
+            context: ticketContext,
+            roles: [],
+        },
+    )
+    const panelPostJob = await f.queue("tickets", {
+        type: "panel-post",
+        categoryName: "billing",
+        channelId: "50",
+    })
+    assert.equal(panelPostJob.queued, true)
+    const claimedPanel = await (
+        await botCall(f.t, "/dashboard-configuration/claim", { serverId: "10", jobId: panelPostJob.jobId })
+    ).json()
+    assert.equal(claimedPanel.categoryDescription, "Billing help")
+    const postedPanel = await f.execute(panelPostJob.jobId!, {
+        actor: admin,
+        claimToken: claimedPanel.claimToken,
+        context: ticketContext,
+        references: f.references(["50"]),
+        ticketPanelPost: { channelId: "50", messageId: "7001" },
+    })
+    assert.equal(postedPanel.ticketPanel?.messageId, "7001")
+    const ticketSnap = await f.snapshot("tickets")
+    if (ticketSnap.family !== "tickets") throw new Error("Wrong family")
+    assert.equal(ticketSnap.data.panels?.[0]?.messageId, "7001")
+    // Reposting returns replacedTicketPanel
+    const panelRepostJob = await f.queue("tickets", {
+        type: "panel-post",
+        categoryName: "billing",
+        channelId: "50",
+    })
+    const claimedRepost = await (
+        await botCall(f.t, "/dashboard-configuration/claim", { serverId: "10", jobId: panelRepostJob.jobId })
+    ).json()
+    const repostedPanel = await f.execute(panelRepostJob.jobId!, {
+        actor: admin,
+        claimToken: claimedRepost.claimToken,
+        context: ticketContext,
+        references: f.references(["50"]),
+        ticketPanelPost: { channelId: "50", messageId: "7002" },
+    })
+    assert.equal(repostedPanel.ticketPanel?.messageId, "7002")
+    assert.equal(repostedPanel.replacedTicketPanel?.messageId, "7001")
+    await f.apply("moderation", { type: "settings", patch: { defcon: 1 } }, { actor: admin })
+    const removePanelJob = await f.queue("tickets", { type: "panel-remove", categoryName: "billing" })
+    const removedPanel = await f.execute(removePanelJob.jobId!, { actor: admin, context: ticketContext })
+    assert.equal(removedPanel.ticketPanel?.messageId, "7002")
+    await f.apply("moderation", { type: "settings", patch: { defcon: 3 } }, { actor: admin })
+
+    // 5. Suggestions staff status & forget + paginated snapshot
+    await f.apply(
+        "suggestions",
+        { type: "configure", expectedRevision: 1, channelId: "50", ownerId: "99" },
+        { context: context("50"), references: f.references(["50"]) },
+    )
+    await f.apply("suggestions", { type: "settings", expectedRevision: 2, enabled: true })
+    await f.t.run(async (ctx) => {
+        const settingsRow = await ctx.db
+            .query("suggestionSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", "10"))
+            .unique()
+        if (settingsRow) await ctx.db.patch(settingsRow._id, { suggestions: 1, nextSuggestionNo: 2 })
+        await ctx.db.insert("suggestions", {
+            serverId: "10",
+            suggestionNo: 1,
+            revision: 1,
+            authorId: "55",
+            channelId: "50",
+            text: "Add dark theme",
+            state: "under-review",
+            up: 2,
+            down: 0,
+            voters: 2,
+            desiredRevision: 1,
+            publishedRevision: 1,
+            cardGeneration: 1,
+            cardState: "current",
+            dirty: false,
+            dueAt: now,
+            nextCheckAt: now,
+            sourceId: "8100",
+            sourceCreatedAt: now,
+            sourceKey: "member:55:8100",
+            acceptedCreatedAt: now,
+            acceptedMessageId: "8100",
+            createdAt: now,
+            updatedAt: now,
+            forgetting: false,
+        })
+    })
+    const sugSnap1 = await f.snapshot("suggestions")
+    if (sugSnap1.family !== "suggestions") throw new Error("Wrong family")
+    assert.equal(sugSnap1.data.suggestions?.length, 1)
+    const statusJob = await f.queue("suggestions", {
+        type: "status",
+        suggestionNo: 1,
+        expectedRevision: 1,
+        state: "completed",
+        reason: "Shipped in v2",
+    })
+    await f.execute(statusJob.jobId!, { actor: admin })
+    const sugSnap2 = await f.snapshot("suggestions")
+    if (sugSnap2.family !== "suggestions") throw new Error("Wrong family")
+    assert.equal(sugSnap2.data.suggestions?.[0]?.state, "completed")
+    assert.equal(sugSnap2.data.suggestions?.[0]?.cardState, "queued")
+    await f.t.run(async (ctx) => {
+        const row = await ctx.db
+            .query("suggestions")
+            .withIndex("by_number", (q) => q.eq("serverId", "10").eq("suggestionNo", 1))
+            .unique()
+        if (row)
+            await ctx.db.patch(row._id, { cardState: "current", dirty: false, publishedRevision: row.desiredRevision })
+        const settingsRow = await ctx.db
+            .query("suggestionSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", "10"))
+            .unique()
+        if (settingsRow) await ctx.db.patch(settingsRow._id, { dirty: 0 })
+    })
+    const forgetSugJob = await f.queue("suggestions", {
+        type: "forget",
+        suggestionNo: 1,
+        expectedRevision: 2,
+        confirm: true,
+    })
+    await f.execute(forgetSugJob.jobId!, { actor: admin })
+    const sugSnap3 = await f.snapshot("suggestions")
+    if (sugSnap3.family !== "suggestions") throw new Error("Wrong family")
+    assert.equal(sugSnap3.data.suggestions?.length, 0)
+
+    // 6. Events single-date move + upcoming occurrences on snapshot
+    await f.apply("events", { type: "settings", expectedRevision: 1, enabled: true })
+    await f.apply(
+        "events",
+        {
+            type: "create",
+            name: "raid",
+            title: "Raid Night",
+            description: "Bring flasks",
+            channelId: "50",
+            ownerId: "99",
+        },
+        { context: context("50"), references: f.references(["50"]) },
+    )
+    const origMinute = "2026-02-01T18:00",
+        origResolved = resolveCivilInstant(origMinute, "UTC", "reject")
+    await f.apply(
+        "events",
+        {
+            type: "calendar",
+            eventNo: 1,
+            expectedRevision: 1,
+            calendar: {
+                localMinute: origMinute,
+                zone: "UTC",
+                durationMinutes: 60,
+                fold: "reject",
+                recurrence: { type: "none" },
+            },
+        },
+        {
+            context: context("50"),
+            references: f.references(["50"]),
+            calendar: {
+                localMinute: origMinute,
+                zone: "UTC",
+                durationMinutes: 60,
+                fold: "reject",
+                recurrence: { type: "none" },
+                dates: [
+                    {
+                        localMinute: origMinute,
+                        startsAt: origResolved.instantAt,
+                        endsAt: origResolved.instantAt + 3600000,
+                        offsetMinutes: 0,
+                    },
+                ],
+            },
+        },
+    )
+    const evSnap = await f.snapshot("events")
+    if (evSnap.family !== "events") throw new Error("Wrong family")
+    assert.equal(evSnap.data.events[0]?.occurrences?.length, 1)
+    assert.equal(evSnap.data.events[0]!.occurrences![0]!.occurrenceNo, 1)
+    const movedMinute = "2026-02-02T19:00",
+        movedResolved = resolveCivilInstant(movedMinute, "UTC", "reject")
+    const moveJob = await f.queue("events", {
+        type: "move",
+        eventNo: 1,
+        expectedRevision: 2,
+        occurrenceNo: 1,
+        localMinute: movedMinute,
+        fold: "reject",
+    })
+    assert.equal(moveJob.queued, true)
+    await f.execute(moveJob.jobId!, {
+        actor: admin,
+        context: context("50"),
+        references: f.references(["50"]),
+        eventDate: {
+            localMinute: movedMinute,
+            startsAt: movedResolved.instantAt,
+            endsAt: movedResolved.instantAt + 3600000,
+            offsetMinutes: 0,
+        },
+    })
+    const evAfterMove = await f.snapshot("events")
+    if (evAfterMove.family !== "events") throw new Error("Wrong family")
+    assert.equal(evAfterMove.data.events[0]!.occurrences![0]!.localMinute, movedMinute)
+
+    // 7. Published posts edit (with dashboardConfigurationPublishingFence), resolve, forget + pagination
+    await f.apply("publishing", {
+        type: "draft-create",
+        kind: "draft",
+        name: "update",
+        content: { content: "Updated message body" },
+    })
+    await f.t.run(async (ctx) => {
+        const sentAttemptId = await ctx.db.insert("publishingAttempts", {
+            serverId: "10",
+            postNo: 1,
+            generation: 1,
+            sourceId: "9001",
+            actorId: "20",
+            botId: "999",
+            action: "send",
+            channelId: "50",
+            messageId: "8001",
+            content: { content: "Initial body" },
+            canonicalContent: { content: "Initial body" },
+            dispatchExpiresAt: now + 60000,
+            nativeDeadlineMs: 5000,
+            outcome: "sent",
+            unresolved: false,
+            createdAt: now,
+            finishedAt: now,
+            expiresAt: now + 86400000,
+        })
+        await ctx.db.insert("publishingPosts", {
+            serverId: "10",
+            postNo: 1,
+            generation: 1,
+            channelId: "50",
+            botId: "999",
+            messageId: "8001",
+            outcome: "sent",
+            createdAt: now,
+            updatedAt: now,
+            confirmedContent: { content: "Initial body" },
+            confirmedCanonicalContent: { content: "Initial body" },
+            attemptId: sentAttemptId,
+        })
+        const uncertainAttemptId = await ctx.db.insert("publishingAttempts", {
+            serverId: "10",
+            postNo: 2,
+            generation: 1,
+            sourceId: "9002",
+            actorId: "20",
+            botId: "999",
+            action: "send",
+            channelId: "50",
+            content: { content: "Uncertain body" },
+            canonicalContent: { content: "Uncertain body" },
+            dispatchExpiresAt: now - 1000,
+            nativeDeadlineMs: 5000,
+            outcome: "uncertain",
+            unresolved: true,
+            createdAt: now,
+            expiresAt: now + 86400000,
+        })
+        await ctx.db.insert("publishingPosts", {
+            serverId: "10",
+            postNo: 2,
+            generation: 1,
+            channelId: "50",
+            botId: "999",
+            outcome: "uncertain",
+            createdAt: now,
+            updatedAt: now,
+            attemptId: uncertainAttemptId,
+        })
+    })
+    const pubSnap = await f.snapshot("publishing")
+    if (pubSnap.family !== "publishing") throw new Error("Wrong family")
+    assert.equal(pubSnap.data.posts?.length, 2)
+    const editJob = await f.queue("publishing", {
+        type: "edit",
+        kind: "draft",
+        name: "update",
+        expectedRevision: 1,
+        postNo: 1,
+        expectedGeneration: 1,
+    })
+    assert.equal(editJob.queued, true)
+    const editExec = await f.execute(editJob.jobId!, {
+        actor: admin,
+        context: { ...context("50"), actor: admin, member: member("20") },
+        references: f.references(["50"]),
+    })
+    assert.equal(editExec.publishingGrant?.action, "edit")
+    assert.equal(editExec.publishingGrant?.source?.type, "dashboard-configuration")
+    // Verify dashboardConfigurationPublishingFence accepts family: "publishing" on /publishing/dispatch
+    const dispatchRes = await botCall(f.t, "/publishing/dispatch", {
+        serverId: "10",
+        postNo: editExec.publishingGrant!.postNo,
+        attemptId: editExec.publishingGrant!.attemptId,
+        generation: editExec.publishingGrant!.generation,
+        sourceId: editExec.publishingGrant!.sourceId,
+        claimToken: "a".repeat(32),
+        dashboardContext: {
+            originServerId: "10",
+            jobId: editJob.jobId!,
+            actorId: "20",
+            managerAuthorized: true,
+            observedAt: now,
+            botId: "999",
+            channelId: "50",
+        },
+    })
+    assert.equal(dispatchRes.status, 200)
+    assert.equal((await dispatchRes.json()).claimed, true)
+    // Resolve uncertain post #2 as failed, then forget it
+    const resolveJob = await f.queue("publishing", {
+        type: "resolve",
+        postNo: 2,
+        expectedGeneration: 1,
+        outcome: "failed",
+    })
+    await f.execute(resolveJob.jobId!, { actor: admin })
+    const forgetPostJob = await f.queue("publishing", {
+        type: "forget",
+        postNo: 2,
+        expectedGeneration: 1,
+    })
+    await f.execute(forgetPostJob.jobId!, { actor: admin })
+    const pubAfter = await f.snapshot("publishing")
+    if (pubAfter.family !== "publishing") throw new Error("Wrong family")
+    assert.deepEqual(
+        pubAfter.data.posts?.map((row) => row.postNo),
+        [1],
+    )
+})

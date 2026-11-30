@@ -689,3 +689,49 @@ test("The backup page prints exact DM commands, and names the server only when t
         cleanup()
     }
 })
+
+test("Backup restore supports forgetting a settled check and reconciling unconfirmed channels", async () => {
+    mock.method(Date, "now", () => CHECKED + 60000)
+    // 1. Settled check (no reserved/claimed/uncertain) shows Forget check and hides Reconcile
+    const settled = open({
+        "backup:restoreView": restore("done", { states: { planned: 7 } }),
+        "backup:restoreItems": items(listing),
+    })
+    await act(async () => {})
+    assert.equal(settled.ui.queryByRole("button", { name: "Reconcile unconfirmed channels" }), null)
+    await act(async () => {
+        fireEvent.click(settled.ui.getByRole("button", { name: "Forget check" }))
+    })
+    assert.deepEqual(settled.calls.at(-1), {
+        name: "backup:restoreForget",
+        args: { sessionToken: "synthetic-session", serverId: "2", planId: "plan-1", planHash: "h".repeat(64) },
+    })
+    cleanup()
+
+    // 2. Plan with uncertain items hides Forget check and enables Reconcile unconfirmed channels
+    const uncertain = open({
+        "backup:restoreView": restore("done", { states: { uncertain: 2, created: 5 } }),
+        "backup:restoreItems": items(listing),
+    })
+    await act(async () => {})
+    assert.equal(uncertain.ui.queryByRole("button", { name: "Forget check" }), null)
+    await act(async () => {
+        fireEvent.click(uncertain.ui.getByRole("button", { name: "Reconcile unconfirmed channels" }))
+    })
+    assert.deepEqual(uncertain.calls.at(-1), {
+        name: "backup:restoreReconcile",
+        args: { sessionToken: "synthetic-session", serverId: "2", planId: "plan-1", planHash: "h".repeat(64) },
+    })
+    cleanup()
+
+    // 3. Queued reconcile job shows reconcile status text
+    const reconciling = open({
+        "backup:restoreView": {
+            ...restore("queued", { states: { uncertain: 2 } }),
+            reconciling: true,
+        },
+        "backup:restoreItems": items(listing),
+    })
+    await act(async () => {})
+    assert.ok(reconciling.ui.getByText("Asking NeonFlux to check unconfirmed channels…"))
+})

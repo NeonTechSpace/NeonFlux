@@ -272,6 +272,8 @@ function audience(category: TicketIntakeCategory) {
 
 /** The emoji members react with on a ticket panel */
 export const TICKET_PANEL_EMOJI = "🎫"
+export const ticketPanelContent = (name: string, description: string) =>
+    `**${capital(name)} tickets**\n${description ? `${description}\n` : ""}React with ${TICKET_PANEL_EMOJI} to open a ticket. NeonFlux sends the questions in a DM, so allow direct messages from this server`
 const noMentions = { users: [], roles: [], everyone: false, repliedUser: false }
 /** The member's DM, checked to be theirs alone with NeonFlux, or undefined when Fluxer refused it */
 export const memberDm = (client: Client, actorId: string) =>
@@ -812,7 +814,7 @@ export function handleTicketCommand(
                 .send(
                     command.channelId,
                     {
-                        content: `**${capital(name)} tickets**\n${description ? `${description}\n` : ""}React with ${TICKET_PANEL_EMOJI} to open a ticket. NeonFlux sends the questions in a DM, so allow direct messages from this server`,
+                        content: ticketPanelContent(name, description),
                         allowedMentions: noMentions,
                     },
                     { timeoutMs: 5000 },

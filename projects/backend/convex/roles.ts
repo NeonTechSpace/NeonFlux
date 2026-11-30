@@ -203,6 +203,9 @@ export const manage = serviceMutation({
                 "roles",
                 configurationScopes("roles", op),
                 now,
+                {
+                    allowConfiguredRoleWithdrawal: op.type === "withdraw" || op.type === "autorole-withdraw",
+                },
             ))
         )
             fail(409, "A dashboard change to this setting is currently applying")

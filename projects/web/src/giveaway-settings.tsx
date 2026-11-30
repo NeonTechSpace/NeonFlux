@@ -10,7 +10,7 @@ import {
     type GiveawayProblem,
 } from "@neonflux/contracts/giveaways"
 import { publicationChannels, selectableRoles } from "./catalog-options"
-import { ConfigForm, rowCard } from "./configuration-form"
+import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
 import { durationValue, numberValue } from "./configuration-values"
@@ -51,7 +51,7 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
     const channelName = (id: string) =>
         props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
     const userName = (id: string) => `Member ${id}`
-    const running = data.giveaways.filter((row) => row.state === "running").length
+    const running = data.running ?? data.giveaways.filter((row) => row.state === "running").length
     return (
         <div className="role-section">
             <ConfigForm<"giveaways">
@@ -268,6 +268,11 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                     </details>
                 )
             })}
+            <ConfigurationPages
+                nextCursors={props.remote.nextCursors}
+                loadPage={props.loadPage}
+                loading={props.loadingPage}
+            />
         </div>
     )
 }

@@ -95,6 +95,7 @@ export const newestGiveaways = (ctx: Read, serverId: string, count: number, befo
 export async function giveawayView(ctx: Read, serverId: string): Promise<GiveawayView> {
     return {
         settings: await readGiveawaySettings(ctx, serverId),
+        running: (await runningGiveaways(ctx, serverId)).length,
         giveaways: await Promise.all(
             (await newestGiveaways(ctx, serverId, GIVEAWAY_VIEW)).map((row) => publicGiveaway(ctx, row)),
         ),

@@ -19,12 +19,15 @@ type Read = Pick<QueryCtx | MutationCtx, "db">
 /** The consumer key of temporary roles in the role ownership references */
 export const TEMPORARY_ROLE_KEY = "temporary"
 
-/** The dashboard sets both durations of a role at once */
+/** The dashboard sets both durations of a role at once, or adds, changes or removes one member grant */
 export function temporaryRoleConfigurationOperation(value: unknown): DashboardConfigurationOperationMap["temproles"] {
     const op = decode(TemporaryRoleOperation, value)
-    if (op.type !== "role" || op.defaultSeconds === undefined || op.maxSeconds === undefined)
-        fail(400, "Unsupported configuration operation")
-    return { type: "role", roleId: op.roleId, defaultSeconds: op.defaultSeconds, maxSeconds: op.maxSeconds }
+    if (op.type === "role") {
+        if (op.defaultSeconds === undefined || op.maxSeconds === undefined)
+            fail(400, "Unsupported configuration operation")
+        return { type: "role", roleId: op.roleId, defaultSeconds: op.defaultSeconds, maxSeconds: op.maxSeconds }
+    }
+    return op
 }
 /** The role source of one version of a grant. A changed grant gets a new source, which fences role attempts of the older version */
 export const temporarySource = (row: Doc<"temporaryRoleGrants">) => `temp_${row._id}_${row.generation}`

@@ -258,3 +258,155 @@ test("A panel the website changed under its posted message updates its reactions
         ),
     )
 })
+
+test("Dashboard panel-retire refuses non-admin ManageGuild actors and runs withdrawal to completion for Administrators", async (t) => {
+    // 1. Non-admin manager fails with Owner/Admin message before /dashboard-roles/execute
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures
+                platform(bot, { actorOwner: false, actorPermissions: Permissions.ManageGuild })
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: f.user({ id: f.ids.user }) })
+                const now = yield* Clock.currentTimeMillis
+                const done = yield* Deferred.make<void>()
+                const failures: unknown[] = []
+                let executed = false
+                const job: DashboardRoleJob = {
+                    id: "job_retire_non_admin",
+                    actorId: f.ids.user,
+                    section: "reaction",
+                    expectedRevision: 1,
+                    state: "queued",
+                    createdAt: now,
+                    expiresAt: now + 120000,
+                    operation: { type: "panel-retire", name: "colors" },
+                }
+                let served = false
+                mockBackend(t, (call) => {
+                    if (call.path === "/dashboard-roles/ready") {
+                        const jobs = served ? [] : [job]
+                        served = true
+                        return { jobs }
+                    }
+                    if (call.path === "/dashboard-roles/execute") {
+                        executed = true
+                        return { job, result: null }
+                    }
+                    if (call.path === "/dashboard-roles/fail") {
+                        failures.push(call.body)
+                        Deferred.doneUnsafe(done, Effect.void)
+                        return null
+                    }
+                    throw new Error(`Unexpected path: ${call.path}`)
+                })
+                yield* bot.ready()
+                const worker = yield* startDashboardRolesWorker(
+                    {
+                        token,
+                        serverId: f.ids.guild,
+                        backend: { url: "https://synthetic-dashboard.convex.cloud", secret: Redacted.make("secret") },
+                    },
+                    bot.client,
+                )
+                yield* worker.notify(["roles"])
+                yield* Deferred.await(done)
+                assert.equal(executed, false)
+                assert.equal(failures.length, 1)
+                assert.match((failures[0] as { reason?: string }).reason ?? "", /owner or an Administrator/i)
+            }),
+        ),
+    )
+
+    // 2. Administrator executes panel-retire, withdraws revisions and calls /dashboard-roles/complete
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures
+                const p = platform(bot, { actorOwner: false, actorPermissions: Permissions.Administrator })
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: f.user({ id: f.ids.user }) })
+                const now = yield* Clock.currentTimeMillis
+                const completed = yield* Deferred.make<string>()
+                const executePayloads: unknown[] = []
+                const job: DashboardRoleJob = {
+                    id: "job_retire_admin",
+                    actorId: f.ids.user,
+                    section: "reaction",
+                    expectedRevision: 1,
+                    state: "queued",
+                    createdAt: now,
+                    expiresAt: now + 120000,
+                    operation: { type: "panel-retire", name: "colors" },
+                }
+                const panel: RolesPanel = {
+                    name: "colors",
+                    kind: "reaction",
+                    revision: 1,
+                    enabled: true,
+                    exclusive: false,
+                    withdrawing: false,
+                    mappings: [
+                        {
+                            emoji: "✅",
+                            roleId: p.targetRole.id,
+                            prerequisiteRoleIds: [],
+                            exclusionRoleIds: [],
+                        },
+                    ],
+                }
+                let served = false
+                mockBackend(t, (call) => {
+                    if (call.path === "/dashboard-roles/ready") {
+                        const jobs = served ? [] : [job]
+                        served = true
+                        return { jobs }
+                    }
+                    if (call.path === "/dashboard-roles/execute") {
+                        executePayloads.push(call.body)
+                        return { job: { ...job, state: "configured" }, result: null }
+                    }
+                    if (call.path === "/roles/query") {
+                        const op = (call.body as { operation: { type: string } }).operation
+                        if (op.type === "panel-show") return { type: "panel", panel }
+                        if (op.type === "configuration-list") return { type: "configurations", references: [] }
+                    }
+                    if (call.path === "/roles/manage") {
+                        return {
+                            duplicate: false,
+                            type: "withdrawal",
+                            withdrawal: {
+                                withdrawalId: "w1",
+                                consumerKey: "panel:colors:1",
+                                step: 1,
+                                status: "complete",
+                                remainingAtLeast: 0,
+                                hasMore: false,
+                                deletePanel: false,
+                                targets: [],
+                            },
+                        }
+                    }
+                    if (call.path === "/dashboard-roles/complete") {
+                        Deferred.doneUnsafe(completed, Effect.succeed((call.body as { jobId: string }).jobId))
+                        return { job: { ...job, state: "applied" }, result: null }
+                    }
+                    throw new Error(`Unexpected path: ${call.path}`)
+                })
+                yield* bot.ready()
+                const worker = yield* startDashboardRolesWorker(
+                    {
+                        token,
+                        serverId: f.ids.guild,
+                        backend: { url: "https://synthetic-dashboard.convex.cloud", secret: Redacted.make("secret") },
+                    },
+                    bot.client,
+                )
+                yield* worker.notify(["roles"])
+                const completedId = yield* Deferred.await(completed)
+                assert.equal(completedId, "job_retire_admin")
+                assert.equal((executePayloads[0] as { adminAuthorized?: boolean }).adminAuthorized, true)
+            }),
+        ),
+    )
+})

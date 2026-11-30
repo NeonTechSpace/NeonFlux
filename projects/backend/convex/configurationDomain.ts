@@ -128,8 +128,18 @@ type Critical = {
 export function configurationCritical(family: DashboardConfigurationFamily, value: unknown) {
     const op = (family === "responses" ? (value as { operation: unknown }).operation : value) as Critical,
         patch = Object.entries(op.patch ?? {})
-    if (family === "leveling" && op.type === "mappings" && op.mappings?.length === 0) return true
-    if (family === "suggestions" && op.type === "configure" && op.channelId === null) return true
+    if (
+        family === "leveling" &&
+        ((op.type === "mappings" && op.mappings?.length === 0) ||
+            op.type === "reset-member" ||
+            op.type === "reset-server")
+    )
+        return true
+    if (family === "temproles" && op.type === "remove") return true
+    if (family === "tickets" && op.type === "panel-remove") return true
+    if (family === "suggestions" && (op.type === "status" || (op.type === "configure" && op.channelId === null)))
+        return true
+    if (family === "publishing" && op.type === "resolve") return true
     // Lifting a lockdown, reading its uncertain channels, turning anti-nuke down and giving roles back stay reachable at DEFCON 1
     if (family === "lockdown" && (op.type === "off" || op.type === "settle")) return true
     if (

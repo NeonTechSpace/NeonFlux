@@ -45,14 +45,15 @@ const UtcTime = Schema.String.check(
             /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value)),
     ),
 )
-/** A case's source: the message that asked for it, join:<member>:<joined at> for a join, warnings:<case> for the warning that reached the warning limit, or jail:<case> for the jail whose length ended */
+/** A case's source: the message that asked for it, join:<member>:<joined at> for a join, warnings:<case> for the warning that reached the warning limit, jail:<case> for the jail whose length ended, or private:<case> for a voided warning from the private cases dashboard */
 const SourceId = Schema.String.check(
     Schema.makeFilter(
         (value: string) =>
             isId(value) ||
             /^join:[1-9]\d{0,18}:\d{1,16}$/.test(value) ||
             /^warnings:[1-9]\d{0,15}$/.test(value) ||
-            /^jail:[1-9]\d{0,15}$/.test(value),
+            /^jail:[1-9]\d{0,15}$/.test(value) ||
+            /^private:[1-9]\d{0,15}$/.test(value),
     ),
 )
 const Slowmode = Int(0, 21600)

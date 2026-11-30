@@ -1053,6 +1053,8 @@ export const BackupPreviewJob = Schema.Struct({
     requestedAt: Millis,
     match: Schema.Boolean,
     plan: optional(BackupPlan),
+    /** Reconciles unconfirmed channels of plan without running new items */
+    reconcile: optional(Schema.Literal(true)),
     /** The run started from chat, so the bot posts its outcome in the DM when it ends */
     notify: optional(Schema.Literal(true)),
     /** The run from chat ended for lack of progress, so the bot claims its outcome and posts it in the DM, and runs nothing */
@@ -1266,6 +1268,10 @@ export type BackupPreviewFailedRequest = typeof BackupPreviewFailedRequest.Type
 /** recorded is false when no refresh was waiting, or no restore was running for the request */
 export const BackupPreviewFailedResult = Schema.Struct({ recorded: Schema.Boolean })
 export type BackupPreviewFailedResult = typeof BackupPreviewFailedResult.Type
+export const BackupPreviewReconciledRequest = Schema.Struct({ serverId: Id, requestedAt: Millis })
+export type BackupPreviewReconciledRequest = typeof BackupPreviewReconciledRequest.Type
+export const BackupPreviewReconciledResult = Schema.Struct({ recorded: Schema.Boolean })
+export type BackupPreviewReconciledResult = typeof BackupPreviewReconciledResult.Type
 /** One pass of a confirmed restore: how many items it recorded, and owner when the sender no longer owns the server */
 export const BackupRunStepRequest = Schema.Struct({
     serverId: Id,

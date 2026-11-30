@@ -784,3 +784,284 @@ test("Bug 4 & Bug 9: processRuntimeReloadPass invalidates prefix cache immediate
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("Track C Commit 2 bot hooks: ticket panel-post nativeFirst/undo/replaced cleanup, temproles settle, events move and publishing resolve", async (t) => {
+    // 1. Tickets panel-post: posts message + adds reaction, deletes replacedTicketPanel on applied, and undoes posted message if execute fails
+    for (const failExecute of [false, true]) {
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    yield* TestClock.setTime(now)
+                    const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                        f = bot.fixtures
+                    platform(bot, {
+                        actorOwner: true,
+                        botPermissions:
+                            Permissions.ViewChannel |
+                            Permissions.SendMessages |
+                            Permissions.AddReactions |
+                            Permissions.ReadMessageHistory,
+                    })
+                    bot.rest.respond(`GET /users/${f.ids.user}`, {
+                        body: f.user({ id: f.ids.user, bot: undefined, system: undefined }),
+                    })
+                    const postedId = f.nextId(),
+                        oldId = f.nextId()
+                    const sends = bot.rest.respond(`POST /channels/${f.ids.channel}/messages`, {
+                        body: f.message({ id: postedId, channel_id: f.ids.channel }),
+                    })
+                    const reacts = bot.rest.respond(
+                        `PUT /channels/${f.ids.channel}/messages/${postedId}/reactions/:emoji/@me`,
+                        { status: 204 },
+                    )
+                    const deletedIds: string[] = []
+                    bot.rest.respond(`DELETE /channels/${f.ids.channel}/messages/${postedId}`, () => {
+                        deletedIds.push(postedId)
+                        return { status: 204 }
+                    })
+                    bot.rest.respond(`DELETE /channels/${f.ids.channel}/messages/${oldId}`, () => {
+                        deletedIds.push(oldId)
+                        return { status: 204 }
+                    })
+                    const job: D.DashboardConfigurationReadyJob = {
+                        id: `ticket_panel_${failExecute ? "undo" : "ok"}`,
+                        family: "tickets",
+                        actorId: f.ids.user,
+                        expectedConfigRevision: 1,
+                        state: "queued",
+                        createdAt: now,
+                        expiresAt: now + 60000,
+                        operation: { type: "panel-post", categoryName: "billing", channelId: f.ids.channel },
+                        native: { requiresOwnerAdmin: true, channelIds: [f.ids.channel] },
+                    }
+                    const { native: _n, ...stored } = job
+                    let claimCalled = false
+                    const executePayloads: unknown[] = []
+                    mockBackend(t, (call) => {
+                        if (call.path === "/dashboard-configuration/ready") return { jobs: [job] }
+                        if (call.path === "/dashboard-configuration/claim") {
+                            claimCalled = true
+                            return { job: stored, claimToken: "c".repeat(32), categoryDescription: "Billing help" }
+                        }
+                        if (call.path === "/dashboard-configuration/execute") {
+                            executePayloads.push(call.body)
+                            if (failExecute) return { job: { ...stored, state: "conflict" } }
+                            return {
+                                job: { ...stored, state: "applied" },
+                                ticketPanel: {
+                                    categoryName: "billing",
+                                    channelId: f.ids.channel,
+                                    messageId: postedId,
+                                    createdAt: now,
+                                },
+                                replacedTicketPanel: {
+                                    categoryName: "billing",
+                                    channelId: f.ids.channel,
+                                    messageId: oldId,
+                                    createdAt: now - 1000,
+                                },
+                            }
+                        }
+                        if (call.path === "/dashboard-configuration/fail") return null
+                        throw new Error(`Unexpected path: ${call.path}`)
+                    })
+                    yield* processDashboardConfigurationPass(
+                        {
+                            token,
+                            serverId: f.ids.guild,
+                            backend: { url: "https://synthetic.invalid", secret: Redacted.make("secret") },
+                        },
+                        bot.client,
+                    )
+                    assert.equal(claimCalled, true)
+                    assert.equal(sends.requests().length, 1)
+                    assert.match((sends.requests()[0]!.body as { content: string }).content, /Billing help/)
+                    assert.equal(reacts.requests().length, 1)
+                    assert.deepEqual((executePayloads[0] as { ticketPanelPost?: unknown }).ticketPanelPost, {
+                        channelId: f.ids.channel,
+                        messageId: postedId,
+                    })
+                    // Undo deletes newly posted message on failure; success deletes replacedTicketPanel
+                    assert.deepEqual(deletedIds, [failExecute ? postedId : oldId])
+                }),
+            ).pipe(Effect.provide(TestClock.layer())),
+        )
+    }
+
+    // 2. Temporary roles add sends temporaryMember proof and triggers settleTemporaryRole immediately
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures
+                const p = platform(bot, {
+                    actorOwner: true,
+                    actorPermissions: Permissions.ManageRoles,
+                    botPermissions: Permissions.ManageRoles,
+                })
+                bot.rest.respond(`GET /users/${f.ids.user}`, {
+                    body: f.user({ id: f.ids.user, bot: undefined, system: undefined }),
+                })
+                const job: D.DashboardConfigurationReadyJob = {
+                    id: "temp_add_1",
+                    family: "temproles",
+                    actorId: f.ids.user,
+                    expectedConfigRevision: 1,
+                    state: "queued",
+                    createdAt: now,
+                    expiresAt: now + 60000,
+                    operation: {
+                        type: "add",
+                        userId: p.targetId,
+                        roleId: p.targetRole.id,
+                        durationSeconds: 3600,
+                    },
+                    native: { requiresManageRoles: true, userId: p.targetId, roleIds: [p.targetRole.id] },
+                }
+                const { native: _n, ...stored } = job
+                const executed: unknown[] = []
+                let roleEvaluated = false
+                mockBackend(t, (call) => {
+                    if (call.path === "/dashboard-configuration/ready") return { jobs: [job] }
+                    if (call.path === "/dashboard-configuration/execute") {
+                        executed.push(call.body)
+                        const joinedAt =
+                            (call.body as { temporaryMember?: { joinedAt: string } }).temporaryMember?.joinedAt ??
+                            "2020-01-01T00:00:00.000Z"
+                        return {
+                            job: { ...stored, state: "applied" },
+                            temporaryGrant: {
+                                grantId: "tg1",
+                                userId: p.targetId,
+                                roleId: p.targetRole.id,
+                                joinedAt,
+                                endsAt: now + 3600000,
+                                grantedBy: f.ids.user,
+                                createdAt: now,
+                                updatedAt: now,
+                                sourceId: "temp_tg1_1",
+                            },
+                        }
+                    }
+                    if (call.path === "/roles/evaluate") {
+                        roleEvaluated = true
+                        return { status: "noop" }
+                    }
+                    if (call.path === "/temproles/work") return { type: "ok" }
+                    throw new Error(`Unexpected path: ${call.path}`)
+                })
+                yield* processDashboardConfigurationPass(
+                    {
+                        token,
+                        serverId: f.ids.guild,
+                        backend: { url: "https://synthetic.invalid", secret: Redacted.make("secret") },
+                    },
+                    bot.client,
+                )
+                assert.equal(executed.length, 1)
+                assert.equal(
+                    (executed[0] as { temporaryMember?: { userId: string } }).temporaryMember?.userId,
+                    p.targetId,
+                )
+                assert.equal(roleEvaluated, true)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+
+    // 3. Events move resolves future civil date into eventDate and Publishing resolve: "sent" verifies live Fluxer message
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures
+                platform(bot, {
+                    actorOwner: true,
+                    botPermissions: Permissions.ViewChannel | Permissions.ReadMessageHistory | Permissions.SendMessages,
+                })
+                bot.rest.respond(`GET /users/${f.ids.user}`, {
+                    body: f.user({ id: f.ids.user, bot: undefined, system: undefined }),
+                })
+                const existingMsgId = f.nextId()
+                bot.rest.respond(`GET /channels/${f.ids.channel}/messages/${existingMsgId}`, {
+                    body: f.message({
+                        id: existingMsgId,
+                        channel_id: f.ids.channel,
+                        author: f.botUser(),
+                        content: "Confirmed live post",
+                    }),
+                })
+                const moveJob: D.DashboardConfigurationReadyJob = {
+                    id: "event_move_1",
+                    family: "events",
+                    actorId: f.ids.user,
+                    expectedConfigRevision: 1,
+                    state: "queued",
+                    createdAt: now,
+                    expiresAt: now + 60000,
+                    operation: {
+                        type: "move",
+                        eventNo: 1,
+                        expectedRevision: 1,
+                        occurrenceNo: 1,
+                        localMinute: "2026-10-10T15:00",
+                        fold: "reject",
+                    },
+                    native: {
+                        requiresOwnerAdmin: true,
+                        channelId: f.ids.channel,
+                        eventMove: { zone: "UTC", durationMinutes: 60 },
+                    },
+                }
+                const resolveJob: D.DashboardConfigurationReadyJob = {
+                    id: "pub_resolve_1",
+                    family: "publishing",
+                    actorId: f.ids.user,
+                    expectedConfigRevision: 1,
+                    state: "queued",
+                    createdAt: now,
+                    expiresAt: now + 60000,
+                    operation: {
+                        type: "resolve",
+                        postNo: 1,
+                        expectedGeneration: 1,
+                        outcome: "sent",
+                        messageId: existingMsgId,
+                    },
+                    native: {
+                        requiresOwnerAdmin: true,
+                        publishingPost: { channelId: f.ids.channel, messageId: existingMsgId, botId: f.ids.bot },
+                    },
+                }
+                const { native: _mn, ...storedMove } = moveJob
+                const { native: _rn, ...storedResolve } = resolveJob
+                const executed: Array<Record<string, unknown>> = []
+                mockBackend(t, (call) => {
+                    if (call.path === "/dashboard-configuration/ready") return { jobs: [moveJob, resolveJob] }
+                    if (call.path === "/dashboard-configuration/execute") {
+                        const body = call.body as Record<string, unknown>
+                        executed.push(body)
+                        const stored = body.jobId === "event_move_1" ? storedMove : storedResolve
+                        return { job: { ...stored, state: "applied" } }
+                    }
+                    throw new Error(`Unexpected path: ${call.path}`)
+                })
+                yield* processDashboardConfigurationPass(
+                    {
+                        token,
+                        serverId: f.ids.guild,
+                        backend: { url: "https://synthetic.invalid", secret: Redacted.make("secret") },
+                    },
+                    bot.client,
+                )
+                assert.equal(executed.length, 2)
+                assert.equal((executed[0]!.eventDate as { localMinute: string }).localMinute, "2026-10-10T15:00")
+                assert.equal((executed[1]!.verifiedPublishing as { messageId: string }).messageId, existingMsgId)
+                assert.deepEqual((executed[1]!.verifiedPublishing as { content: unknown }).content, {
+                    content: "Confirmed live post",
+                })
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})

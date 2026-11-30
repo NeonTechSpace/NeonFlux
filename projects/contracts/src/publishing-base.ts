@@ -317,7 +317,7 @@ export const PublishingSource = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("dashboard-configuration"),
         jobId: Token,
-        family: Schema.Literal("events"),
+        family: Schema.Literals(["events", "publishing"]),
         createdAt: Millis,
     }),
     PublishingSuggestionConsumer,

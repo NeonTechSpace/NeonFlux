@@ -5,6 +5,7 @@ import {
     BackupManageRequest,
     BackupPreviewFailedRequest,
     BackupPreviewReadyRequest,
+    BackupPreviewReconciledRequest,
     BackupPreviewSegmentRequest,
     BackupPreviewStartRequest,
     BackupQueryRequest,
@@ -24,6 +25,7 @@ import {
     type BackupPreviewFailure,
     type BackupPreviewFailedResult,
     type BackupPreviewReadyResult,
+    type BackupPreviewReconciledResult,
     type BackupPreviewResult,
     type BackupQueryResult,
     type BackupRunStepResult,
@@ -987,6 +989,7 @@ async function startRun(
     if (row)
         await ctx.db.patch(row._id, {
             ...fields,
+            reconcile: undefined,
             failure: undefined,
             notify: notify ? true : undefined,
             outcomeDue: undefined,
@@ -1005,6 +1008,21 @@ async function startRun(
     await ringWork(ctx)
     return "started"
 }
+async function forgetBackupPlan(ctx: MutationCtx, serverId: string, plan: Doc<"backupPlans">) {
+    if (await backupPlanUnresolved(ctx, plan._id)) fail(409, "Unresolved restore anchors retained")
+    // A forgotten plan frees its place at once, and its items lose their archived objects in pages, the first one now
+    await ctx.db.patch(plan._id, { forgotten: true })
+    await forgetItems(ctx, plan._id, null)
+    // A refresh or a restore from the website on this plan has nothing left to do, and a late answer to it is rejected
+    const job = await previewRow(ctx, serverId)
+    if (job?.planId === plan._id && (job.state === "queued" || job.state === "running" || job.state === "waiting"))
+        await ctx.db.patch(job._id, { state: "done", reconcile: undefined })
+    // Nor does an outcome it still owed
+    if (job?.planId === plan._id && job.outcomeDue) await ctx.db.patch(job._id, { outcomeDue: undefined })
+    await backupSetRetention(ctx, plan)
+    return (await ctx.db.get(plan._id))!
+}
+
 export const manage = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<BackupManageResult> => {
@@ -1033,18 +1051,7 @@ export const manage = serviceMutation({
             )
             return { type: "confirmed", duplicate, plan: publicBackupPlan((await ctx.db.get(plan._id))!), run }
         }
-        if (await backupPlanUnresolved(ctx, plan._id)) fail(409, "Unresolved restore anchors retained")
-        // A forgotten plan frees its place at once, and its items lose their archived objects in pages, the first one now
-        await ctx.db.patch(plan._id, { forgotten: true })
-        await forgetItems(ctx, plan._id, null)
-        // A refresh or a restore from the website on this plan has nothing left to do, and a late answer to it is rejected
-        const job = await previewRow(ctx, serverId)
-        if (job?.planId === plan._id && (job.state === "queued" || job.state === "running" || job.state === "waiting"))
-            await ctx.db.patch(job._id, { state: "done" })
-        // Nor does an outcome it still owed
-        if (job?.planId === plan._id && job.outcomeDue) await ctx.db.patch(job._id, { outcomeDue: undefined })
-        await backupSetRetention(ctx, plan)
-        return { type: "forgotten", plan: publicBackupPlan((await ctx.db.get(plan._id))!) }
+        return { type: "forgotten", plan: publicBackupPlan(await forgetBackupPlan(ctx, serverId, plan)) }
     },
 })
 /**
@@ -1826,6 +1833,7 @@ export const previewStart = serviceMutation({
         if (
             input.requestedAt !== undefined &&
             (!holding(row, now, ["queued"]) ||
+                row!.reconcile ||
                 row!.createdAt !== input.requestedAt ||
                 row!.ownerId !== context.ownerId ||
                 row!.channelId !== channelId ||
@@ -1883,7 +1891,13 @@ export const previewStart = serviceMutation({
             match: input.match,
         }
         if (row)
-            await ctx.db.patch(row._id, { ...fields, failure: undefined, notify: undefined, outcomeDue: undefined })
+            await ctx.db.patch(row._id, {
+                ...fields,
+                reconcile: undefined,
+                failure: undefined,
+                notify: undefined,
+                outcomeDue: undefined,
+            })
         else await ctx.db.insert("backupPreviewJobs", { serverId, ...fields })
         const plan = (await ctx.db.get(id))!
         return { plan: publicBackupPlan(input.segmentDigests.length ? plan : await finishPlan(ctx, plan, now)) }
@@ -1922,15 +1936,24 @@ export const previewSegment = serviceMutation({
         }
     },
 })
-/** What the bot does for the website now: read the archive again for a request, or run the next items of the plan the owner confirmed */
+/** What the bot does for the website now: read the archive again for a request, reconcile unconfirmed channels, or run the next items of the plan the owner confirmed */
 export const previewReady = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<BackupPreviewReadyResult> => {
         const row = await previewRow(ctx, server(decode(BackupPreviewReadyRequest, request).serverId)),
-            plan = (row?.state === "running" || row?.outcomeDue) && row.planId ? await ctx.db.get(row.planId) : null
+            reconcile = row?.state === "queued" && row.reconcile === true,
+            plan =
+                (row?.state === "running" || row?.outcomeDue || reconcile) && row.planId
+                    ? await ctx.db.get(row.planId)
+                    : null
         // A run from chat that ended for lack of progress still owes the owner its outcome
         const due = row?.outcomeDue && plan
-        if (!row || (!due && (row.expiresAt <= Date.now() || (row.state !== "queued" && !(plan && !plan.forgotten)))))
+        if (
+            !row ||
+            (!due &&
+                (row.expiresAt <= Date.now() ||
+                    (reconcile ? !(plan && !plan.forgotten) : row.state !== "queued" && !(plan && !plan.forgotten))))
+        )
             return { job: null }
         const { ownerId, channelId, messageId, match } = row
         return {
@@ -1940,7 +1963,8 @@ export const previewReady = serviceQuery({
                 messageId,
                 requestedAt: row.createdAt,
                 match,
-                ...((row.state === "running" || due) && plan ? { plan: publicBackupPlan(plan) } : {}),
+                ...((row.state === "running" || due || reconcile) && plan ? { plan: publicBackupPlan(plan) } : {}),
+                ...(reconcile ? { reconcile: true as const } : {}),
                 ...(row.notify ? { notify: true as const } : {}),
                 ...(due ? { ended: row.failure ? { failure: row.failure } : {} } : {}),
             },
@@ -1959,9 +1983,23 @@ export const previewFailed = serviceMutation({
         if (plan) await backupDropPlan(ctx, plan, now)
         await ctx.db.patch(row!._id, {
             state: "failed",
+            reconcile: undefined,
             failure,
             ...(failure === "owner" ? { planId: undefined } : {}),
         })
+        return { recorded: true }
+    },
+})
+/** The bot finished reconciling unconfirmed channels for a website request */
+export const previewReconciled = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<BackupPreviewReconciledResult> => {
+        const { serverId, requestedAt } = decode(BackupPreviewReconciledRequest, request),
+            row = await previewRow(ctx, server(serverId)),
+            now = Date.now()
+        if (!holding(row, now, ["queued"]) || row!.createdAt !== requestedAt || !row!.reconcile)
+            return { recorded: false }
+        await ctx.db.patch(row!._id, { state: "done", reconcile: undefined, failure: undefined })
         return { recorded: true }
     },
 })
@@ -2069,6 +2107,7 @@ export const restoreView = dashboardQuery({
         const stale = staleBuilding(plan, Date.now())
         return {
             state: stale ? "failed" : row.state,
+            ...(row.state === "queued" && row.reconcile && !stale ? { reconciling: true as const } : {}),
             ...(stale ? { failure: "error" as const } : row.failure ? { failure: row.failure } : {}),
             plan: plan
                 ? {
@@ -2167,10 +2206,64 @@ export const restoreRequest = mutation({
             return false
         await ctx.db.patch(row._id, {
             state: "queued",
+            reconcile: undefined,
             createdAt: now,
             expiresAt: now + BACKUP_PREVIEW_MS,
             failure: undefined,
             ...(match !== undefined ? { match } : {}),
+        })
+        await ctx.scheduler.runAt(now + BACKUP_PREVIEW_MS, internal.backup.previewExpire, { serverId })
+        await ringWork(ctx)
+        return true
+    },
+})
+/** Forgets the check the owner is looking at when no unresolved items remain */
+export const restoreForget = mutation({
+    args: { ...viewArgs, planId: v.string(), planHash: v.string() },
+    handler: async (ctx, { sessionToken, serverId, planId, planHash }): Promise<{ forgotten: true }> => {
+        const { session, row } = await ownedJob(ctx, sessionToken, serverId),
+            id = ctx.db.normalizeId("backupPlans", planId),
+            plan = id ? await ctx.db.get(id) : null
+        if (!row) fail(403, "Only the server owner who made the check can forget it")
+        if (
+            !plan ||
+            row.planId !== plan._id ||
+            plan.ownerId !== session.userId ||
+            plan.planHash !== planHash ||
+            plan.forgotten
+        )
+            fail(409, "This check is out of date. Check again")
+        if (holding(row, Date.now(), ["queued", ...restoring])) fail(409, "A check or a restore is running")
+        await forgetBackupPlan(ctx, serverId, plan)
+        return { forgotten: true }
+    },
+})
+/** Asks the bot to reconcile unconfirmed channels on the plan the owner is looking at */
+export const restoreReconcile = mutation({
+    args: { ...viewArgs, planId: v.string(), planHash: v.string() },
+    handler: async (ctx, { sessionToken, serverId, planId, planHash }): Promise<boolean> => {
+        const { session, row } = await ownedJob(ctx, sessionToken, serverId),
+            id = ctx.db.normalizeId("backupPlans", planId),
+            plan = id ? await ctx.db.get(id) : null,
+            now = Date.now()
+        if (!row) fail(403, "Only the server owner who made the check can reconcile it")
+        if (
+            !plan ||
+            row.planId !== plan._id ||
+            plan.ownerId !== session.userId ||
+            plan.planHash !== planHash ||
+            plan.forgotten
+        )
+            fail(409, "This check is out of date. Check again")
+        if ((plan.stateCounts?.uncertain ?? 0) <= 0) fail(409, "This restore has no unconfirmed channels to reconcile")
+        if (holding(row, now, ["queued", ...restoring]) || row.createdAt > now - BACKUP_PREVIEW_INTERVAL_MS)
+            return false
+        await ctx.db.patch(row._id, {
+            state: "queued",
+            reconcile: true,
+            createdAt: now,
+            expiresAt: now + BACKUP_PREVIEW_MS,
+            failure: undefined,
         })
         await ctx.scheduler.runAt(now + BACKUP_PREVIEW_MS, internal.backup.previewExpire, { serverId })
         await ringWork(ctx)
@@ -2217,7 +2310,8 @@ export const previewExpire = internalMutation({
     handler: async (ctx, { serverId }) => {
         const row = await previewRow(ctx, serverId)
         if (!row || row.expiresAt > Date.now()) return
-        if (row.state === "queued") await ctx.db.patch(row._id, { state: "failed", failure: "unanswered" })
+        if (row.state === "queued")
+            await ctx.db.patch(row._id, { state: "failed", failure: "unanswered", reconcile: undefined })
         else if (row.state === "running" || row.state === "waiting") {
             // A run from chat tells the owner how it ended, so the bot takes the outcome to post on its next pass
             await ctx.db.patch(row._id, {

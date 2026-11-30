@@ -2,9 +2,11 @@ import type { PublishingKind } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField } from "./configuration-fields"
-import { nameValue } from "./configuration-values"
+import { idValue, nameValue } from "./configuration-values"
 import { MessageBuilder } from "./message-builder"
 import { validateMessage } from "./message-content"
+import { FormInputError } from "./settings-form"
+import { localTime } from "./time"
 
 const kindChoices = [
     { value: "draft", label: "Draft" },
@@ -161,6 +163,178 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                     </>
                 )}
             />
+            {(data.posts?.length ?? 0) > 0 && (
+                <section className="panel" aria-labelledby="published-posts-title">
+                    <h2 id="published-posts-title">Published posts</h2>
+                    <p className="muted">
+                        Edit standalone published posts from a saved draft or template, resolve unconfirmed outcomes or
+                        forget settled posts. Posts owned by another feature are managed from that feature
+                    </p>
+                    <div className="role-section">
+                        {(data.posts ?? []).map((post) => {
+                            const { missing, card } = rowCard(common, props.removedDefinitions, `post:${post.postNo}`)
+                            const channelName =
+                                props.catalog?.channels.find((channel) => channel.id === post.channelId)?.name ??
+                                `channel ${post.channelId}`
+                            const standalone = !post.consumer
+                            const settled = post.outcome === "sent" || post.outcome === "failed"
+                            const editable = standalone && settled && post.outcome === "sent" && Boolean(post.messageId)
+                            const resolvable = standalone && post.outcome === "uncertain"
+                            const forgettable = standalone && settled
+                            const draftOptions = data.drafts.map((draft) => ({
+                                value: JSON.stringify({
+                                    kind: draft.kind,
+                                    name: draft.name,
+                                    revision: draft.revision,
+                                }),
+                                label: `${draft.name} (${draft.kind}, v${draft.revision})`,
+                            }))
+                            return (
+                                <details key={post.postNo}>
+                                    <summary>
+                                        Post #{post.postNo} in {channelName}: {post.outcome}
+                                        {post.consumer ? `, owned by ${post.consumer.type}` : ""}
+                                    </summary>
+                                    <div className="role-section">
+                                        {missing && (
+                                            <p className="notice" role="status">
+                                                Not in loaded pages. This draft is kept for copying. Load remaining
+                                                pages to check whether it moved
+                                            </p>
+                                        )}
+                                        <p className="muted">
+                                            Updated {localTime(post.updatedAt)}
+                                            {post.messageId ? `, message ${post.messageId}` : ""}
+                                            {post.consumer ? `, managed by ${post.consumer.type}` : ""}
+                                        </p>
+                                        {editable && draftOptions.length > 0 && (
+                                            <ConfigForm<"publishing">
+                                                {...card}
+                                                draftKey={`post-edit:${post.postNo}`}
+                                                title={`Edit post #${post.postNo}`}
+                                                description="Replace this published message's content with a saved draft or template. Needs Owner or Administrator"
+                                                submitLabel="Edit published post"
+                                                submitUnchanged
+                                                resetAfterApplied
+                                                snapshot={{
+                                                    revision,
+                                                    values: { source: draftOptions[0]!.value },
+                                                    context: post.generation,
+                                                }}
+                                                operation={(values) => {
+                                                    if (!values.source)
+                                                        throw new FormInputError("Choose a draft or template")
+                                                    const picked = JSON.parse(String(values.source)) as {
+                                                        kind: PublishingKind
+                                                        name: string
+                                                        revision: number
+                                                    }
+                                                    return {
+                                                        type: "edit",
+                                                        kind: picked.kind,
+                                                        name: picked.name,
+                                                        expectedRevision: picked.revision,
+                                                        postNo: post.postNo,
+                                                        expectedGeneration: post.generation,
+                                                    }
+                                                }}
+                                                fields={(values, edit, disabled) => (
+                                                    <ChoiceField
+                                                        label={`Draft or template for post #${post.postNo}`}
+                                                        value={String(values.source)}
+                                                        onChange={(value) => edit("source", value)}
+                                                        disabled={disabled}
+                                                        options={draftOptions}
+                                                    />
+                                                )}
+                                            />
+                                        )}
+                                        {resolvable && (
+                                            <ConfigForm<"publishing">
+                                                {...card}
+                                                draftKey={`post-resolve:${post.postNo}`}
+                                                title={`Resolve outcome for post #${post.postNo}`}
+                                                description="Confirm whether this unconfirmed post exists in Fluxer. Marking it sent verifies the message directly before recording"
+                                                submitLabel="Resolve post"
+                                                submitUnchanged
+                                                resetAfterApplied
+                                                snapshot={{
+                                                    revision,
+                                                    values: { outcome: "failed", messageId: post.messageId ?? "" },
+                                                    context: post.generation,
+                                                }}
+                                                operation={(values) => {
+                                                    const outcome = values.outcome === "sent" ? "sent" : "failed"
+                                                    const messageId = String(values.messageId ?? "").trim()
+                                                    if (outcome === "sent" && !post.messageId && !messageId)
+                                                        throw new FormInputError(
+                                                            "Enter the posted message ID to confirm it was sent",
+                                                        )
+                                                    return {
+                                                        type: "resolve",
+                                                        postNo: post.postNo,
+                                                        expectedGeneration: post.generation,
+                                                        outcome,
+                                                        ...(outcome === "sent" && messageId
+                                                            ? { messageId: idValue(messageId, "message ID") }
+                                                            : {}),
+                                                    }
+                                                }}
+                                                fields={(values, edit, disabled) => (
+                                                    <>
+                                                        <ChoiceField
+                                                            label={`Outcome for post #${post.postNo}`}
+                                                            value={String(values.outcome)}
+                                                            onChange={(value) => edit("outcome", value)}
+                                                            disabled={disabled}
+                                                            options={[
+                                                                { value: "failed", label: "Failed (not posted)" },
+                                                                { value: "sent", label: "Sent (verify message)" },
+                                                            ]}
+                                                        />
+                                                        {values.outcome === "sent" && (
+                                                            <label>
+                                                                Posted message ID for post #{post.postNo}
+                                                                <input
+                                                                    inputMode="numeric"
+                                                                    maxLength={19}
+                                                                    required={!post.messageId}
+                                                                    value={String(values.messageId)}
+                                                                    disabled={disabled}
+                                                                    onChange={(event) =>
+                                                                        edit("messageId", event.target.value)
+                                                                    }
+                                                                />
+                                                            </label>
+                                                        )}
+                                                    </>
+                                                )}
+                                            />
+                                        )}
+                                        {forgettable && (
+                                            <ConfigForm<"publishing">
+                                                {...card}
+                                                draftKey={`post-forget:${post.postNo}`}
+                                                title={`Forget post #${post.postNo}`}
+                                                description="Stop tracking this published post in NeonFlux. The message in Fluxer is not deleted"
+                                                submitUnchanged
+                                                submitLabel="Forget post"
+                                                snapshot={{ revision, values: {}, context: post.generation }}
+                                                operation={() => ({
+                                                    type: "forget",
+                                                    postNo: post.postNo,
+                                                    expectedGeneration: post.generation,
+                                                })}
+                                                fields={() => null}
+                                            />
+                                        )}
+                                    </div>
+                                </details>
+                            )
+                        })}
+                    </div>
+                </section>
+            )}
             <ConfigurationPages
                 nextCursors={props.remote.nextCursors}
                 loadPage={props.loadPage}

@@ -50,8 +50,14 @@ async function auditFocus(
                 [text(op.kind), text(op.name)],
                 [text(op.toKind), text(op.toName)],
             ].filter((pair): pair is [string, string] => pair[0] !== undefined && pair[1] !== undefined)
-            return named.length ? { drafts: named } : {}
+            const posts = typeof op.postNo === "number" ? [op.postNo] : undefined
+            return {
+                ...(named.length ? { drafts: named } : {}),
+                ...(posts ? { posts } : {}),
+            }
         }
+        case "suggestions":
+            return typeof op.suggestionNo === "number" ? { suggestions: [op.suggestionNo] } : {}
         case "events":
             if (typeof op.eventNo === "number") return { events: [op.eventNo] }
             return op.type === "create" ? { events: [(await eventSettings(ctx, serverId))?.nextEventNo ?? 1] } : {}

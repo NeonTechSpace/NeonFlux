@@ -929,9 +929,21 @@ export async function applyTicketConfiguration(
     serverId: string,
     value: unknown,
 ): Promise<TicketManageResult> {
+    const raw = object(value)
+    if (raw.type === "panel-post") {
+        return changePanel(ctx, serverId, {
+            type: "panel-save",
+            categoryName: name(raw.categoryName),
+            channelId: String(raw.channelId),
+            messageId: String(raw.messageId),
+        })
+    }
+    if (raw.type === "panel-remove") {
+        return changePanel(ctx, serverId, { type: "panel-remove", categoryName: name(raw.categoryName) })
+    }
     const op = decode(
         TicketConfigurationOperation,
-        Object.fromEntries(Object.entries(object(value)).filter(([, field]) => field !== undefined)),
+        Object.fromEntries(Object.entries(raw).filter(([, field]) => field !== undefined)),
     )
     const identity = { serverId },
         state = await ticketState(ctx, serverId)
@@ -1072,7 +1084,7 @@ async function cannedContent(ctx: MutationCtx, serverId: string, canned: TicketC
     }
 }
 
-const categoryPanel = (ctx: QueryCtx, serverId: string, categoryName: string) =>
+export const categoryPanel = (ctx: QueryCtx, serverId: string, categoryName: string) =>
     ctx.db
         .query("ticketPanels")
         .withIndex("by_category", (q) => q.eq("serverId", serverId).eq("categoryName", categoryName))

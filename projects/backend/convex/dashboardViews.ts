@@ -47,6 +47,33 @@ export const roles = query({
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .order("desc")
             .take(10)
+        const openWithdrawals = (
+            await Promise.all(
+                (["pending", "blocked"] as const).map((status) =>
+                    ctx.db
+                        .query("roleWithdrawals")
+                        .withIndex("by_server_status", (q) => q.eq("serverId", serverId).eq("status", status))
+                        .take(52),
+                ),
+            )
+        )
+            .flat()
+            .sort((a, b) => b.createdAt - a.createdAt)
+            .slice(0, 52)
+            .map((row) => {
+                const parts = row.consumerKey.split(":"),
+                    scope = parts[0] === "panel" ? ("panel" as const) : ("autorole" as const),
+                    revision = Number(parts.at(-1)) || 1
+                return {
+                    withdrawalId: row._id,
+                    scope,
+                    ...(scope === "panel" && parts[1] ? { panelName: parts[1] } : {}),
+                    revision,
+                    deletePanel: row.deletePanel,
+                    status: row.status,
+                    step: row.step,
+                }
+            })
         const [reactionMeta, autoroleMeta, verificationMeta] = await Promise.all([
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:reaction"),
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:autorole"),
@@ -60,6 +87,7 @@ export const roles = query({
                 revision: state?.dashboardRevision ?? 0,
                 settings: state?.config ?? defaultRolesSettings(),
                 panels: panels.map(publicRolePanel),
+                ...(openWithdrawals.length ? { withdrawals: openWithdrawals } : {}),
                 jobs: jobs.map(publicDashboardRoleJob),
                 ...(Object.keys(mergedFieldMeta).length ? { fieldMeta: mergedFieldMeta } : {}),
             },

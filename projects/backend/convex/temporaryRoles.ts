@@ -42,6 +42,7 @@ import {
     temporarySource,
 } from "./temporaryRolesStore.ts"
 import { decode, fail, integer, requireReadMember, source } from "./validation.ts"
+import { ringWork } from "./workSignal.ts"
 
 /** Due grants the worker settles per request */
 const WORK_PAGE = 10
@@ -75,14 +76,110 @@ async function applyRoleDefaults(
     if (row) await ctx.db.patch(row._id, { roles })
     else await ctx.db.insert("temporaryRoleSettings", { serverId, roles })
 }
+// Chat and dashboard jobs both change member temporary role grants through here
+async function applyTemporaryRoleGrant(
+    ctx: MutationCtx,
+    serverId: string,
+    actorId: string,
+    op: Exclude<TemporaryRoleOperation, { type: "role" }>,
+    rawContext: unknown,
+    now: number,
+): Promise<Extract<TemporaryRoleManageResult, { type: "grant" }>> {
+    const policy = await rolePolicy(ctx, serverId),
+        row = await readTemporaryGrant(ctx, serverId, op.userId, op.roleId)
+    const answer = async (
+        id: Doc<"temporaryRoleGrants">["_id"],
+    ): Promise<Extract<TemporaryRoleManageResult, { type: "grant" }>> => ({
+        type: "grant",
+        grant: publicTemporaryGrant((await ctx.db.get(id))!),
+    })
+    // Ending early works at every DEFCON level. The bot removes the role right after
+    if (op.type === "remove") {
+        if (!row) fail(404, "Temporary role not found")
+        await ctx.db.patch(row._id, {
+            endsAt: Math.min(row.endsAt, now),
+            nextCheckAt: now,
+            generation: row.generation + 1,
+            updatedAt: now,
+            problem: undefined,
+        })
+        await ringWork(ctx)
+        return answer(row._id)
+    }
+    if (policy.defcon !== 3) fail(403, "DEFCON restriction")
+    const member = memberContext(rawContext)
+    if (member.userId !== op.userId) fail(409, "Member context mismatch")
+    // The role must rank below both NeonFlux and the staff member and carry only ordinary member permissions
+    safeRole(serverId, op.roleId, member.roles, policy.staffRoleIds, true)
+    const defaults = (await readTemporaryRoleSettings(ctx, serverId)).roles.find((role) => role.roleId === op.roleId)
+    const seconds =
+        op.durationSeconds ?? defaults?.defaultSeconds ?? fail(400, "Name a duration or set a default for this role")
+    if (defaults?.maxSeconds !== undefined && seconds > defaults.maxSeconds)
+        fail(400, "That is longer than the maximum set for this role. Choose a shorter time", "REFUSED")
+    const endsAt = now + seconds * 1000
+    if (op.type === "set") {
+        if (!row || row.joinedAt !== member.joinedAt) fail(404, "Temporary role not found")
+        await ctx.db.patch(row._id, {
+            endsAt,
+            nextCheckAt: endsAt,
+            generation: row.generation + 1,
+            updatedAt: now,
+            grantedBy: actorId,
+            problem: undefined,
+        })
+        await ringWork(ctx)
+        return answer(row._id)
+    }
+    if (row?.joinedAt === member.joinedAt) fail(409, "Temporary role already active")
+    // NeonFlux removes only roles it adds, so a role the member already holds cannot become temporary
+    if (member.roleIds.includes(op.roleId)) fail(409, "Member already has that role")
+    // A new grant replaces one of an earlier membership that did not move to this one yet
+    if (row) {
+        await releaseTemporaryReference(ctx, serverId, row, row.roleId, now)
+        await ctx.db.delete(row._id)
+    }
+    if (
+        (
+            await ctx.db
+                .query("temporaryRoleGrants")
+                .withIndex("by_member_role", (q) => q.eq("serverId", serverId).eq("userId", op.userId))
+                .take(TEMPORARY_ROLE_MEMBER_GRANTS)
+        ).length >= TEMPORARY_ROLE_MEMBER_GRANTS
+    )
+        fail(429, `A member can hold at most ${TEMPORARY_ROLE_MEMBER_GRANTS} temporary roles`)
+    const id = await ctx.db.insert("temporaryRoleGrants", {
+        serverId,
+        userId: op.userId,
+        roleId: op.roleId,
+        joinedAt: member.joinedAt,
+        grantedBy: actorId,
+        generation: 1,
+        endsAt,
+        nextCheckAt: endsAt,
+        createdAt: now,
+        updatedAt: now,
+    })
+    // The same checks the role grant repeats, so a refused grant leaves no row behind
+    await grantEligibility(ctx, serverId, member, TEMPORARY_ROLE_KEY, op.roleId)
+    await ringWork(ctx)
+    return answer(id)
+}
 // Dashboard execute bumps the family revision after this
 export async function applyTemporaryRoleConfiguration(
     ctx: MutationCtx,
     serverId: string,
     value: Record<string, unknown>,
+    actorId?: string,
+    now = Date.now(),
 ) {
-    await applyRoleDefaults(ctx, serverId, temporaryRoleConfigurationOperation(value))
-    return {}
+    const { context, ...rawOp } = value
+    const op = temporaryRoleConfigurationOperation(rawOp)
+    if (op.type === "role") {
+        await applyRoleDefaults(ctx, serverId, op)
+        return {}
+    }
+    if (!actorId) fail(403, "Manage roles permission required")
+    return applyTemporaryRoleGrant(ctx, serverId, actorId, op, context, now)
 }
 
 // Releases the temporary reference of an ended grant whose role needs no removal. Unresolved ownership stays until it is reconciled
@@ -251,82 +348,7 @@ export const manage = serviceMutation({
                 settings: await readTemporaryRoleSettings(ctx, serverId),
             }
         }
-        const row = await readTemporaryGrant(ctx, serverId, op.userId, op.roleId)
-        const answer = async (id: Doc<"temporaryRoleGrants">["_id"]): Promise<TemporaryRoleManageResult> => ({
-            type: "grant",
-            grant: publicTemporaryGrant((await ctx.db.get(id))!),
-        })
-        // Ending early works at every DEFCON level. The bot removes the role right after
-        if (op.type === "remove") {
-            if (!row) fail(404, "Temporary role not found")
-            await ctx.db.patch(row._id, {
-                endsAt: Math.min(row.endsAt, now),
-                nextCheckAt: now,
-                generation: row.generation + 1,
-                updatedAt: now,
-                problem: undefined,
-            })
-            return answer(row._id)
-        }
-        if (policy.defcon !== 3) fail(403, "DEFCON restriction")
-        const member = memberContext(input.context)
-        if (member.userId !== op.userId) fail(409, "Member context mismatch")
-        // The role must rank below both NeonFlux and the staff member and carry only ordinary member permissions
-        safeRole(serverId, op.roleId, member.roles, policy.staffRoleIds, true)
-        const defaults = (await readTemporaryRoleSettings(ctx, serverId)).roles.find(
-            (role) => role.roleId === op.roleId,
-        )
-        const seconds =
-            op.durationSeconds ??
-            defaults?.defaultSeconds ??
-            fail(400, "Name a duration or set a default for this role")
-        if (defaults?.maxSeconds !== undefined && seconds > defaults.maxSeconds)
-            fail(400, "That is longer than the maximum set for this role. Choose a shorter time", "REFUSED")
-        const endsAt = now + seconds * 1000
-        if (op.type === "set") {
-            if (!row || row.joinedAt !== member.joinedAt) fail(404, "Temporary role not found")
-            await ctx.db.patch(row._id, {
-                endsAt,
-                nextCheckAt: endsAt,
-                generation: row.generation + 1,
-                updatedAt: now,
-                grantedBy: who.userId,
-                problem: undefined,
-            })
-            return answer(row._id)
-        }
-        if (row?.joinedAt === member.joinedAt) fail(409, "Temporary role already active")
-        // NeonFlux removes only roles it adds, so a role the member already holds cannot become temporary
-        if (member.roleIds.includes(op.roleId)) fail(409, "Member already has that role")
-        // A new grant replaces one of an earlier membership that did not move to this one yet
-        if (row) {
-            await releaseTemporaryReference(ctx, serverId, row, row.roleId, now)
-            await ctx.db.delete(row._id)
-        }
-        if (
-            (
-                await ctx.db
-                    .query("temporaryRoleGrants")
-                    .withIndex("by_member_role", (q) => q.eq("serverId", serverId).eq("userId", op.userId))
-                    .take(TEMPORARY_ROLE_MEMBER_GRANTS)
-            ).length >= TEMPORARY_ROLE_MEMBER_GRANTS
-        )
-            fail(429, `A member can hold at most ${TEMPORARY_ROLE_MEMBER_GRANTS} temporary roles`)
-        const id = await ctx.db.insert("temporaryRoleGrants", {
-            serverId,
-            userId: op.userId,
-            roleId: op.roleId,
-            joinedAt: member.joinedAt,
-            grantedBy: who.userId,
-            generation: 1,
-            endsAt,
-            nextCheckAt: endsAt,
-            createdAt: now,
-            updatedAt: now,
-        })
-        // The same checks the role grant repeats, so a refused grant leaves no row behind
-        await grantEligibility(ctx, serverId, member, TEMPORARY_ROLE_KEY, op.roleId)
-        return answer(id)
+        return applyTemporaryRoleGrant(ctx, serverId, who.userId, op, input.context, now)
     },
 })
 
