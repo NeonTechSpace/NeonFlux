@@ -2580,3 +2580,44 @@ test("Turning advanced verification off stays reachable at DEFCON 1 while turnin
     assert.equal(off.settings.advancedVerificationEnabled, false)
     await status(await f.settings({ advancedVerificationEnabled: true }), 403)
 })
+
+test("Changing humansOnly and panelsEnabled records scope field revisions, and dashboard role withdrawals attribute source dashboard", async (test) => {
+    const f = fixture(test)
+    await read(await f.settings({ humansOnly: false, panelsEnabled: true }))
+    const [autoroleMeta, reactionMeta] = await f.t.run(async (ctx) => {
+        const readScope = (scopeKey: string) =>
+            ctx.db
+                .query("configurationScopeRevisions")
+                .withIndex("by_scope", (q) => q.eq("serverId", "1").eq("family", "roles").eq("scopeKey", scopeKey))
+                .unique()
+        return [await readScope("settings:autorole"), await readScope("settings:reaction")] as const
+    })
+    assert.ok(autoroleMeta?.fields.humansOnly, "humansOnly must be recorded under settings:autorole")
+    assert.ok(reactionMeta?.fields.panelsEnabled, "panelsEnabled must be recorded under settings:reaction")
+
+    // Dashboard-sourced role withdrawal records source: "dashboard" in auditLogEntries, whereas default chat records "chat"
+    const panel = await f.create("colors", [mapping("40", "🔵")])
+    const panel2 = await f.create("ranks", [mapping("41", "🟢")])
+    await read(
+        await f.http("/roles/manage", {
+            ...f.manageRequest({ type: "withdraw", name: panel.name, revision: panel.revision, deletePanel: true }),
+            source: "dashboard",
+        }),
+    )
+    await read(
+        await f.http(
+            "/roles/manage",
+            f.manageRequest({ type: "withdraw", name: panel2.name, revision: panel2.revision, deletePanel: true }),
+        ),
+    )
+    const audits = await f.t.run((ctx) =>
+        ctx.db
+            .query("auditLogEntries")
+            .withIndex("by_server", (q) => q.eq("serverId", "1"))
+            .collect(),
+    )
+    const dashWithdraw = audits.find((a) => a.setting === "withdraw colors")
+    const chatWithdraw = audits.find((a) => a.setting === "withdraw ranks")
+    assert.equal(dashWithdraw?.source, "dashboard")
+    assert.equal(chatWithdraw?.source, "chat")
+})

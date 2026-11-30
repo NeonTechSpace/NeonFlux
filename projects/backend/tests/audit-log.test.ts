@@ -963,7 +963,19 @@ test("Central redactor hard-redacts Tier A secrets and condenses Tier B Fluxer B
     assert.ok(!JSON.stringify(secretEntry).includes("old-word"))
     const patternChange = secretEntry.changes?.find((c) => c.path === "rules[spam].patterns")
     assert.ok(patternChange)
-    assert.match(String(patternChange.after), /\+2 \/ -1/)
+    assert.equal(patternChange.before, undefined)
+    assert.equal(patternChange.after, "Updated (+2 / -1)")
+    // Direct array diffs keep exact before/after pattern counts
+    const directArrayEntry = redactAuditEntry({
+        kind: "setting",
+        feature: "moderation",
+        setting: "rule-update spam",
+        summary: "rules: changed spam",
+        changes: [{ path: "rules[spam].patterns", before: ["word-a"], after: ["word-a", "word-b"] }],
+    })
+    assert.deepEqual(directArrayEntry.changes, [
+        { path: "rules[spam].patterns", before: "1 pattern", after: "2 patterns (+1 / -0)" },
+    ])
 
     // Tier B masks watchlist userIds, condenses alerts allowlists, caps prose & escapes backticks, and caps changes at 8
     const watchlistProjected = projectAuditForFluxer(
@@ -1201,4 +1213,209 @@ test("Unified timeline K-way merges audit entries and masked moderation cases ne
     const prefixOnly = await t.query(api.auditLog.timeline, { ...args, cursor: null, feature: "prefix" })
     assert.ok(prefixOnly.entries.length > 0)
     assert.ok(prefixOnly.entries.every((e) => e.kind !== "moderation-case" && e.feature === "prefix"))
+})
+
+test("Legacy unredacted auditLogChanges and legacy private-data-viewed member IDs are redacted on read", async () => {
+    const { t, args } = await fixture()
+    const { legacyEntryId } = await t.run(async (ctx) => {
+        const entryId = await ctx.db.insert("auditLogEntries", {
+            serverId: "10",
+            kind: "setting",
+            source: "dashboard",
+            actorId: "20",
+            actorName: "Manager",
+            feature: "moderation",
+            setting: "rule-update spam",
+            summary: "Updated rule",
+            detail: true,
+            createdAt: start + 100,
+            expiresAt: start + AUDIT_RETENTION_MS,
+        })
+        await ctx.db.insert("auditLogChanges", {
+            serverId: "10",
+            entryId,
+            changes: [
+                {
+                    path: "rules[spam].patterns",
+                    before: ["legacy-secret-1"],
+                    after: ["legacy-secret-1", "legacy-secret-2"],
+                },
+                { path: "rules[links].patterns[0]", after: "legacy-indexed-secret" },
+                { path: "watchlist[55].reason", after: "Confidential legacy staff note" },
+                { path: "webhookUrl", after: "https://api.fluxer.app/api/webhooks/123/secret_tok" },
+            ],
+            expiresAt: start + AUDIT_RETENTION_MS,
+        })
+        await ctx.db.insert("auditLogEntries", {
+            serverId: "10",
+            kind: "private-data-viewed",
+            source: "dashboard",
+            actorId: "20",
+            actorName: "Manager",
+            feature: "private-data",
+            setting: "Case 7",
+            summary: "Member 70",
+            createdAt: start + 200,
+            expiresAt: start + AUDIT_RETENTION_MS,
+        })
+        await ctx.db.insert("auditLogEntries", {
+            serverId: "10",
+            kind: "private-data-viewed",
+            source: "dashboard",
+            actorId: "20",
+            actorName: "Manager",
+            feature: "private-data",
+            setting: "Member history",
+            summary: "Member 70",
+            createdAt: start + 300,
+            expiresAt: start + AUDIT_RETENTION_MS,
+        })
+        return { legacyEntryId: entryId }
+    })
+
+    const detail = await t.query(api.auditLog.entry, { ...args, entryId: legacyEntryId })
+    assert.ok(detail)
+    const serializedDetail = JSON.stringify(detail)
+    assert.ok(!serializedDetail.includes("legacy-secret-"))
+    assert.ok(!serializedDetail.includes("legacy-indexed-secret"))
+    assert.ok(!serializedDetail.includes("Confidential legacy staff note"))
+    assert.ok(!serializedDetail.includes("secret_tok"))
+    assert.deepEqual(
+        detail.changes.find((c) => c.path === "rules[spam].patterns"),
+        { path: "rules[spam].patterns", before: "1 pattern", after: "2 patterns (+1 / -0)" },
+    )
+    assert.deepEqual(
+        detail.changes.find((c) => c.path === "rules[links].patterns"),
+        { path: "rules[links].patterns", after: "Updated (+1 / -0)" },
+    )
+    assert.deepEqual(
+        detail.changes.find((c) => c.path === "watchlist[55].reason"),
+        { path: "watchlist[55].reason", after: "[Redacted: staff watchlist]" },
+    )
+
+    const timeline = await t.query(api.auditLog.timeline, { ...args, cursor: null })
+    const serializedTimeline = JSON.stringify(timeline)
+    assert.ok(!serializedTimeline.includes("Member 70"))
+    assert.ok(!serializedTimeline.includes("70"))
+    assert.deepEqual(
+        timeline.entries
+            .filter((e) => e.kind === "private-data-viewed")
+            .map((e) => [e.kind === "moderation-case" ? "" : e.setting, e.summary]),
+        [
+            ["Member history", "Viewed member history"],
+            ["Case 7", "Viewed case details"],
+        ],
+    )
+})
+
+test("Filtered timeline pagination scans multiple chunks and advances nextCursor past 64+ and 256+ non-matching rows", async () => {
+    const { t, args } = await fixture()
+    const base = start + 50_000
+    await t.run(async (ctx) => {
+        // 1 oldest governance row buried behind 270 newer setting rows (spanning > 4 x 64-row scan chunks)
+        await ctx.db.insert("auditLogEntries", {
+            serverId: "10",
+            kind: "private-data-viewed",
+            source: "dashboard",
+            actorId: "20",
+            feature: "private-data",
+            setting: "Cases list",
+            summary: "Newest cases",
+            createdAt: base,
+            expiresAt: base + AUDIT_RETENTION_MS,
+        })
+        // 1 second governance row buried behind 70 newer setting rows (found on chunk 2 of page 1)
+        await ctx.db.insert("auditLogEntries", {
+            serverId: "10",
+            kind: "server-exported",
+            source: "dashboard",
+            actorId: "99",
+            feature: "export",
+            setting: "Server export",
+            summary: "Exported server",
+            createdAt: base + 200_000,
+            expiresAt: base + 200_000 + AUDIT_RETENTION_MS,
+        })
+        for (let i = 1; i <= 270; i++) {
+            const ts = base + i * 1000
+            if (ts === base + 200_000) continue
+            await ctx.db.insert("auditLogEntries", {
+                serverId: "10",
+                kind: "setting",
+                source: "dashboard",
+                actorId: "20",
+                feature: "leveling",
+                setting: "settings",
+                summary: `change ${i}`,
+                createdAt: ts,
+                expiresAt: ts + AUDIT_RETENTION_MS,
+            })
+        }
+        // Also 1 manual (chat) moderation case buried behind 70 automod (system) cases
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 1,
+            sourceId: "manual:1",
+            action: "warn",
+            origin: "manual",
+            targetId: "55",
+            actorId: "99",
+            reason: "Old manual warn",
+            outcome: "succeeded",
+            logOutcome: "none",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+            createdAt: base,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+        })
+        for (let i = 2; i <= 71; i++) {
+            await ctx.db.insert("moderationCases", {
+                serverId: "10",
+                caseNo: i,
+                sourceId: `automod:${i}`,
+                action: "warn",
+                origin: "automod",
+                targetId: "55",
+                actorId: "99",
+                reason: "Automod warn",
+                outcome: "succeeded",
+                logOutcome: "none",
+                notificationOutcome: "none",
+                erased: false,
+                voided: false,
+                blocksPublic: false,
+                correctionCount: 0,
+                createdAt: base + i * 1000,
+                expiresAt: Number.MAX_SAFE_INTEGER,
+            })
+        }
+    })
+
+    // Walk filtered governance stream until exhausted; must reach BOTH the row at -70 and the oldest row at -270
+    const foundGov: string[] = []
+    let cursor: string | null = null
+    for (let guard = 0; guard < 5; guard++) {
+        const res: { entries: Array<{ kind: string }>; nextCursor: string | null } = await t.query(
+            api.auditLog.timeline,
+            { ...args, stream: "governance" as const, cursor },
+        )
+        foundGov.push(...res.entries.map((e) => e.kind))
+        cursor = res.nextCursor
+        if (cursor === null) break
+    }
+    assert.deepEqual(foundGov, ["server-exported", "private-data-viewed"])
+
+    // Filtered moderation cases (source: "chat") reaches case #1 behind 70 automod cases
+    const modChat = await t.query(api.auditLog.timeline, {
+        ...args,
+        stream: "moderation",
+        source: "chat",
+        cursor: null,
+    })
+    assert.equal(modChat.entries.length, 1)
+    assert.equal(modChat.entries[0]!.kind, "moderation-case")
+    assert.equal(modChat.entries[0]!.caseNo, 1)
 })

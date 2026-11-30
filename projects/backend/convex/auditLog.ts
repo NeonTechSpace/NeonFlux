@@ -15,7 +15,7 @@ import type {
     DashboardTimelinePage,
 } from "../dashboard-contracts.js"
 import { dashboardSession } from "./dashboard.ts"
-import { projectAuditForFluxer, redactAuditEntry } from "./auditRedactor.ts"
+import { projectAuditForFluxer, redactAuditChanges, redactAuditEntry, redactSecretString } from "./auditRedactor.ts"
 import { metadataEvent } from "./metadataLogsDomain.ts"
 import { admitMetadata, type MetadataFallbackDestination } from "./metadataLogsStore.ts"
 import { fail, isId, type AuditActor, type LegacyAuditSource } from "./validation.ts"
@@ -423,6 +423,17 @@ export async function auditedChange<T>(
     return result
 }
 
+function maskLegacyPrivateSummary(row: Doc<"auditLogEntries">): string {
+    const scrubbed = redactSecretString(row.summary)
+    if (row.kind !== "private-data-viewed") return scrubbed
+    if (/\bMember\s+\d+\b/i.test(scrubbed)) {
+        if (row.setting === "Member history") return "Viewed member history"
+        if (/^Case\s+\d+$/i.test(row.setting)) return "Viewed case details"
+        return "Viewed private details"
+    }
+    return scrubbed
+}
+
 function publicAuditEntry(row: Doc<"auditLogEntries">): DashboardAuditEntry {
     return {
         id: row._id,
@@ -431,8 +442,8 @@ function publicAuditEntry(row: Doc<"auditLogEntries">): DashboardAuditEntry {
         actorId: row.actorId,
         ...(row.actorName ? { actorName: row.actorName } : {}),
         feature: row.feature as DashboardAuditFeature,
-        setting: row.setting,
-        summary: row.summary,
+        setting: redactSecretString(row.setting),
+        summary: maskLegacyPrivateSummary(row),
         ...(row.detail ? { detail: true as const } : {}),
         createdAt: row.createdAt,
     }
@@ -466,6 +477,7 @@ export const page = query({
 
 const VALID_AUDIT_SOURCES = new Set<string>(["dashboard", "chat", "mcp", "preset", "backup", "system"])
 const TIMELINE_SCAN_LIMIT = 64
+const TIMELINE_MAX_CHUNKS = 4
 
 interface TimelineCursor {
     a?: { t: number; id: string }
@@ -571,86 +583,124 @@ export const timeline = query({
 
         const auditItems: Array<{ entry: DashboardTimelineAuditEntry; cursorKey: { t: number; id: string } }> = []
         let auditHasMore = false
+        let auditScanCursor = cur.a
         if (wantAudit) {
-            const rawAudit =
-                feature !== undefined
-                    ? cur.a
-                        ? await ctx.db
-                              .query("auditLogEntries")
-                              .withIndex("by_server_feature_created", (q) =>
-                                  q.eq("serverId", serverId).eq("feature", feature).lte("createdAt", cur.a!.t),
-                              )
-                              .order("desc")
-                              .take(TIMELINE_SCAN_LIMIT)
-                        : await ctx.db
-                              .query("auditLogEntries")
-                              .withIndex("by_server_feature_created", (q) =>
-                                  q.eq("serverId", serverId).eq("feature", feature),
-                              )
-                              .order("desc")
-                              .take(TIMELINE_SCAN_LIMIT)
-                    : cur.a
-                      ? await ctx.db
-                            .query("auditLogEntries")
-                            .withIndex("by_server_created", (q) =>
-                                q.eq("serverId", serverId).lte("createdAt", cur.a!.t),
-                            )
-                            .order("desc")
-                            .take(TIMELINE_SCAN_LIMIT)
-                      : await ctx.db
-                            .query("auditLogEntries")
-                            .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
-                            .order("desc")
-                            .take(TIMELINE_SCAN_LIMIT)
-            const sortedAudit = [...rawAudit].sort((a, b) =>
-                b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : b._id.localeCompare(a._id),
-            )
-            for (const row of sortedAudit) {
-                if (cur.a && (row.createdAt > cur.a.t || (row.createdAt === cur.a.t && row._id >= cur.a.id))) continue
-                const rowStream: "config" | "governance" = row.kind === "setting" ? "config" : "governance"
-                if (stream !== "all" && rowStream !== stream) continue
-                const normalizedSource = normalizeAuditSource(row.source)
-                if (source !== undefined && normalizedSource !== source) continue
-                if (auditItems.length < AUDIT_PAGE_SIZE + 1) {
+            let exhausted = false
+            for (
+                let chunk = 0;
+                chunk < TIMELINE_MAX_CHUNKS && auditItems.length <= AUDIT_PAGE_SIZE && !exhausted;
+                chunk++
+            ) {
+                const rawAudit =
+                    feature !== undefined
+                        ? auditScanCursor
+                            ? await ctx.db
+                                  .query("auditLogEntries")
+                                  .withIndex("by_server_feature_created", (q) =>
+                                      q
+                                          .eq("serverId", serverId)
+                                          .eq("feature", feature)
+                                          .lte("createdAt", auditScanCursor!.t),
+                                  )
+                                  .order("desc")
+                                  .take(TIMELINE_SCAN_LIMIT)
+                            : await ctx.db
+                                  .query("auditLogEntries")
+                                  .withIndex("by_server_feature_created", (q) =>
+                                      q.eq("serverId", serverId).eq("feature", feature),
+                                  )
+                                  .order("desc")
+                                  .take(TIMELINE_SCAN_LIMIT)
+                        : auditScanCursor
+                          ? await ctx.db
+                                .query("auditLogEntries")
+                                .withIndex("by_server_created", (q) =>
+                                    q.eq("serverId", serverId).lte("createdAt", auditScanCursor!.t),
+                                )
+                                .order("desc")
+                                .take(TIMELINE_SCAN_LIMIT)
+                          : await ctx.db
+                                .query("auditLogEntries")
+                                .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
+                                .order("desc")
+                                .take(TIMELINE_SCAN_LIMIT)
+                if (rawAudit.length < TIMELINE_SCAN_LIMIT) exhausted = true
+                const sortedAudit = [...rawAudit].sort((a, b) =>
+                    b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : b._id.localeCompare(a._id),
+                )
+                let progressed = false
+                for (const row of sortedAudit) {
+                    if (
+                        auditScanCursor &&
+                        (row.createdAt > auditScanCursor.t ||
+                            (row.createdAt === auditScanCursor.t && String(row._id) >= auditScanCursor.id))
+                    )
+                        continue
+                    progressed = true
+                    auditScanCursor = { t: row.createdAt, id: String(row._id) }
+                    const rowStream: "config" | "governance" = row.kind === "setting" ? "config" : "governance"
+                    if (stream !== "all" && rowStream !== stream) continue
+                    const normalizedSource = normalizeAuditSource(row.source)
+                    if (source !== undefined && normalizedSource !== source) continue
                     auditItems.push({
                         entry: { ...publicAuditEntry(row), stream: rowStream },
                         cursorKey: { t: row.createdAt, id: String(row._id) },
                     })
+                    if (auditItems.length > AUDIT_PAGE_SIZE) break
                 }
+                if (!progressed) exhausted = true
             }
-            auditHasMore = auditItems.length > AUDIT_PAGE_SIZE
+            auditHasMore = auditItems.length > AUDIT_PAGE_SIZE || !exhausted
         }
 
         const caseItems: Array<{ entry: DashboardTimelineCaseEntry; cursorKey: { t: number; no: number } }> = []
         let casesHasMore = false
+        let caseScanCursor = cur.c
         if (wantCases) {
-            const rawCases = cur.c
-                ? await ctx.db
-                      .query("moderationCases")
-                      .withIndex("by_server_created", (q) => q.eq("serverId", serverId).lte("createdAt", cur.c!.t))
-                      .order("desc")
-                      .take(TIMELINE_SCAN_LIMIT)
-                : await ctx.db
-                      .query("moderationCases")
-                      .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
-                      .order("desc")
-                      .take(TIMELINE_SCAN_LIMIT)
-            const sortedCases = [...rawCases].sort((a, b) =>
-                b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : b.caseNo - a.caseNo,
-            )
-            for (const row of sortedCases) {
-                if (cur.c && (row.createdAt > cur.c.t || (row.createdAt === cur.c.t && row.caseNo >= cur.c.no)))
-                    continue
-                const caseSource: DashboardAuditSource = row.origin === "manual" ? "chat" : "system"
-                if (source !== undefined && caseSource !== source) continue
-                if (caseItems.length < AUDIT_PAGE_SIZE + 1) {
+            let exhausted = false
+            for (
+                let chunk = 0;
+                chunk < TIMELINE_MAX_CHUNKS && caseItems.length <= AUDIT_PAGE_SIZE && !exhausted;
+                chunk++
+            ) {
+                const rawCases = caseScanCursor
+                    ? await ctx.db
+                          .query("moderationCases")
+                          .withIndex("by_server_created", (q) =>
+                              q.eq("serverId", serverId).lte("createdAt", caseScanCursor!.t),
+                          )
+                          .order("desc")
+                          .take(TIMELINE_SCAN_LIMIT)
+                    : await ctx.db
+                          .query("moderationCases")
+                          .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
+                          .order("desc")
+                          .take(TIMELINE_SCAN_LIMIT)
+                if (rawCases.length < TIMELINE_SCAN_LIMIT) exhausted = true
+                const sortedCases = [...rawCases].sort((a, b) =>
+                    b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : b.caseNo - a.caseNo,
+                )
+                let progressed = false
+                for (const row of sortedCases) {
+                    if (
+                        caseScanCursor &&
+                        (row.createdAt > caseScanCursor.t ||
+                            (row.createdAt === caseScanCursor.t && row.caseNo >= caseScanCursor.no))
+                    )
+                        continue
+                    progressed = true
+                    caseScanCursor = { t: row.createdAt, no: row.caseNo }
+                    const caseSource: DashboardAuditSource = row.origin === "manual" ? "chat" : "system"
+                    if (source !== undefined && caseSource !== source) continue
                     caseItems.push({
                         entry: maskedTimelineCase(row),
                         cursorKey: { t: row.createdAt, no: row.caseNo },
                     })
+                    if (caseItems.length > AUDIT_PAGE_SIZE) break
                 }
+                if (!progressed) exhausted = true
             }
-            casesHasMore = caseItems.length > AUDIT_PAGE_SIZE
+            casesHasMore = caseItems.length > AUDIT_PAGE_SIZE || !exhausted
         }
 
         const merged: DashboardTimelineEntry[] = []
@@ -674,6 +724,8 @@ export const timeline = query({
                 ci++
             }
         }
+        if (wantAudit && ai === auditItems.length && auditHasMore && auditScanCursor) lastAuditCursor = auditScanCursor
+        if (wantCases && ci === caseItems.length && casesHasMore && caseScanCursor) lastCaseCursor = caseScanCursor
 
         const hasMore = ai < auditItems.length || ci < caseItems.length || auditHasMore || casesHasMore
         const nextCursorObj: TimelineCursor = {
@@ -705,7 +757,12 @@ export const entry = query({
             .query("auditLogChanges")
             .withIndex("by_entry", (q) => q.eq("entryId", found._id))
             .unique()
-        return detail ? { changes: detail.changes, more: detail.more ?? 0 } : null
+        return detail
+            ? {
+                  changes: redactAuditChanges(found.feature as DashboardAuditFeature, found.setting, detail.changes),
+                  more: detail.more ?? 0,
+              }
+            : null
     },
 })
 

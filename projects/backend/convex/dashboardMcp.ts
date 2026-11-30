@@ -49,7 +49,12 @@ import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
 import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationRevision } from "./configurationRevision.ts"
-import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import {
+    MAX_ACTIVE_DASHBOARD_JOBS,
+    activeDashboardJobCount,
+    configurationScopes,
+    hasOverlappingActiveDashboardJob,
+} from "./configurationScope.ts"
 import { configurationOperation } from "./configurationDomain.ts"
 import { publicConfigurationJob } from "./dashboardConfiguration.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
@@ -462,8 +467,11 @@ export const readConfig = query({
                     .query("dashboardConfigurationJobs")
                     .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
                     .order("desc")
-                    .take(10)
-            ).map(publicConfigurationJob),
+                    .take(25)
+            )
+                .filter((row) => !isMcpBlockedOperation(family, row.operation))
+                .slice(0, 10)
+                .map(publicConfigurationJob),
         } as DashboardConfigurationSnapshot
     },
 })
@@ -581,6 +589,8 @@ export const readJob = query({
         if (!row || row.serverId !== token.serverId) return null
         if (MCP_INTERNAL_FAMILIES.has(row.family) || isMcpBlockedFamily(row.family))
             fail(403, "That configuration family is blocked over MCP")
+        if (isMcpBlockedOperation(row.family as DashboardConfigurationFamily, row.operation))
+            fail(403, "That configuration operation is blocked over MCP")
         return publicConfigurationJob(row)
     },
 })
@@ -656,6 +666,8 @@ export const queueConfig = mutation({
         const scopeKeys = configurationScopes(family, operation)
         if (await hasOverlappingActiveDashboardJob(ctx, token.serverId, family, scopeKeys, now))
             fail(409, "A configuration change is already pending for this setting")
+        if ((await activeDashboardJobCount(ctx, token.serverId, family, now)) >= MAX_ACTIVE_DASHBOARD_JOBS)
+            fail(429, "Too many pending configuration changes")
         const expiresAt = Math.min(now + MCP_JOB_EXPIRY_MS, token.expiresAt)
         const id = await ctx.db.insert("dashboardConfigurationJobs", {
             serverId: token.serverId,

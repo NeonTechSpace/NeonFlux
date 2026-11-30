@@ -408,18 +408,19 @@ test("Views list cases and appeals newest first in pages, open a case with its c
         }))
     const viewer = { actorId: "20", actorName: "Viewer", source: "dashboard", feature: "private-data" }
     assert.deepEqual(views, [
-        { ...viewer, setting: "Member history", summary: "Member 22" },
+        { ...viewer, setting: "Member history", summary: "Viewed member history" },
         { ...viewer, setting: "Waiting appeals", summary: "Waiting appeals after appeal 1" },
         { ...viewer, setting: "Waiting appeals", summary: "Oldest waiting appeals" },
         { ...viewer, setting: "Appeals list", summary: "Newest appeals" },
-        { ...viewer, setting: "Case 3", summary: "Member 21" },
-        { ...viewer, setting: "Case 3", summary: "Member 21" },
-        { ...viewer, setting: "Case 5", summary: "Member 21" },
-        { ...viewer, setting: "Case 3", summary: "Member 21" },
+        { ...viewer, setting: "Case 3", summary: "Viewed case details" },
+        { ...viewer, setting: "Case 3", summary: "Viewed case details" },
+        { ...viewer, setting: "Case 5", summary: "Viewed case details" },
+        { ...viewer, setting: "Case 3", summary: "Viewed case details" },
         { ...viewer, setting: "Cases list", summary: "Cases before case 3" },
         { ...viewer, setting: "Cases list", summary: "Newest cases" },
     ])
     assert.ok(!JSON.stringify(await audit()).includes("Synthetic"))
+    assert.ok(!JSON.stringify(views).includes("Member 21") && !JSON.stringify(views).includes("Member 22"))
 })
 
 test("A member without Manage community reaches private cases only while the server names a private data role, and no manager view", async () => {
@@ -812,4 +813,190 @@ test("Private case and appeal actions enforce privateDataRoleId plus staff/owner
     assert.ok(!serialized.includes("Secret warning reason"))
     const mirrored = await t.run((ctx) => ctx.db.query("metadataLogRecords").take(50))
     assert.ok(!mirrored.some((row) => JSON.stringify(row).includes("private-data")))
+})
+
+test("Non-manager staff (memberServers only) holding privateDataRoleId and cases staff role successfully queues and executes case-reason via livePrivateGrant", async () => {
+    permissions = "0"
+    const t = backend()
+    await setRole(t, "40")
+    // Configure cases staff role "41" and seed case #1
+    const setupStaff = await botCall(t, "/moderation/manage", {
+        serverId: "10",
+        messageId: "4001",
+        createdAt: now,
+        actor: owner,
+        operation: { type: "settings", patch: { staffRoleIds: { cases: ["41"] } } },
+    })
+    assert.equal(setupStaff.status, 200)
+    await t.run(async (ctx) => {
+        const ms = await ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", "10"))
+            .unique()
+        if (ms) await ctx.db.patch(ms._id, { nextCaseNo: 2, nextAppealNo: 1 })
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 1,
+            sourceId: "4010",
+            action: "warn",
+            origin: "manual",
+            actorId: "99",
+            targetId: "55",
+            reason: "Initial case reason",
+            createdAt: now,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+            outcome: "succeeded",
+            logOutcome: "none",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+        })
+    })
+    const session = await t.action(api.dashboard.admit, { accessToken: "synthetic-private-provider-token" })
+    assert.deepEqual(session.servers, [])
+    assert.deepEqual(
+        (session.memberServers ?? []).map((s) => s.id),
+        ["10"],
+    )
+    const args = { sessionToken: session.sessionToken, serverId: "10" }
+
+    // Pass live access check for non-manager staff holding privateDataRoleId "40"
+    assert.deepEqual(await t.mutation(api.privateData.view, { ...args, view: { type: "cases" } }), {
+        status: "checking",
+    })
+    await botCall(t, "/private-data/record", { serverId: "10", userId: "20", ...member(["40", "41"]) })
+
+    // Queue and execute case-reason
+    const queued = await t.mutation(api.privateData.queueAction, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000401",
+        operation: { type: "case-reason", caseNo: 1, reason: "Staff updated reason" },
+    })
+    assert.equal(queued.status, "queued")
+    const executed = await (
+        await botCall(t, "/private-data/execute", {
+            originServerId: "10",
+            serverId: "10",
+            jobId: queued.jobId,
+            actorId: "20",
+            observedAt: now,
+            actor: {
+                originServerId: "10",
+                userId: "20",
+                roleIds: ["40", "41"],
+                isOwner: false,
+                isAdministrator: false,
+                nativePermissionAuthorized: true,
+            },
+            present: true,
+            actorTimedOut: false,
+        })
+    ).json()
+    assert.equal(executed.recorded, true)
+    const after = await t.query(api.privateData.access, args)
+    assert.equal(after.actions?.[0]?.state, "applied")
+    const updatedCase = await t.run((ctx) =>
+        ctx.db
+            .query("moderationCases")
+            .withIndex("by_server_case", (q) => q.eq("serverId", "10").eq("caseNo", 1))
+            .unique(),
+    )
+    assert.equal(updatedCase?.reason, "Staff updated reason")
+
+    // livePrivateGrant rejects any private-action job carrying mcpTokenId
+    const mcpJobId = await t.run(async (ctx) => {
+        const tokenId = await ctx.db.insert("dashboardMcpTokens", {
+            serverId: "10",
+            name: "MCP",
+            tokenHash: "a".repeat(64),
+            tokenPrefix: "nf_mcp_12345678",
+            scope: "read-write",
+            createdByUserId: "20",
+            createdByUserName: "Viewer",
+            createdAt: now,
+            expiresAt: now + 86400000,
+        })
+        return ctx.db.insert("dashboardConfigurationJobs", {
+            serverId: "10",
+            family: "private-action",
+            actorId: "20",
+            mcpTokenId: tokenId,
+            requestId: "00000000-0000-4000-8000-000000000402",
+            expectedConfigRevision: 0,
+            operation: { type: "case-reason", caseNo: 1, reason: "Blocked MCP reason" },
+            state: "queued",
+            createdAt: now,
+            expiresAt: now + 60000,
+            cleanupAt: now + 86400000,
+        })
+    })
+    await botCall(t, "/private-data/execute", {
+        originServerId: "10",
+        serverId: "10",
+        jobId: mcpJobId,
+        actorId: "20",
+        observedAt: now,
+        actor: {
+            originServerId: "10",
+            userId: "20",
+            roleIds: ["40", "41"],
+            isOwner: false,
+            isAdministrator: false,
+            nativePermissionAuthorized: true,
+        },
+        present: true,
+        actorTimedOut: false,
+    })
+    const failedJob = await t.run((ctx) => ctx.db.get(mcpJobId))
+    assert.equal(failedJob?.state, "failed")
+    assert.match(failedJob?.error ?? "", /sign-in ended/i)
+})
+
+test("Changing privateDataRoleId immediately invalidates cached passed checks and timeline-unmask consumes fresh proof per unmask", async () => {
+    const { t, args, view, record } = await fixture()
+    await setRole(t, "40")
+    await t.run(async (ctx) => {
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 1,
+            sourceId: "manual:1",
+            action: "warn",
+            origin: "manual",
+            actorId: "99",
+            targetId: "55",
+            reason: "Synthetic reason",
+            outcome: "succeeded",
+            logOutcome: "none",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+            createdAt: now,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+        })
+    })
+    // Pass under privateDataRoleId "40"
+    assert.deepEqual(await view({ type: "cases" }), { status: "checking" })
+    await record(member(["40"]))
+    assert.equal((await view({ type: "cases" })).status, "ok")
+    assert.equal((await t.query(api.privateData.access, args)).check?.state, "passed")
+
+    // Changing privateDataRoleId immediately invalidates the passed check without waiting 2 minutes
+    await setRole(t, "41")
+    assert.equal((await t.query(api.privateData.access, args)).check, null)
+    assert.deepEqual(await view({ type: "cases" }), { status: "checking" })
+    await record(member(["41"]))
+    assert.equal((await view({ type: "cases" })).status, "ok")
+
+    // First timeline-unmask succeeds using fresh passed check, second immediately requires a new live bot check
+    const firstUnmask = await view({ type: "timeline-unmask", caseNos: [1] })
+    assert.equal(firstUnmask.status, "ok")
+    const secondUnmask = await view({ type: "timeline-unmask", caseNos: [1] })
+    assert.deepEqual(secondUnmask, { status: "checking" })
+    // Demoted user fails the fresh live check instead of reusing the 2-minute window
+    await record(member(["99"]))
+    assert.deepEqual(await view({ type: "timeline-unmask", caseNos: [1] }), { status: "refused" })
 })

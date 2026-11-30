@@ -16,7 +16,12 @@ import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./da
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateMetadataMerge, isDirectCommitMetadataEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
-import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import {
+    MAX_ACTIVE_DASHBOARD_JOBS,
+    activeDashboardJobCount,
+    configurationScopes,
+    hasOverlappingActiveDashboardJob,
+} from "./configurationScope.ts"
 import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import {
     applyMetadataConfiguration,
@@ -142,6 +147,8 @@ export const enqueue = internalMutation({
             scopeKeys = configurationScopes("metadata", resolvedOperation)
         if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "metadata", scopeKeys, createdAt))
             fail(409, "A logging configuration change is still pending")
+        if ((await activeDashboardJobCount(ctx, input.serverId, "metadata", createdAt)) >= MAX_ACTIVE_DASHBOARD_JOBS)
+            fail(429, "Too many pending configuration changes")
         if (isDirectCommitMetadataEligible(resolvedOperation)) {
             const moderation = await ctx.db
                 .query("moderationSettings")

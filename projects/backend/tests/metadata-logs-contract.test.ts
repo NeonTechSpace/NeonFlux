@@ -678,7 +678,7 @@ test("message opt-in excludes private channels, every log destination and bot fe
         assert.equal((await f.post("/metadata-logs/admit", { serverId: "1", event })).status, 400)
 })
 
-test("admitted work binds original category route while disable pauses and re-enable preserves backlog", async (t) => {
+test("route move blocks stale channel delivery while disable pauses and re-enable preserves current backlog", async (t) => {
     const f = await fixture(t)
     await f.open()
     const first = await f.admitted()
@@ -692,19 +692,30 @@ test("admitted work binds original category route while disable pauses and re-en
     await f.reject(
         f.store.work({
             serverId: "1",
-            operation: { type: "reserve", binding: binding(first.delivery), context: f.context() },
+            operation: { type: "reserve", binding: binding(second.delivery), context: f.context("31") },
         }),
         f.MetadataLogsStoreError,
         409,
     )
-    assert.equal((await f.show(first.recordNo)).delivery!.state, "queued")
+    assert.equal((await f.show(second.recordNo)).delivery!.state, "queued")
     await f.module(true)
     const page = await f.discover()
-    assert(page.records.some((r) => r.recordNo === first.recordNo))
+    assert.equal(
+        page.records.some((r) => r.recordNo === first.recordNo),
+        false,
+    )
     assert(page.records.some((r) => r.recordNo === second.recordNo))
-    const original = await f.reserve(first)
-    assert.equal(original.channelId, "30")
-    assert.equal(original.routeRevision, first.delivery.routeRevision)
+    await f.reject(
+        f.store.work({
+            serverId: "1",
+            operation: { type: "reserve", binding: binding(first.delivery), context: f.context("30") },
+        }),
+        f.MetadataLogsStoreError,
+        409,
+    )
+    const current = await f.reserve(second)
+    assert.equal(current.channelId, "31")
+    assert.equal(current.routeRevision, second.delivery.routeRevision)
 })
 
 test("one-time claim survives route replacement and late outcome never rewrites aged uncertainty", async (t) => {

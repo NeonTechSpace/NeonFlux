@@ -253,6 +253,9 @@ export async function dashboardSession(ctx: QueryCtx | MutationCtx, token: strin
         fail(403, "Manage community permission required")
     return found
 }
+const sessionServer = (found: Doc<"dashboardSessions">, serverId: string) =>
+    found.servers.some((server) => server.id === serverId) ||
+    found.memberServers.some((server) => server.id === serverId)
 /** A queued job's session or scoped MCP token while its permission grant holds */
 export async function liveGrant(
     ctx: QueryCtx | MutationCtx,
@@ -288,6 +291,29 @@ export async function liveGrant(
         ? found
         : null
 }
+/** A queued private-action job's interactive session across managed and member servers (never accepts MCP tokens) */
+export async function livePrivateGrant(
+    ctx: QueryCtx | MutationCtx,
+    job: {
+        sessionId?: Doc<"dashboardSessions">["_id"] | undefined
+        mcpTokenId?: Doc<"dashboardMcpTokens">["_id"] | undefined
+        actorId: string
+        serverId: string
+        expiresAt: number
+    },
+): Promise<Doc<"dashboardSessions"> | null> {
+    const now = Date.now()
+    if (job.expiresAt <= now || job.mcpTokenId || !job.sessionId) return null
+    const found = await ctx.db.get(job.sessionId)
+    return found &&
+        found.expiresAt > now &&
+        found.lifetimeAt > now &&
+        found.userId === job.actorId &&
+        sessionServer(found, job.serverId) &&
+        (await isServed(ctx, job.serverId))
+        ? found
+        : null
+}
 const serverValidator = v.object({ id: v.string(), name: v.string(), icon: v.union(v.string(), v.null()) })
 const storedServers = (servers: Array<{ id: string; name: string }>) => servers.map(({ id, name }) => ({ id, name }))
 type Server = { id: string; name: string; icon: string | null }
@@ -307,9 +333,6 @@ async function memberFeatureServers(ctx: Pick<QueryCtx, "db">, servers: Server[]
     }
     return offered
 }
-const sessionServer = (found: Doc<"dashboardSessions">, serverId: string) =>
-    found.servers.some((server) => server.id === serverId) ||
-    found.memberServers.some((server) => server.id === serverId)
 // Member requests accept a managed or member server of the session, rechecking the installation and the member feature on every request
 export async function memberSession(
     ctx: QueryCtx | MutationCtx,

@@ -38,7 +38,12 @@ import { changeConfiguration } from "./configurationChange.ts"
 import { configurationOperation, configurationCritical } from "./configurationDomain.ts"
 import { evaluateConfigurationMerge, isDirectCommitEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
-import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import {
+    MAX_ACTIVE_DASHBOARD_JOBS,
+    activeDashboardJobCount,
+    configurationScopes,
+    hasOverlappingActiveDashboardJob,
+} from "./configurationScope.ts"
 import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationNativeTarget, configurationNativeOperation } from "./configurationNative.ts"
@@ -47,7 +52,6 @@ import { applyModerationConfiguration } from "./moderation.ts"
 import { applyPublishingConfiguration } from "./publishing.ts"
 import { applyGreetingConfiguration } from "./greetings.ts"
 import { applyTicketConfiguration } from "./tickets.ts"
-import { findCategory } from "./ticketStore.ts"
 import { applyLevelingConfiguration } from "./leveling.ts"
 import { applyMilestonesManagement } from "./milestones.ts"
 import { applySuggestionsConfiguration } from "./suggestions.ts"
@@ -234,6 +238,8 @@ export const enqueue = internalMutation({
         if (retained.length >= 200) fail(429, "Dashboard configuration capacity reached")
         if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, family, scopeKeys, createdAt))
             fail(409, "A configuration change is still pending")
+        if ((await activeDashboardJobCount(ctx, input.serverId, family, createdAt)) >= MAX_ACTIVE_DASHBOARD_JOBS)
+            fail(429, "Too many pending configuration changes")
         // Pure-DB operations from a live OAuth verifiedManager commit directly in Convex without bot mediation
         if (await isDirectCommitEligible(ctx, input.serverId, family, resolvedOperation)) {
             await refuseUnderDefcon(ctx, input.serverId, family, resolvedOperation)
@@ -650,6 +656,27 @@ export const claim = serviceMutation({
         if (resolved.conflict) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
         await refuseUnderDefcon(ctx, job.serverId, configurationFamily(job.family), resolved.operation)
         if (job.leaseExpiresAt !== undefined && job.leaseExpiresAt > now) return { job: publicConfigurationJob(job) }
+        const op = object(resolved.operation)
+        const category =
+            job.family === "tickets" && op.type === "panel-post"
+                ? await ctx.db
+                      .query("ticketCategories")
+                      .withIndex("by_name", (q) =>
+                          q
+                              .eq("serverId", job.serverId)
+                              .eq("config.name", String(op.categoryName).trim().toLowerCase()),
+                      )
+                      .unique()
+                : null
+        if (job.family === "tickets" && op.type === "panel-post" && !category) {
+            await ctx.db.patch(job._id, {
+                state: "failed",
+                error: "Ticket category no longer exists",
+                leaseExpiresAt: undefined,
+                claimToken: undefined,
+            })
+            return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
+        }
         const claimToken = randomClaimToken()
         await ctx.db.patch(job._id, {
             claimedAt: now,
@@ -657,11 +684,6 @@ export const claim = serviceMutation({
             claimToken,
         })
         const link = job.family === "sidebar" ? await readSidebarLink(ctx, job.serverId) : null
-        const op = object(resolved.operation)
-        const category =
-            job.family === "tickets" && op.type === "panel-post"
-                ? await findCategory(ctx, job.serverId, String(op.categoryName).trim().toLowerCase())
-                : null
         return {
             job: publicConfigurationJob((await ctx.db.get(job._id))!),
             claimToken,

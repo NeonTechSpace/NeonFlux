@@ -3187,3 +3187,216 @@ test("embedIndex-aware matching and reconcile observation verify each batched em
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch records on drift abort and immediately retry singly on batchInvalid", async () => {
+    const pair = [batchRecord(1, "Alpha"), batchRecord(2, "Beta")]
+    const makeGrants = (bindings: readonly { recordNo: number }[], gen = 3): MetadataLogsGrant[] =>
+        bindings.map((b, idx) => {
+            const rec = pair.find((r) => r.recordNo === b.recordNo)!
+            return {
+                ...metadataLogBinding(rec.delivery!),
+                generation: gen,
+                moduleRevision: 2,
+                botId: f.ids.bot,
+                dispatchExpiresAt: now + 120000,
+                nativeDeadlineMs: 5000 as const,
+                content: "",
+                embed: rec.presentation!.embed,
+                batchId: "fb-batch",
+                embedIndex: idx,
+                batchSize: bindings.length,
+            }
+        })
+
+    // 1. Drift abort returns fresh records from claim-batch so single-record fallback uses up-to-date generation/moduleRevision
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, { body: bot.fixtures.user() })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                const sends = bot.rest.respond("POST /channels/:id/messages", { body: bot.fixtures.message() })
+                const freshSibling: MetadataLogsRecord = {
+                    ...pair[0]!,
+                    delivery: { ...pair[0]!.delivery!, generation: 3, moduleRevision: 2, state: "queued" },
+                }
+                const singleReserves: MetadataLogsWorkRequest["operation"][] = []
+                const store: MetadataLogsStore = {
+                    admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
+                    manage: () => Effect.succeed({ duplicate: true }),
+                    query: () => Effect.succeed({ type: "record", record: pair[0]! }),
+                    work: (input): Effect.Effect<MetadataLogsWorkResult, MetadataLogsStoreError> => {
+                        const op = input.operation
+                        if (op.type === "discover") return Effect.succeed({ type: "work", records: pair })
+                        if (op.type === "reserve-batch")
+                            return Effect.succeed({
+                                type: "reserved-batch",
+                                batchId: "fb-batch",
+                                grants: makeGrants(op.bindings),
+                                skipped: [],
+                            })
+                        if (op.type === "claim-batch")
+                            return Effect.succeed({
+                                type: "claimed-batch",
+                                batchId: "fb-batch",
+                                claimed: false,
+                                grants: [],
+                                staleRecordNos: [2],
+                                records: [freshSibling],
+                            })
+                        if (op.type === "reserve") {
+                            singleReserves.push(op)
+                            return Effect.succeed({
+                                type: "reserved",
+                                grant: {
+                                    ...op.binding,
+                                    botId: f.ids.bot,
+                                    dispatchExpiresAt: now + 120000,
+                                    nativeDeadlineMs: 5000 as const,
+                                    content: "",
+                                    embed: freshSibling.presentation.embed,
+                                },
+                            })
+                        }
+                        if (op.type === "claim")
+                            return Effect.succeed({
+                                type: "claimed",
+                                claimed: true,
+                                grant: {
+                                    ...op.binding,
+                                    botId: f.ids.bot,
+                                    dispatchExpiresAt: now + 120000,
+                                    nativeDeadlineMs: 5000 as const,
+                                    content: "",
+                                    embed: freshSibling.presentation.embed,
+                                },
+                            })
+                        return Effect.succeed({ type: "record", record: freshSibling })
+                    },
+                }
+                const pass = yield* processMetadataLogsPass(store, f.ids.guild, bot.client)
+                assert.equal(pass.sent, 1)
+                assert.equal(sends.requests().length, 1)
+                assert.equal(singleReserves.length, 1)
+                assert.equal(
+                    (singleReserves[0] as Extract<MetadataLogsWorkRequest["operation"], { type: "reserve" }>).binding
+                        .generation,
+                    3,
+                )
+                assert.equal(
+                    (singleReserves[0] as Extract<MetadataLogsWorkRequest["operation"], { type: "reserve" }>).binding
+                        .moduleRevision,
+                    2,
+                )
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+
+    // 2. Fluxer 400 invalidFormBody (batchInvalid) immediately retries each returned record singly in the same pass
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, { body: bot.fixtures.user() })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                let postCalls = 0
+                bot.rest.respond("POST /channels/:id/messages", () => {
+                    postCalls++
+                    if (postCalls === 1)
+                        return { status: 400, body: { code: "INVALID_FORM_BODY", message: "Invalid form body" } }
+                    return { body: bot.fixtures.message({ id: bot.fixtures.nextId() }) }
+                })
+                const resetPair: MetadataLogsRecord[] = pair.map((r) => ({
+                    ...r,
+                    delivery: {
+                        ...r.delivery!,
+                        generation: 3,
+                        moduleRevision: 2,
+                        state: "queued",
+                        batchDisabled: true,
+                    },
+                }))
+                const store: MetadataLogsStore = {
+                    admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
+                    manage: () => Effect.succeed({ duplicate: true }),
+                    query: () => Effect.succeed({ type: "record", record: pair[0]! }),
+                    work: (input): Effect.Effect<MetadataLogsWorkResult, MetadataLogsStoreError> => {
+                        const op = input.operation
+                        if (op.type === "discover") return Effect.succeed({ type: "work", records: pair })
+                        if (op.type === "reserve-batch")
+                            return Effect.succeed({
+                                type: "reserved-batch",
+                                batchId: "fb-batch",
+                                grants: makeGrants(op.bindings),
+                                skipped: [],
+                            })
+                        if (op.type === "claim-batch")
+                            return Effect.succeed({
+                                type: "claimed-batch",
+                                batchId: "fb-batch",
+                                claimed: true,
+                                grants: makeGrants(op.bindings),
+                                staleRecordNos: [],
+                            })
+                        if (op.type === "outcome-batch")
+                            return Effect.succeed({
+                                type: "outcome-batch",
+                                batchId: "fb-batch",
+                                records: resetPair,
+                            })
+                        if (op.type === "reserve") {
+                            const rec = resetPair.find((r) => r.recordNo === op.binding.recordNo)!
+                            return Effect.succeed({
+                                type: "reserved",
+                                grant: {
+                                    ...op.binding,
+                                    botId: f.ids.bot,
+                                    dispatchExpiresAt: now + 120000,
+                                    nativeDeadlineMs: 5000 as const,
+                                    content: "",
+                                    embed: rec.presentation.embed,
+                                },
+                            })
+                        }
+                        if (op.type === "claim") {
+                            const rec = resetPair.find((r) => r.recordNo === op.binding.recordNo)!
+                            return Effect.succeed({
+                                type: "claimed",
+                                claimed: true,
+                                grant: {
+                                    ...op.binding,
+                                    botId: f.ids.bot,
+                                    dispatchExpiresAt: now + 120000,
+                                    nativeDeadlineMs: 5000 as const,
+                                    content: "",
+                                    embed: rec.presentation.embed,
+                                },
+                            })
+                        }
+                        return Effect.succeed({ type: "record", record: resetPair[0]! })
+                    },
+                }
+                const pass = yield* processMetadataLogsPass(store, f.ids.guild, bot.client)
+                // 1 failed batch POST + 2 immediate single-embed fallback POSTs
+                assert.equal(postCalls, 3)
+                assert.equal(pass.sent, 2)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})

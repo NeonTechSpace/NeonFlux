@@ -198,7 +198,11 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                     if (v.type !== "claimed-batch" || v.batchId !== op.batchId) return false
                     const byNo = new Map(op.bindings.map((b) => [b.recordNo, b]))
                     if (!v.claimed)
-                        return v.grants.length === 0 && v.staleRecordNos.every((recordNo) => byNo.has(recordNo))
+                        return (
+                            v.grants.length === 0 &&
+                            v.staleRecordNos.every((recordNo) => byNo.has(recordNo)) &&
+                            (v.records === undefined || v.records.every((r) => byNo.has(r.recordNo)))
+                        )
                     return (
                         v.staleRecordNos.length === 0 &&
                         v.grants.length === op.bindings.length &&

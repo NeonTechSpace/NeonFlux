@@ -142,7 +142,7 @@ export function metadataTone(event: MetadataLogsEvent): 0 | 1 | 2 | 3 {
     }
     if (event.type === "mod-appeal") {
         const action = event.details?.action
-        return action === "approved" ? 0 : action === "denied" ? 3 : 1
+        return action === "accepted" || action === "approved" ? 0 : action === "rejected" || action === "denied" ? 3 : 1
     }
     if (
         [

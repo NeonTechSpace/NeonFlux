@@ -591,6 +591,8 @@ export default defineSchema({
         cleanupAt: v.number(),
         checkedAt: v.optional(v.number()),
         owner: v.optional(v.boolean()),
+        privateDataRoleId: v.optional(v.union(v.string(), v.null())),
+        unmaskUsed: v.optional(v.boolean()),
     })
         .index("by_member", ["serverId", "userId"])
         .index("by_work", ["serverId", "state", "createdAt"])

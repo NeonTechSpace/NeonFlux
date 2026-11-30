@@ -286,6 +286,7 @@ export const RolesManageRequest = Schema.Struct({
     serverId: Id,
     actor: ModerationActor,
     operation: RolesManageOperation,
+    source: optional(Schema.Literals(["chat", "dashboard"])),
 })
 export type RolesManageRequest = typeof RolesManageRequest.Type
 export const RolesManageResult = Schema.Union([

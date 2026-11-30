@@ -170,3 +170,55 @@ test("Phase 3 presence UI: renders compact pills for other editors and own other
     assert.ok(ui.getByText("Another tab of yours is editing this section"))
     assert.equal(ui.queryByText(/@Stale/), null)
 })
+
+test("Phase 3 presence UI: switching serverId while dirty clears the previous serverId without heartbeating the new server", () => {
+    const { client, mutations } = mockClient(() => [])
+    const makeTree = (serverId: string) =>
+        createElement(
+            EditingPresenceProvider,
+            {
+                client,
+                sessionToken: "synthetic-session",
+                serverId,
+                section: "general",
+                currentUserId: "1",
+                connected: true,
+                tabId: "00000000-0000-4000-8000-000000000009",
+            },
+            createElement(SettingsForm, {
+                key: serverId,
+                title: "General",
+                description: "Command prefix",
+                connected: true,
+                snapshot: { revision: 1, values: { prefix: "!" } },
+                save: async () => ({ saved: true as const, revision: 2 }),
+                fields: (values, edit, disabled) =>
+                    createElement(
+                        "label",
+                        {},
+                        "Prefix",
+                        createElement("input", {
+                            value: String(values.prefix),
+                            disabled,
+                            onChange: (event: { target: { value: string } }) => edit("prefix", event.target.value),
+                        }),
+                    ),
+            }),
+        )
+
+    const ui = render(makeTree("server-a"))
+    fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "?" } })
+    assert.equal(mutations.length, 1)
+    assert.equal(mutations[0]!.name, "dashboardPresence:heartbeat")
+    assert.equal(mutations[0]!.args.serverId, "server-a")
+
+    // Switch to server-b: cleanup must clear server-a (NOT server-b) and send zero heartbeats to server-b
+    ui.rerender(makeTree("server-b"))
+    const clears = mutations.filter((m) => m.name === "dashboardPresence:clear")
+    assert.equal(clears.length, 1)
+    assert.equal(clears[0]!.args.serverId, "server-a")
+    assert.equal(
+        mutations.some((m) => m.name === "dashboardPresence:heartbeat" && m.args.serverId === "server-b"),
+        false,
+    )
+})

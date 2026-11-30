@@ -281,6 +281,7 @@ function withdrawRevisions(
     current: number,
     operation: (revision: number, last: boolean) => RolesManageOperation,
     panelName?: string,
+    auditSource?: "chat" | "dashboard",
 ) {
     const query = (op: RolesQueryRequest["operation"]) => store.query({ serverId, actor, operation: op })
     const manage = (op: RolesManageOperation) =>
@@ -290,6 +291,7 @@ function withdrawRevisions(
             messageId: source.sourceId,
             createdAt: source.createdAt,
             operation: op,
+            ...(auditSource ? { source: auditSource } : {}),
         })
     const runOne = (withdrawal: RolesWithdrawal) =>
         processRoleWithdrawal(
@@ -340,6 +342,7 @@ export function withdrawPanelRevisions(
     source: RolesSource,
     panel: Pick<RolesPanel, "name" | "revision" | "published">,
     deletePanel?: true,
+    auditSource?: "chat" | "dashboard",
 ) {
     return withdrawRevisions(
         store,
@@ -355,6 +358,7 @@ export function withdrawPanelRevisions(
             ...(last && deletePanel ? { deletePanel } : {}),
         }),
         panel.name,
+        auditSource,
     )
 }
 
@@ -364,6 +368,7 @@ export function withdrawAutoroleRevisions(
     client: Client,
     actor: ReturnType<typeof moderationActor>,
     source: RolesSource,
+    auditSource?: "chat" | "dashboard",
 ) {
     return Effect.gen(function* () {
         const found = yield* store.query({ serverId, actor, operation: { type: "settings" } })
@@ -379,6 +384,8 @@ export function withdrawAutoroleRevisions(
                 type: "autorole-withdraw",
                 revision,
             }),
+            undefined,
+            auditSource,
         )
     })
 }

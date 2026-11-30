@@ -21,7 +21,12 @@ import {
 import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateRolesMerge, validExpectedBase } from "./configurationMerge.ts"
-import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
+import {
+    MAX_ACTIVE_DASHBOARD_JOBS,
+    activeDashboardJobCount,
+    configurationScopes,
+    hasOverlappingActiveDashboardJob,
+} from "./configurationScope.ts"
 import { validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
 import { applyRoleManagement, changeRoles } from "./roles.ts"
@@ -189,6 +194,8 @@ export const enqueue = internalMutation({
             scopeKeys = configurationScopes("roles", op)
         if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "roles", scopeKeys, now))
             fail(409, "A role configuration change is still pending")
+        if ((await activeDashboardJobCount(ctx, input.serverId, "roles", now)) >= MAX_ACTIVE_DASHBOARD_JOBS)
+            fail(429, "Too many pending configuration changes")
         const ttlMs = input.publication || isWithdrawalOperation(op) ? ROLE_PUBLICATION_EXPIRY_MS : ROLE_JOB_EXPIRY_MS,
             expiresAt = Math.min(now + ttlMs, session.expiresAt)
         const id = await ctx.db.insert("dashboardRoleJobs", {

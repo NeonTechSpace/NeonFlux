@@ -594,3 +594,94 @@ test("MCP queueConfig blocks temproles grants, leveling XP/resets, tickets panel
         /blocked over MCP/,
     )
 })
+
+test("MCP readConfig and readJob isolate blocked leveling adjust and temproles add operations queued from the dashboard", async () => {
+    const backend = convexBackend(modules)
+    const { sessionToken } = await backend.action(api.dashboard.admit, {
+        accessToken: "synthetic-mcp-provider-token",
+    })
+    const ro = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Read Agent",
+        scope: "read",
+        ttlDays: 30,
+    })
+    // Queue blocked operations (leveling adjust with member ID + reason, temproles add) and allowed operations via dashboard
+    const [adjustJob, tempAddJob, tempRoleJob] = await backend.run(async (ctx) => {
+        const session = await ctx.db.query("dashboardSessions").first()
+        const now = Date.now()
+        const adjustId = await ctx.db.insert("dashboardConfigurationJobs", {
+            serverId: "10",
+            family: "leveling",
+            actorId: "20",
+            sessionId: session!._id,
+            requestId: "00000000-0000-4000-8000-000000000501",
+            expectedConfigRevision: 0,
+            operation: { type: "adjust", userId: "777", xp: 500, reason: "Confidential bonus note" },
+            state: "queued",
+            createdAt: now,
+            expiresAt: now + 60000,
+            cleanupAt: now + 86400000,
+        })
+        const addId = await ctx.db.insert("dashboardConfigurationJobs", {
+            serverId: "10",
+            family: "temproles",
+            actorId: "20",
+            sessionId: session!._id,
+            requestId: "00000000-0000-4000-8000-000000000502",
+            expectedConfigRevision: 0,
+            operation: { type: "add", userId: "888", roleId: "40", durationSeconds: 3600 },
+            state: "queued",
+            createdAt: now + 1,
+            expiresAt: now + 60000,
+            cleanupAt: now + 86400000,
+        })
+        const roleId = await ctx.db.insert("dashboardConfigurationJobs", {
+            serverId: "10",
+            family: "temproles",
+            actorId: "20",
+            sessionId: session!._id,
+            requestId: "00000000-0000-4000-8000-000000000503",
+            expectedConfigRevision: 0,
+            operation: { type: "role", roleId: "40", defaultSeconds: 3600, maxSeconds: null },
+            state: "queued",
+            createdAt: now + 2,
+            expiresAt: now + 60000,
+            cleanupAt: now + 86400000,
+        })
+        return [adjustId, addId, roleId] as const
+    })
+
+    // readConfig omits blocked operations while keeping allowed ones
+    const levelingCfg = await backend.query(api.dashboardMcp.readConfig, {
+        bearerToken: ro.token,
+        family: "leveling",
+    })
+    assert.ok("jobs" in levelingCfg)
+    assert.equal(levelingCfg.jobs.length, 0)
+    assert.ok(!JSON.stringify(levelingCfg).includes("Confidential bonus note"))
+
+    const temprolesCfg = await backend.query(api.dashboardMcp.readConfig, {
+        bearerToken: ro.token,
+        family: "temproles",
+    })
+    assert.ok("jobs" in temprolesCfg)
+    assert.deepEqual(
+        temprolesCfg.jobs.map((j) => j.id),
+        [tempRoleJob],
+    )
+    assert.ok(!JSON.stringify(temprolesCfg).includes("888"))
+
+    // readJob rejects both blocked operations with 403 while permitting allowed temproles role job
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readJob, { bearerToken: ro.token, jobId: adjustJob }),
+        /blocked over MCP/,
+    )
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readJob, { bearerToken: ro.token, jobId: tempAddJob }),
+        /blocked over MCP/,
+    )
+    const allowed = await backend.query(api.dashboardMcp.readJob, { bearerToken: ro.token, jobId: tempRoleJob })
+    assert.equal(allowed?.id, tempRoleJob)
+})

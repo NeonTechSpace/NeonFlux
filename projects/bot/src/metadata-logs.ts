@@ -309,13 +309,16 @@ export function executeMetadataLogBatch(
         })
         if (claimed.type !== "claimed-batch")
             return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
+        const skippedSet = new Set(reserved.skipped)
         if (!claimed.claimed) {
-            // Drift detected before any Fluxer send; non-stale records return to single-record path
+            // Drift detected before any Fluxer send; released siblings return to single-record path with fresh bindings
             const stale = new Set(claimed.staleRecordNos)
+            const released =
+                claimed.records ?? records.filter((r) => !stale.has(r.recordNo) && !skippedSet.has(r.recordNo))
             return {
                 attempted: 0,
                 sent: 0,
-                fallback: records.filter((r) => !stale.has(r.recordNo)),
+                fallback: [...released, ...records.filter((r) => skippedSet.has(r.recordNo))],
             }
         }
         const startedAt = yield* Clock.currentTimeMillis
@@ -355,7 +358,7 @@ export function executeMetadataLogBatch(
         const unsent = Exit.isFailure(sent) && errors.isRetryable(sent.cause)
         const batchInvalid = !unsent && Exit.isFailure(sent) && isInvalidFormBodyCause(sent.cause)
         const retryAfterMs = unsent ? clampedRetryAfterMs(sent.cause) : undefined
-        yield* store.work({
+        const outcomeResult = yield* store.work({
             serverId,
             operation: {
                 type: "outcome-batch",
@@ -371,11 +374,11 @@ export function executeMetadataLogBatch(
                 observedAt: yield* Clock.currentTimeMillis,
             },
         })
-        const skippedSet = new Set(reserved.skipped)
+        const invalidFallback = batchInvalid && outcomeResult.type === "outcome-batch" ? outcomeResult.records : []
         return {
             attempted: claimed.grants.length,
             sent: messageId ? claimed.grants.length : 0,
-            fallback: records.filter((r) => skippedSet.has(r.recordNo)),
+            fallback: [...invalidFallback, ...records.filter((r) => skippedSet.has(r.recordNo))],
         }
     })
 }

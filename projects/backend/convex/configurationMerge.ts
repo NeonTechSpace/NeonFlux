@@ -581,7 +581,10 @@ export async function evaluateMetadataMerge(
                 },
             }
             const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "metadata", key)
-            const routeMeta = fieldMeta?.channelId ?? fieldMeta?.enabled
+            const routeMeta = Object.values(fieldMeta ?? {}).reduce<FieldRevisionMeta | undefined>(
+                (latest, entry) => (!latest || entry.rev > latest.rev ? entry : latest),
+                undefined,
+            )
             conflicts.push(
                 ...comparePatchKeys(
                     [key],

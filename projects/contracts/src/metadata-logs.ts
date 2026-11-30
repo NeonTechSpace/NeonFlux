@@ -813,6 +813,7 @@ export const MetadataLogsWorkResult = Schema.Union([
         batchId: BatchId,
         grants: array(MetadataLogsGrant, METADATA_MAX_BATCH_EMBEDS),
         staleRecordNos: array(Int(1), METADATA_MAX_BATCH_EMBEDS),
+        records: Schema.optionalKey(array(MetadataLogsRecord, METADATA_MAX_BATCH_EMBEDS)),
     }),
     Schema.Struct({
         type: Schema.Literal("outcome-batch"),

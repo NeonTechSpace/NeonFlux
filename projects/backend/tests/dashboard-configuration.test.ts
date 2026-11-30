@@ -1534,3 +1534,196 @@ test("Track C Commit 2: leveling XP/resets, giveaways pagination, temproles gran
         [1],
     )
 })
+
+test("Exhaustive scoped configuration locking caps active queued jobs at 20 per family across configuration, metadata and roles", async () => {
+    const f = await fixture()
+    // Queue 20 distinct-scope active jobs in tickets (Tier 3 -> always queued)
+    for (let i = 1; i <= 20; i++) {
+        const res = await f.queue("tickets", {
+            type: "category-create",
+            name: `cat-${i}`,
+            visibility: "private",
+            description: `Category ${i}`,
+            parentId: null,
+            supportRoleIds: [],
+        })
+        assert.equal(res.queued, true)
+    }
+    // Overlapping scope among the 20 active jobs rejects with 409
+    await assert.rejects(
+        () =>
+            f.queue("tickets", {
+                type: "category-create",
+                name: "cat-20",
+                visibility: "private",
+                description: "Duplicate scope",
+                parentId: null,
+                supportRoleIds: [],
+            }),
+        /still pending/,
+    )
+    // 21st distinct-scope active job rejects with 429
+    await assert.rejects(
+        () =>
+            f.queue("tickets", {
+                type: "category-create",
+                name: "cat-21",
+                visibility: "private",
+                description: "Over cap",
+                parentId: null,
+                supportRoleIds: [],
+            }),
+        /Too many pending configuration changes/,
+    )
+
+    // Metadata family enforces the same 20-job cap
+    await f.t.run(async (ctx) => {
+        const session = await ctx.db.query("dashboardSessions").first()
+        for (let i = 1; i <= 20; i++) {
+            await ctx.db.insert("dashboardMetadataJobs", {
+                serverId: "10",
+                actorId: "20",
+                sessionId: session!._id,
+                requestId: `00000000-0000-4000-8000-1000000000${String(i).padStart(2, "0")}`,
+                expectedConfigRevision: 0,
+                operation: {
+                    type: "event-route",
+                    eventType: "member-add",
+                    expectedRevision: 0,
+                    enabled: true,
+                    channelId: "50",
+                },
+                scopeKeys: [`event-route:synthetic-${i}`],
+                state: "queued",
+                createdAt: now,
+                expiresAt: now + 60000,
+                cleanupAt: now + 86400000,
+            })
+        }
+    })
+    await assert.rejects(
+        () =>
+            f.t.action(api.dashboardMetadata.queue, {
+                ...f.args,
+                requestId: "00000000-0000-4000-8000-100000000099",
+                expectedConfigRevision: 0,
+                operation: {
+                    type: "route",
+                    category: "membership",
+                    expectedRevision: 1,
+                    enabled: true,
+                    channelId: "50",
+                },
+            }),
+        /Too many pending configuration changes/,
+    )
+
+    // Roles family enforces the same 20-job cap across queued + configured
+    await f.t.run(async (ctx) => {
+        const session = await ctx.db.query("dashboardSessions").first()
+        for (let i = 1; i <= 20; i++) {
+            await ctx.db.insert("dashboardRoleJobs", {
+                serverId: "10",
+                actorId: "20",
+                sessionId: session!._id,
+                section: "reaction",
+                expectedRevision: 0,
+                operation: { type: "panel-create", name: `p${i}`, kind: "reaction", mappings: [] },
+                scopeKeys: [`panel:p${i}`],
+                state: i <= 10 ? "queued" : "configured",
+                createdAt: now,
+                expiresAt: now + 60000,
+                cleanupAt: now + 86400000,
+            })
+        }
+    })
+    await assert.rejects(
+        () =>
+            f.t.action(api.dashboardRoles.queue, {
+                ...f.args,
+                section: "reaction",
+                requestId: "00000000-0000-4000-8000-200000000099",
+                expectedRevision: 0,
+                operation: { type: "panel-create", name: "p21", kind: "reaction", exclusive: false, mappings: [] },
+            }),
+        /Too many pending configuration changes/,
+    )
+})
+
+test("Ticket panel-post fails fast in claim when its category no longer exists and evaluateMetadataMerge picks max fieldMeta rev", async () => {
+    const f = await fixture()
+    // Create a ticket category via dashboard, queue panel-post, then delete the category before claim
+    const ticketContext = {
+        observedAt: now,
+        actor: { ...manager, ...member("20"), privateChannelVerified: false, canSend: true },
+        botId: "999",
+        botAuthorized: true,
+    }
+    await f.apply(
+        "tickets",
+        {
+            type: "category-create",
+            name: "billing",
+            visibility: "private",
+            description: "Billing help",
+            parentId: null,
+            supportRoleIds: [],
+        },
+        { context: ticketContext, roles: [] },
+    )
+    const panelJob = await f.queue("tickets", {
+        type: "panel-post",
+        categoryName: "billing",
+        channelId: "50",
+    })
+    assert.equal(panelJob.queued, true)
+    await f.t.run(async (ctx) => {
+        const cat = await ctx.db
+            .query("ticketCategories")
+            .withIndex("by_name", (q) => q.eq("serverId", "10").eq("config.name", "billing"))
+            .unique()
+        if (cat) await ctx.db.delete(cat._id)
+    })
+    const claimRes = await botCall(f.t, "/dashboard-configuration/claim", {
+        serverId: "10",
+        jobId: panelJob.jobId,
+    })
+    assert.equal(claimRes.status, 200)
+    const claimed = await claimRes.json()
+    assert.equal(claimed.claimToken, undefined)
+    assert.equal(claimed.job.state, "failed")
+    assert.equal(claimed.job.error, "Ticket category no longer exists")
+
+    // evaluateMetadataMerge for routes-batch selects highest rev among fieldMeta entries (not just channelId ?? enabled)
+    const { evaluateMetadataMerge } = await import("../convex/configurationMerge.ts")
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("configurationScopeRevisions", {
+            serverId: "10",
+            family: "metadata",
+            scopeKey: "route:membership",
+            revision: 5,
+            fields: {
+                channelId: { rev: 2, actorId: "10", actorName: "Earlier", source: "dashboard", at: now - 5000 },
+                enabled: { rev: 5, actorId: "99", actorName: "Latest", source: "chat", at: now },
+            },
+        })
+    })
+    const mergeResult = await f.t.run((ctx) =>
+        evaluateMetadataMerge(
+            ctx,
+            "10",
+            {
+                type: "routes-batch",
+                expectedRevision: 3,
+                routes: [{ category: "membership", enabled: true, channelId: "50" }],
+            },
+            { "route:membership": { enabled: false, channelId: null } },
+            { "route:membership": 3 },
+            3,
+        ),
+    )
+    assert.equal(mergeResult.mergeable, false)
+    assert.equal(mergeResult.conflicts[0]?.aba, true)
+    assert.equal(mergeResult.conflicts[0]?.meta?.rev, 5)
+    assert.equal(mergeResult.conflicts[0]?.meta?.actorName, "Latest")
+})

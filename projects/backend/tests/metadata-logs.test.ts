@@ -12,7 +12,7 @@ import type {
 import { DashboardConfigurationFamily } from "@neonflux/contracts/dashboard"
 import { MetadataLogsDashboardScope } from "@neonflux/contracts/metadata-logs"
 import { Schema } from "effect"
-import { metadataEvent } from "../convex/metadataLogsDomain.ts"
+import { metadataEvent, metadataTone } from "../convex/metadataLogsDomain.ts"
 import { adapterFixture } from "./adapter-fixture.ts"
 import { botCall } from "./bot-service.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
@@ -1000,13 +1000,19 @@ test("Old claimed outcomes survive route and module changes, age uncertain and r
     assert.equal((await f.counters()).categories.membership, 0)
 })
 
-test("Absolute expiry prevents claim and route changes preserve queued destination, DEFCON pauses dispatch", async (t) => {
+test("Absolute expiry prevents claim, route destination drift blocks old channel dispatch, and DEFCON pauses dispatch", async (t) => {
     const f = await fixture(t)
     await f.open()
     const row = await f.admitted()
     await f.route("membership", "31")
-    const grant = await f.reserve(row)
-    assert.equal(grant.channelId, "30")
+    // Old record bound to #30 cannot reserve after membership route moved to #31
+    await status(
+        await f.work({ type: "reserve", binding: binding(row.delivery!), context: f.context("10", "30") }),
+        409,
+    )
+    const current = await f.admitted()
+    const grant = await f.reserve(current)
+    assert.equal(grant.channelId, "31")
     await f.defcon(1)
     await status(await f.claim(grant), 403)
     await f.read(await f.query({ type: "counters" }))
@@ -1016,10 +1022,10 @@ test("Absolute expiry prevents claim and route changes preserve queued destinati
     await status(await f.claim(grant), 409)
     f.advance(130001)
     await f.cleanup()
-    const next = await f.show(row.recordNo)
+    const next = await f.show(current.recordNo)
     assert.equal(next.delivery!.noDispatch, true)
     const fresh = await f.reserve(next)
-    assert.equal(fresh.channelId, "30")
+    assert.equal(fresh.channelId, "31")
     assert.equal(fresh.generation, 2)
     f.advance(120000)
     await status(await f.claim(fresh), 409)
@@ -1560,7 +1566,11 @@ test("Event overrides inherit groups, explicitly disable and restore inheritance
     const disabled = { type: "event-route", eventType: "member-update", expectedRevision: config, enabled: false }
     await f.read(await f.manage(disabled))
     assert.deepEqual(await f.read(await f.admit()), { admitted: false, duplicate: false, reason: "unrouted" })
-    assert.equal((await f.reserve(old)).channelId, "30", "Already admitted group work keeps its original binding")
+    // Event override disabling member-update also pauses already-admitted member-update work until restored
+    await status(
+        await f.work({ type: "reserve", binding: binding(old.delivery!), context: f.context("10", "30") }),
+        409,
+    )
     await status(await f.manage(disabled), 409)
     await f.read(
         await f.manage({
@@ -1569,6 +1579,7 @@ test("Event overrides inherit groups, explicitly disable and restore inheritance
             expectedRevision: (await f.settings()).configRevision,
         }),
     )
+    assert.equal((await f.reserve(old)).channelId, "30")
     assert.equal((await f.admitted()).delivery!.channelId, "30")
     await status(await f.manage(disabled), 409)
     const current = (await f.settings()).configRevision
@@ -2424,14 +2435,18 @@ test("Batch reserve enforces 5,800-char cap, claim-batch aborts atomically on dr
     assert.equal(driftedClaim.type, "claimed-batch")
     assert.equal(driftedClaim.claimed, false)
     assert.deepEqual(driftedClaim.staleRecordNos, [bigRecords[3]!.recordNo])
-    // Valid sibling was released cleanly for immediate retry without being claimed
+    assert.equal(driftedClaim.records?.length, 1)
+    assert.equal(driftedClaim.records[0]!.recordNo, driftSibling.recordNo)
+    // Valid sibling was reset cleanly back to queued (preserving generation, stripping batch bindings)
     const releasedSibling = await f.read(await f.query({ type: "show", recordNo: driftSibling.recordNo }))
-    assert.equal(releasedSibling.record.delivery.state, "failed")
-    assert.equal(releasedSibling.record.delivery.noDispatch, true)
+    assert.equal(releasedSibling.record.delivery.state, "queued")
+    assert.equal(releasedSibling.record.delivery.generation, 1)
+    assert.equal(releasedSibling.record.delivery.batchId, undefined)
+    assert.equal(releasedSibling.record.delivery.grant, undefined)
     assert.equal(releasedSibling.record.delivery.claimedAt, undefined)
     assert.equal(releasedSibling.record.delivery.nextCheckAt, f.now())
 
-    // 3. batchInvalid: true sets batchDisabled: true and immediate retry; reserve-batch skips batchDisabled while single reserve accepts it
+    // 3. batchInvalid: true resets to queued with batchDisabled: true and immediate retry; reserve-batch skips batchDisabled while single reserve accepts it
     const a = await f.admitted()
     const b = await f.admitted()
     const res1 = await f.read(
@@ -2468,9 +2483,10 @@ test("Batch reserve enforces 5,800-char cap, claim-batch aborts atomically on dr
         }),
     )
     for (const rec of invalidated.records as MetadataLogsRecord[]) {
-        assert.equal(rec.delivery?.state, "failed")
-        assert.equal(rec.delivery?.noDispatch, true)
+        assert.equal(rec.delivery?.state, "queued")
+        assert.equal(rec.delivery?.generation, 1)
         assert.equal(rec.delivery?.batchDisabled, true)
+        assert.equal(rec.delivery?.batchId, undefined)
         assert.equal(rec.delivery?.nextCheckAt, f.now())
     }
     const skipBatch = await f.read(
@@ -2604,4 +2620,221 @@ test("Batch reserve enforces 5,800-char cap, claim-batch aborts atomically on dr
     const sibling = await f.read(await f.query({ type: "show", recordNo: e1.recordNo }))
     assert.equal(sibling.record.delivery.state, "uncertain")
     assert.equal(sibling.record.delivery.resolution, undefined)
+})
+
+test("Destination drift blocks reserve, claim, reserve-batch and claim-batch when a route moves channels or owners", async (t) => {
+    const f = await fixture(t)
+    const { admitMetadata } = await import("../convex/metadataLogsStore.ts")
+    await f.open()
+    await f.route("moderation", "30", "10", true)
+    await f.route("settings", "30", "10", true)
+    // Admit moderation case logs bound to #30 through the internal bus path
+    const admitInternal = async (event: MetadataLogsEvent): Promise<MetadataLogsRecord> => {
+        const res = await f.backend.run((ctx) => admitMetadata(ctx, "1", event))
+        assert.equal(res.admitted, true)
+        return res.record
+    }
+    const modRec = await admitInternal(
+        f.event({
+            category: "moderation",
+            type: "mod-case",
+            source: { kind: "mod-case", caseNo: 1 },
+            actor: { kind: "configuration", userId: "10" },
+            resourceIds: ["20"],
+            changedFields: [],
+            details: { caseNo: 1, action: "warn", origin: "manual" },
+        }),
+    )
+    const preReserved = await admitInternal(
+        f.event({
+            category: "moderation",
+            type: "mod-case",
+            source: { kind: "mod-case", caseNo: 2 },
+            actor: { kind: "configuration", userId: "10" },
+            resourceIds: ["20"],
+            changedFields: [],
+            details: { caseNo: 2, action: "ban", origin: "manual" },
+        }),
+    )
+    const grant = await f.reserve(preReserved)
+    // Move enabled moderation route from #30 to #31
+    await f.route("moderation", "31", "10", true)
+
+    // Queued record bound to #30 is never discovered, reserved, or batch-reserved
+    const discovered = await f.read(await f.work({ type: "discover" }))
+    assert.equal(
+        discovered.records.some((r: MetadataLogsRecord) => r.recordNo === modRec.recordNo),
+        false,
+    )
+    await status(
+        await f.work({ type: "reserve", binding: binding(modRec.delivery!), context: f.context("10", "30") }),
+        409,
+    )
+    // Pre-reserved grant bound to #30 cannot be claimed after route moved to #31
+    await status(await f.claim(grant), 409)
+    // Batch reserve skips drifted #30 records cleanly
+    const batchSkip = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(modRec.delivery!), binding((await f.admitted()).delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(batchSkip.grants.length, 0)
+    assert.ok(batchSkip.skipped.includes(modRec.recordNo))
+})
+
+test("Batch claim isolation rejects single reserve/claim on batched reservations, and gen-3 records survive drift abort and batchInvalid", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.route("messages", "30", "10", true)
+    const makeGen2Failed = async () => {
+        let rec = await f.admitted()
+        for (let i = 0; i < 2; i++) {
+            const g = await f.reserve(rec)
+            await f.read(await f.claim(g))
+            await f.read(await f.outcome(g, "failed", undefined, { unsent: true }))
+            f.advance(60000)
+            rec = await f.show(rec.recordNo)
+        }
+        assert.equal(rec.delivery!.generation, 2)
+        assert.equal(rec.delivery!.state, "failed")
+        return rec
+    }
+
+    // 1. Single reserve & claim reject an active batched reservation with 409
+    const isoA = await f.admitted()
+    const isoB = await f.admitted()
+    const isoBatch = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(isoA.delivery!), binding(isoB.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(isoBatch.grants.length, 2)
+    await status(
+        await f.work({ type: "reserve", binding: binding(isoBatch.grants[0]!), context: f.context("10", "30") }),
+        409,
+    )
+    await status(await f.claim(isoBatch.grants[0]!), 409)
+
+    // 2. Gen-3 sibling survives claim-batch drift abort and completes via single-embed fallback
+    const gen3Sibling = await makeGen2Failed()
+    const msgDrifter = await f.admitted(
+        f.event({
+            category: "messages",
+            type: "message-delete",
+            source: { kind: "message-delete", messageId: "9001" },
+            resourceIds: ["9001"],
+            changedFields: [],
+            channelId: "40",
+            authorBot: false,
+            privateChannel: false,
+            details: { authorId: "20", text: "msg" },
+        }),
+    )
+    const driftReserved = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(gen3Sibling.delivery!), binding(msgDrifter.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(driftReserved.grants[0]!.generation, 3)
+    await f.route("messages", "30", "10", false)
+    const aborted = await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: driftReserved.batchId,
+            bindings: driftReserved.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: "a".repeat(32),
+        }),
+    )
+    assert.equal(aborted.claimed, false)
+    assert.equal(aborted.records.length, 1)
+    assert.equal(aborted.records[0]!.delivery.state, "queued")
+    assert.equal(aborted.records[0]!.delivery.generation, 3)
+    const fallbackGrant = await f.reserve(aborted.records[0]!)
+    assert.equal(fallbackGrant.generation, 3)
+    assert.equal((await f.read(await f.claim(fallbackGrant))).claimed, true)
+    await f.read(await f.outcome(fallbackGrant, "sent", "888001"))
+    assert.equal((await f.show(gen3Sibling.recordNo)).delivery?.state, "sent")
+
+    // 3. Gen-3 batch on outcome-batch batchInvalid: true preserves gen-3, sets batchDisabled, rings work, and succeeds singly
+    const g3a = await makeGen2Failed()
+    const g3b = await makeGen2Failed()
+    const g3Reserved = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(g3a.delivery!), binding(g3b.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.deepEqual(
+        g3Reserved.grants.map((g: MetadataLogsGrant) => g.generation),
+        [3, 3],
+    )
+    const g3Token = "f".repeat(32)
+    await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: g3Reserved.batchId,
+            bindings: g3Reserved.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: g3Token,
+        }),
+    )
+    const signalBefore = await f.backend.run(async (ctx) => (await ctx.db.query("workSignal").first())?.version ?? 0)
+    const g3Invalid = await f.read(
+        await f.work({
+            type: "outcome-batch",
+            channelId: "30",
+            batchId: g3Reserved.batchId,
+            bindings: g3Reserved.grants.map((g: MetadataLogsGrant) => binding(g)),
+            claimToken: g3Token,
+            outcome: "failed",
+            unsent: true,
+            batchInvalid: true,
+            observedAt: f.now(),
+        }),
+    )
+    const signalAfter = await f.backend.run(async (ctx) => (await ctx.db.query("workSignal").first())?.version ?? 0)
+    assert.ok(signalAfter > signalBefore, "batchInvalid must ring workSignal for immediate retry")
+    for (const [idx, rec] of (g3Invalid.records as MetadataLogsRecord[]).entries()) {
+        assert.equal(rec.delivery?.state, "queued")
+        assert.equal(rec.delivery?.generation, 3)
+        assert.equal(rec.delivery?.batchDisabled, true)
+        const sg = await f.reserve(rec)
+        assert.equal(sg.generation, 3)
+        assert.equal((await f.read(await f.claim(sg))).claimed, true)
+        await f.read(await f.outcome(sg, "sent", `88810${idx}`))
+        assert.equal((await f.show(rec.recordNo)).delivery?.state, "sent")
+    }
+})
+
+test("metadataTone maps mod-appeal accepted/approved to positive tone and rejected/denied to danger tone", () => {
+    const appeal = (action: string): MetadataLogsEvent => ({
+        category: "moderation",
+        type: "mod-appeal",
+        source: { kind: "mod-appeal", appealNo: 1, stage: "decided" },
+        observedAt: Date.now(),
+        actor: { kind: "configuration", userId: "10" },
+        resourceIds: ["20"],
+        changedFields: [],
+        count: 1,
+        details: { appealNo: 1, caseNo: 1, action },
+    })
+    assert.equal(metadataTone(appeal("accepted")), 0)
+    assert.equal(metadataTone(appeal("approved")), 0)
+    assert.equal(metadataTone(appeal("rejected")), 3)
+    assert.equal(metadataTone(appeal("denied")), 3)
+    assert.equal(metadataTone(appeal("submitted")), 1)
 })

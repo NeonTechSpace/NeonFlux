@@ -76,9 +76,10 @@ function runDashboardWithdrawal(config: BotConfig, client: Client, job: Dashboar
                     source,
                     found.panel,
                     job.operation.type === "panel-delete" ? true : undefined,
+                    "dashboard",
                 )
             } else {
-                withdrawn = yield* withdrawAutoroleRevisions(rolesStore, serverId, client, actor, source)
+                withdrawn = yield* withdrawAutoroleRevisions(rolesStore, serverId, client, actor, source, "dashboard")
             }
             if (withdrawn?.withdrawal.status === "complete") {
                 yield* request("/dashboard-roles/complete", { serverId, jobId: job.id }).pipe(

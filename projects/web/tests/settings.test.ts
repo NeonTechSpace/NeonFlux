@@ -406,3 +406,32 @@ test("Phase 3: catches ABA toggle via fieldMeta.rev and displays human-readable 
     assert.ok(ui.getByText("Changed elsewhere"))
     assert.ok(ui.getByText("Changed by @Bob via MCP"))
 })
+test("Phase 3: convergent identical edits with fieldMeta clear dirty cleanly without raising a B vs B conflict", () => {
+    const initial = props({
+        fieldLabels: { prefix: "Command prefix" },
+        snapshot: {
+            revision: 1,
+            values: { prefix: "!" },
+            fieldMeta: { prefix: { rev: 1, actorId: "10", actorName: "Owner", source: "dashboard", at: 100 } },
+        },
+    })
+    const ui = render(createElement(SettingsForm, initial))
+    // Local admin changes "!" -> "?"
+    fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "?" } })
+    assert.ok(ui.getByText("Unsaved changes"))
+
+    // Remote admin makes the identical edit "!" -> "?" at rev 2 (with fieldMeta present)
+    ui.rerender(
+        createElement(SettingsForm, {
+            ...initial,
+            snapshot: {
+                revision: 2,
+                values: { prefix: "?" },
+                fieldMeta: { prefix: { rev: 2, actorId: "42", actorName: "Alice", source: "dashboard", at: 200 } },
+            },
+        }),
+    )
+    assert.equal(ui.queryByText("Changed elsewhere"), null)
+    assert.ok(ui.getByText("Up to date"))
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "?")
+})

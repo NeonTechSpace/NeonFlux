@@ -209,7 +209,13 @@ export const manage = serviceMutation({
             ))
         )
             fail(409, "A dashboard change to this setting is currently applying")
-        return changeRoles(ctx, identity, { userId: who.userId, source: "command" }, op, now)
+        return changeRoles(
+            ctx,
+            identity,
+            { userId: who.userId, source: input.source === "dashboard" ? "dashboard" : "command" },
+            op,
+            now,
+        )
     },
 })
 
@@ -246,11 +252,17 @@ export function changeRoles(
             for (const scopeKey of scopes) {
                 const scopedKeys =
                     scopeKey === "settings:autorole"
-                        ? keys.filter((k) => k === "autoroleEnabled" || k === "autoroleIds" || k === "reservations")
+                        ? keys.filter(
+                              (k) =>
+                                  k === "autoroleEnabled" ||
+                                  k === "humansOnly" ||
+                                  k === "autoroleIds" ||
+                                  k === "reservations",
+                          )
                         : scopeKey === "settings:verification"
                           ? keys.filter((k) => k === "verificationEnabled" || k === "advancedVerificationEnabled")
                           : scopeKey === "settings:reaction"
-                            ? keys.filter((k) => k === "reactionEnabled")
+                            ? keys.filter((k) => k === "panelsEnabled")
                             : keys
                 await recordScopeFieldRevisions(
                     ctx,

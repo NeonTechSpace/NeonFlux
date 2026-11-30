@@ -114,42 +114,54 @@ function plural(count: number, noun: string): string {
     return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
+const REDACTED_PATTERN_BEFORE_RE = /^\d+ patterns?$/
+const REDACTED_PATTERN_AFTER_RE = /^(?:\d+ patterns?|Updated) \(\+\d+ \/ -\d+\)$/
+
+function isRedactedPatternSummary(path: string, targetPath: string, change: ValueChange): boolean {
+    return (
+        path === targetPath &&
+        !Array.isArray(change.before) &&
+        !Array.isArray(change.after) &&
+        (change.before === undefined ||
+            (typeof change.before === "string" && REDACTED_PATTERN_BEFORE_RE.test(change.before))) &&
+        typeof change.after === "string" &&
+        REDACTED_PATTERN_AFTER_RE.test(change.after)
+    )
+}
+
+export type AuditChangeRow = ValueChange & { cut?: number }
+
 /**
- * Tier A redaction applied before writing to auditLogEntries and auditLogChanges (and before Fluxer mirroring).
- * Hard-redacts credentials, tokens, webhook URLs, automod wordlists/patterns and staff watchlist reasons
+ * Redacts a list of audit change rows across both write-time storage and read-time legacy rows.
+ * Idempotent over already-redacted pattern count summaries, watchlist reasons and secrets
  */
-export function redactAuditEntry(entry: AuditEntryInput): RedactedAuditEntry {
-    let summary = redactSecretString(entry.summary)
-    const setting = redactSecretString(entry.setting)
-    const isModeration = entry.feature === "moderation"
-    const isWatchlist =
-        isModeration &&
-        (setting.startsWith("watchlist") || (entry.changes ?? []).some((c) => WATCHLIST_PATH_RE.test(c.path)))
-
-    if (isWatchlist) {
-        if (setting.startsWith("watchlist-remove")) summary = "watchlist: removed 1 entry (reason redacted)"
-        else if (entry.summary.includes("changed")) summary = "watchlist: updated 1 entry (reason redacted)"
-        else if (setting.startsWith("watchlist-add")) summary = "watchlist: added 1 entry (reason redacted)"
-        else summary = "watchlist: updated 1 entry (reason redacted)"
-    }
-
-    if (!entry.changes?.length) {
-        return { kind: entry.kind, feature: entry.feature, setting, summary }
-    }
-
+export function redactAuditChanges(
+    feature: DashboardAuditFeature,
+    _setting: string,
+    changes: readonly AuditChangeRow[],
+): AuditChangeRow[] {
+    const isModeration = feature === "moderation"
     const patternGroups = new Map<
         string,
         { beforeCount: number; afterCount: number; added: number; removed: number; directArray: boolean }
     >()
-    const nextChanges: ValueChange[] = []
+    const nextChanges: AuditChangeRow[] = []
 
-    for (const change of entry.changes) {
+    for (const change of changes) {
         const path = redactSecretString(change.path)
 
         // Collapse automod pattern/wordlist diffs into count summaries across moderation, presets and backups
         const match = AUTOMOD_PATTERNS_RE.exec(path)
         if (match) {
             const targetPath = match[1] ? `${match[1]}.patterns` : "patterns"
+            if (isRedactedPatternSummary(path, targetPath, change)) {
+                nextChanges.push({
+                    path,
+                    ...("before" in change && change.before !== undefined ? { before: change.before } : {}),
+                    after: change.after,
+                })
+                continue
+            }
             const group = patternGroups.get(targetPath) ?? {
                 beforeCount: 0,
                 afterCount: 0,
@@ -207,23 +219,57 @@ export function redactAuditEntry(entry: AuditEntryInput): RedactedAuditEntry {
             path,
             ...("before" in change ? { before: redactValueDeep(change.before) } : {}),
             ...("after" in change ? { after: redactValueDeep(change.after) } : {}),
+            ...(change.cut !== undefined ? { cut: change.cut } : {}),
         })
     }
 
     for (const [targetPath, stats] of patternGroups) {
         const delta = `+${stats.added} / -${stats.removed}`
-        nextChanges.push({
-            path: targetPath,
-            before: plural(stats.beforeCount, "pattern"),
-            after: `${plural(stats.afterCount, "pattern")} (${delta})`,
-        })
+        if (stats.directArray) {
+            nextChanges.push({
+                path: targetPath,
+                before: plural(stats.beforeCount, "pattern"),
+                after: `${plural(stats.afterCount, "pattern")} (${delta})`,
+            })
+        } else {
+            nextChanges.push({
+                path: targetPath,
+                after: `Updated (${delta})`,
+            })
+        }
+    }
+
+    return nextChanges
+}
+
+/**
+ * Tier A redaction applied before writing to auditLogEntries and auditLogChanges (and before Fluxer mirroring).
+ * Hard-redacts credentials, tokens, webhook URLs, automod wordlists/patterns and staff watchlist reasons
+ */
+export function redactAuditEntry(entry: AuditEntryInput): RedactedAuditEntry {
+    let summary = redactSecretString(entry.summary)
+    const setting = redactSecretString(entry.setting)
+    const isModeration = entry.feature === "moderation"
+    const isWatchlist =
+        isModeration &&
+        (setting.startsWith("watchlist") || (entry.changes ?? []).some((c) => WATCHLIST_PATH_RE.test(c.path)))
+
+    if (isWatchlist) {
+        if (setting.startsWith("watchlist-remove")) summary = "watchlist: removed 1 entry (reason redacted)"
+        else if (entry.summary.includes("changed")) summary = "watchlist: updated 1 entry (reason redacted)"
+        else if (setting.startsWith("watchlist-add")) summary = "watchlist: added 1 entry (reason redacted)"
+        else summary = "watchlist: updated 1 entry (reason redacted)"
+    }
+
+    if (!entry.changes?.length) {
+        return { kind: entry.kind, feature: entry.feature, setting, summary }
     }
 
     return {
         ...entry,
         setting,
         summary,
-        changes: nextChanges,
+        changes: redactAuditChanges(entry.feature, setting, entry.changes),
     }
 }
 

@@ -24,7 +24,7 @@ import type {
 import { antiNukeIncidentPage } from "./antiNuke.ts"
 import { applyAppealDecision } from "./appeals.ts"
 import { recordAudit } from "./auditLog.ts"
-import { liveGrant, privateSession } from "./dashboard.ts"
+import { livePrivateGrant, privateSession } from "./dashboard.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { privateDataRole } from "./memberAccess.ts"
 import { applyCaseErase, applyCaseReasonOrVoid } from "./moderation.ts"
@@ -98,6 +98,9 @@ export const access = query({
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardPrivateAccess> => {
         const session = await privateSession(ctx, sessionToken, serverId),
             row = await readCheck(ctx, serverId, session.userId),
+            configuredRoleId = await privateDataRole(ctx, serverId),
+            validRow =
+                row && (row.state !== "passed" || (row.privateDataRoleId ?? null) === configuredRoleId) ? row : null,
             actionRows = await ctx.db
                 .query("dashboardConfigurationJobs")
                 .withIndex("by_family_actor", (q) =>
@@ -107,16 +110,16 @@ export const access = query({
                 .take(10)
         return {
             serverId,
-            roleConfigured: (await privateDataRole(ctx, serverId)) !== null,
-            check: row
+            roleConfigured: configuredRoleId !== null,
+            check: validRow
                 ? {
-                      state: row.state,
-                      requestedAt: row.createdAt,
-                      ...(row.checkedAt !== undefined ? { checkedAt: row.checkedAt } : {}),
-                      ...(row.state === "passed"
+                      state: validRow.state,
+                      requestedAt: validRow.createdAt,
+                      ...(validRow.checkedAt !== undefined ? { checkedAt: validRow.checkedAt } : {}),
+                      ...(validRow.state === "passed"
                           ? {
-                                validUntil: row.checkedAt! + PRIVATE_ACCESS_MS,
-                                ...(row.owner === true ? { owner: true } : {}),
+                                validUntil: validRow.checkedAt! + PRIVATE_ACCESS_MS,
+                                ...(validRow.owner === true ? { owner: true } : {}),
                             }
                           : {}),
                   }
@@ -249,7 +252,7 @@ async function readPrivateData(
         }
     }
 }
-// What the audit log keeps of a view: its kind and subject member, never the private content
+// What the audit log keeps of a view: its kind, never the private content or member ID
 function viewed(view: DashboardPrivateView, data: DashboardPrivateData) {
     switch (data.type) {
         case "cases":
@@ -263,7 +266,7 @@ function viewed(view: DashboardPrivateView, data: DashboardPrivateData) {
         case "case":
             return {
                 setting: `Case ${data.case.caseNo}`,
-                summary: data.case.targetId ? `Member ${data.case.targetId}` : "No member",
+                summary: "Viewed case details",
             }
         case "appeals":
             return {
@@ -290,7 +293,7 @@ function viewed(view: DashboardPrivateView, data: DashboardPrivateData) {
                         : "Newest incidents",
             }
         case "history":
-            return { setting: "Member history", summary: `Member ${data.userId}` }
+            return { setting: "Member history", summary: "Viewed member history" }
         case "timeline-unmask": {
             const count = Object.keys(data.cases).length
             return {
@@ -329,10 +332,18 @@ export async function privateCheck(
     ctx: MutationCtx,
     serverId: string,
     userId: string,
+    options?: { freshUnmask?: boolean },
 ): Promise<Doc<"dashboardPrivateAccessJobs"> | { status: "checking" | "refused" | "failed" }> {
     const row = await readCheck(ctx, serverId, userId),
-        now = Date.now()
-    if (row?.state === "passed" && row.checkedAt! + PRIVATE_ACCESS_MS > now) return row
+        now = Date.now(),
+        configuredRoleId = await privateDataRole(ctx, serverId)
+    if (
+        row?.state === "passed" &&
+        row.checkedAt! + PRIVATE_ACCESS_MS > now &&
+        (row.privateDataRoleId ?? null) === configuredRoleId &&
+        (!options?.freshUnmask || row.unmaskUsed !== true)
+    )
+        return row
     // A check is running, or one answered moments ago and its answer stands until the next may start
     if (row?.state === "queued" && row.expiresAt > now) return { status: "checking" }
     if (row && row.state !== "passed" && row.state !== "queued" && row.createdAt > now - PRIVATE_CHECK_INTERVAL_MS)
@@ -364,9 +375,12 @@ export const view = mutation({
     handler: async (ctx, { sessionToken, serverId, view }): Promise<DashboardPrivateResult> => {
         const session = await privateSession(ctx, sessionToken, serverId)
         if (view.type === "timeline-unmask") validateTimelineCaseNos(view.caseNos)
-        const check = await privateCheck(ctx, serverId, session.userId)
+        const check = await privateCheck(ctx, serverId, session.userId, {
+            freshUnmask: view.type === "timeline-unmask",
+        })
         if ("status" in check) return check
         const data = await readPrivateData(ctx, serverId, view)
+        if (view.type === "timeline-unmask") await ctx.db.patch(check._id, { unmaskUsed: true })
         await recordAudit(
             ctx,
             serverId,
@@ -508,7 +522,12 @@ export const record = serviceMutation({
               ? "passed"
               : "refused"
         // A server export needs the owner, so the check keeps whether the viewer was
-        await ctx.db.patch(row._id, { state, checkedAt: now, owner: answer?.isOwner === true })
+        await ctx.db.patch(row._id, {
+            state,
+            checkedAt: now,
+            owner: answer?.isOwner === true,
+            ...(state === "passed" ? { privateDataRoleId: role, unmaskUsed: false } : {}),
+        })
         return { recorded: true }
     },
 })
@@ -537,7 +556,8 @@ export const executeAction = serviceMutation({
         )
             fail(403, "Native evidence server mismatch")
         integer(input.observedAt, Math.max(0, now - 60000), now + 60000)
-        if (!(await liveGrant(ctx, job))) {
+        const session = await livePrivateGrant(ctx, job)
+        if (!session) {
             await ctx.db.patch(job._id, {
                 state: "failed",
                 error: "Your sign-in ended before the bot finished this action",
@@ -615,11 +635,10 @@ export const executeAction = serviceMutation({
             }
             throw error
         }
-        const session = job.sessionId ? await ctx.db.get(job.sessionId) : null
         await recordAudit(
             ctx,
             input.serverId,
-            { userId: job.actorId, ...(session?.userName ? { name: session.userName } : {}), source: "dashboard" },
+            { userId: job.actorId, ...(session.userName ? { name: session.userName } : {}), source: "dashboard" },
             {
                 kind: "setting",
                 feature: "private-data",

@@ -69,7 +69,11 @@ export function EditingPresenceProvider({
     const tabId = propTabId ?? currentTabId()
     const enabled = !READONLY_PRESENCE_SECTIONS.has(section)
     const formsRef = useRef(new Map<string, FormActivityReport>())
-    const [summary, setSummary] = useState<{ active: boolean; dirty: boolean; scopeKey?: string }>({
+    const currentScope = `${serverId}:${section}`
+    const scopeRef = useRef(currentScope)
+    scopeRef.current = currentScope
+    const [summary, setSummary] = useState<{ scope: string; active: boolean; dirty: boolean; scopeKey?: string }>({
+        scope: currentScope,
         active: false,
         dirty: false,
     })
@@ -94,10 +98,11 @@ export function EditingPresenceProvider({
                 if (!dirty && !scopeKey) scopeKey = entry.scopeKey
             }
         }
+        const scope = scopeRef.current
         setSummary((prev) =>
-            prev.active === active && prev.dirty === dirty && prev.scopeKey === scopeKey
+            prev.scope === scope && prev.active === active && prev.dirty === dirty && prev.scopeKey === scopeKey
                 ? prev
-                : { active, dirty, ...(scopeKey ? { scopeKey } : {}) },
+                : { scope, active, dirty, ...(scopeKey ? { scopeKey } : {}) },
         )
     }, [])
 
@@ -128,18 +133,20 @@ export function EditingPresenceProvider({
         return () => document.removeEventListener("visibilitychange", onVisibility)
     }, [])
 
-    const sendClear = useCallback(() => {
-        if (!publishedRef.current) return
-        publishedRef.current = false
-        const target = lastClearedRef.current
-        void client
-            .mutation(dashboardApi.presenceClear, {
-                sessionToken: target.sessionToken,
-                serverId: target.serverId,
-                tabId: target.tabId,
-            })
-            .catch(() => {})
-    }, [client])
+    const sendClear = useCallback(
+        (target = lastClearedRef.current) => {
+            if (!publishedRef.current) return
+            publishedRef.current = false
+            void client
+                .mutation(dashboardApi.presenceClear, {
+                    sessionToken: target.sessionToken,
+                    serverId: target.serverId,
+                    tabId: target.tabId,
+                })
+                .catch(() => {})
+        },
+        [client],
+    )
 
     // Best-effort clear when leaving the page
     useEffect(() => {
@@ -151,15 +158,16 @@ export function EditingPresenceProvider({
 
     // Reset form map and clear presence whenever server or section switches
     useEffect(() => {
+        const target = { sessionToken, serverId, tabId }
         formsRef.current.clear()
-        setSummary({ active: false, dirty: false })
+        setSummary({ scope: `${serverId}:${section}`, active: false, dirty: false })
         return () => {
-            sendClear()
+            sendClear(target)
         }
     }, [serverId, section, sendClear])
 
     // Heartbeat strictly while active (dirty or focused) and visible; zero idle writes
-    const shouldHeartbeat = enabled && connected && visible && summary.active
+    const shouldHeartbeat = enabled && connected && visible && summary.active && summary.scope === currentScope
     useEffect(() => {
         if (!shouldHeartbeat) {
             if (!summary.active || (!visible && !summary.dirty)) sendClear()

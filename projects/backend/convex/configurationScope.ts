@@ -222,6 +222,45 @@ export function scopesOverlap(a: readonly string[], b: readonly string[]): boole
     return b.some((key) => set.has(key))
 }
 
+export const MAX_ACTIVE_DASHBOARD_JOBS = 20
+const ACTIVE_JOB_SCAN_LIMIT = 25
+
+/** Counts active in-flight dashboard jobs in one family up to ACTIVE_JOB_SCAN_LIMIT */
+export async function activeDashboardJobCount(
+    ctx: QueryCtx | MutationCtx,
+    serverId: string,
+    family: DashboardConfigurationFamily | "roles" | "metadata",
+    now = Date.now(),
+): Promise<number> {
+    if (family === "roles") {
+        const [queued, configured] = await Promise.all([
+            ctx.db
+                .query("dashboardRoleJobs")
+                .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
+                .take(ACTIVE_JOB_SCAN_LIMIT),
+            ctx.db
+                .query("dashboardRoleJobs")
+                .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "configured"))
+                .take(ACTIVE_JOB_SCAN_LIMIT),
+        ])
+        return (
+            queued.filter((row) => row.expiresAt > now).length + configured.filter((row) => row.expiresAt > now).length
+        )
+    }
+    if (family === "metadata") {
+        const rows = await ctx.db
+            .query("dashboardMetadataJobs")
+            .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
+            .take(ACTIVE_JOB_SCAN_LIMIT)
+        return rows.filter((row) => row.expiresAt > now).length
+    }
+    const rows = await ctx.db
+        .query("dashboardConfigurationJobs")
+        .withIndex("by_family_work", (q) => q.eq("serverId", serverId).eq("family", family).eq("state", "queued"))
+        .take(ACTIVE_JOB_SCAN_LIMIT)
+    return rows.filter((row) => Math.max(row.expiresAt, row.leaseExpiresAt ?? 0) > now).length
+}
+
 /** Checks whether any active queued/configured dashboard job in the given family overlaps the incoming scope keys */
 export async function hasOverlappingActiveDashboardJob(
     ctx: QueryCtx | MutationCtx,
@@ -236,7 +275,7 @@ export async function hasOverlappingActiveDashboardJob(
             const rows = await ctx.db
                 .query("dashboardRoleJobs")
                 .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", state))
-                .take(20)
+                .take(ACTIVE_JOB_SCAN_LIMIT)
             if (
                 rows.some((row) => {
                     if (row.expiresAt <= now || !scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) return false
@@ -259,13 +298,13 @@ export async function hasOverlappingActiveDashboardJob(
         const rows = await ctx.db
             .query("dashboardMetadataJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
-            .take(20)
+            .take(ACTIVE_JOB_SCAN_LIMIT)
         return rows.some((row) => row.expiresAt > now && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys))
     }
     const rows = await ctx.db
         .query("dashboardConfigurationJobs")
         .withIndex("by_family_work", (q) => q.eq("serverId", serverId).eq("family", family).eq("state", "queued"))
-        .take(20)
+        .take(ACTIVE_JOB_SCAN_LIMIT)
     return rows.some(
         (row) =>
             Math.max(row.expiresAt, row.leaseExpiresAt ?? 0) > now && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys),

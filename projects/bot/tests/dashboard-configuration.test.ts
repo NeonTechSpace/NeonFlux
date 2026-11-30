@@ -1065,3 +1065,93 @@ test("Track C Commit 2 bot hooks: ticket panel-post nativeFirst/undo/replaced cl
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("Ticket panel-post preserves bound message on ambiguous execute timeout when claim confirms applied, and deletes on definite 4xx rejection", async (t) => {
+    for (const scenario of ["ambiguous-applied", "definite-4xx"] as const) {
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    yield* TestClock.setTime(now)
+                    const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                        f = bot.fixtures
+                    platform(bot, {
+                        actorOwner: true,
+                        botPermissions:
+                            Permissions.ViewChannel |
+                            Permissions.SendMessages |
+                            Permissions.AddReactions |
+                            Permissions.ReadMessageHistory,
+                    })
+                    bot.rest.respond(`GET /users/${f.ids.user}`, {
+                        body: f.user({ id: f.ids.user, bot: undefined, system: undefined }),
+                    })
+                    const postedId = f.nextId()
+                    bot.rest.respond(`POST /channels/${f.ids.channel}/messages`, {
+                        body: f.message({ id: postedId, channel_id: f.ids.channel }),
+                    })
+                    bot.rest.respond(`PUT /channels/${f.ids.channel}/messages/${postedId}/reactions/:emoji/@me`, {
+                        status: 204,
+                    })
+                    const deletedIds: string[] = []
+                    bot.rest.respond(`DELETE /channels/${f.ids.channel}/messages/${postedId}`, () => {
+                        deletedIds.push(postedId)
+                        return { status: 204 }
+                    })
+                    const job: D.DashboardConfigurationReadyJob = {
+                        id: `ticket_panel_${scenario}`,
+                        family: "tickets",
+                        actorId: f.ids.user,
+                        expectedConfigRevision: 1,
+                        state: "queued",
+                        createdAt: now,
+                        expiresAt: now + 60000,
+                        operation: { type: "panel-post", categoryName: "billing", channelId: f.ids.channel },
+                        native: { requiresOwnerAdmin: true, channelIds: [f.ids.channel] },
+                    }
+                    const { native: _n, ...stored } = job
+                    let claimCount = 0
+                    mockBackend(t, (call) => {
+                        if (call.path === "/dashboard-configuration/ready") return { jobs: [job] }
+                        if (call.path === "/dashboard-configuration/claim") {
+                            claimCount++
+                            if (claimCount === 1)
+                                return { job: stored, claimToken: "c".repeat(32), categoryDescription: "Billing help" }
+                            // Durable check after ambiguous /execute error confirms job committed as applied
+                            return { job: { ...stored, state: "applied" } }
+                        }
+                        if (call.path === "/dashboard-configuration/execute") {
+                            if (scenario === "definite-4xx")
+                                return Response.json({ error: "Conflict" }, { status: 409 })
+                            throw new Error("Synthetic transport timeout after commit")
+                        }
+                        if (call.path === "/dashboard-configuration/fail") return null
+                        throw new Error(`Unexpected path: ${call.path}`)
+                    })
+                    yield* processDashboardConfigurationPass(
+                        {
+                            token,
+                            serverId: f.ids.guild,
+                            backend: { url: "https://synthetic.invalid", secret: Redacted.make("secret") },
+                        },
+                        bot.client,
+                    )
+                    if (scenario === "ambiguous-applied") {
+                        assert.equal(claimCount, 2, "Must check durable state via /claim after ambiguous error")
+                        assert.deepEqual(
+                            deletedIds,
+                            [],
+                            "Must NOT delete bound ticket panel message when already applied",
+                        )
+                    } else {
+                        assert.equal(claimCount, 1, "Definite 4xx runs undo directly without extra /claim")
+                        assert.deepEqual(
+                            deletedIds,
+                            [postedId],
+                            "Definite 4xx deletes uncommitted ticket panel message",
+                        )
+                    }
+                }),
+            ).pipe(Effect.provide(TestClock.layer())),
+        )
+    }
+})

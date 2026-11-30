@@ -329,6 +329,7 @@ test("Dashboard panel-retire refuses non-admin ManageGuild actors and runs withd
                 const now = yield* Clock.currentTimeMillis
                 const completed = yield* Deferred.make<string>()
                 const executePayloads: unknown[] = []
+                const managePayloads: Array<Record<string, unknown>> = []
                 const job: DashboardRoleJob = {
                     id: "job_retire_admin",
                     actorId: f.ids.user,
@@ -372,6 +373,7 @@ test("Dashboard panel-retire refuses non-admin ManageGuild actors and runs withd
                         if (op.type === "configuration-list") return { type: "configurations", references: [] }
                     }
                     if (call.path === "/roles/manage") {
+                        managePayloads.push(call.body as Record<string, unknown>)
                         return {
                             duplicate: false,
                             type: "withdrawal",
@@ -406,6 +408,7 @@ test("Dashboard panel-retire refuses non-admin ManageGuild actors and runs withd
                 const completedId = yield* Deferred.await(completed)
                 assert.equal(completedId, "job_retire_admin")
                 assert.equal((executePayloads[0] as { adminAuthorized?: boolean }).adminAuthorized, true)
+                assert.equal(managePayloads[0]?.source, "dashboard")
             }),
         ),
     )

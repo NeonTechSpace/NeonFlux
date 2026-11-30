@@ -233,7 +233,7 @@ function reducer(state: Draft, event: Event): Draft {
         const remoteValueChanged = remoteVal !== baseVal
         const fieldMeta = next.fieldMeta?.[key]
         const baseRev = state.baseFieldRevs[key] ?? state.base.revision
-        const remoteAbaChanged = fieldMeta !== undefined && fieldMeta.rev > baseRev
+        const remoteAbaChanged = !remoteValueChanged && fieldMeta !== undefined && fieldMeta.rev > baseRev
 
         if (!localChanged) {
             mergedValues[key] = remoteVal

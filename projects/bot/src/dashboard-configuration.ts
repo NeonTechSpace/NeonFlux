@@ -11,7 +11,7 @@ import { hierarchy, Permissions, type Client } from "@neontechspace/fluxerly/eff
 import { Cause, Clock, Data, Effect, Schema } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import type { BotConfig } from "./config.ts"
-import { createBackendRequest, refusedReason } from "./backend-http.ts"
+import { BackendRequestError, createBackendRequest, refusedReason } from "./backend-http.ts"
 import {
     readChannels,
     readSafetyAuthority,
@@ -466,9 +466,28 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     Effect.flatMap(
                         Schema.decodeUnknownEffect(DashboardConfigurationExecuteResult, { onExcessProperty: "error" }),
                     ),
-                    Effect.tapError(() =>
-                        (native?.undo ?? Effect.void).pipe(Effect.andThen(ticketPanel?.undo ?? Effect.void)),
-                    ),
+                    Effect.tapError((error) => {
+                        if (!native?.undo && !ticketPanel?.undo) return Effect.void
+                        const undo = (native?.undo ?? Effect.void).pipe(
+                            Effect.andThen(ticketPanel?.undo ?? Effect.void),
+                        )
+                        if (
+                            error instanceof BackendRequestError &&
+                            error.status !== null &&
+                            error.status >= 400 &&
+                            error.status < 500
+                        )
+                            return undo
+                        return request("/dashboard-configuration/claim", { serverId, jobId: job.id }).pipe(
+                            Effect.flatMap(
+                                Schema.decodeUnknownEffect(DashboardConfigurationClaim, {
+                                    onExcessProperty: "error",
+                                }),
+                            ),
+                            Effect.flatMap((checked) => (checked.job.state === "applied" ? Effect.void : undo)),
+                            Effect.catch(() => Effect.void),
+                        )
+                    }),
                 )
                 if (voice) yield* finishVoiceDashboardJob(serverId, result.job.state, voice)
                 else if (native && result.job.state !== "applied") yield* native.undo
