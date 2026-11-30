@@ -34,6 +34,7 @@ import {
 } from "./lockdownStore.ts"
 import { actor, authorize } from "./moderationDomain.ts"
 import { config as moderationConfig, readSettings as readModeration } from "./moderationStore.ts"
+import { isMetadataRouteActive } from "./metadataLogsStore.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { decode, fail, source } from "./validation.ts"
 
@@ -289,11 +290,12 @@ const workRow = (row: Doc<"lockdownChannels">): LockdownWorkRow => ({
     botBefore: row.botBefore,
     ...(row.botSet ? { botSet: row.botSet } : {}),
 })
-/** The staff log notes due, each handed out once. A server without a staff log channel has no note to send */
+/** The staff log notes due, each handed out once. Suppressed when the unified Security metadata route is active to prevent double-posting */
 async function takeNotes(ctx: MutationCtx, serverId: string): Promise<LockdownWorkResult["notes"]> {
     const row = await readLockdown(ctx, serverId)
     if (!row?.notesDue?.length) return []
     await ctx.db.patch(row._id, { notesDue: [] })
+    if (await isMetadataRouteActive(ctx, serverId, "security", "lockdown-change")) return []
     const logChannelId = moderationConfig(await readModeration(ctx, serverId)).logChannelId
     if (!logChannelId) return []
     return row.notesDue.map((kind) => {

@@ -259,7 +259,7 @@ export const view = mutation({
         await recordAudit(
             ctx,
             serverId,
-            { userId: session.userId, name: session.userName, source: "website" },
+            { userId: session.userId, name: session.userName, source: "dashboard" },
             { kind: "private-data-viewed", feature: "private-data", ...viewed(view, data) },
         )
         return { status: "ok", data }

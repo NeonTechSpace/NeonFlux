@@ -22,9 +22,9 @@ import {
     applyMetadataConfiguration,
     metadataConfigurationCritical,
     metadataConfigurationOperation,
+    publicMetadataSettings,
+    readMetadataSettings,
 } from "./metadataLogsStore.ts"
-import { admitMetadata, publicMetadataSettings, readMetadataSettings } from "./metadataLogsStore.ts"
-import { metadataEvent } from "./metadataLogsDomain.ts"
 import { canonicalJson, decode, fail, integer } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 
@@ -166,29 +166,10 @@ export const enqueue = internalMutation({
             const result = await applyMetadataConfiguration(
                 ctx,
                 input.serverId,
-                { userId: session.userId, name: session.userName, source: "website" },
+                { userId: session.userId, name: session.userName, source: "dashboard" },
                 resolvedOperation,
             )
             await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardMetadata.cleanup, { id })
-            await admitMetadata(
-                ctx,
-                input.serverId,
-                metadataEvent(
-                    {
-                        category: "settings",
-                        type: "settings-change",
-                        source: { kind: "dashboard", jobId: id, scope: "metadata" },
-                        observedAt: createdAt,
-                        actor: { kind: "configuration", userId: session.userId },
-                        resourceIds: [],
-                        changedFields: result.changedFields,
-                        count: 1,
-                        outcome: "accepted",
-                    },
-                    true,
-                ),
-                result.previouslyEnabled,
-            )
             await markRuntimeReload(ctx, input.serverId, "metadata")
             return {
                 queued: false,
@@ -312,33 +293,20 @@ export const execute = serviceMutation({
             fail(403, "DEFCON restriction")
         if (input.recipientOwner !== undefined && operation.type !== "route" && operation.type !== "event-route")
             fail(400, "Unexpected metadata recipient")
+        if (input.recipientOwners !== undefined && operation.type !== "routes-batch")
+            fail(400, "Unexpected metadata batch recipients")
         const result = await applyMetadataConfiguration(
             ctx,
             job.serverId,
-            { userId: job.actorId, name: session.userName, source: "website" },
+            { userId: job.actorId, name: session.userName, source: "dashboard" },
             operation,
             input.recipientOwner,
+            {
+                ...(input.recipientOwners ? { recipientOwners: input.recipientOwners } : {}),
+                ...(input.resolvedOwnerId ? { resolvedOwnerId: input.resolvedOwnerId } : {}),
+            },
         )
         await ctx.db.patch(job._id, { state: "applied" })
-        await admitMetadata(
-            ctx,
-            job.serverId,
-            metadataEvent(
-                {
-                    category: "settings",
-                    type: "settings-change",
-                    source: { kind: "dashboard", jobId: job._id, scope: "metadata" },
-                    observedAt: now,
-                    actor: { kind: "configuration", userId: job.actorId },
-                    resourceIds: [],
-                    changedFields: result.changedFields,
-                    count: 1,
-                    outcome: "accepted",
-                },
-                true,
-            ),
-            result.previouslyEnabled,
-        )
         return { job: publicDashboardMetadataJob((await ctx.db.get(job._id))!), settings: result.settings }
     },
 })

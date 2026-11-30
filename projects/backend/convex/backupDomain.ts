@@ -10,6 +10,7 @@ import {
     type BackupNativeProof,
 } from "@neonflux/contracts/backup"
 import { warningLimit } from "@neonflux/contracts/moderation"
+import { metadataGroupCategories } from "@neonflux/contracts/metadata-logs"
 import { movedChannels, places } from "@neonflux/contracts/structure"
 import { rule } from "./moderationDomain.ts"
 import { publishingContent } from "./publishingDomain.ts"
@@ -228,6 +229,48 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
                     expectedWebhookIds: [...item.value.expectedWebhookIds].sort(),
                 },
             }
+        case "metadata": {
+            const byCategory = new Map(item.value.routes.map((route) => [route.category, route]))
+            const routes = metadataGroupCategories.map((category) => {
+                const found = byCategory.get(category)
+                return found
+                    ? {
+                          category,
+                          enabled: found.enabled,
+                          ...(found.channelId ? { channelId: found.channelId } : {}),
+                          ...(found.ownerId ? { ownerId: found.ownerId } : {}),
+                      }
+                    : { category, enabled: false }
+            })
+            const eventRoutes = item.value.eventRoutes.map((route) => ({
+                eventType: route.eventType,
+                enabled: route.enabled,
+                ...(route.channelId ? { channelId: route.channelId } : {}),
+                ...(route.ownerId ? { ownerId: route.ownerId } : {}),
+            }))
+            const legacyAudit = byCategory.get("audit")
+            if (
+                legacyAudit?.enabled &&
+                legacyAudit.channelId &&
+                legacyAudit.ownerId &&
+                !eventRoutes.some((route) => route.eventType === "audit-entry")
+            ) {
+                eventRoutes.push({
+                    eventType: "audit-entry",
+                    enabled: true,
+                    channelId: legacyAudit.channelId,
+                    ownerId: legacyAudit.ownerId,
+                })
+            }
+            return {
+                ...item,
+                value: {
+                    ...item.value,
+                    routes,
+                    eventRoutes,
+                },
+            }
+        }
         default:
             return item
     }

@@ -18,7 +18,27 @@ export const metadataCategories = [
     "settings",
     "operations",
     "security",
+    "moderation",
+    "voice",
 ] as const
+/** The eight grouped categories shown in the dashboard and new defaults: Bot & Staff (tier 1) and Server Activity (tier 2) */
+export const metadataGroupCategories = [
+    "settings",
+    "moderation",
+    "security",
+    "operations",
+    "messages",
+    "membership",
+    "resources",
+    "voice",
+] as const
+/** Maps a Fluxer audit action number to its natural grouped category */
+export function auditActionCategory(action: number): (typeof metadataGroupCategories)[number] {
+    if (action === 20 || action === 22 || action === 23) return "moderation"
+    if (action === 21 || (action >= 24 && action <= 28)) return "membership"
+    if (action >= 72 && action <= 75) return "messages"
+    return "resources"
+}
 export const metadataTypes = {
     membership: ["member-add", "member-update", "member-remove"],
     resources: [
@@ -58,6 +78,8 @@ export const metadataTypes = {
         "jail-change",
         "bot-rights",
     ],
+    moderation: ["mod-case", "mod-appeal"],
+    voice: ["voice-join", "voice-leave", "voice-move", "voice-state"],
 } as const
 /** Every event type, in category order */
 export const metadataEventTypes: readonly (typeof metadataTypes)[keyof typeof metadataTypes][number][] =
@@ -163,6 +185,8 @@ export const metadataChangedFields = {
         "failed",
         "uncertain",
     ],
+    moderation: [],
+    voice: ["muted", "deafened"],
 } as const
 /** Every audit action Fluxer lists */
 export const metadataAuditActions = [
@@ -209,6 +233,12 @@ const eventLabels: Record<(typeof metadataEventTypes)[number], string> = {
     "anti-nuke-incident": "Anti-nuke incident",
     "jail-change": "Jailed member held again",
     "bot-rights": "Bot-only rights refused",
+    "mod-case": "Moderation case",
+    "mod-appeal": "Moderation appeal",
+    "voice-join": "Voice channel joined",
+    "voice-leave": "Voice channel left",
+    "voice-move": "Voice channel moved",
+    "voice-state": "Voice moderation state changed",
 }
 const auditLabels: Record<(typeof metadataAuditActions)[number], string> = {
     1: "Server changed",
@@ -268,6 +298,9 @@ export const METADATA_WEBHOOK_NAME = 100
 const array = <S extends Schema.Top>(item: S, max = METADATA_PAGE) => List(item, max)
 
 export const MetadataLogsCategory = Schema.Literals(metadataLogCategories)
+export const MetadataLogsGroupCategory = Schema.Literals(metadataGroupCategories)
+export const MetadataLogsAuditSource = Schema.Literals(["dashboard", "chat", "mcp", "preset", "backup", "system"])
+export const MetadataLogsPreset = Schema.Literals(["single", "three-channel", "custom"])
 export const MetadataLogsSettingsScope = Schema.Literals(["moderation", "metadata", "security"])
 /** The dashboard setting families a website change names in its settings record */
 export const MetadataLogsDashboardScope = Schema.Literals([
@@ -334,6 +367,15 @@ export const MetadataLogsSource = Schema.Union([
         scope: MetadataLogsDashboardSettingScope,
         revision: Int(1),
     }),
+    Schema.Struct({ kind: Schema.Literal("audit-entry"), entryId: Token }),
+    Schema.Struct({ kind: Schema.Literal("preset"), presetId: text(64), key: text(128) }),
+    Schema.Struct({ kind: Schema.Literal("backup-restore"), planId: Token }),
+    Schema.Struct({ kind: Schema.Literal("mod-case"), caseNo: Int(1) }),
+    Schema.Struct({
+        kind: Schema.Literal("mod-appeal"),
+        appealNo: Int(1),
+        stage: Schema.Literals(["submitted", "decided"]),
+    }),
 ])
 /** event is an account the Fluxer event itself names, such as the creator of a new invite */
 export const MetadataLogsActor = Schema.Union([
@@ -351,7 +393,7 @@ export const MetadataLogsAttachment = Schema.Struct({
  * mentions formatted by the bot
  */
 export const MetadataLogsChange = Schema.Struct({
-    field: text(64),
+    field: text(120),
     before: Schema.optionalKey(Str(300)),
     after: Schema.optionalKey(Str(300)),
     added: Schema.optionalKey(Str(600)),
@@ -381,6 +423,22 @@ export const MetadataLogsDetails = Schema.Struct({
     moreChanges: Schema.optionalKey(Int(1)),
     reason: Schema.optionalKey(text(512)),
     inviteCode: Schema.optionalKey(InviteCode),
+    /** Rich Bot Config embed fields */
+    feature: Schema.optionalKey(text(64)),
+    setting: Schema.optionalKey(text(120)),
+    source: Schema.optionalKey(MetadataLogsAuditSource),
+    actorName: Schema.optionalKey(text(100)),
+    summary: Schema.optionalKey(text(600)),
+    /** Moderation case and appeal fields */
+    caseNo: Schema.optionalKey(Int(1)),
+    appealNo: Schema.optionalKey(Int(1)),
+    action: Schema.optionalKey(text(32)),
+    origin: Schema.optionalKey(text(32)),
+    durationSeconds: Schema.optionalKey(Int(1)),
+    viaRight: Schema.optionalKey(text(32)),
+    /** Voice movement fields */
+    fromChannelId: Schema.optionalKey(Id),
+    toChannelId: Schema.optionalKey(Id),
 })
 // The details each kind of record may carry
 function detailKeys(type: (typeof metadataEventTypes)[number], category: MetadataLogsCategory): readonly string[] {
@@ -394,6 +452,12 @@ function detailKeys(type: (typeof metadataEventTypes)[number], category: Metadat
         return ["webhookId", "webhookName", "text", "attachments", "attachmentCount"]
     if (category === "membership" || category === "resources") return ["changes", "moreChanges", "earlierUnknown"]
     if (category === "audit") return ["changes", "moreChanges", "reason", "inviteCode", "webhookName"]
+    if (category === "settings")
+        return ["feature", "setting", "source", "actorName", "summary", "changes", "moreChanges"]
+    if (category === "moderation")
+        return ["caseNo", "appealNo", "action", "origin", "durationSeconds", "viaRight", "reason"]
+    if (type === "voice-move") return ["fromChannelId", "toChannelId"]
+    if (type === "voice-state") return ["changes"]
     if (type === "invite-create" || type === "invite-delete") return ["inviteCode"]
     if (type === "webhook-change" || type === "alert-action") return ["webhookName"]
     return []
@@ -414,11 +478,15 @@ function validDetails(v: {
         keys.every((key) => allowed.includes(key)) &&
         !(d.earlierUnknown && d.before !== undefined) &&
         (d.attachmentCount === undefined || d.attachmentCount >= (d.attachments?.length ?? 0)) &&
-        (d.moreChanges === undefined || changes.length === 20) &&
+        (d.moreChanges === undefined || (v.category === "settings" ? changes.length > 0 : changes.length === 20)) &&
         new Set(changes.map((c) => c.field)).size === changes.length &&
         new Set((d.authors ?? []).map((a) => a.userId)).size === (d.authors ?? []).length &&
         changes.every((c) =>
-            v.category === "audit" ? /^[a-z0-9_]{1,64}$/.test(c.field) : v.changedFields.includes(c.field),
+            v.category === "audit"
+                ? /^[a-z0-9_]{1,64}$/.test(c.field)
+                : v.category === "settings"
+                  ? c.field.length > 0 && c.field.length <= 120
+                  : v.changedFields.includes(c.field),
         )
     )
 }
@@ -468,6 +536,8 @@ export const MetadataLogsEvent = Schema.Struct({
                 "jail-change",
                 "bot-rights",
             ],
+            moderation: ["mod-case", "mod-appeal"],
+            voice: ["voice-join", "voice-leave", "voice-move", "voice-state"],
         }
         return (
             validDetails(v) &&
@@ -477,8 +547,9 @@ export const MetadataLogsEvent = Schema.Struct({
             v.changedFields.every((f) => (metadataChangedFields[v.category] as readonly string[]).includes(f)) &&
             (v.actor.kind === "unknown" ||
                 (v.actor.kind === "audit" && (v.category === "audit" || auditAlert(v))) ||
-                (v.actor.kind === "configuration" && (v.category === "settings" || v.type === "lockdown-change")) ||
-                (v.actor.kind === "event" && v.type === "invite-create")) &&
+                (v.actor.kind === "configuration" &&
+                    (v.category === "settings" || v.type === "lockdown-change" || v.category === "moderation")) ||
+                (v.actor.kind === "event" && (v.type === "invite-create" || v.category === "moderation"))) &&
             (v.category === "audit"
                 ? v.source.kind === "audit" && v.auditAction !== undefined && v.resourceIds.length <= 1
                 : v.auditAction === undefined) &&
@@ -490,10 +561,17 @@ export const MetadataLogsEvent = Schema.Struct({
                 ? v.resourceIds.includes(v.source.userId)
                 : true) &&
             (v.category === "settings"
-                ? v.source.kind === "settings" || v.source.kind === "dashboard" || v.source.kind === "dashboard-setting"
+                ? v.source.kind === "settings" ||
+                  v.source.kind === "dashboard" ||
+                  v.source.kind === "dashboard-setting" ||
+                  v.source.kind === "audit-entry" ||
+                  v.source.kind === "preset" ||
+                  v.source.kind === "backup-restore"
                 : true) &&
+            (v.category === "moderation" ? v.source.kind === "mod-case" || v.source.kind === "mod-appeal" : true) &&
             (v.category === "audit" ||
                 v.category === "settings" ||
+                v.category === "moderation" ||
                 v.type === "message-delete" ||
                 v.type === "webhook-message-delete" ||
                 (v.type === "member-add" && v.source.kind === "member-add") ||
@@ -541,7 +619,7 @@ export const MetadataLogsSettings = Schema.Struct({
     enabled: Schema.Boolean,
     revision: Int(1),
     configRevision: Int(),
-    routes: array(MetadataLogsRoute, 7),
+    routes: array(MetadataLogsRoute, metadataCategories.length),
     eventRoutes: array(MetadataLogsEventRoute, metadataEventSelectors.length),
     /** Message events come from every channel except the excluded ones, instead of only the listed ones */
     allChannels: Schema.Boolean,
@@ -556,8 +634,10 @@ export const MetadataLogsSettings = Schema.Struct({
 }).check(
     Schema.makeFilter(
         (v) =>
-            v.routes.length === 7 &&
-            new Set(v.routes.map((r) => r.category)).size === 7 &&
+            v.routes.length >= metadataGroupCategories.length &&
+            v.routes.length <= metadataCategories.length &&
+            new Set(v.routes.map((r) => r.category)).size === v.routes.length &&
+            metadataGroupCategories.every((category) => v.routes.some((r) => r.category === category)) &&
             new Set(v.eventRoutes.map((r) => r.eventType)).size === v.eventRoutes.length &&
             new Set(v.messageChannelIds).size === v.messageChannelIds.length &&
             new Set(v.excludedChannelIds).size === v.excludedChannelIds.length &&
@@ -654,6 +734,8 @@ export const MetadataLogsCounters = Schema.Struct({
         settings: Int(),
         operations: Int(),
         security: Int(),
+        moderation: Int(),
+        voice: Int(),
     }),
     queued: Int(),
     reserved: Int(),
@@ -702,15 +784,24 @@ export const MetadataLogsWorkResult = Schema.Union([
     Schema.Struct({ type: Schema.Literal("reserved"), grant: MetadataLogsGrant }),
     Schema.Struct({ type: Schema.Literal("claimed"), claimed: Schema.Boolean, grant: MetadataLogsGrant }),
     Schema.Struct({ type: Schema.Literal("record"), record: MetadataLogsRecord }),
-    /** Whether message events reach a log channel, and whether what webhooks post is logged too */
-    Schema.Struct({ type: Schema.Literal("messages"), logged: Schema.Boolean, webhookPosts: Schema.Boolean }),
+    /** Whether message events reach a log channel, whether what webhooks post is logged too, and the active routing manifest */
+    Schema.Struct({
+        type: Schema.Literal("messages"),
+        logged: Schema.Boolean,
+        webhookPosts: Schema.Boolean,
+        enabled: Schema.optionalKey(Schema.Boolean),
+        configRevision: Schema.optionalKey(Int()),
+        activeCategories: Schema.optionalKey(List(MetadataLogsCategory, metadataCategories.length)),
+        enabledEvents: Schema.optionalKey(List(MetadataLogsEventSelector, metadataEventSelectors.length)),
+        disabledEvents: Schema.optionalKey(List(MetadataLogsEventSelector, metadataEventSelectors.length)),
+    }),
 ])
 export const MetadataLogsAdmitResult = Schema.Union([
     Schema.Struct({ admitted: Schema.Literal(true), duplicate: Schema.Literal(false), record: MetadataLogsRecord }),
     Schema.Struct({
         admitted: Schema.Literal(false),
         duplicate: Schema.Boolean,
-        reason: Schema.Literals(["duplicate", "disabled", "messages-off", "excluded", "rate-limited"]),
+        reason: Schema.Literals(["duplicate", "disabled", "messages-off", "excluded", "rate-limited", "unrouted"]),
     }),
 ])
 /** actorAuthorized is destination View/Send, botAuthorized is View/Send/Embed/History. Neither is inferred from administrator status */
@@ -755,7 +846,7 @@ const routeOperation = Schema.Struct({
     expectedRevision: Int(),
     enabled: Schema.Boolean,
     channelId: Id,
-    ownerId: Id,
+    ownerId: Schema.optionalKey(Id),
 })
 const clearOperation = Schema.Struct({
     type: Schema.Literal("clear"),
@@ -771,15 +862,29 @@ const eventRouteOperation = Schema.Struct({
     ownerId: Schema.optionalKey(Id),
 }).check(
     Schema.makeFilter((v) =>
-        v.enabled
-            ? v.channelId !== undefined && v.ownerId !== undefined
-            : v.channelId === undefined && v.ownerId === undefined,
+        v.enabled ? v.channelId !== undefined : v.channelId === undefined && v.ownerId === undefined,
     ),
 )
 const eventClearOperation = Schema.Struct({
     type: Schema.Literal("event-clear"),
     eventType: MetadataLogsEventSelector,
     expectedRevision: Int(),
+})
+export const MetadataLogsBatchRouteInput = Schema.Struct({
+    category: MetadataLogsGroupCategory,
+    enabled: Schema.Boolean,
+    channelId: Schema.optionalKey(Id),
+    ownerId: Schema.optionalKey(Id),
+}).check(Schema.makeFilter((v) => (v.enabled ? v.channelId !== undefined : true)))
+const routesBatchOperation = Schema.Struct({
+    type: Schema.Literal("routes-batch"),
+    expectedRevision: Int(),
+    enabled: Schema.optionalKey(Schema.Boolean),
+    preset: Schema.optionalKey(MetadataLogsPreset),
+    routes: List(MetadataLogsBatchRouteInput, metadataGroupCategories.length).check(
+        Schema.makeFilter((v) => v.length > 0 && new Set(v.map((r) => r.category)).size === v.length),
+    ),
+    syncModerationLogChannel: Schema.optionalKey(Schema.Boolean),
 })
 export const MetadataConfigurationOperation = Schema.Union([
     moduleOperation,
@@ -789,12 +894,13 @@ export const MetadataConfigurationOperation = Schema.Union([
     clearOperation,
     eventRouteOperation,
     eventClearOperation,
+    routesBatchOperation,
 ])
 export const MetadataLogsConfigurationOperation = Schema.Union([
     moduleOperation,
     channelsOperation,
     webhookPostsOperation,
-    Schema.Struct({ ...routeOperation.fields, recipientOwner: MetadataLogsContext }),
+    Schema.Struct({ ...routeOperation.fields, ownerId: Id, recipientOwner: MetadataLogsContext }),
     clearOperation,
     Schema.Struct({ ...eventRouteOperation.fields, recipientOwner: Schema.optionalKey(MetadataLogsContext) }).check(
         Schema.makeFilter((v) =>
@@ -804,6 +910,10 @@ export const MetadataLogsConfigurationOperation = Schema.Union([
         ),
     ),
     eventClearOperation,
+    Schema.Struct({
+        ...routesBatchOperation.fields,
+        recipientOwners: Schema.optionalKey(Schema.Record(Id, MetadataLogsContext)),
+    }),
 ])
 export const MetadataLogsManageOperation = Schema.Union([
     MetadataLogsConfigurationOperation,
@@ -887,7 +997,38 @@ const metadataSources = {
     settings: "Chat command",
     dashboard: "Dashboard",
     "dashboard-setting": "Dashboard",
+    "audit-entry": "Bot config",
+    preset: "Preset",
+    "backup-restore": "Backup",
+    "mod-case": "Moderation",
+    "mod-appeal": "Moderation appeal",
 } as const
+const auditSourceLabels: Record<typeof MetadataLogsAuditSource.Type, string> = {
+    dashboard: "Dashboard",
+    chat: "Chat",
+    mcp: "MCP",
+    preset: "Preset",
+    backup: "Backup",
+    system: "System",
+}
+function formatSeconds(seconds: number) {
+    if (seconds % 86400 === 0) return `${seconds / 86400}d`
+    if (seconds % 3600 === 0) return `${seconds / 3600}h`
+    if (seconds % 60 === 0) return `${seconds / 60}m`
+    return `${seconds}s`
+}
+const compactConfigChange = (change: typeof MetadataLogsChange.Type) => {
+    const field = oneLine(change.field)
+    if (change.before !== undefined && change.after !== undefined)
+        return `~ ${field}: ${oneLine(change.before || "(none)")} → ${oneLine(change.after || "(none)")}`
+    if (change.after !== undefined) return `+ ${field}: ${oneLine(change.after || "(none)")}`
+    if (change.before !== undefined) return `- ${field}: ${oneLine(change.before || "(none)")}`
+    const parts = [
+        ...(change.added ? [`+${oneLine(change.added)}`] : []),
+        ...(change.removed ? [`-${oneLine(change.removed)}`] : []),
+    ]
+    return `~ ${field}: ${parts.join(", ")}`
+}
 /** The most characters of an embed description, which a log post's text fills */
 const DESCRIPTION_LIMIT = 4096
 /** A message's link in Fluxer's hosted app, the same URL the SDK's links.message makes */
@@ -974,6 +1115,49 @@ export function metadataLogContent(
         { type, resourceIds: ids } = event,
         d = event.details ?? {},
         action = event.auditAction ?? 0
+    const unfenced = (value: string) => value.replace(/`(?=`)/g, "`\u200b")
+    // Rich Bot Config embeds render Actor, Source, Summary and compact diff lines (capped to fit multi-embed batches)
+    if (event.category === "settings" && (d.feature || d.summary || d.source)) {
+        const actorLine =
+            d.source === "system"
+                ? (d.actorName ?? "Auto-protection")
+                : event.actor.kind === "configuration"
+                  ? `${user(event.actor.userId)}${d.actorName ? ` (${metadataPlain(d.actorName, 100)})` : ""}`
+                  : (d.actorName ?? "System")
+        const lines: string[] = [
+            `Actor: ${actorLine}`,
+            `Source: ${d.source ? auditSourceLabels[d.source] : metadataSources[event.source.kind]}`,
+            ...(d.summary ? [`Summary: ${oneLine(d.summary)}`] : []),
+        ]
+        if (d.changes?.length) {
+            const diffLines = d.changes.slice(0, 8).map(compactConfigChange)
+            lines.push(...diffLines)
+            if (d.moreChanges)
+                lines.push(
+                    `…and ${d.moreChanges} more ${d.moreChanges === 1 ? "change" : "changes"} in Dashboard Audit Log`,
+                )
+        }
+        lines.push(`When: <t:${Math.floor(event.observedAt / 1000)}:f>`, `Record #${recordNo} · Bot Config`, ...notes)
+        return `Metadata #${recordNo}\n${metadataClip(lines.join("\n"), 1500)}`
+    }
+    // Moderation cases and appeals posted through the unified Moderation route
+    if (event.category === "moderation") {
+        const lines: string[] = [
+            ...(d.caseNo !== undefined ? [`Case: #${d.caseNo}`] : []),
+            ...(d.appealNo !== undefined ? [`Appeal: #${d.appealNo}`] : []),
+            ...(d.action ? [`Action: ${d.action}${d.origin ? ` (${d.origin})` : ""}`] : []),
+            ...(event.outcome ? [`Outcome: ${event.outcome}`] : []),
+            ...(ids.length ? [`Member: ${ids.map(user).join(", ")}`] : []),
+            ...(event.channelId ? [`Channel: ${channel(event.channelId)}`] : []),
+            `By: ${event.actor.kind === "unknown" ? "Auto-moderation" : `${user(event.actor.userId)}${d.viaRight ? ` (${d.viaRight} right)` : ""}`}`,
+            ...(d.durationSeconds !== undefined ? [`Duration: ${formatSeconds(d.durationSeconds)}`] : []),
+            ...(d.reason ? [`Reason:\n\`\`\`\n${metadataClip(unfenced(d.reason), 500)}\n\`\`\``] : []),
+            `When: <t:${Math.floor(event.observedAt / 1000)}:f>`,
+            `Record #${recordNo} · Moderation`,
+            ...notes,
+        ]
+        return `Metadata #${recordNo}\n${metadataClip(lines.join("\n"), DESCRIPTION_LIMIT)}`
+    }
     const edited = type === "message-update" || type === "webhook-message-update"
     const link =
         (edited || type === "webhook-message-create") && serverId && event.channelId && ids.length === 1
@@ -999,7 +1183,7 @@ export function metadataLogContent(
                         ? `Sticker: ${ids.join(", ")}`
                         : type === "privilege-change" && event.changedFields.includes("member-roles")
                           ? `About: ${[user(ids[0]!), ...ids.slice(1).map(role)].join(", ")}`
-                          : `About: ${ids.map(type.startsWith("member-") || type === "bot-join" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel).join(", ")}`
+                          : `About: ${ids.map(type.startsWith("member-") || type.startsWith("voice-") || type === "bot-join" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel).join(", ")}`
     // NeonFlux wrote these itself, so no Fluxer event is behind them. A lockdown or an incident with no person came from anti-nuke
     const antiNukeRecord = type === "lockdown-change" || type === "anti-nuke-incident"
     const ownRecord = antiNukeRecord || type === "jail-change" || type === "bot-rights"
@@ -1011,7 +1195,9 @@ export function metadataLogContent(
             ? [`Author: ${d.webhookName ? `${d.webhookName} (webhook ${d.webhookId})` : `Webhook ${d.webhookId}`}`]
             : []),
         ...(about ? [about] : []),
-        ...(event.channelId ? [`Channel: ${channel(event.channelId)}`] : []),
+        ...(d.fromChannelId ? [`From: ${channel(d.fromChannelId)}`] : []),
+        ...(d.toChannelId ? [`To: ${channel(d.toChannelId)}`] : []),
+        ...(event.channelId && !d.toChannelId ? [`Channel: ${channel(event.channelId)}`] : []),
         ...(event.changedFields.length && !d.changes ? [`Changed: ${event.changedFields.join(", ")}`] : []),
         ...(event.count > 1 ? [`Count: ${event.count}`] : []),
         ...(d.authors
@@ -1031,7 +1217,6 @@ export function metadataLogContent(
     ]
     // Text blocks, each with its label. Absent text is unknown, empty text is known to be empty. A zero-width space follows
     // every backtick that another follows, so no run of backticks inside can end its block
-    const unfenced = (value: string) => value.replace(/`(?=`)/g, "`\u200b")
     const blocks: { label: string; text: string }[] = [],
         fixedText: string[] = []
     const textBlock = (label: string, value: string | undefined, unknown: string) => {
@@ -1107,9 +1292,14 @@ export function metadataLogContent(
 }
 export type MetadataLogsEventSelector = typeof MetadataLogsEventSelector.Type
 export type MetadataLogsCategory = typeof MetadataLogsCategory.Type
+export type MetadataLogsGroupCategory = typeof MetadataLogsGroupCategory.Type
+export type MetadataLogsAuditSource = typeof MetadataLogsAuditSource.Type
+export type MetadataLogsPreset = typeof MetadataLogsPreset.Type
+export type MetadataLogsBatchRouteInput = typeof MetadataLogsBatchRouteInput.Type
 export type MetadataLogsEventType = typeof MetadataLogsEventType.Type
 export type MetadataLogsSource = typeof MetadataLogsSource.Type
 export type MetadataLogsActor = typeof MetadataLogsActor.Type
+export type MetadataLogsChange = typeof MetadataLogsChange.Type
 export type MetadataLogsEvent = typeof MetadataLogsEvent.Type
 export type MetadataLogsRoute = typeof MetadataLogsRoute.Type
 export type MetadataLogsEventRoute = typeof MetadataLogsEventRoute.Type

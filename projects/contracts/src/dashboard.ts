@@ -492,7 +492,7 @@ export const DashboardMetadataJob = Schema.Struct({
 export type DashboardMetadataJob = typeof DashboardMetadataJob.Type
 export const DashboardMetadataReadyResult = Schema.Struct({ jobs: readyJobs(DashboardMetadataJob) })
 export type DashboardMetadataReadyResult = typeof DashboardMetadataReadyResult.Type
-/** A route needs the owner's fresh read of the destination, and so does an event route that turns on */
+/** A route needs the owner's fresh read of the destination, and so does an event route or batch route that turns on */
 export const DashboardMetadataExecuteRequest = Schema.Struct({
     ...origin,
     serverId: Id,
@@ -501,6 +501,8 @@ export const DashboardMetadataExecuteRequest = Schema.Struct({
     managerAuthorized: Schema.Boolean,
     observedAt: Millis,
     recipientOwner: optional(MetadataLogsContext),
+    recipientOwners: optional(Schema.Record(Id, MetadataLogsContext)),
+    resolvedOwnerId: optional(Id),
 })
 export type DashboardMetadataExecuteRequest = typeof DashboardMetadataExecuteRequest.Type
 /** settings holds the logging settings after this request applied the job, and is null otherwise */

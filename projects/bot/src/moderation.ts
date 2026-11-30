@@ -67,6 +67,7 @@ import {
     code,
     codeBlock,
     duration,
+    NO_MENTIONS,
     renderCard,
     replyCard,
     replyText,
@@ -390,7 +391,7 @@ function performGrant(
                     const sent = yield* sendOutcome(
                         client.messages.send(
                             log.channelId,
-                            { ...renderCard(card, serverReplyStyle(serverId))[0]! },
+                            { ...renderCard(card, serverReplyStyle(serverId))[0]!, allowedMentions: NO_MENTIONS },
                             { timeoutMs: 5000 },
                         ),
                     )

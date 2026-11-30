@@ -3,6 +3,7 @@ import {
     DashboardMetadataReadyResult,
     type DashboardMetadataExecuteRequest,
 } from "@neonflux/contracts/dashboard"
+import type { MetadataLogsContext } from "@neonflux/contracts/metadata-logs"
 import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Schema } from "effect"
 import { isDeepStrictEqual } from "node:util"
@@ -40,10 +41,26 @@ export function processDashboardMetadataPass(config: BotConfig, client: Client) 
                 const managerAuthorized =
                     authority.isOwner || (bits & (Permissions.Administrator | Permissions.ManageGuild)) !== 0n
                 const op = job.operation
-                const owner =
-                    op.type === "route" || (op.type === "event-route" && op.enabled)
-                        ? yield* readMetadataLogContext(client, serverId, op.ownerId!, op.channelId!)
-                        : undefined
+                const defaultOwnerId = authority.guild.ownerId ?? job.actorId
+                let recipientOwner: MetadataLogsContext | undefined
+                let recipientOwners: Record<string, MetadataLogsContext> | undefined
+                let resolvedOwnerId: string | undefined
+                if (op.type === "route" || (op.type === "event-route" && op.enabled)) {
+                    const ownerId = op.ownerId ?? defaultOwnerId
+                    if (!op.ownerId) resolvedOwnerId = ownerId
+                    recipientOwner = (yield* readMetadataLogContext(client, serverId, ownerId, op.channelId!)).context
+                } else if (op.type === "routes-batch") {
+                    const checked = new Map<string, MetadataLogsContext>()
+                    for (const route of op.routes) {
+                        if (!route.enabled || !route.channelId) continue
+                        const ownerId = route.ownerId ?? defaultOwnerId
+                        if (!route.ownerId) resolvedOwnerId = defaultOwnerId
+                        if (checked.has(route.channelId)) continue
+                        const evidence = yield* readMetadataLogContext(client, serverId, ownerId, route.channelId)
+                        checked.set(route.channelId, evidence.context)
+                    }
+                    if (checked.size > 0) recipientOwners = Object.fromEntries(checked)
+                }
                 const input: DashboardMetadataExecuteRequest = {
                     serverId,
                     originServerId: authority.guild.id,
@@ -51,7 +68,9 @@ export function processDashboardMetadataPass(config: BotConfig, client: Client) 
                     actorId: job.actorId,
                     managerAuthorized,
                     observedAt: yield* Clock.currentTimeMillis,
-                    ...(owner ? { recipientOwner: owner.context } : {}),
+                    ...(recipientOwner ? { recipientOwner } : {}),
+                    ...(recipientOwners ? { recipientOwners } : {}),
+                    ...(resolvedOwnerId ? { resolvedOwnerId } : {}),
                 }
                 const result = yield* request("/dashboard-metadata/execute", input).pipe(
                     Effect.flatMap(
@@ -68,7 +87,7 @@ export function processDashboardMetadataPass(config: BotConfig, client: Client) 
                         (!result.settings || result.settings.configRevision <= job.expectedConfigRevision))
                 )
                     return yield* Effect.fail(new DashboardMetadataError({ stage: "result" }))
-                // Gateway admission pauses while logs are off, so an applied change rechecks it
+                // Gateway admission caches the active routing manifest, so an applied change refreshes it immediately
                 if (result.job.state === "applied") yield* metadataRechecks.get(serverId)?.() ?? Effect.void
             }).pipe(
                 Effect.catchCause((cause) =>

@@ -14,6 +14,7 @@ import { backupConfig, backupConfigIdentity, backupXp } from "./backupDomain.ts"
 import { backupConfigValues } from "./backupValidators.ts"
 import { defaultLevelingSettings } from "./levelingDomain.ts"
 import { currentXp, readLeveling } from "./levelingStore.ts"
+import { normalizeMetadataRoutes } from "./metadataLogsStore.ts"
 import { decode, fail, object } from "./validation.ts"
 import { HELPDESK_ANSWER_LIMIT } from "@neonflux/contracts/helpdesk"
 import { STICKY_LIMIT } from "@neonflux/contracts/sticky"
@@ -113,9 +114,17 @@ export function projectBackupConfig(family: BackupConfigFamily, row: unknown): B
                 : family === "alerts"
                   ? // An alert action reads as off while its switch was never written
                     { kickBots: false, deleteWebhooks: false, removePermissions: false, ...r }
-                  : spec.path
-                    ? r[spec.path]
-                    : r,
+                  : family === "metadata"
+                    ? {
+                          ...r,
+                          ...normalizeMetadataRoutes(
+                              r.routes as Parameters<typeof normalizeMetadataRoutes>[0],
+                              r.eventRoutes as Parameters<typeof normalizeMetadataRoutes>[1],
+                          ),
+                      }
+                    : spec.path
+                      ? r[spec.path]
+                      : r,
         value = project(raw, (backupConfigValues[family] as unknown as { json: JsonSchema }).json)
     const sourceId = backupConfigIdentity({ family, sourceId: "", value } as BackupConfigObject)
     try {

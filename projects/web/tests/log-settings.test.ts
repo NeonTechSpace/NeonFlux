@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import type { DashboardMetadataOperation, DashboardMetadataSnapshot } from "@neonflux/backend/dashboard-contracts"
-import { metadataEventSelectors } from "@neonflux/contracts/metadata-logs"
+import { metadataEventSelectors, metadataGroupCategories } from "@neonflux/contracts/metadata-logs"
 import { LogSettings } from "../src/log-settings.tsx"
 import type { LogSettingsProps } from "../src/log-settings.tsx"
 // Tests edit copies of contract values, whose shared types are read-only
@@ -27,9 +27,7 @@ function snapshot(): DeepMutable<DashboardMetadataSnapshot> {
             enabled: true,
             revision: 3,
             configRevision: 8,
-            routes: (
-                ["membership", "resources", "messages", "audit", "settings", "operations", "security"] as const
-            ).map((category) => ({
+            routes: metadataGroupCategories.map((category) => ({
                 category,
                 revision: 2,
                 enabled: category === "membership",
@@ -74,7 +72,7 @@ function section(ui: ReturnType<typeof render>, name: string) {
 }
 async function submit(form: ReturnType<typeof within>) {
     await act(async () => {
-        fireEvent.submit(form.getByRole("button", { name: /^Request /, hidden: true }).closest("form")!)
+        fireEvent.submit(form.getByRole("button", { name: /^(Request |Save )/, hidden: true }).closest("form")!)
     })
 }
 function selectChannel(form: ReturnType<typeof within>, name: string, query: string) {
@@ -100,14 +98,14 @@ test("The webhook posts switch queues its own change, and the audit log's event 
         assert.ok(section(ui, name))
 })
 
-test("Event routes override group destinations using shared configuration CAS and exact owner IDs", async () => {
+test("Event routes override group destinations using shared configuration CAS and optional owner IDs", async () => {
     const { ui, calls } = setup()
     const event = section(ui, "Member joined")
-    assert.ok(event.getByText("Current destination: Membership group: 🌿 Staff Log"))
+    assert.ok(event.getByText("Current destination: Members group: 🌿 Staff Log"))
     fireEvent.change(event.getByLabelText("Member joined routing"), { target: { value: "channel" } })
     selectChannel(event, "Member joined destination", "⭐ evnt")
     assert.ok(event.getByRole("button", { name: "Remove ⭐ Event Log", hidden: true }))
-    fireEvent.change(event.getByLabelText("Member joined owner ID"), { target: { value: "999" } })
+    fireEvent.change(event.getByLabelText("Member joined owner ID (optional)"), { target: { value: "999" } })
     await submit(event)
     assert.deepEqual(calls[0]?.operation, {
         type: "event-route",
@@ -145,13 +143,44 @@ test("An event can disable delivery without a destination and clear its override
     await submit(inherited)
     assert.deepEqual(next.calls[0]?.operation, { type: "event-clear", eventType: "member-add", expectedRevision: 8 })
 })
-test("Group routing uses the group revision, independent of event override revisions", async () => {
+test("Log routing saves all eight groups atomically with presets or custom destinations", async () => {
     const { ui, calls } = setup()
-    const group = section(ui, "Membership group")
-    fireEvent.change(group.getByLabelText("Membership group routing"), { target: { value: "disabled" } })
-    await submit(group)
-    assert.deepEqual(calls[0]?.operation, { type: "clear", category: "membership", expectedRevision: 2 })
+    const routing = section(ui, "Log routing")
+    // Custom mode starts active when only one group is routed; clearing Members queues an atomic routes-batch
+    fireEvent.click(routing.getByRole("button", { name: "Remove 🌿 Staff Log", hidden: true }))
+    await submit(routing)
+    assert.equal(calls[0]?.operation.type, "routes-batch")
     assert.equal(calls[0]?.revision, 8)
+    if (calls[0]?.operation.type === "routes-batch") {
+        assert.equal(calls[0].operation.preset, "custom")
+        assert.equal(calls[0].operation.routes.length, 8)
+        assert.equal(calls[0].operation.routes.find((r) => r.category === "membership")?.enabled, false)
+    }
+    // 1-Channel preset routes all 7 standard groups in one click without Voice unless opted in
+    cleanup()
+    const presetRun = setup()
+    const form = section(presetRun.ui, "Log routing")
+    fireEvent.change(form.getByLabelText("Routing preset"), { target: { value: "single" } })
+    selectChannel(form, "All logs channel", "⭐ evnt")
+    await submit(form)
+    assert.equal(presetRun.calls[0]?.operation.type, "routes-batch")
+    if (presetRun.calls[0]?.operation.type === "routes-batch") {
+        assert.equal(presetRun.calls[0].operation.preset, "single")
+        assert.equal(presetRun.calls[0].operation.syncModerationLogChannel, true)
+        assert.deepEqual(
+            presetRun.calls[0].operation.routes.map((r) => [r.category, r.enabled, r.channelId ?? null]),
+            [
+                ["settings", true, "456"],
+                ["moderation", true, "456"],
+                ["security", true, "456"],
+                ["operations", true, "456"],
+                ["messages", true, "456"],
+                ["membership", true, "456"],
+                ["resources", true, "456"],
+                ["voice", false, null],
+            ],
+        )
+    }
 })
 test("Channel allowlist and exclusions queue structured IDs while preserving displayed channel names", async () => {
     const { ui, calls } = setup()
@@ -223,12 +252,16 @@ test("Existing 500-channel filters stay editable, and a 501st selection is rejec
         excludedChannelIds: configured,
     })
 })
-test("All seven group palettes and every event type and audit action remain available without custom color settings", () => {
+test("All eight group palettes in two tiers and every event type and audit action remain available without custom color settings", () => {
     const { ui } = setup()
-    for (const name of ["Membership", "Resources", "Messages", "Audit", "Settings", "Operations", "Security alerts"])
+    assert.ok(ui.getByText("Tier 1: Bot & Staff"))
+    assert.ok(ui.getByText("Tier 2: Server Activity (Fluxer only)"))
+    for (const name of ["Bot Config", "Moderation", "Security", "Bot Health", "Messages", "Members", "Server", "Voice"])
         assert.equal(within(ui.getByRole("list", { name: `${name} color legend` })).getAllByRole("listitem").length, 4)
-    assert.equal(ui.getAllByLabelText(/ routing$/).length, metadataEventSelectors.length + 7)
+    assert.equal(ui.getAllByRole("combobox", { name: / routing$/, hidden: true }).length, metadataEventSelectors.length)
     assert.ok(ui.container.querySelector("input[type=color]") === null)
+    assert.ok(ui.getByText(/Messages logs include edited and deleted message text/))
+    assert.ok(ui.queryByText(/without message text/) === null)
     assert.ok(ui.getByText(/Who made a change is shown only/))
 })
 test("Events use the names chat commands take and show their code", () => {
@@ -238,13 +271,15 @@ test("Events use the names chat commands take and show their code", () => {
         "Audit log entry",
         "Log processing failed",
         "Connection to Fluxer interrupted",
+        "Moderation case",
+        "Voice channel joined",
         "Audit: Member unbanned",
         "Audit: Channel permission added",
     ])
         assert.ok(ui.getByRole("region", { name, hidden: true }))
     assert.ok(
         section(ui, "Audit: Member kicked").getByText(
-            "An override here wins over Audit log entry and the audit group. Chat commands take this name or the code audit-entry:20",
+            "An override here wins over Audit log entry and the Moderation group. Chat commands take this name or the code audit-entry:20",
         ),
     )
 })
@@ -258,7 +293,7 @@ test("Individual audit actions inherit Audit log entry and queue exact kick or b
     assert.ok(kicked.getByText("Current destination: Audit log entry: 🌿 Staff Log"))
     fireEvent.change(kicked.getByLabelText("Audit: Member kicked routing"), { target: { value: "channel" } })
     selectChannel(kicked, "Audit: Member kicked destination", "evt")
-    fireEvent.change(kicked.getByLabelText("Audit: Member kicked owner ID"), { target: { value: "999" } })
+    fireEvent.change(kicked.getByLabelText("Audit: Member kicked owner ID (optional)"), { target: { value: "999" } })
     await submit(kicked)
     assert.deepEqual(calls[0]?.operation, {
         type: "event-route",
@@ -270,10 +305,10 @@ test("Individual audit actions inherit Audit log entry and queue exact kick or b
     })
     assert.ok(section(ui, "Audit: Member banned").getByText("Current destination: Audit log entry: 🌿 Staff Log"))
 })
-test("An explicit disabled audit action wins an enabled catchall and enabled audit group", () => {
+test("An explicit disabled audit action wins an enabled catchall and enabled Moderation group", () => {
     const remote = snapshot()
     remote.settings.routes = remote.settings.routes.map((route) =>
-        route.category === "audit" ? { ...route, enabled: true, channelId: "123", ownerId: "789" } : route,
+        route.category === "moderation" ? { ...route, enabled: true, channelId: "123", ownerId: "789" } : route,
     )
     remote.settings.eventRoutes = [
         { eventType: "audit-entry", revision: 4, enabled: true, channelId: "456", ownerId: "789" },
@@ -289,7 +324,7 @@ test("Live route changes preserve a dirty draft and require review before queuin
     const event = section(ui, "Member joined")
     fireEvent.change(event.getByLabelText("Member joined routing"), { target: { value: "channel" } })
     selectChannel(event, "Member joined destination", "evt")
-    fireEvent.change(event.getByLabelText("Member joined owner ID"), { target: { value: "999" } })
+    fireEvent.change(event.getByLabelText("Member joined owner ID (optional)"), { target: { value: "999" } })
     const remote = structuredClone(props.remote) as DeepMutable<typeof props.remote>
     remote.settings.configRevision = 9
     remote.settings.eventRoutes = [{ eventType: "member-add", revision: 1, enabled: false }]
@@ -354,14 +389,20 @@ test("Applied bot receipts update route settings and release the pending form", 
     assert.ok(applied.getByText("Current destination: Event override: Disabled"))
     assert.equal((applied.getByLabelText("Member joined routing") as HTMLSelectElement).disabled, false)
 })
-test("A destination needs an exact owner ID before its native configuration request is queued", async () => {
+test("An event route with no explicit owner ID queues cleanly so the bot defaults ownership to the server owner", async () => {
     const { ui, calls } = setup()
     const event = section(ui, "Member joined")
     fireEvent.change(event.getByLabelText("Member joined routing"), { target: { value: "channel" } })
     selectChannel(event, "Member joined destination", "evt")
     await submit(event)
-    assert.ok(event.getByRole("alert").textContent?.includes("Enter a valid owner ID"))
-    assert.equal(calls.length, 0)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0]?.operation, {
+        type: "event-route",
+        eventType: "member-add",
+        expectedRevision: 8,
+        enabled: true,
+        channelId: "456",
+    })
 })
 test("Bug 6: async catalog ownerId arriving while a route form is dirty never triggers a false same-revision conflict", async () => {
     const { ui, calls, props } = setup()

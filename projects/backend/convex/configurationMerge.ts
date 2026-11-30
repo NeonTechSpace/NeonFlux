@@ -126,6 +126,10 @@ export async function isDirectCommitEligible(
 
 /** Whether a live OAuth verifiedManager logging operation is pure-DB and needs no native route-owner channel proof */
 export function isDirectCommitMetadataEligible(operation: MetadataConfigurationOperation): boolean {
+    if (operation.type === "routes-batch") {
+        // Any route enabling or assigning a channelId must stay bot-routed for fresh native permission proof
+        return operation.routes.every((route) => !route.enabled && route.channelId === undefined)
+    }
     return (
         operation.type === "module" ||
         operation.type === "webhook-posts" ||
@@ -543,6 +547,47 @@ export async function evaluateMetadataMerge(
             expectedFieldRevs,
             expectedRevision,
         )
+        return conflicts.length
+            ? { mergeable: false, conflicts }
+            : { mergeable: true, operation: { ...operation, expectedRevision: settings.configRevision } }
+    }
+    if (operation.type === "routes-batch") {
+        const conflicts: FieldConflictDetail[] = []
+        if (operation.enabled !== undefined) {
+            const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "metadata", "settings")
+            conflicts.push(
+                ...comparePatchKeys(
+                    ["enabled"],
+                    { enabled: settings.enabled },
+                    expectedBase,
+                    fieldMeta,
+                    expectedFieldRevs,
+                    expectedRevision,
+                ),
+            )
+        }
+        for (const item of operation.routes) {
+            const route = settings.routes.find((row) => row.category === item.category)
+            const key = `route:${item.category}`
+            const current = {
+                [key]: {
+                    enabled: route?.enabled ?? false,
+                    channelId: route?.channelId ?? null,
+                },
+            }
+            const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "metadata", key)
+            const routeMeta = fieldMeta?.channelId ?? fieldMeta?.enabled
+            conflicts.push(
+                ...comparePatchKeys(
+                    [key],
+                    current,
+                    expectedBase,
+                    routeMeta ? { [key]: routeMeta } : undefined,
+                    expectedFieldRevs,
+                    expectedRevision,
+                ),
+            )
+        }
         return conflicts.length
             ? { mergeable: false, conflicts }
             : { mergeable: true, operation: { ...operation, expectedRevision: settings.configRevision } }

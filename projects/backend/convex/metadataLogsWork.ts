@@ -1,6 +1,7 @@
 import { v } from "convex/values"
 import {
     MetadataLogsWorkRequest,
+    auditActionCategory,
     type MetadataLogsDelivery,
     type MetadataLogsWorkResult,
 } from "@neonflux/contracts/metadata-logs"
@@ -72,10 +73,34 @@ export async function settleMetadataReservation(ctx: MutationCtx, row: Doc<"meta
 }
 /** Whether logging and the route a post was queued for are on, so the post may be delivered now */
 function metadataDeliveryOpen(settings: Doc<"metadataLogSettings"> | null, row: Doc<"metadataLogRecords">) {
+    if (!settings?.enabled) return false
+    const normalized = publicMetadataSettings(settings)
     const route = row.delivery?.routeEventType
-        ? settings?.eventRoutes.find((r) => r.eventType === row.delivery!.routeEventType)
-        : settings?.routes.find((r) => r.category === row.event.category)
-    return !!settings?.enabled && !!route?.enabled
+        ? normalized.eventRoutes.find((r) => r.eventType === row.delivery!.routeEventType)
+        : normalized.routes.find(
+              (r) =>
+                  r.category ===
+                  (row.event.category === "audit" && row.event.auditAction !== undefined
+                      ? auditActionCategory(row.event.auditAction)
+                      : row.event.category),
+          )
+    return !!route?.enabled
+}
+/** Syncs moderationCases.logOutcome when a unified Moderation log bus delivery reaches a terminal state */
+async function syncModerationCaseLogOutcome(
+    ctx: MutationCtx,
+    row: Doc<"metadataLogRecords">,
+    outcome: "sent" | "failed" | "uncertain",
+) {
+    if (row.event.source.kind !== "mod-case") return
+    const caseNo = row.event.source.caseNo
+    const modCase = await ctx.db
+        .query("moderationCases")
+        .withIndex("by_server_case", (q) => q.eq("serverId", row.serverId).eq("caseNo", caseNo))
+        .unique()
+    if (modCase && modCase.logOutcome !== "sent") {
+        await ctx.db.patch(modCase._id, { logOutcome: outcome })
+    }
 }
 async function gateMetadataDelivery(ctx: MutationCtx, serverId: string, row: Doc<"metadataLogRecords">) {
     const settings = await readMetadataSettings(ctx, serverId)
@@ -182,6 +207,15 @@ export const work = serviceMutation({
                 type: "messages",
                 logged: settings.enabled && metadataMessagesRouted(settings),
                 webhookPosts: settings.webhookPosts,
+                enabled: settings.enabled,
+                configRevision: settings.configRevision,
+                activeCategories: settings.routes
+                    .filter((route) => route.enabled && route.channelId && route.ownerId)
+                    .map((route) => route.category),
+                enabledEvents: settings.eventRoutes
+                    .filter((route) => route.enabled && route.channelId && route.ownerId)
+                    .map((route) => route.eventType),
+                disabledEvents: settings.eventRoutes.filter((route) => !route.enabled).map((route) => route.eventType),
             }
         }
         const binding = metadataBinding(op.binding),
@@ -217,6 +251,7 @@ export const work = serviceMutation({
             }
             // A reservation keeps its attempt, which now records that nothing was sent
             if (d.state === "reserved") await saveAttempt(ctx, row, next)
+            await syncModerationCaseLogOutcome(ctx, row, "failed")
             return { type: "record", record: await metadataDelivery(ctx, row, next) }
         }
         if (op.type === "reserve" || op.type === "claim") {
@@ -307,6 +342,7 @@ export const work = serviceMutation({
                 const { claimedAt: _claimed, ...open } = next
                 return { type: "record", record: await metadataDelivery(ctx, row, open, { claimToken: undefined }) }
             }
+            await syncModerationCaseLogOutcome(ctx, row, next.state as "sent" | "failed" | "uncertain")
             return { type: "record", record: await metadataDelivery(ctx, row, next) }
         }
         fail(400, "Unknown metadata work operation")

@@ -3,7 +3,7 @@ import { LOCKDOWN_CHANNEL_LIMIT, LOCKDOWN_WORK_BATCH } from "@neonflux/contracts
 import { errors, format, type Client } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import { contained } from "./contained.ts"
-import { renderCard, type Card } from "./reply-style.ts"
+import { NO_MENTIONS, renderCard, type Card } from "./reply-style.ts"
 import { serverReplyStyle } from "./general-settings.ts"
 import {
     lockChannel,
@@ -38,7 +38,7 @@ const sendNotes = (client: Client, serverId: string, notes: readonly LockdownNot
             contained(
                 client.messages.send(
                     note.logChannelId,
-                    { ...renderCard(noteCard(note), serverReplyStyle(serverId))[0]! },
+                    { ...renderCard(noteCard(note), serverReplyStyle(serverId))[0]!, allowedMentions: NO_MENTIONS },
                     { timeoutMs: 5000 },
                 ),
                 "A lockdown staff log note could not be sent",

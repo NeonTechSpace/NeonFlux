@@ -888,7 +888,7 @@ export async function memberDataDelete(
         await recordAudit(
             ctx,
             serverId,
-            { userId: member.userId, name: member.name, source: "command" },
+            { userId: member.userId, name: member.name, source: "chat" },
             {
                 kind: "member-data-deleted",
                 feature: "member-data",

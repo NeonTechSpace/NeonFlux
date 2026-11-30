@@ -217,11 +217,13 @@ export type DashboardAuditFeature =
     | "export"
     | "structure"
     | "mcp"
-/** actorName is present when the change came from the website, which knows the signed-in name */
+/** Canonical 6-value audit source taxonomy */
+export type DashboardAuditSource = FieldChangeSource
+/** actorName is present when the change came from the dashboard, MCP or system */
 export interface DashboardAuditEntry {
     id: string
     kind: DashboardAuditKind
-    source: "website" | "command"
+    source: DashboardAuditSource
     actorId: string
     actorName?: string
     feature: DashboardAuditFeature

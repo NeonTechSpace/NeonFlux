@@ -79,8 +79,6 @@ import { applyReminderSettings } from "./remindersStore.ts"
 import { applyGiveawayManagement } from "./giveaways.ts"
 import { applyBoardManagement } from "./boards.ts"
 import type { ConfigurationChange } from "./configurationChange.ts"
-import { admitMetadata } from "./metadataLogsStore.ts"
-import { metadataEvent } from "./metadataLogsDomain.ts"
 import { canonicalJson, decode, fail, object, integer } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 import type { CleanupContext } from "@neonflux/contracts/cleanup"
@@ -248,7 +246,7 @@ export const enqueue = internalMutation({
             const change = {
                 kind: "dashboard" as const,
                 createdAt,
-                actor: { userId: session.userId, name: session.userName, source: "website" as const },
+                actor: { userId: session.userId, name: session.userName, source: "dashboard" as const },
             }
             const jobIdentity = {
                 serverId: input.serverId,
@@ -260,24 +258,6 @@ export const enqueue = internalMutation({
                 applyOperation(ctx, input.serverId, family, resolvedOperation, jobIdentity, change, undefined, []),
             )
             await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardConfiguration.cleanup, { id })
-            await admitMetadata(
-                ctx,
-                input.serverId,
-                metadataEvent(
-                    {
-                        category: "settings",
-                        type: "settings-change",
-                        source: { kind: "dashboard", jobId: id, scope: family },
-                        observedAt: createdAt,
-                        actor: { kind: "configuration", userId: session.userId },
-                        resourceIds: [],
-                        changedFields: ["configuration"],
-                        count: 1,
-                        outcome: "accepted",
-                    },
-                    true,
-                ),
-            )
             await markRuntimeReload(ctx, input.serverId, family)
             const nextRevision = await configurationRevision(ctx, input.serverId, family)
             return {
@@ -693,7 +673,11 @@ export const execute = serviceMutation({
         const change = {
             kind: "dashboard" as const,
             createdAt: job.createdAt,
-            actor: { userId: job.actorId, name: session.userName, source: "website" as const },
+            actor: {
+                userId: job.actorId,
+                name: session.userName,
+                source: (job.mcpTokenId ? "mcp" : "dashboard") as "mcp" | "dashboard",
+            },
         }
         // A preset records each family it changes on its own, so only its own revision moves here
         const result =
@@ -710,24 +694,6 @@ export const execute = serviceMutation({
                       () => apply(ctx, job, resolved.operation, input, change),
                   )
         await ctx.db.patch(job._id, { state: "applied", leaseExpiresAt: undefined, claimToken: undefined })
-        await admitMetadata(
-            ctx,
-            job.serverId,
-            metadataEvent(
-                {
-                    category: "settings",
-                    type: "settings-change",
-                    source: { kind: "dashboard", jobId: job._id, scope: family },
-                    observedAt: now,
-                    actor: { kind: "configuration", userId: job.actorId },
-                    resourceIds: [],
-                    changedFields: ["configuration"],
-                    count: 1,
-                    outcome: "accepted",
-                },
-                true,
-            ),
-        )
         // Only event jobs return a grant, the card post of a published event, and only a ticket category delete a panel
         return {
             job: publicConfigurationJob((await ctx.db.get(job._id))!),

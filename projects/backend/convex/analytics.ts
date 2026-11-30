@@ -15,7 +15,7 @@ import {
 } from "@neonflux/contracts/analytics"
 import type { DashboardAnalyticsSnapshot, DashboardSaveResult } from "../dashboard-contracts.js"
 import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
-import { auditChanges, describeChange, recordAudit } from "./auditLog.ts"
+import { auditChanges, describeChange, recordAudit, type RecordAuditOptions } from "./auditLog.ts"
 import { validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
 import {
@@ -103,6 +103,7 @@ export async function writeAnalyticsEnabled(
     rawExpectedBase?: unknown,
     rawExpectedFieldRevs?: unknown,
     fieldSource?: FieldChangeSource,
+    auditOptions?: RecordAuditOptions,
 ): Promise<DashboardSaveResult> {
     const old = await readAnalyticsSettings(ctx, serverId),
         revision = old?.revision ?? 0,
@@ -133,8 +134,8 @@ export async function writeAnalyticsEnabled(
     }
     if (currentEnabled === enabled)
         return { saved: true, revision, ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}) }
-    // The bot learns a change from chat or a restore as it makes it. A website change wakes the bot's reload pass
-    const website = actor.source === "website"
+    // The bot learns a change from chat or a restore as it makes it. A website or MCP change wakes the bot's reload pass
+    const website = actor.source === "dashboard" || actor.source === "mcp" || actor.source === "website"
     const next = {
         enabled,
         revision: revision + 1,
@@ -150,13 +151,19 @@ export async function writeAnalyticsEnabled(
         at: next.updatedAt,
     })
     if (website) await markRuntimeReload(ctx, serverId, "analytics")
-    await recordAudit(ctx, serverId, actor, {
-        kind: "setting",
-        feature: "analytics",
-        setting: "switch",
-        summary: describeChange({ enabled: !enabled }, { enabled }),
-        changes: auditChanges({ enabled: !enabled }, { enabled }),
-    })
+    await recordAudit(
+        ctx,
+        serverId,
+        actor,
+        {
+            kind: "setting",
+            feature: "analytics",
+            setting: "switch",
+            summary: describeChange({ enabled: !enabled }, { enabled }),
+            changes: auditChanges({ enabled: !enabled }, { enabled }),
+        },
+        auditOptions,
+    )
     return {
         saved: true,
         revision: next.revision,
@@ -180,7 +187,7 @@ export const manage = serviceMutation({
         const result = await writeAnalyticsEnabled(
             ctx,
             input.serverId,
-            { userId: input.actorId, source: "command" },
+            { userId: input.actorId, source: "chat" },
             input.enabled,
             input.expectedRevision,
         )
@@ -363,7 +370,7 @@ export const applyDashboard = internalMutation({
         return writeAnalyticsEnabled(
             ctx,
             input.serverId,
-            { userId: stored.userId, name: stored.userName, source: "website" },
+            { userId: stored.userId, name: stored.userName, source: "dashboard" },
             input.enabled,
             input.expectedRevision,
             input.expectedBase,

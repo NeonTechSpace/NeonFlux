@@ -19,6 +19,7 @@ import type * as antiNukeDomain from "../antiNukeDomain.js";
 import type * as antiNukeValidators from "../antiNukeValidators.js";
 import type * as appeals from "../appeals.js";
 import type * as auditLog from "../auditLog.js";
+import type * as auditRedactor from "../auditRedactor.js";
 import type * as backup from "../backup.js";
 import type * as backupDomain from "../backupDomain.js";
 import type * as backupImports from "../backupImports.js";
@@ -249,6 +250,7 @@ declare const fullApi: ApiFromModules<{
   antiNukeValidators: typeof antiNukeValidators;
   appeals: typeof appeals;
   auditLog: typeof auditLog;
+  auditRedactor: typeof auditRedactor;
   backup: typeof backup;
   backupDomain: typeof backupDomain;
   backupImports: typeof backupImports;

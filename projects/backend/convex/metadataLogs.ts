@@ -29,7 +29,6 @@ import {
     metadataDelivery,
     metadataReceipt,
     metadataRecord,
-    metadataSettingsEvent,
     publicMetadataRecord,
     publicMetadataSettings,
     readMetadataSettings,
@@ -54,28 +53,26 @@ export const manage = serviceMutation({
             context = metadataContext(input.context),
             op = input.operation
         const configuration = !["forget", "reconcile"].includes(String(op.type))
-        const { recipientOwner, ...configurationInput } =
-            "recipientOwner" in op ? op : { ...op, recipientOwner: undefined }
+        const { recipientOwner, recipientOwners, ...configurationInput } = {
+            recipientOwner: undefined,
+            recipientOwners: undefined,
+            ...op,
+        }
         const config = configuration ? metadataConfigurationOperation(configurationInput) : undefined
         await metadataAdmin(ctx, identity.serverId, context, config ? metadataConfigurationCritical(config) : true)
         if (!(await metadataReceipt(ctx, identity, context.actor.userId, op))) return { duplicate: true }
         if (config) {
             if (recipientOwner !== undefined && config.type !== "route" && config.type !== "event-route")
                 fail(400, "Unexpected metadata recipient")
-            const result = await applyMetadataConfiguration(
+            if (recipientOwners !== undefined && config.type !== "routes-batch")
+                fail(400, "Unexpected metadata batch recipients")
+            await applyMetadataConfiguration(
                 ctx,
                 identity.serverId,
-                { userId: context.actor.userId, source: "command" },
+                { userId: context.actor.userId, source: "chat" },
                 config,
                 recipientOwner,
-            )
-            await metadataSettingsEvent(
-                ctx,
-                identity,
-                context.actor.userId,
-                "metadata",
-                result.changedFields,
-                result.previouslyEnabled,
+                recipientOwners ? { recipientOwners } : undefined,
             )
             return {
                 duplicate: false,

@@ -1,10 +1,24 @@
-import type { Client, GuildAuditLogEntryCreate, Message } from "@neontechspace/fluxerly/effect"
+import {
+    auditActionCategory,
+    type MetadataLogsCategory,
+    type MetadataLogsEventSelector,
+    type MetadataLogsEventType,
+} from "@neonflux/contracts/metadata-logs"
+import type {
+    Client,
+    GuildAuditLogEntryCreate,
+    Message,
+    VoiceState,
+    VoiceStateSnapshot,
+} from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import type { MetadataLogsStore } from "./metadata-log-store.ts"
 import {
     createMetadataObservationSession,
     projectMetadataEvent,
+    projectVoiceMetadataEvent,
     type MetadataPrevious,
+    type TrackedVoiceState,
 } from "./metadata-log-projector.ts"
 import { createWebhookNames } from "./metadata-log-webhooks.ts"
 import { COUNTER_AUDIT_REASON } from "./counter-worker.ts"
@@ -15,8 +29,88 @@ import { readChannelParent } from "./channel-parents.ts"
 
 /** How long gateway events skip admission after the backend answered that metadata logs, or message logging, are off, unless a logs change rechecks sooner */
 export const METADATA_OFF_RECHECK_MS = 60000
+/** Maximum age of the in-memory routing manifest before an opportunistic refresh */
+export const METADATA_ROUTING_TTL_MS = 300000
+/** Minimum interval between automatic routing refreshes triggered by an unexpected unrouted answer */
+const UNROUTED_RECHECK_COOLDOWN_MS = 10000
 /** Each server's recheck after a logs change made on the dashboard or restored from a backup, which reach the bot outside chat */
 export const metadataRechecks = new Map<string, () => Effect.Effect<void>>()
+
+export interface GatewayRoutingManifest {
+    readonly enabled: boolean
+    readonly configRevision: number
+    readonly activeCategories: ReadonlySet<MetadataLogsCategory>
+    readonly enabledEvents: ReadonlySet<MetadataLogsEventSelector>
+    readonly disabledEvents: ReadonlySet<MetadataLogsEventSelector>
+    readonly fetchedAt: number
+}
+
+const VOICE_EVENT_TYPES: readonly MetadataLogsEventType[] = ["voice-join", "voice-leave", "voice-move", "voice-state"]
+
+/** Pure routing predicate used by Layer 2 gateway gating to drop unrouted events in RAM before projection or REST/Convex calls */
+export function isGatewayEventRouted(
+    routing: GatewayRoutingManifest,
+    category: MetadataLogsCategory,
+    eventType: MetadataLogsEventType,
+    auditAction?: number,
+): boolean {
+    if (!routing.enabled) return false
+    if (auditAction !== undefined) {
+        const specific = `audit-entry:${auditAction}` as MetadataLogsEventSelector
+        if (routing.disabledEvents.has(specific)) return false
+        if (routing.enabledEvents.has(specific)) return true
+        if (routing.disabledEvents.has("audit-entry")) return false
+        if (routing.enabledEvents.has("audit-entry")) return true
+        return routing.activeCategories.has(auditActionCategory(auditAction)) || routing.activeCategories.has("audit")
+    }
+    if (routing.disabledEvents.has(eventType)) return false
+    if (routing.enabledEvents.has(eventType)) return true
+    return routing.activeCategories.has(category)
+}
+
+/** Whether any voice event is currently routed (used to keep voice state memory at zero when Voice is opt-out) */
+export function isVoiceRouted(routing: GatewayRoutingManifest): boolean {
+    return (
+        routing.enabled &&
+        (routing.activeCategories.has("voice") || VOICE_EVENT_TYPES.some((type) => routing.enabledEvents.has(type)))
+    )
+}
+
+const GATEWAY_EVENT_HINTS: Record<
+    string,
+    { readonly category: MetadataLogsCategory; readonly types: readonly MetadataLogsEventType[] }
+> = {
+    guildMemberAdd: { category: "membership", types: ["member-add"] },
+    guildMemberUpdate: { category: "membership", types: ["member-update"] },
+    guildMemberRemove: { category: "membership", types: ["member-remove"] },
+    guildRoleCreate: { category: "resources", types: ["role-create"] },
+    guildRoleUpdate: { category: "resources", types: ["role-update"] },
+    guildRoleDelete: { category: "resources", types: ["role-delete"] },
+    guildChannelCreate: { category: "resources", types: ["channel-create"] },
+    guildChannelUpdate: { category: "resources", types: ["channel-update"] },
+    guildChannelDelete: { category: "resources", types: ["channel-delete"] },
+    guildChannelUpdateBulk: { category: "resources", types: ["channel-update"] },
+    threadCreate: { category: "resources", types: ["thread-create"] },
+    threadUpdate: { category: "resources", types: ["thread-update"] },
+    threadDelete: { category: "resources", types: ["thread-delete"] },
+    guildUpdate: { category: "resources", types: ["server-update"] },
+    messageCreate: { category: "messages", types: ["webhook-message-create"] },
+    messageUpdate: { category: "messages", types: ["message-update", "webhook-message-update"] },
+    messageDelete: { category: "messages", types: ["message-delete", "webhook-message-delete"] },
+    messageDeleteBulk: { category: "messages", types: ["message-bulk-delete"] },
+}
+
+function canGatewayNameRoute(routing: GatewayRoutingManifest, name: string, payload: unknown): boolean {
+    if (!routing.enabled) return false
+    if (name === "guildAuditLogEntryCreate") {
+        const actionType = (payload as Partial<GuildAuditLogEntryCreate> | null | undefined)?.actionType
+        if (typeof actionType === "number") return isGatewayEventRouted(routing, "audit", "audit-entry", actionType)
+        return true
+    }
+    const hint = GATEWAY_EVENT_HINTS[name]
+    if (!hint) return true
+    return hint.types.some((type) => isGatewayEventRouted(routing, hint.category, type))
+}
 
 /**
  * The audit entry of a counter's own rename: NeonFlux made it, under the reason only a counter's rename gives, and the name is the
@@ -37,7 +131,8 @@ function ownCounterEntry(name: string, payload: unknown, botId: string | undefin
 /**
  * Webhook messages wait for the server's buckets and the bill guard. Posts also wait for their own switch, which is kept in memory, so
  * while the switch is off a webhook's post costs no backend call and no read. A channel the backend answered excluded is remembered
- * until the next logs change, so a webhook there spends neither a token nor a backend call
+ * until the next logs change, so a webhook there spends neither a token nor a backend call.
+ * Active category and event routes are cached in RAM so unrouted gateway events drop before projection, REST reads or Convex calls
  */
 export function createMetadataGatewayAdmission(
     store: MetadataLogsStore,
@@ -51,6 +146,7 @@ export function createMetadataGatewayAdmission(
 ) {
     const observation = createMetadataObservationSession()
     const excludedWebhookChannels = new Map<string, true>()
+    const voiceStates = new Map<string, TrackedVoiceState>()
     // A recheck starts a new generation, so a disabled answer to an admission sent before it cannot pause admission again
     let lastFailureAt = -Infinity,
         failures = 0,
@@ -62,13 +158,57 @@ export function createMetadataGatewayAdmission(
         // What the last answer said of message events and webhook posts. Unknown until one answers, so a webhook's edit or
         // deletion asks once and then costs nothing while message events are not logged
         messagesLogged: boolean | undefined,
-        webhookPosts = false
+        webhookPosts = false,
+        routing: GatewayRoutingManifest | undefined,
+        lastUnroutedRecheckAt = -Infinity
+
+    // The backend says whether this server's message events reach a log channel and returns the active routing manifest.
+    // An answer to a read sent before a later recheck says nothing about the settings the recheck follows, so only the latest read decides
+    const readMessages = (client: Client, failed: "forget" | "keep") =>
+        Effect.gen(function* () {
+            known = client
+            const asked = generation
+            const result = yield* store
+                .work({ serverId, operation: { type: "messages" } })
+                .pipe(Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.void)))
+            if (asked !== generation) return
+            if (result?.type === "messages") {
+                messageRevisionsOf(client).keepText(serverId, result.logged)
+                messagesLogged = result.logged
+                webhookPosts = result.webhookPosts
+                if (result.enabled !== undefined && result.activeCategories !== undefined) {
+                    const fetchedAt = yield* Clock.currentTimeMillis
+                    routing = {
+                        enabled: result.enabled,
+                        configRevision: result.configRevision ?? 0,
+                        activeCategories: new Set(result.activeCategories),
+                        enabledEvents: new Set(result.enabledEvents ?? []),
+                        disabledEvents: new Set(result.disabledEvents ?? []),
+                        fetchedAt,
+                    }
+                    if (!isVoiceRouted(routing)) voiceStates.clear()
+                }
+            } else if (failed === "forget") messageRevisionsOf(client).keepText(serverId, false)
+        })
+
+    const refreshIfStale = (client: Client, now: number) =>
+        routing && now - routing.fetchedAt > METADATA_ROUTING_TTL_MS ? readMessages(client, "keep") : Effect.void
+
+    const handleUnroutedResponse = (client: Client, now: number) => {
+        if (now - lastUnroutedRecheckAt < UNROUTED_RECHECK_COOLDOWN_MS) return Effect.void
+        lastUnroutedRecheckAt = now
+        return readMessages(client, "keep")
+    }
+
     // previous is what the bot last knew of a changed or deleted resource or message, so a record can name what changed
     const admit = (name: string, payload: unknown, client: Client, previous?: MetadataPrevious) =>
         Effect.gen(function* () {
             known = client
             const now = yield* Clock.currentTimeMillis
             if (now < offUntil) return
+            yield* refreshIfStale(client, now)
+            // Layer 2 RAM short-circuit BEFORE any REST calls, projection, or Convex HTTP calls
+            if (routing && !canGatewayNameRoute(routing, name, payload)) return
             const asked = generation
             const botId = yield* readAuthenticatedBotId(client).pipe(Effect.catch(() => Effect.succeed(undefined)))
             if (ownCounterEntry(name, payload, botId)) return
@@ -94,6 +234,8 @@ export function createMetadataGatewayAdmission(
             })
             if (
                 !projected ||
+                (routing &&
+                    !isGatewayEventRouted(routing, projected.category, projected.type, projected.auditAction)) ||
                 (projected.category === "messages" &&
                     (now < messagesOffUntil ||
                         (projected.type.startsWith("webhook-message-") && messagesLogged === false)))
@@ -133,11 +275,16 @@ export function createMetadataGatewayAdmission(
                 yield* notify()
             } else if (webhookKey && result.reason === "excluded" && asked === generation) {
                 remember(excludedWebhookChannels, webhookKey, true)
+            } else if (result.reason === "unrouted" && asked === generation) {
+                yield* handleUnroutedResponse(client, now)
             } else if ((result.reason === "disabled" || result.reason === "messages-off") && asked === generation) {
                 memory.keepText(serverId, false)
                 messagesLogged = false
-                if (result.reason === "disabled") offUntil = now + METADATA_OFF_RECHECK_MS
-                else messagesOffUntil = now + METADATA_OFF_RECHECK_MS
+                if (result.reason === "disabled") {
+                    offUntil = now + METADATA_OFF_RECHECK_MS
+                    if (routing) routing = { ...routing, enabled: false }
+                    voiceStates.clear()
+                } else messagesOffUntil = now + METADATA_OFF_RECHECK_MS
             }
         }).pipe(
             Effect.catchCause((cause) => {
@@ -149,6 +296,7 @@ export function createMetadataGatewayAdmission(
                     lastFailureAt = now
                     const count = failures
                     failures = 0
+                    if (routing && !isGatewayEventRouted(routing, "operations", "admission-failure")) return
                     const scope = observation(serverId, now)
                     yield* store
                         .admit({
@@ -170,33 +318,77 @@ export function createMetadataGatewayAdmission(
                 })
             }),
         )
-    // The backend says whether this server's message events reach a log channel, and the memory keeps or forgets the
-    // server's message text by that answer. An answer to a read sent before a later recheck says nothing about the settings
-    // the recheck follows, so only the latest read decides
-    const readMessages = (client: Client, failed: "forget" | "keep") =>
+
+    const voiceSnapshot = (snapshot: VoiceStateSnapshot, client: Client) =>
+        Effect.sync(() => {
+            known = client
+            if (snapshot.guildId !== serverId) return
+            if (!routing || !isVoiceRouted(routing)) {
+                voiceStates.clear()
+                return
+            }
+            voiceStates.clear()
+            for (const state of snapshot.voiceStates) {
+                if (state.channelId) {
+                    voiceStates.set(state.userId, {
+                        channelId: state.channelId,
+                        isMuted: state.isMuted,
+                        isDeafened: state.isDeafened,
+                    })
+                }
+            }
+        })
+
+    const voiceState = (state: VoiceState, client: Client) =>
         Effect.gen(function* () {
             known = client
+            if (state.guildId !== serverId) return
+            const now = yield* Clock.currentTimeMillis
+            if (now < offUntil) return
+            yield* refreshIfStale(client, now)
+            // Opt-in voice: zero RAM and zero Convex calls while voice is unrouted
+            if (!routing || !isVoiceRouted(routing)) {
+                if (voiceStates.size > 0) voiceStates.clear()
+                return
+            }
+            const previous = voiceStates.get(state.userId)
+            if (state.channelId === null) voiceStates.delete(state.userId)
+            else
+                voiceStates.set(state.userId, {
+                    channelId: state.channelId,
+                    isMuted: state.isMuted,
+                    isDeafened: state.isDeafened,
+                })
+            const scope = observation(serverId, now)
+            const event = projectVoiceMetadataEvent(previous, state, scope)
+            if (!event || !isGatewayEventRouted(routing, "voice", event.type)) return
             const asked = generation
-            const result = yield* store
-                .work({ serverId, operation: { type: "messages" } })
-                .pipe(Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.void)))
-            if (asked !== generation) return
-            if (result?.type === "messages") {
-                messageRevisionsOf(client).keepText(serverId, result.logged)
-                messagesLogged = result.logged
-                webhookPosts = result.webhookPosts
-            } else if (failed === "forget") messageRevisionsOf(client).keepText(serverId, false)
-        })
+            const result = yield* store.admit({ serverId, event })
+            if (result.admitted) yield* notify()
+            else if (result.reason === "unrouted" && asked === generation) yield* handleUnroutedResponse(client, now)
+            else if (result.reason === "disabled" && asked === generation) {
+                offUntil = now + METADATA_OFF_RECHECK_MS
+                routing = { ...routing, enabled: false }
+                voiceStates.clear()
+            }
+        }).pipe(Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)))
+
     return Object.assign(admit, {
         /** What a webhook posted, when its switch is on. The bucket and the bill guard are asked with the other webhook events */
         webhookPost: (message: Message, client: Client) =>
             Effect.suspend(() =>
                 !webhookPosts || messagesLogged === false ? Effect.void : admit("messageCreate", message, client),
             ),
-        // At a server's start the first edit already shows its earlier text where message events are logged. A failed
-        // read keeps nothing, and the first admitted message event starts keeping it
+        voiceSnapshot,
+        voiceState,
+        voiceClear: () =>
+            Effect.sync(() => {
+                voiceStates.clear()
+            }),
+        // At a server's start the first edit already shows its earlier text where message events are logged and caches the routing manifest.
+        // A failed read keeps nothing, and the first admitted message event starts keeping it
         start: (client: Client) => readMessages(client, "forget"),
-        // A logs change ends the pauses at once and asks the backend again whether message events are logged. Text kept
+        // A logs change ends the pauses at once and asks the backend again for the updated routing manifest. Text kept
         // before stays unless the answer says they are not, and a failed read changes nothing
         recheck: () =>
             Effect.suspend(() => {

@@ -1,22 +1,26 @@
 import {
     MetadataConfigurationOperation,
+    auditActionCategory,
+    metadataGroupCategories,
     metadataTypes,
     sameMetadataLogBinding,
     type MetadataLogsBinding,
+    type MetadataLogsCategory,
     type MetadataLogsContext,
     type MetadataLogsCounters,
     type MetadataLogsDelivery,
     type MetadataLogsEvent,
+    type MetadataLogsEventRoute,
+    type MetadataLogsEventSelector,
     type MetadataLogsRecord,
+    type MetadataLogsRoute,
     type MetadataLogsSettings,
 } from "@neonflux/contracts/metadata-logs"
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { cleanupAdmin, cleanupAuthority, cleanupAutomation } from "./cleanupStore.ts"
 import {
-    metadataCategories,
     metadataContext,
-    metadataEvent,
     metadataNumber,
     metadataPresentation,
     metadataSourceKey,
@@ -25,16 +29,23 @@ import {
     METADATA_RETENTION,
 } from "./metadataLogsDomain.ts"
 import { canonicalJson, decode, fail, integer, type AuditActor } from "./validation.ts"
-import { auditedChange } from "./auditLog.ts"
+import { auditedChange, type RecordAuditOptions } from "./auditLog.ts"
 import { configurationScopes } from "./configurationScope.ts"
 import {
     deleteScopeFieldRevisions,
     recordScopeFieldRevisions,
     sourceFromAuditActor,
 } from "./configurationScopeRevisions.ts"
+import { defaultSettings as defaultModerationSettings } from "./moderationDomain.ts"
 import { wakeMetadataDeliveries } from "./metadataLogsWork.ts"
 
 export type { MetadataConfigurationOperation } from "@neonflux/contracts/metadata-logs"
+
+export type MetadataFallbackDestination = {
+    channelId: string
+    ownerId: string
+    routeRevision: number
+}
 
 export type MetadataRead = MutationCtx | QueryCtx
 export const readMetadataSettings = (ctx: MetadataRead, serverId: string) =>
@@ -50,9 +61,83 @@ export const emptyMetadataCategories = () => ({
     settings: 0,
     operations: 0,
     security: 0,
+    moderation: 0,
+    voice: 0,
 })
-export const defaultMetadataRoutes = () =>
-    metadataCategories.map((category) => ({ category, enabled: false, revision: 1 }))
+export function normalizeMetadataCategories(
+    counts?: Partial<Record<MetadataLogsCategory, number>> | null,
+): MetadataLogsCounters["categories"] {
+    return {
+        membership: counts?.membership ?? 0,
+        resources: counts?.resources ?? 0,
+        messages: counts?.messages ?? 0,
+        audit: counts?.audit ?? 0,
+        settings: counts?.settings ?? 0,
+        operations: counts?.operations ?? 0,
+        security: counts?.security ?? 0,
+        moderation: counts?.moderation ?? 0,
+        voice: counts?.voice ?? 0,
+    }
+}
+export const defaultMetadataRoutes = (): MetadataLogsRoute[] =>
+    metadataGroupCategories.map((category) => ({ category, enabled: false, revision: 1 }))
+
+/**
+ * Normalizes stored routes into the 8 grouped categories. If a legacy row or backup archive has an enabled "audit"
+ * route without an explicit "audit-entry" override, synthesizes an "audit-entry" catchall override losslessly
+ */
+export function normalizeMetadataRoutes(
+    rawRoutes: readonly MetadataLogsRoute[] | undefined,
+    rawEventRoutes: readonly MetadataLogsEventRoute[] | undefined,
+): { routes: MetadataLogsRoute[]; eventRoutes: MetadataLogsEventRoute[] } {
+    const byCategory = new Map((rawRoutes ?? []).map((route) => [route.category, route]))
+    const routes: MetadataLogsRoute[] = metadataGroupCategories.map(
+        (category) => byCategory.get(category) ?? { category, enabled: false, revision: 1 },
+    )
+    const eventRoutes: MetadataLogsEventRoute[] = [...(rawEventRoutes ?? [])]
+    const legacyAudit = byCategory.get("audit")
+    if (
+        legacyAudit?.enabled &&
+        legacyAudit.channelId &&
+        legacyAudit.ownerId &&
+        !eventRoutes.some((route) => route.eventType === "audit-entry")
+    ) {
+        eventRoutes.push({
+            eventType: "audit-entry",
+            revision: legacyAudit.revision,
+            enabled: true,
+            channelId: legacyAudit.channelId,
+            ownerId: legacyAudit.ownerId,
+        })
+    }
+    return { routes, eventRoutes }
+}
+
+/**
+ * Resolves the effective route for an event using 4-step precedence:
+ * 1. Specific override (audit-entry:<N>)
+ * 2. Event override (event.type, including audit-entry catchall and synthesized legacy audit)
+ * 3. Natural grouped category (auditActionCategory for audit entries, event.category otherwise)
+ */
+export function resolveMetadataRoute(
+    settings: Pick<MetadataLogsSettings, "routes" | "eventRoutes">,
+    event: Pick<MetadataLogsEvent, "category" | "type" | "auditAction">,
+): { route: MetadataLogsRoute | MetadataLogsEventRoute | undefined; routeEventType?: MetadataLogsEventSelector } {
+    const specific =
+        event.auditAction === undefined
+            ? undefined
+            : settings.eventRoutes.find((r) => r.eventType === `audit-entry:${event.auditAction}`)
+    if (specific) return { route: specific, routeEventType: specific.eventType }
+    const typed = settings.eventRoutes.find((r) => r.eventType === event.type)
+    if (typed) return { route: typed, routeEventType: typed.eventType }
+    const groupCategory =
+        event.category === "audit" && event.auditAction !== undefined
+            ? auditActionCategory(event.auditAction)
+            : event.category
+    const route = settings.routes.find((r) => r.category === groupCategory)
+    return { route }
+}
+
 export async function metadataState(ctx: MutationCtx, serverId: string) {
     const old = await readMetadataSettings(ctx, serverId)
     if (old) return old
@@ -80,12 +165,13 @@ export async function metadataState(ctx: MutationCtx, serverId: string) {
     return (await ctx.db.get(id))!
 }
 export function publicMetadataSettings(row: Doc<"metadataLogSettings"> | null): MetadataLogsSettings {
+    const { routes, eventRoutes } = normalizeMetadataRoutes(row?.routes, row?.eventRoutes)
     return {
         enabled: row?.enabled ?? false,
         revision: row?.revision ?? 1,
         configRevision: row?.configRevision ?? 0,
-        routes: row?.routes ?? defaultMetadataRoutes(),
-        eventRoutes: row?.eventRoutes ?? [],
+        routes,
+        eventRoutes,
         // A new server starts with every channel, and an older row without the choice keeps its list
         allChannels: row ? (row.allChannels ?? false) : true,
         webhookPosts: row?.webhookPosts ?? false,
@@ -95,6 +181,99 @@ export function publicMetadataSettings(row: Doc<"metadataLogSettings"> | null): 
         capacity: METADATA_CAPACITY,
         retentionMs: METADATA_RETENTION,
         suppressed: row?.suppressed ?? 0,
+    }
+}
+
+/** Whether a given category (or specific eventType override) currently routes to an active channel */
+export async function isMetadataRouteActive(
+    ctx: MetadataRead,
+    serverId: string,
+    category: MetadataLogsCategory,
+    eventType?: MetadataLogsEventSelector,
+): Promise<boolean> {
+    const row = await readMetadataSettings(ctx, serverId)
+    if (!row?.enabled) return false
+    const settings = publicMetadataSettings(row)
+    if (eventType) {
+        const override = settings.eventRoutes.find((r) => r.eventType === eventType)
+        if (override) return Boolean(override.enabled && override.channelId && override.ownerId)
+    }
+    const route = settings.routes.find((r) => r.category === category)
+    return Boolean(route?.enabled && route.channelId && route.ownerId)
+}
+
+/**
+ * Resolves where moderation cases should be delivered:
+ * - "bus" when metadata logs are enabled and the Moderation route (or mod-case override) is active
+ * - "legacy" fallback when moderationSettings.config.logChannelId is set and mod-case was not explicitly disabled
+ * - null when unrouted or explicitly disabled
+ */
+export async function resolveModerationLogChannel(
+    ctx: MetadataRead,
+    serverId: string,
+): Promise<
+    | {
+          mode: "bus"
+          channelId: string
+          ownerId: string
+          routeRevision: number
+          routeEventType?: MetadataLogsEventSelector
+      }
+    | { mode: "legacy"; channelId: string }
+    | null
+> {
+    const [metaRow, modRow] = await Promise.all([
+        readMetadataSettings(ctx, serverId),
+        ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+    ])
+    if (metaRow?.enabled) {
+        const settings = publicMetadataSettings(metaRow)
+        const eventRoute = settings.eventRoutes.find((r) => r.eventType === "mod-case")
+        if (eventRoute) {
+            if (eventRoute.enabled && eventRoute.channelId && eventRoute.ownerId) {
+                return {
+                    mode: "bus",
+                    channelId: eventRoute.channelId,
+                    ownerId: eventRoute.ownerId,
+                    routeRevision: eventRoute.revision,
+                    routeEventType: "mod-case",
+                }
+            }
+            return null
+        }
+        const modRoute = settings.routes.find((r) => r.category === "moderation")
+        if (modRoute?.enabled && modRoute.channelId && modRoute.ownerId) {
+            return {
+                mode: "bus",
+                channelId: modRoute.channelId,
+                ownerId: modRoute.ownerId,
+                routeRevision: modRoute.revision,
+            }
+        }
+    }
+    const legacy = modRow?.config.logChannelId ?? null
+    return legacy ? { mode: "legacy", channelId: legacy } : null
+}
+
+async function syncModerationLogChannel(ctx: MutationCtx, serverId: string, channelId: string | null) {
+    const modRow = await ctx.db
+        .query("moderationSettings")
+        .withIndex("by_server", (q) => q.eq("serverId", serverId))
+        .unique()
+    if (modRow) {
+        if (modRow.config.logChannelId !== channelId) {
+            await ctx.db.patch(modRow._id, { config: { ...modRow.config, logChannelId: channelId } })
+        }
+    } else if (channelId !== null) {
+        await ctx.db.insert("moderationSettings", {
+            serverId,
+            config: { ...defaultModerationSettings(), logChannelId: channelId },
+            nextCaseNo: 1,
+            nextAppealNo: 1,
+        })
     }
 }
 export function publicMetadataRecord(row: Doc<"metadataLogRecords">): MetadataLogsRecord {
@@ -217,15 +396,16 @@ export function metadataRelease(releases: Map<string, MetadataCounterRelease>, s
 export async function applyMetadataReleases(ctx: MutationCtx, releases: Map<string, MetadataCounterRelease>) {
     for (const [serverId, r] of releases) {
         const state = await metadataState(ctx, serverId)
+        const baseCategories = normalizeMetadataCategories(state.categories)
         await ctx.db.patch(state._id, {
             retained: Math.max(0, state.retained - r.retained),
             receipts: Math.max(0, state.receipts - r.receipts),
             categories: Object.fromEntries(
-                Object.entries(state.categories).map(([category, n]) => [
+                Object.entries(baseCategories).map(([category, n]) => [
                     category,
                     Math.max(0, n - (r.categories[category] ?? 0)),
                 ]),
-            ) as typeof state.categories,
+            ) as MetadataLogsCounters["categories"],
             ...nonNegative({
                 queued: state.queued - r.deliveries.queued,
                 reserved: state.reserved - r.deliveries.reserved,
@@ -284,11 +464,12 @@ export async function removeMetadataAuthor(ctx: MutationCtx, link: Doc<"metadata
 }
 /** The member a record is about, whom member data rights find it by. An audit entry counts for the member it targets,
  * such as a kick, a ban or a nickname or role change, and never for whoever made the change, as with moderation cases.
- * Security alert records, such as a possible impersonation, are security records and stay out like the watchlist */
+ * Voice activity records count for the member. Security alerts and moderation records stay out of member-driven deletion */
 const recordMember = (event: MetadataLogsEvent) =>
     event.category === "messages"
         ? event.details?.authorId
         : event.category === "membership" ||
+            event.category === "voice" ||
             (event.category === "audit" && event.auditAction! >= 20 && event.auditAction! <= 27)
           ? event.resourceIds[0]
           : undefined
@@ -313,28 +494,52 @@ export async function admitMetadata(
     serverId: string,
     event: MetadataLogsEvent,
     forceEnabled = false,
+    fallbackDestination?: MetadataFallbackDestination,
 ): Promise<import("@neonflux/contracts/metadata-logs").MetadataLogsAdmitResult> {
     const old = await ctx.db
         .query("metadataLogRecords")
         .withIndex("by_source", (q) => q.eq("serverId", serverId).eq("sourceKey", metadataSourceKey(event)))
         .unique()
     if (old) return { admitted: false, duplicate: true, reason: "duplicate" }
-    let state = await metadataState(ctx, serverId)
+    const existingRow = await readMetadataSettings(ctx, serverId)
+    if (!existingRow && (!forceEnabled || !fallbackDestination))
+        return { admitted: false, duplicate: false, reason: "disabled" }
+    const normalized = publicMetadataSettings(existingRow)
     const now = Date.now()
-    if (!state.enabled && !forceEnabled) return { admitted: false, duplicate: false, reason: "disabled" }
-    const eventRoute =
-            (event.auditAction === undefined
-                ? undefined
-                : state.eventRoutes.find((r) => r.eventType === `audit-entry:${event.auditAction}`)) ??
-            state.eventRoutes.find((r) => r.eventType === event.type),
-        route = eventRoute ?? state.routes.find((r) => r.category === event.category)!
+    if (!normalized.enabled && !forceEnabled) return { admitted: false, duplicate: false, reason: "disabled" }
     // No channel logs messages, or no message event goes to a log channel, so the bot can stop asking for a while.
     // Message records hold member text, which is kept only when it is posted
-    if (event.category === "messages" && !metadataMessagesRouted(state))
+    if (event.category === "messages" && !metadataMessagesRouted(normalized))
         return { admitted: false, duplicate: false, reason: "messages-off" }
     // A webhook post that the bot sent before its switch turned off
-    if (event.type === "webhook-message-create" && !state.webhookPosts)
+    if (event.type === "webhook-message-create" && !normalized.webhookPosts)
         return { admitted: false, duplicate: false, reason: "excluded" }
+    const { route, routeEventType } = resolveMetadataRoute(normalized, event)
+    const destination =
+        route?.enabled && route.channelId && route.ownerId
+            ? {
+                  channelId: route.channelId,
+                  ownerId: route.ownerId,
+                  routeRevision: route.revision,
+                  routeEventType,
+              }
+            : forceEnabled && fallbackDestination
+              ? {
+                    channelId: fallbackDestination.channelId,
+                    ownerId: fallbackDestination.ownerId,
+                    routeRevision: fallbackDestination.routeRevision,
+                    routeEventType: undefined,
+                }
+              : null
+    // Hard backend gate: unrouted events drop immediately with zero database writes and without patching suppressed
+    if (!destination) {
+        return {
+            admitted: false,
+            duplicate: false,
+            reason: "unrouted",
+        }
+    }
+    let state = existingRow ?? (await metadataState(ctx, serverId))
     if (event.category === "messages" && event.channelId) {
         // A message in a thread counts as in its parent channel too, so a ticket's or log destination's threads stay private
         const channels = event.parentChannelId ? [event.channelId, event.parentChannelId] : [event.channelId]
@@ -356,13 +561,12 @@ export async function admitMetadata(
         }
         const listed = (list: readonly (string | null | undefined)[]) => channels.some((id) => list.includes(id))
         if (
-            listed(state.excludedChannelIds) ||
-            listed([...state.routes, ...state.eventRoutes].map((r) => r.channelId)) ||
+            listed(normalized.excludedChannelIds) ||
+            listed([...normalized.routes, ...normalized.eventRoutes].map((r) => r.channelId)) ||
             retainedDestination ||
             listed([moderation?.config.logChannelId]) ||
             ticket ||
-            (!state.allChannels && !listed(state.messageChannelIds)) ||
-            !route.enabled ||
+            (!normalized.allChannels && !listed(normalized.messageChannelIds)) ||
             event.authorBot === true ||
             event.privateChannel !== false
         ) {
@@ -385,20 +589,17 @@ export async function admitMetadata(
     }
     const recordNo = state.nextRecordNo
     if (!Number.isSafeInteger(recordNo + 1)) fail(503, "Metadata sequence exhausted")
-    const delivery: MetadataLogsDelivery | null =
-        route.enabled && route.channelId && route.ownerId
-            ? {
-                  recordNo,
-                  routeRevision: route.revision,
-                  moduleRevision: state.revision,
-                  generation: 1,
-                  channelId: route.channelId,
-                  ownerId: route.ownerId,
-                  ...(eventRoute ? { routeEventType: eventRoute.eventType } : {}),
-                  state: "queued",
-                  nextCheckAt: now,
-              }
-            : null
+    const delivery: MetadataLogsDelivery = {
+        recordNo,
+        routeRevision: destination.routeRevision,
+        moduleRevision: state.revision,
+        generation: 1,
+        channelId: destination.channelId,
+        ownerId: destination.ownerId,
+        ...(destination.routeEventType ? { routeEventType: destination.routeEventType } : {}),
+        state: "queued",
+        nextCheckAt: now,
+    }
     const member = recordMember(event)
     const id = await ctx.db.insert("metadataLogRecords", {
         serverId,
@@ -409,18 +610,18 @@ export async function admitMetadata(
         admittedAt: now,
         expiresAt: now + METADATA_RETENTION,
         presentation: metadataPresentation(recordNo, event, serverId),
-        ...(delivery ? {} : { cleanupAt: now + METADATA_RETENTION }),
         delivery,
-        actionable: delivery !== null,
+        actionable: true,
         nextCheckAt: now,
     })
     for (const author of event.details?.authors ?? [])
         await ctx.db.insert("metadataLogAuthors", { serverId, recordNo, userId: author.userId, count: author.count })
+    const counts = normalizeMetadataCategories(state.categories)
     await ctx.db.patch(state._id, {
         retained: state.retained + 1,
         nextRecordNo: recordNo + 1,
-        categories: { ...state.categories, [event.category]: state.categories[event.category] + 1 },
-        queued: state.queued + (delivery ? 1 : 0),
+        categories: { ...counts, [event.category]: counts[event.category] + 1 },
+        queued: state.queued + 1,
         ...(event.category === "operations" ? { operationNextAt: now + 60000 } : {}),
     })
     return { admitted: true, duplicate: false, record: publicMetadataRecord((await ctx.db.get(id))!) }
@@ -446,7 +647,7 @@ export async function metadataCounters(ctx: MetadataRead, serverId: string): Pro
         activeTicketSlots,
         retainedModerationCases,
         retainedMetadataRecords: state?.retained ?? 0,
-        categories: state?.categories ?? emptyMetadataCategories(),
+        categories: normalizeMetadataCategories(state?.categories),
         queued: state?.queued ?? 0,
         reserved: state?.reserved ?? 0,
         failed: state?.failed ?? 0,
@@ -497,27 +698,6 @@ export async function metadataReceipt(
         acceptedMessageId: identity.messageId,
     })
     return true
-}
-export async function metadataSettingsEvent(
-    ctx: MutationCtx,
-    identity: { serverId: string; messageId: string },
-    actorId: string | null,
-    scope: "moderation" | "metadata" | "security",
-    changedFields: string[],
-    forceEnabled = false,
-) {
-    const event: MetadataLogsEvent = {
-        category: "settings",
-        type: "settings-change",
-        source: { kind: "settings", messageId: identity.messageId, scope },
-        observedAt: Date.now(),
-        actor: actorId ? { kind: "configuration", userId: actorId } : { kind: "unknown" },
-        resourceIds: [],
-        changedFields,
-        count: 1,
-        outcome: "accepted",
-    }
-    return admitMetadata(ctx, identity.serverId, metadataEvent(event, true), forceEnabled)
 }
 export async function metadataCoreReceipt(
     ctx: MutationCtx,
@@ -576,6 +756,7 @@ export const metadataConfigurationOperation = (value: unknown): MetadataConfigur
     decode(MetadataConfigurationOperation, value)
 
 export function metadataConfigurationCritical(op: MetadataConfigurationOperation) {
+    if (op.type === "routes-batch") return op.enabled !== true && op.routes.every((route) => !route.enabled)
     return (
         op.type === "clear" ||
         op.type === "event-clear" ||
@@ -584,14 +765,33 @@ export function metadataConfigurationCritical(op: MetadataConfigurationOperation
     )
 }
 
+export type MetadataApplyExtras = {
+    recipientOwners?: Record<string, MetadataLogsContext> | undefined
+    resolvedOwnerId?: string | undefined
+}
+
 /** Chat and the website both change logging here, which records each change in the audit log */
-export function applyMetadataConfiguration(
+export async function applyMetadataConfiguration(
     ctx: MutationCtx,
     serverId: string,
     actor: AuditActor,
     operation: unknown,
     recipientOwner?: unknown,
+    extras?: MetadataApplyExtras,
 ) {
+    const before = publicMetadataSettings(await readMetadataSettings(ctx, serverId))
+    const beforeSettingsRoute = before.routes.find((route) => route.category === "settings")
+    const auditOptions: RecordAuditOptions | undefined =
+        before.enabled && beforeSettingsRoute?.enabled && beforeSettingsRoute.channelId && beforeSettingsRoute.ownerId
+            ? {
+                  forceEnabled: true,
+                  fallbackDestination: {
+                      channelId: beforeSettingsRoute.channelId,
+                      ownerId: beforeSettingsRoute.ownerId,
+                      routeRevision: beforeSettingsRoute.revision,
+                  },
+              }
+            : undefined
     return auditedChange(
         ctx,
         serverId,
@@ -600,20 +800,12 @@ export function applyMetadataConfiguration(
         operation,
         async () => publicMetadataSettings(await readMetadataSettings(ctx, serverId)),
         async () => {
-            const result = await applyMetadata(ctx, serverId, operation, recipientOwner)
+            const result = await applyMetadata(ctx, serverId, operation, recipientOwner, extras)
             const op = metadataConfigurationOperation(operation)
             if (op.type === "event-clear") {
                 await deleteScopeFieldRevisions(ctx, serverId, "metadata", `event-route:${op.eventType}`)
             } else {
                 const scopes = configurationScopes("metadata", op)
-                const keys =
-                    op.type === "channels"
-                        ? ["allChannels", "messageChannelIds", "excludedChannelIds"]
-                        : op.type === "route" || op.type === "clear"
-                          ? ["enabled", "channelId", "ownerId"]
-                          : op.type === "event-route"
-                            ? ["mode", "channelId", "ownerId"]
-                            : result.changedFields
                 const fieldActor = {
                     actorId: actor.userId,
                     ...(actor.name ? { actorName: actor.name } : {}),
@@ -621,6 +813,18 @@ export function applyMetadataConfiguration(
                     at: Date.now(),
                 }
                 for (const scopeKey of scopes) {
+                    const keys =
+                        op.type === "channels"
+                            ? ["allChannels", "messageChannelIds", "excludedChannelIds"]
+                            : op.type === "route" || op.type === "clear"
+                              ? ["enabled", "channelId", "ownerId"]
+                              : op.type === "event-route"
+                                ? ["mode", "channelId", "ownerId"]
+                                : op.type === "routes-batch"
+                                  ? scopeKey === "settings"
+                                      ? ["enabled"]
+                                      : ["enabled", "channelId", "ownerId"]
+                                  : result.changedFields
                     await recordScopeFieldRevisions(
                         ctx,
                         serverId,
@@ -634,22 +838,47 @@ export function applyMetadataConfiguration(
             }
             return result
         },
+        auditOptions,
     )
 }
 /** Caller authorization is separate from the genuine native authority of a route owner */
-async function applyMetadata(ctx: MutationCtx, serverId: string, operation: unknown, recipientOwner?: unknown) {
+async function applyMetadata(
+    ctx: MutationCtx,
+    serverId: string,
+    operation: unknown,
+    recipientOwner?: unknown,
+    extras?: MetadataApplyExtras,
+) {
     const op = metadataConfigurationOperation(operation),
         state = await metadataState(ctx, serverId),
+        { routes: normalizedRoutes, eventRoutes: normalizedEventRoutes } = normalizeMetadataRoutes(
+            state.routes,
+            state.eventRoutes,
+        ),
         configRevision = integer(state.configRevision + 1, 1, Number.MAX_SAFE_INTEGER)
     const changedFields: string[] = []
+    let woke = false
     if (op.type === "module" || op.type === "channels" || op.type === "webhook-posts") {
         if (state.revision !== op.expectedRevision) fail(409, "Metadata module revision changed")
         const revision = metadataNumber(state.revision + 1)
         if (op.type === "module") {
-            await ctx.db.patch(state._id, { enabled: op.enabled, revision, configRevision })
+            await ctx.db.patch(state._id, {
+                enabled: op.enabled,
+                revision,
+                configRevision,
+                routes: normalizedRoutes,
+                eventRoutes: normalizedEventRoutes,
+            })
             changedFields.push("enabled")
+            woke = op.enabled
         } else if (op.type === "webhook-posts") {
-            await ctx.db.patch(state._id, { webhookPosts: op.enabled, revision, configRevision })
+            await ctx.db.patch(state._id, {
+                webhookPosts: op.enabled,
+                revision,
+                configRevision,
+                routes: normalizedRoutes,
+                eventRoutes: normalizedEventRoutes,
+            })
             changedFields.push("webhookPosts")
         } else {
             await ctx.db.patch(state._id, {
@@ -658,65 +887,169 @@ async function applyMetadata(ctx: MutationCtx, serverId: string, operation: unkn
                 excludedChannelIds: op.excludedChannelIds,
                 revision,
                 configRevision,
+                routes: normalizedRoutes,
+                eventRoutes: normalizedEventRoutes,
             })
             changedFields.push("messageChannelIds", "excludedChannelIds")
         }
-    } else if (op.type === "route" || op.type === "clear") {
-        const routes = state.routes,
-            route = routes.find((r) => r.category === op.category)!
-        if (route.revision !== op.expectedRevision) fail(409, "Metadata route revision changed")
-        let next: typeof route
-        if (op.type === "clear")
-            next = { category: op.category, enabled: false, revision: metadataNumber(route.revision + 1) }
-        else {
-            const recipient = metadataContext(recipientOwner)
-            if (!op.enabled && route.channelId === op.channelId && route.ownerId === op.ownerId) {
-                await metadataAdmin(ctx, serverId, recipient, true)
-                if (recipient.actor.userId !== op.ownerId || recipient.channelId !== op.channelId)
-                    fail(403, "Metadata recipient owner mismatch")
-            } else await metadataAuthority(ctx, serverId, recipient, op.channelId, op.ownerId)
-            next = {
-                category: op.category,
-                enabled: op.enabled,
-                revision: metadataNumber(route.revision + 1),
-                channelId: op.channelId,
-                ownerId: op.ownerId,
+    } else if (op.type === "routes-batch") {
+        if (state.configRevision !== op.expectedRevision) fail(409, "Metadata configuration revision changed")
+        const verified = new Set<string>()
+        const nextRoutes = normalizedRoutes.map((route) => {
+            const want = op.routes.find((item) => item.category === route.category)
+            if (!want) return route
+            if (want.enabled) {
+                const ownerId = want.ownerId ?? extras?.resolvedOwnerId
+                if (!ownerId) fail(400, "Metadata route owner required")
+                const same = route.enabled === true && route.channelId === want.channelId && route.ownerId === ownerId
+                return same
+                    ? route
+                    : {
+                          category: route.category,
+                          enabled: true,
+                          revision: metadataNumber(route.revision + 1),
+                          channelId: want.channelId!,
+                          ownerId,
+                      }
             }
-        }
-        await ctx.db.patch(state._id, {
-            routes: routes.map((r) => (r.category === op.category ? next : r)),
-            configRevision,
+            const same = !route.enabled && route.channelId === undefined && route.ownerId === undefined
+            return same
+                ? route
+                : { category: route.category, enabled: false, revision: metadataNumber(route.revision + 1) }
         })
+        for (const want of op.routes) {
+            if (!want.enabled) continue
+            const ownerId = want.ownerId ?? extras?.resolvedOwnerId
+            if (!ownerId) fail(400, "Metadata route owner required")
+            const key = `${want.channelId!}:${ownerId}`
+            if (verified.has(key)) continue
+            const evidence = extras?.recipientOwners?.[want.channelId!] ?? recipientOwner
+            await metadataAuthority(ctx, serverId, metadataContext(evidence), want.channelId!, ownerId)
+            verified.add(key)
+        }
+        const moduleChanged = op.enabled !== undefined && op.enabled !== state.enabled
+        const nextEnabled = op.enabled ?? state.enabled
+        await ctx.db.patch(state._id, {
+            enabled: nextEnabled,
+            revision: moduleChanged ? metadataNumber(state.revision + 1) : state.revision,
+            configRevision,
+            routes: nextRoutes,
+            eventRoutes: normalizedEventRoutes,
+        })
+        if (op.syncModerationLogChannel !== false) {
+            const modWant = op.routes.find((item) => item.category === "moderation")
+            if (modWant) await syncModerationLogChannel(ctx, serverId, modWant.enabled ? modWant.channelId! : null)
+        }
+        if (op.enabled !== undefined) changedFields.push("enabled")
         changedFields.push("route")
+        woke = op.enabled === true || op.routes.some((route) => route.enabled)
+    } else if (op.type === "route" || op.type === "clear") {
+        // Backward compatibility for legacy "audit" category writes -> routes to the "audit-entry" catchall override
+        if (op.category === "audit") {
+            const legacyAudit = state.routes.find((r) => r.category === "audit")
+            const existingOverride = normalizedEventRoutes.find((r) => r.eventType === "audit-entry")
+            const currentRev = legacyAudit?.revision ?? existingOverride?.revision ?? 1
+            if (currentRev !== op.expectedRevision && state.configRevision !== op.expectedRevision)
+                fail(409, "Metadata route revision changed")
+            if (op.type === "clear") {
+                await ctx.db.patch(state._id, {
+                    routes: normalizedRoutes,
+                    eventRoutes: normalizedEventRoutes.filter((r) => r.eventType !== "audit-entry"),
+                    configRevision,
+                })
+            } else {
+                const ownerId = op.ownerId ?? extras?.resolvedOwnerId
+                if (!ownerId) fail(400, "Metadata route owner required")
+                const recipient = metadataContext(recipientOwner)
+                if (op.enabled) await metadataAuthority(ctx, serverId, recipient, op.channelId, ownerId)
+                else {
+                    await metadataAdmin(ctx, serverId, recipient, true)
+                    if (recipient.actor.userId !== ownerId || recipient.channelId !== op.channelId)
+                        fail(403, "Metadata recipient owner mismatch")
+                }
+                const nextOverride: MetadataLogsEventRoute = op.enabled
+                    ? {
+                          eventType: "audit-entry",
+                          enabled: true,
+                          revision: metadataNumber(currentRev + 1),
+                          channelId: op.channelId,
+                          ownerId,
+                      }
+                    : { eventType: "audit-entry", enabled: false, revision: metadataNumber(currentRev + 1) }
+                await ctx.db.patch(state._id, {
+                    routes: normalizedRoutes,
+                    eventRoutes: [...normalizedEventRoutes.filter((r) => r.eventType !== "audit-entry"), nextOverride],
+                    configRevision,
+                })
+                woke = op.enabled
+            }
+            changedFields.push("route")
+        } else {
+            const route = normalizedRoutes.find((r) => r.category === op.category)!
+            if (route.revision !== op.expectedRevision) fail(409, "Metadata route revision changed")
+            let next: MetadataLogsRoute
+            if (op.type === "clear")
+                next = { category: op.category, enabled: false, revision: metadataNumber(route.revision + 1) }
+            else {
+                const ownerId = op.ownerId ?? extras?.resolvedOwnerId
+                if (!ownerId) fail(400, "Metadata route owner required")
+                const recipient = metadataContext(recipientOwner)
+                if (!op.enabled && route.channelId === op.channelId && route.ownerId === ownerId) {
+                    await metadataAdmin(ctx, serverId, recipient, true)
+                    if (recipient.actor.userId !== ownerId || recipient.channelId !== op.channelId)
+                        fail(403, "Metadata recipient owner mismatch")
+                } else await metadataAuthority(ctx, serverId, recipient, op.channelId, ownerId)
+                next = {
+                    category: op.category,
+                    enabled: op.enabled,
+                    revision: metadataNumber(route.revision + 1),
+                    channelId: op.channelId,
+                    ownerId,
+                }
+                woke = op.enabled
+            }
+            await ctx.db.patch(state._id, {
+                routes: normalizedRoutes.map((r) => (r.category === op.category ? next : r)),
+                eventRoutes: normalizedEventRoutes,
+                configRevision,
+            })
+            if (op.category === "moderation") {
+                await syncModerationLogChannel(ctx, serverId, next.enabled && next.channelId ? next.channelId : null)
+            }
+            changedFields.push("route")
+        }
     } else {
         // The shared revision fences removal and recreation without an ABA window
         if (state.configRevision !== op.expectedRevision) fail(409, "Metadata configuration revision changed")
-        const routes = state.eventRoutes
         if (op.type === "event-clear")
             await ctx.db.patch(state._id, {
-                eventRoutes: routes.filter((r) => r.eventType !== op.eventType),
+                routes: normalizedRoutes,
+                eventRoutes: normalizedEventRoutes.filter((r) => r.eventType !== op.eventType),
                 configRevision,
             })
         else {
-            if (op.enabled)
-                await metadataAuthority(ctx, serverId, metadataContext(recipientOwner), op.channelId!, op.ownerId!)
-            else if (recipientOwner !== undefined) fail(400, "Disabled event route has no destination")
-            const next = {
+            const ownerId = op.ownerId ?? extras?.resolvedOwnerId
+            if (op.enabled) {
+                if (!ownerId) fail(400, "Metadata route owner required")
+                await metadataAuthority(ctx, serverId, metadataContext(recipientOwner), op.channelId!, ownerId)
+            } else if (recipientOwner !== undefined) fail(400, "Disabled event route has no destination")
+            const next: MetadataLogsEventRoute = {
                 eventType: op.eventType,
                 enabled: op.enabled,
                 revision: configRevision,
-                ...(op.enabled ? { channelId: op.channelId!, ownerId: op.ownerId! } : {}),
+                ...(op.enabled ? { channelId: op.channelId!, ownerId: ownerId! } : {}),
             }
             await ctx.db.patch(state._id, {
-                eventRoutes: [...routes.filter((r) => r.eventType !== op.eventType), next],
+                routes: normalizedRoutes,
+                eventRoutes: [...normalizedEventRoutes.filter((r) => r.eventType !== op.eventType), next],
                 configRevision,
             })
+            woke = op.enabled
         }
         changedFields.push("route")
     }
     // Turning logging or a route on makes the posts that waited while it was off due again
-    if ((op.type === "module" || op.type === "route" || op.type === "event-route") && op.enabled)
-        await wakeMetadataDeliveries(ctx, serverId)
+    if (woke) await wakeMetadataDeliveries(ctx, serverId)
     return {
         settings: publicMetadataSettings((await ctx.db.get(state._id))!),
         changedFields,
@@ -741,17 +1074,23 @@ export async function replaceMetadataConfiguration(
     },
 ) {
     const state = await metadataState(ctx, serverId),
-        configRevision = integer(state.configRevision + 1, 1, Number.MAX_SAFE_INTEGER)
-    const unchanged = (old: { revision: number }, want: object) => {
-        const { revision: _revision, ...rest } = old
-        return canonicalJson(rest) === canonicalJson(want)
+        configRevision = integer(state.configRevision + 1, 1, Number.MAX_SAFE_INTEGER),
+        current = normalizeMetadataRoutes(state.routes, state.eventRoutes),
+        desired = normalizeMetadataRoutes(
+            next.routes.map((route) => ({ ...route, revision: 1 })),
+            next.eventRoutes.map((route) => ({ ...route, revision: 1 })),
+        )
+    const unchanged = (old: { revision: number }, want: { revision?: number }) => {
+        const { revision: _oldRev, ...a } = old
+        const { revision: _wantRev, ...b } = want
+        return canonicalJson(a) === canonicalJson(b)
     }
-    const routes = state.routes.map((old) => {
-        const want = next.routes.find((route) => route.category === old.category)
+    const routes = current.routes.map((old) => {
+        const want = desired.routes.find((route) => route.category === old.category)
         return !want || unchanged(old, want) ? old : { ...want, revision: metadataNumber(old.revision + 1) }
     })
-    const eventRoutes = next.eventRoutes.map((want) => {
-        const old = state.eventRoutes.find((route) => route.eventType === want.eventType)
+    const eventRoutes = desired.eventRoutes.map((want) => {
+        const old = current.eventRoutes.find((route) => route.eventType === want.eventType)
         return old && unchanged(old, want) ? old : { ...want, revision: configRevision }
     })
     // A backup made before the every-channel choice existed lists its channels
@@ -786,10 +1125,10 @@ export async function replaceMetadataConfiguration(
         after.some((route, i) => route.enabled && !before[i]?.enabled)
     if (
         (next.enabled && !state.enabled) ||
-        turnsOn(state.routes, routes) ||
+        turnsOn(current.routes, routes) ||
         eventRoutes.some(
             (route) =>
-                route.enabled && !state.eventRoutes.some((old) => old.eventType === route.eventType && old.enabled),
+                route.enabled && !current.eventRoutes.some((old) => old.eventType === route.eventType && old.enabled),
         )
     )
         await wakeMetadataDeliveries(ctx, serverId)

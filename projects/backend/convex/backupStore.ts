@@ -18,6 +18,7 @@ import type {
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import type { Doc, Id } from "./_generated/dataModel.js"
 import { BACKUP_RETENTION, backupChannelSemantic, backupHash, canonicalBackupJson } from "./backupDomain.ts"
+import { emitCoalescedConfigLog } from "./auditLog.ts"
 import { memberRecoveries } from "./moderationStore.ts"
 import { fail, object } from "./validation.ts"
 
@@ -89,6 +90,26 @@ export async function backupSetItem(
     counts[item.state] = Math.max(0, (counts[item.state] ?? 0) - 1)
     counts[patch.state] = (counts[patch.state] ?? 0) + 1
     await ctx.db.patch(plan._id, { stateCounts: counts })
+    const pending = (counts.planned ?? 0) + (counts.reserved ?? 0) + (counts.claimed ?? 0)
+    const written = (counts.created ?? 0) + (counts.updated ?? 0) + (counts.deleted ?? 0)
+    if (pending === 0 && written > 0 && !plan.forgotten) {
+        const problems = (counts.failed ?? 0) + (counts.blocked ?? 0) + (counts.conflict ?? 0) + (counts.uncertain ?? 0)
+        const parts = [
+            ...(counts.created ? [`${counts.created} created`] : []),
+            ...(counts.updated ? [`${counts.updated} updated`] : []),
+            ...(counts.deleted ? [`${counts.deleted} deleted`] : []),
+            ...(problems ? [`${problems} ${problems === 1 ? "problem" : "problems"}`] : []),
+            ...(plan.warned ? [`${plan.warned} warned`] : []),
+        ]
+        await emitCoalescedConfigLog(ctx, plan.serverId, {
+            source: "backup",
+            actor: { userId: plan.ownerId, source: "backup" },
+            sourceMeta: { kind: "backup-restore", planId: String(plan._id) },
+            feature: "structure",
+            setting: "backup-restore",
+            summary: `Restored ${written} ${written === 1 ? "item" : "items"} (${parts.join(", ")})`,
+        })
+    }
 }
 export async function backupSetRetention(ctx: MutationCtx, plan: Doc<"backupPlans">) {
     const unresolved = await backupPlanUnresolved(ctx, plan._id)

@@ -57,14 +57,15 @@ const eventLabel = (e: MetadataLogsEvent) =>
     metadataEventLabel(e.auditAction === undefined ? e.type : `audit-entry:${e.auditAction}`)
 /** !logs metadata status: The state in one line and only what needs a look. Categories and overrides have their own reports */
 function statusCard(s: MetadataLogsSettings, checks: Checks, command: Command): Card {
-    const routed = s.routes.filter((r) => r.enabled).length,
+    const visibleRoutes = s.routes.filter((r) => r.category !== "audit"),
+        routed = visibleRoutes.filter((r) => r.enabled).length,
         off = s.eventRoutes.filter((r) => !r.enabled).length
     const lacking = [...checks].filter(([, check]) => Array.isArray(check) && check.length).map(([id]) => id),
         gone = [...checks].filter(([, check]) => check === "missing").map(([id]) => id),
         unchecked = [...checks].filter(([, check]) => !check).map(([id]) => id)
     const state = !s.enabled
-        ? `Off. When on, ${routed} of ${s.routes.length} categories post to a channel`
-        : `On. ${routed} of ${s.routes.length} categories post to a channel`
+        ? `Off. When on, ${routed} of ${visibleRoutes.length} categories post to a channel`
+        : `On. ${routed} of ${visibleRoutes.length} categories post to a channel`
     return {
         title: "Metadata logs",
         description: `${state}${gone.length ? `. ${plural(gone.length, "log channel")} no longer exist${gone.length === 1 ? "s" : ""}` : ""}${lacking.length ? `. ${plural(lacking.length, "log channel")} lack${lacking.length === 1 ? "s" : ""} permissions` : ""}`,
@@ -97,20 +98,22 @@ const categoriesCard = (s: MetadataLogsSettings, checks: Checks, command: Comman
     title: "Metadata log categories",
     description: [
         ...(s.enabled ? [] : ["Metadata logs are off, so nothing posts yet"]),
-        ...s.routes.map((r) => {
-            const missing = r.enabled && r.channelId ? checks.get(r.channelId) : [],
-                check =
-                    !r.enabled || !r.channelId
-                        ? ""
-                        : !missing
-                          ? ". Permissions could not be checked"
-                          : missing === "missing"
-                            ? ". The channel no longer exists, so nothing posts. Choose another channel"
-                            : missing.length
-                              ? `. NeonFlux lacks ${missing.join(", ")}`
-                              : ". NeonFlux can post"
-            return `**${capital(r.category)}**: ${r.enabled ? `On in ${destination(r.channelId, r.ownerId)}` : r.channelId ? `Off (${destination(r.channelId, r.ownerId)})` : "Off"}${check}`
-        }),
+        ...s.routes
+            .filter((r) => r.category !== "audit")
+            .map((r) => {
+                const missing = r.enabled && r.channelId ? checks.get(r.channelId) : [],
+                    check =
+                        !r.enabled || !r.channelId
+                            ? ""
+                            : !missing
+                              ? ". Permissions could not be checked"
+                              : missing === "missing"
+                                ? ". The channel no longer exists, so nothing posts. Choose another channel"
+                                : missing.length
+                                  ? `. NeonFlux lacks ${missing.join(", ")}`
+                                  : ". NeonFlux can post"
+                return `**${capital(r.category)}**: ${r.enabled ? `On in ${destination(r.channelId, r.ownerId)}` : r.channelId ? `Off (${destination(r.channelId, r.ownerId)})` : "Off"}${check}`
+            }),
     ].join("\n"),
     note: `Change one with ${code(command("metadata route <category> <channel> [owner] on|off"))}`,
 })
@@ -476,7 +479,7 @@ function manageMetadataLogs(
                 return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
             const { revision, routes, configRevision } = current.settings,
                 routeRevision = (category: MetadataLogsCategory) =>
-                    routes.find((r) => r.category === category)!.revision
+                    routes.find((r) => r.category === category)?.revision ?? configRevision
             // A list edit becomes the whole lists, from the ones just read
             if (change.type === "channel-list") {
                 const edit = change,

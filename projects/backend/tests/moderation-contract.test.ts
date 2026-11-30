@@ -135,7 +135,7 @@ test("A warning limit change is recorded in the audit log, from chat and with it
     )
     const entries = await f.backend.run((ctx) => ctx.db.query("auditLogEntries").collect())
     assert.equal(entries.length, 1)
-    assert.equal(entries[0]!.source, "command")
+    assert.equal(entries[0]!.source, "chat")
     assert.equal(entries[0]!.actorId, "10")
     assert.equal(entries[0]!.summary, "warningPenaltyCount: none → 5; warningPenaltyEnabled: none → on")
 })

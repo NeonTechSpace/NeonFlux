@@ -9,6 +9,7 @@ import {
     readMetadataLogContext,
 } from "./metadata-log-permissions.ts"
 import { metadataLogBinding, type MetadataLogsStore } from "./metadata-log-store.ts"
+import { NO_MENTIONS } from "./reply-style.ts"
 
 export class MetadataLogHandlingError extends Data.TaggedError("MetadataLogHandlingError")<{
     readonly stage: "response" | "authority" | "expired" | "private"
@@ -133,7 +134,7 @@ export function executeMetadataLogRecord(
         const sent = yield* Effect.exit(
             client.messages.send(
                 grant.channelId,
-                { content: grant.content, embeds: [grant.embed] },
+                { content: grant.content, embeds: [grant.embed], allowedMentions: NO_MENTIONS },
                 { timeoutMs: 5000 },
             ),
         )

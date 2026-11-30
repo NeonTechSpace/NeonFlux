@@ -39,7 +39,11 @@ import {
     observeMetadataLogRecord,
 } from "../src/metadata-logs.ts"
 import { readMetadataLogContext } from "../src/metadata-log-permissions.ts"
-import { metadataLogCategories, metadataLogEventSelectors } from "../src/metadata-log-command.ts"
+import {
+    metadataLogCategories,
+    metadataLogGroupCategories,
+    metadataLogEventSelectors,
+} from "../src/metadata-log-command.ts"
 import { processMetadataLogsPass } from "../src/metadata-log-worker.ts"
 import { createMetadataGatewayAdmission } from "../src/metadata-log-events.ts"
 import { messageRevisionsOf } from "../src/message-revisions.ts"
@@ -425,7 +429,7 @@ test("Adapter preserves disabled event destinations and rejects incomplete desti
         enabled: false,
         revision: 1,
         configRevision: 1,
-        routes: metadataLogCategories.map((category) => ({ category, revision: 1, enabled: false })),
+        routes: metadataLogGroupCategories.map((category) => ({ category, revision: 1, enabled: false })),
         eventRoutes: [route],
         allChannels: false,
         webhookPosts: false,
@@ -1044,13 +1048,13 @@ test("metadata changes read the current revisions right before the write", async
                 yield* bot.ready()
                 for (const content of [
                     "!logs metadata module on",
-                    `!logs metadata route audit <#${f.ids.channel}> <@${f.ids.user}> on`,
-                    "!logs metadata clear audit",
+                    `!logs metadata route security <#${f.ids.channel}> <@${f.ids.user}> on`,
+                    "!logs metadata clear security",
                     `!logs metadata event member-add ${f.ids.channel} ${f.ids.user} on`,
                     "!logs metadata event member-remove off",
                     "!logs metadata inherit member-remove",
                     `!logs metadata channels ${f.ids.channel} none`,
-                    // Without an owner the sender owns the route
+                    // Without an owner the sender owns the route, and legacy audit maps to audit-entry override
                     `!logs metadata route audit <#${f.ids.channel}> on`,
                     `!logs metadata event member-add ${f.ids.channel} on`,
                     `!logs metadata channels all none`,
@@ -1061,6 +1065,7 @@ test("metadata changes read the current revisions right before the write", async
                 }
                 assert.equal(reads.length, 10)
                 assert(reads.every((read) => read.type === "settings"))
+                const securityRevision = settings.routes.find((route) => route.category === "security")!.revision
                 // Module and channel changes use the module revision, routes their own revision and event overrides the configuration revision
                 assert.deepEqual(
                     writes.map((write) => {
@@ -1071,13 +1076,13 @@ test("metadata changes read the current revisions right before the write", async
                         { type: "module", enabled: true, expectedRevision: 20 },
                         {
                             type: "route",
-                            category: "audit",
+                            category: "security",
                             channelId: f.ids.channel,
                             ownerId: f.ids.user,
                             enabled: true,
-                            expectedRevision: 4,
+                            expectedRevision: securityRevision,
                         },
-                        { type: "clear", category: "audit", expectedRevision: 4 },
+                        { type: "clear", category: "security", expectedRevision: securityRevision },
                         {
                             type: "event-route",
                             eventType: "member-add",
@@ -1095,12 +1100,12 @@ test("metadata changes read the current revisions right before the write", async
                             expectedRevision: 20,
                         },
                         {
-                            type: "route",
-                            category: "audit",
+                            type: "event-route",
+                            eventType: "audit-entry",
                             channelId: f.ids.channel,
                             ownerId: f.ids.user,
                             enabled: true,
-                            expectedRevision: 4,
+                            expectedRevision: 9,
                         },
                         {
                             type: "event-route",
@@ -1702,7 +1707,7 @@ function crowdedSettings() {
         enabled: true,
         revision: 1,
         configRevision: 1,
-        routes: metadataLogCategories.map((category, i) => ({
+        routes: metadataLogGroupCategories.map((category, i) => ({
             category,
             revision: 1,
             enabled: true,
@@ -1712,7 +1717,7 @@ function crowdedSettings() {
         eventRoutes: metadataLogEventSelectors.map((eventType, i) =>
             i % 2
                 ? { eventType, revision: 1, enabled: false }
-                : { eventType, revision: 1, enabled: true, channelId: destinations[7 + i / 2]!, ownerId: f.ids.user },
+                : { eventType, revision: 1, enabled: true, channelId: destinations[8 + i / 2]!, ownerId: f.ids.user },
         ),
         allChannels: false,
         webhookPosts: false,
@@ -1792,7 +1797,7 @@ test("metadata status stays a short summary with every category and override rou
                     const body = yield* send("!logs metadata status"),
                         text = assertShort(body)
                     const summary =
-                        "On. 7 of 7 categories post to a channel. 6 log channels no longer exist. 20 log channels lack permissions"
+                        "On. 8 of 8 categories post to a channel. 6 log channels no longer exist. 20 log channels lack permissions"
                     const note =
                         "Send `!logs metadata categories` for each category and `!logs metadata overrides` for event overrides"
                     const fields = [
@@ -1837,7 +1842,7 @@ test("metadata status of a quiet server shows only the state, message events and
     const settings: MetadataLogsSettings = {
         ...crowdedSettings().settings,
         enabled: false,
-        routes: metadataLogCategories.map((category) => ({ category, revision: 1, enabled: false })),
+        routes: metadataLogGroupCategories.map((category) => ({ category, revision: 1, enabled: false })),
         eventRoutes: [],
         allChannels: false,
         webhookPosts: false,
@@ -1854,7 +1859,7 @@ test("metadata status of a quiet server shows only the state, message events and
                         color: 0x5560e6,
                         title: "Metadata logs",
                         description:
-                            "Off. When on, 0 of 7 categories post to a channel\nSend `!logs metadata categories` for each category",
+                            "Off. When on, 0 of 8 categories post to a channel\nSend `!logs metadata categories` for each category",
                         fields: [{ name: "Message events", value: "From no channels yet" }],
                     },
                 ])
@@ -1876,7 +1881,7 @@ test("metadata categories and event overrides show plain labels in their own rep
                         color: 0x5560e6,
                         title: "Metadata log categories",
                         description: [
-                            ...metadataLogCategories.map(
+                            ...metadataLogGroupCategories.map(
                                 (category, i) =>
                                     `**${category[0]!.toUpperCase()}${category.slice(1)}**: On in <#${destinations[i]}>, owner <@${f.ids.user}>. NeonFlux lacks Send messages, Embed links, Read message history`,
                             ),
@@ -1898,7 +1903,7 @@ test("metadata categories and event overrides show plain labels in their own rep
                     ),
                 )
                 assert.deepEqual(lines[0]!.slice(0, 2), [
-                    `**Member joined**: On in <#${destinations[7]}>, owner <@${f.ids.user}>`,
+                    `**Member joined**: On in <#${destinations[8]}>, owner <@${f.ids.user}>`,
                     "**Member changed**: Off, so it never posts",
                 ])
                 for (const label of ["Security alert action", "Audit: Server changed", "Webhook message edited"])
@@ -1979,9 +1984,11 @@ test("event lists, a record and the counters use plain labels and short replies"
             resources: 100,
             messages: 100,
             audit: 100,
+            moderation: 0,
             settings: 100,
             operations: 50,
             security: 50,
+            voice: 0,
         },
         queued: 4,
         reserved: 1,
@@ -2562,5 +2569,126 @@ test("a message log's jump link is the SDK's message link", () => {
     assert.equal(
         metadataMessageLink(serverId, channelId, messageId),
         links.message({ id: messageId, channelId }, { id: channelId, guildId: serverId }),
+    )
+})
+
+test("Fluxer log delivery always sends zero-ping allowed_mentions", async () => {
+    const r = state()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                const p = platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                r.store.work = (input) =>
+                    Effect.succeed(
+                        input.operation.type === "reserve"
+                            ? ({ type: "reserved", grant: r.grant } as const)
+                            : input.operation.type === "claim"
+                              ? ({ type: "claimed", claimed: true, grant: r.grant } as const)
+                              : ({ type: "record", record: r.record } as const),
+                    )
+                const result = yield* executeMetadataLogRecord(r.store, f.ids.guild, bot.client, r.record)
+                assert.equal(result.sent, true)
+                const posted = p.replies.requests()
+                assert.equal(posted.length, 1)
+                assert.deepEqual((posted[0]?.body as Record<string, unknown>)?.allowed_mentions, {
+                    parse: [],
+                    users: [],
+                    roles: [],
+                    replied_user: false,
+                })
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("Layer 2 gateway gating drops unrouted events in RAM with zero admit calls and routes opt-in voice when enabled", async () => {
+    const r = state(),
+        admissions: MetadataLogsAdmitRequest[] = []
+    let voiceActive = false
+    r.store.admit = (input) =>
+        Effect.sync(() => {
+            admissions.push(input)
+            return { admitted: true, duplicate: false, record: r.record } as const
+        })
+    r.store.work = (input) =>
+        Effect.succeed(
+            input.operation.type === "messages"
+                ? ({
+                      type: "messages",
+                      logged: false,
+                      webhookPosts: false,
+                      enabled: true,
+                      configRevision: voiceActive ? 2 : 1,
+                      activeCategories: voiceActive ? ["settings", "voice"] : ["settings"],
+                      enabledEvents: [],
+                      disabledEvents: [],
+                  } as const)
+                : ({ type: "work", records: [] } as const),
+        )
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { metadata: r.store }),
+                )
+                const restCalls: string[] = []
+                bot.rest.respond("GET /users/@me", { body: bot.fixtures.botUser() })
+                bot.rest.respond("GET /channels/:id", (req) => {
+                    restCalls.push(req.path)
+                    return { body: bot.fixtures.channel({ id: f.ids.channel }) }
+                })
+                yield* bot.ready()
+                // Only Bot Config (settings) is active: gateway traffic makes zero admit and zero channel REST calls
+                yield* bot.emit("GUILD_MEMBER_ADD", bot.fixtures.member({ user: bot.fixtures.user() }))
+                yield* bot.emit("VOICE_STATE_UPDATE", {
+                    guild_id: f.ids.guild,
+                    channel_id: f.ids.channel,
+                    user_id: f.ids.user,
+                    session_id: "sess1",
+                    mute: false,
+                    deaf: false,
+                    self_mute: false,
+                    self_deaf: false,
+                })
+                yield* bot.idle()
+                assert.equal(admissions.length, 0)
+                assert.equal(restCalls.length, 0)
+
+                // Opting into Voice immediately tracks voice-join, voice-move, voice-state and voice-leave
+                voiceActive = true
+                const voiceAdmit = createMetadataGatewayAdmission(r.store, f.ids.guild, () => Effect.void)
+                yield* voiceAdmit.start(bot.client)
+                const v1 = f.nextId(),
+                    v2 = f.nextId()
+                const makeVoice = (channelId: string | null, isMuted: boolean) => ({
+                    guildId: f.ids.guild,
+                    channelId,
+                    userId: f.ids.user,
+                    connectionId: "c1",
+                    isMuted,
+                    isDeafened: false,
+                    isSelfMuted: false,
+                    isSelfDeafened: false,
+                })
+                yield* voiceAdmit.voiceState(makeVoice(v1, false) as never, bot.client)
+                yield* voiceAdmit.voiceState(makeVoice(v2, false) as never, bot.client)
+                yield* voiceAdmit.voiceState(makeVoice(v2, true) as never, bot.client)
+                yield* voiceAdmit.voiceState(makeVoice(null, true) as never, bot.client)
+                assert.deepEqual(
+                    admissions.map((a) => a.event.type),
+                    ["voice-join", "voice-move", "voice-state", "voice-leave"],
+                )
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
     )
 })

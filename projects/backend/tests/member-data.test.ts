@@ -390,7 +390,7 @@ test("Deletion removes what may go, keeps protected data with its reason, settle
             state.audit[0]!.actorName,
             state.audit[0]!.source,
         ],
-        ["10", "member-data-deleted", "70", "Synthetic member", "command"],
+        ["10", "member-data-deleted", "70", "Synthetic member", "chat"],
     )
     assert.match(state.audit[0]!.summary, /^Deleted 4 records: /)
     assert.ok(!state.audit[0]!.summary.includes("Synthetic"))

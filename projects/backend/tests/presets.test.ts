@@ -271,7 +271,7 @@ test("The dashboard applies a confirmed preset as one request and records each f
         await f.t.run(async (ctx) =>
             (await ctx.db.query("auditLogEntries").collect()).map((row) => [row.feature, row.setting, row.source]),
         ),
-        [["tickets", "preset support", "website"]],
+        [["tickets", "preset support", "preset"]],
     )
     const after = await snapshot()
     assert.equal(after.configRevision, before.configRevision + 1)
@@ -297,4 +297,28 @@ test("The dashboard applies a confirmed preset as one request and records each f
         },
         403,
     )
+})
+
+test("Applying a multi-family preset emits exactly one coalesced Bot Config summary card when settings are routed", async () => {
+    const f = fixture()
+    const { metadataState } = await import("../convex/metadataLogsStore.ts")
+    await f.t.run(async (ctx) => {
+        const state = await metadataState(ctx, "10")
+        await ctx.db.patch(state._id, {
+            enabled: true,
+            routes: state.routes.map((route) =>
+                route.category === "settings" ? { ...route, enabled: true, channelId: "60", ownerId: "20" } : route,
+            ),
+        })
+    })
+    const preview = await f.plan("gaming")
+    assert.ok(preview.changes.length > 1)
+    await f.apply("gaming", preview.token)
+    const auditEntries = await f.t.run((ctx) => ctx.db.query("auditLogEntries").collect())
+    assert.ok(auditEntries.length > 1)
+    assert.ok(auditEntries.every((row) => row.source === "preset"))
+    const fluxerCards = await f.t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
+    assert.equal(fluxerCards.length, 1)
+    assert.equal(fluxerCards[0]!.event.source.kind, "preset")
+    assert.equal(fluxerCards[0]!.event.details?.source, "preset")
 })

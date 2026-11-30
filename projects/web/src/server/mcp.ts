@@ -143,7 +143,7 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
     {
         name: "neonflux_get_audit_log",
         description:
-            "Read recent dashboard and bot audit log entries for this server (newest first, up to 25 entries). Private moderation case views are excluded",
+            "Read recent dashboard and bot audit log entries for this server (newest first, up to 25 entries). Moderation, security and private-data entries are excluded",
         inputSchema: {
             type: "object",
             properties: {

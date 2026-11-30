@@ -2152,7 +2152,7 @@ test("A switch that turns on, a changed route and a changed mapping reach the pe
             after.routes.map((x) => x.revision),
             after.eventRoutes.map((x) => x.revision),
         ],
-        [3, 2, [2, 1, 1, 1, 1, 1, 1], [2]],
+        [3, 2, [1, 1, 1, 1, 1, 2, 1, 1], [2]],
     )
     // The ledger of roles a role setting names moves to its next revision. Reservations that read the same as the server's are not sent, so only the second restore takes a revision
     await r.restore(all.roles.before)

@@ -107,7 +107,7 @@ async function audit(ctx: MutationCtx, row: Row, results: readonly StructureResu
             await recordAudit(
                 ctx,
                 row.serverId,
-                { userId: row.userId, name: row.userName, source: "website" },
+                { userId: row.userId, name: row.userName, source: "dashboard" },
                 { kind: "setting", feature: "structure", ...structureAudit(result.change, result.outcome) },
             )
         }

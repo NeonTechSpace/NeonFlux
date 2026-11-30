@@ -1,6 +1,6 @@
 import type { MutationCtx } from "./_generated/server.js"
 import type { DashboardConfigurationFamily } from "@neonflux/contracts/dashboard"
-import { auditedChange } from "./auditLog.ts"
+import { auditedChange, type RecordAuditOptions } from "./auditLog.ts"
 import { fail, type AuditActor } from "./validation.ts"
 import { bumpConfigurationRevision } from "./configurationRevision.ts"
 import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
@@ -24,6 +24,7 @@ export type ConfigurationChange = {
     operation: unknown
     fieldSource?: FieldChangeSource
     fieldKeys?: readonly string[]
+    auditOptions?: RecordAuditOptions
 }
 
 /**
@@ -128,5 +129,6 @@ export async function changeConfiguration<T>(
             }
             return result
         },
+        change.auditOptions,
     )
 }

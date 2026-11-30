@@ -1,5 +1,6 @@
 import { v } from "convex/values"
 import {
+    MetadataLogsAuditSource,
     MetadataLogsDashboardScope,
     MetadataLogsDashboardSettingScope,
     MetadataLogsDeliveryState,
@@ -37,6 +38,15 @@ export const metadataEventValidator = v.object({
             kind: v.literal("dashboard-setting"),
             scope: literals(MetadataLogsDashboardSettingScope.literals),
             revision: v.number(),
+        }),
+        v.object({ kind: v.literal("audit-entry"), entryId: v.string() }),
+        v.object({ kind: v.literal("preset"), presetId: v.string(), key: v.string() }),
+        v.object({ kind: v.literal("backup-restore"), planId: v.string() }),
+        v.object({ kind: v.literal("mod-case"), caseNo: v.number() }),
+        v.object({
+            kind: v.literal("mod-appeal"),
+            appealNo: v.number(),
+            stage: v.union(v.literal("submitted"), v.literal("decided")),
         }),
     ),
     actor: v.union(
@@ -83,6 +93,19 @@ export const metadataEventValidator = v.object({
             moreChanges: v.optional(v.number()),
             reason: v.optional(v.string()),
             inviteCode: v.optional(v.string()),
+            feature: v.optional(v.string()),
+            setting: v.optional(v.string()),
+            source: v.optional(literals(MetadataLogsAuditSource.literals)),
+            actorName: v.optional(v.string()),
+            summary: v.optional(v.string()),
+            caseNo: v.optional(v.number()),
+            appealNo: v.optional(v.number()),
+            action: v.optional(v.string()),
+            origin: v.optional(v.string()),
+            durationSeconds: v.optional(v.number()),
+            viaRight: v.optional(v.string()),
+            fromChannelId: v.optional(v.string()),
+            toChannelId: v.optional(v.string()),
         }),
     ),
 })
@@ -110,6 +133,8 @@ export const metadataCategoryCounts = v.object({
     settings: v.number(),
     operations: v.number(),
     security: v.number(),
+    moderation: v.optional(v.number()),
+    voice: v.optional(v.number()),
 })
 export const metadataBindingFields = {
     recordNo: v.number(),

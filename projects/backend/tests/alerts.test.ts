@@ -305,7 +305,12 @@ test("Action claims dedupe by key and recheck the switches, outcomes record once
     const f = await fixture()
     await f.t.run(async (ctx) => {
         const row = await metadataState(ctx, "10")
-        await ctx.db.patch(row._id, { enabled: true })
+        await ctx.db.patch(row._id, {
+            enabled: true,
+            routes: row.routes.map((route) =>
+                route.category === "security" ? { ...route, enabled: true, channelId: "60", ownerId: "10" } : route,
+            ),
+        })
     })
     const claim = (body: Record<string, unknown>) => f.post("/alerts/claim-action", { serverId: "10", ...body })
     const outcome = (key: string, value: string) =>

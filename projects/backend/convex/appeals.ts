@@ -9,6 +9,9 @@ import { serviceMutation } from "./serviceGuard.ts"
 import { actor, authorize, retentionUntil } from "./moderationDomain.ts"
 import { caseByNo, config, publicAppeal, receipt, state } from "./moderationStore.ts"
 import type { Doc } from "./_generated/dataModel.js"
+import { metadataEvent } from "./metadataLogsDomain.ts"
+import { admitMetadata } from "./metadataLogsStore.ts"
+import { ringWork } from "./workSignal.ts"
 import { decode, fail, source } from "./validation.ts"
 
 // Ten appeals, newest first, and where the next page starts when there are more
@@ -133,6 +136,26 @@ export const member = serviceMutation({
                 status: "open",
                 erased: false,
             })
+            const admitted = await admitMetadata(
+                ctx,
+                identity.serverId,
+                metadataEvent(
+                    {
+                        category: "moderation",
+                        type: "mod-appeal",
+                        source: { kind: "mod-appeal", appealNo, stage: "submitted" },
+                        observedAt: now,
+                        actor: { kind: "event", userId },
+                        resourceIds: [userId],
+                        changedFields: [],
+                        count: 1,
+                        outcome: "observed",
+                        details: { appealNo, caseNo, action: "submitted" },
+                    },
+                    true,
+                ),
+            )
+            if (admitted.admitted) await ringWork(ctx)
             return { duplicate: false, type: "appeal", appeal: publicAppeal((await ctx.db.get(id))!) }
         }
         const row = await ctx.db
@@ -205,6 +228,26 @@ export const staff = serviceMutation({
             decidedBy: who.userId,
             expiresAt: retentionUntil(settings, now),
         })
+        const admitted = await admitMetadata(
+            ctx,
+            identity.serverId,
+            metadataEvent(
+                {
+                    category: "moderation",
+                    type: "mod-appeal",
+                    source: { kind: "mod-appeal", appealNo: row.appealNo, stage: "decided" },
+                    observedAt: now,
+                    actor: { kind: "configuration", userId: who.userId },
+                    resourceIds: [row.userId],
+                    changedFields: [],
+                    count: 1,
+                    outcome: "accepted",
+                    details: { appealNo: row.appealNo, caseNo: row.caseNo, action: op.decision },
+                },
+                true,
+            ),
+        )
+        if (admitted.admitted) await ringWork(ctx)
         return { duplicate: false, type: "appeal", appeal: publicAppeal((await ctx.db.get(row._id))!) }
     },
 })

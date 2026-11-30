@@ -802,8 +802,8 @@ test("The dashboard shows settings and giveaways, and queues the same changes", 
     assert.deepEqual(
         entries.map((row) => [row.source, row.setting]),
         [
-            ["website", "start 50"],
-            ["website", "end 1"],
+            ["dashboard", "start 50"],
+            ["dashboard", "end 1"],
         ],
     )
 })

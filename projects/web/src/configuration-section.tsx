@@ -76,6 +76,7 @@ interface ConfigurationSectionProps {
     templatesHasMore?: boolean | undefined
     loadTemplatesPage?: (() => void) | undefined
     refreshCatalog?: (() => void) | undefined
+    openSection?: ((section: SectionProps["section"]) => void) | undefined
 }
 type SectionFamily = (typeof configurationSections)[ConfigurationSectionId]["family"]
 type Form = ComponentType<
@@ -219,6 +220,7 @@ export function ConfigurationView(props: SectionProps & { section: Configuration
             catalogLoading={props.catalogLoading}
             catalogError={props.catalogError}
             refreshCatalog={props.refreshCatalog}
+            openSection={props.openSection}
             templates={templates.templates}
             templatesLoading={consumer && !templates.current}
             templatesError={templates.error}
@@ -371,6 +373,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
         templatesHasMore: props.templatesHasMore,
         loadTemplatesPage: props.loadTemplatesPage,
         removedDefinitions: retention?.missing,
+        openSection: props.openSection,
     }
     function queue<F extends DashboardConfigurationFamily>(family: F): ConfigurationQueue<F> {
         return (

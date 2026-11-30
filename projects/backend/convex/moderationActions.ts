@@ -14,6 +14,7 @@ import { DAY, LOCK_PERMISSIONS, lockMask, ownedPostingBits, retentionUntil, SEND
 import { publicCase, state } from "./moderationStore.ts"
 import { jailedRows, publicJailSettings, readJailRecord, readJailSettings } from "./jailStore.ts"
 import { lockdownHolds } from "./lockdownStore.ts"
+import { resolveModerationLogChannel } from "./metadataLogsStore.ts"
 import type { RightsVia } from "./rightsStore.ts"
 import { fail } from "./validation.ts"
 
@@ -260,6 +261,7 @@ export async function reserveAction(
         ...(input.targetId ? { targetId: input.targetId } : {}),
         ...(input.channelId ? { channelId: input.channelId } : {}),
     }
+    const resolvedLog = await resolveModerationLogChannel(ctx, serverId)
     const id = await ctx.db.insert("moderationCases", {
         serverId,
         caseNo,
@@ -283,7 +285,7 @@ export async function reserveAction(
         voided: false,
         blocksPublic: options.blocked ?? false,
         correctionCount: 0,
-        ...(settings.logChannelId ? { logChannelId: settings.logChannelId } : {}),
+        ...(resolvedLog ? { logChannelId: resolvedLog.channelId } : {}),
     })
     if (["lock", "timeout", "quarantine", "ban"].includes(input.type)) {
         const type = input.type === "lock" ? "lock" : input.type === "ban" ? "ban" : "timeout"

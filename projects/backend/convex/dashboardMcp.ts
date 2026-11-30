@@ -44,7 +44,7 @@ import type {
 import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
-import { recordAudit } from "./auditLog.ts"
+import { normalizeAuditSource, recordAudit } from "./auditLog.ts"
 import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
 import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
 import { configurationData } from "./configurationSnapshot.ts"
@@ -55,8 +55,6 @@ import { publicConfigurationJob } from "./dashboardConfiguration.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
 import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
 import { publicDashboardRoleJob } from "./dashboardRoles.ts"
-import { admitMetadata } from "./metadataLogsStore.ts"
-import { metadataEvent } from "./metadataLogsDomain.ts"
 import { ringWork } from "./workSignal.ts"
 import { canonicalJson, decode, fail, integer, requireId } from "./validation.ts"
 
@@ -247,7 +245,7 @@ export const mint = internalMutation({
         await recordAudit(
             ctx,
             input.serverId,
-            { userId: session.userId, name: session.userName, source: "website" },
+            { userId: session.userId, name: session.userName, source: "dashboard" },
             {
                 kind: "setting",
                 feature: "mcp",
@@ -309,7 +307,7 @@ export const revokeRow = internalMutation({
         await recordAudit(
             ctx,
             input.serverId,
-            { userId: session.userId, name: session.userName, source: "website" },
+            { userId: session.userId, name: session.userName, source: "dashboard" },
             {
                 kind: "setting",
                 feature: "mcp",
@@ -484,7 +482,8 @@ export const readAuditLog = query({
         integer(limit, 1, 25)
         if (feature !== undefined) {
             if (!/^[a-z-]{1,32}$/.test(feature)) fail(400, "Invalid audit feature")
-            if (feature === "private-data") fail(403, "Private data audit logs are blocked over MCP")
+            if (feature === "private-data" || isMcpBlockedFamily(feature))
+                fail(403, "That audit feature is blocked over MCP")
         }
         const source =
             feature === undefined
@@ -492,16 +491,21 @@ export const readAuditLog = query({
                 : ctx.db
                       .query("auditLogEntries")
                       .withIndex("by_server_feature", (q) => q.eq("serverId", token.serverId).eq("feature", feature))
-        // Filter out private-data audit records so MCP never exposes who viewed private moderation cases
-        const rows = (await source.order("desc").take(limit + 10))
-            .filter((row) => row.kind !== "private-data-viewed" && row.feature !== "private-data")
+        // Filter out private-data and MCP-blocked security/moderation audit records so MCP stays strictly isolated
+        const rows = (await source.order("desc").take(Math.min(limit + 25, 50)))
+            .filter(
+                (row) =>
+                    row.kind !== "private-data-viewed" &&
+                    row.feature !== "private-data" &&
+                    !isMcpBlockedFamily(row.feature),
+            )
             .slice(0, limit)
         return {
             serverId: token.serverId,
             entries: rows.map((row) => ({
                 id: row._id,
                 kind: row.kind,
-                source: row.source,
+                source: normalizeAuditSource(row.source),
                 actorId: row.actorId,
                 ...(row.actorName ? { actorName: row.actorName } : {}),
                 feature: row.feature as DashboardAuditFeature,
@@ -581,34 +585,13 @@ export const updateGeneral = mutation({
         const result = await writeGeneral(
             ctx,
             token.serverId,
-            { userId: token.createdByUserId, name: mcpActorName(token), source: "website" },
+            { userId: token.createdByUserId, name: mcpActorName(token), source: "mcp" },
             { prefix, replyStyle },
             expectedRevision,
             undefined,
             undefined,
             "mcp",
         )
-        if (result.saved && result.revision !== expectedRevision) {
-            await admitMetadata(
-                ctx,
-                token.serverId,
-                metadataEvent(
-                    {
-                        category: "settings",
-                        type: "settings-change",
-                        source: { kind: "dashboard-setting", scope: "general", revision: result.revision },
-                        observedAt: now,
-                        actor: { kind: "configuration", userId: token.createdByUserId },
-                        resourceIds: [],
-                        changedFields: ["configuration"],
-                        count: 1,
-                        outcome: "accepted",
-                    },
-                    true,
-                ),
-            )
-            // writeGeneral already marks serverRuntimeReloads and rings the work signal
-        }
         return result
     },
 })

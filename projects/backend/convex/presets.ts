@@ -10,6 +10,7 @@ import {
 } from "@neonflux/contracts/presets"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
+import { emitCoalescedConfigLog } from "./auditLog.ts"
 import { changeConfiguration, type ConfigurationChange } from "./configurationChange.ts"
 import { extractChangedFieldKeys } from "./configurationScopeRevisions.ts"
 import { config, readSettings, requireAdministrator } from "./moderationStore.ts"
@@ -31,7 +32,14 @@ import {
     shown,
     type PresetDefinition,
 } from "./presetsDomain.ts"
-import { decode, fail, source, token as previewCode, type ConfigurationIdentity } from "./validation.ts"
+import {
+    configurationSourceId,
+    decode,
+    fail,
+    source,
+    token as previewCode,
+    type ConfigurationIdentity,
+} from "./validation.ts"
 
 type Read = QueryCtx | MutationCtx
 type Work = Partial<Record<PresetFamily, Array<Record<string, unknown>>>>
@@ -155,13 +163,22 @@ export async function applyPreset(
         { plan, work } = await presetWork(ctx, identity.serverId, preset),
         now = Date.now()
     if (plan.token !== previewCode(code)) fail(409, "Settings changed since this preview")
+    const appliedFamilies = Object.keys(work) as PresetFamily[]
+    const presetActor = { ...change.actor, source: "preset" as const }
     for (const [family, ops] of Object.entries(work) as Array<[PresetFamily, Array<Record<string, unknown>>]>) {
         const fieldKeys = [...new Set(ops.flatMap((op) => extractChangedFieldKeys(family, op)))]
         await changeConfiguration(
             ctx,
             identity.serverId,
             family,
-            { ...change, operation: { type: "preset", name: preset.name }, fieldSource: "preset", fieldKeys },
+            {
+                ...change,
+                actor: presetActor,
+                operation: { type: "preset", name: preset.name },
+                fieldSource: "preset",
+                fieldKeys,
+                auditOptions: { mirror: false },
+            },
             async () => {
                 for (const op of ops) {
                     if (family === "moderation") await applyModerationConfiguration(ctx, identity.serverId, op, now)
@@ -171,6 +188,25 @@ export async function applyPreset(
                 }
             },
         )
+    }
+    if (appliedFamilies.length > 0) {
+        await emitCoalescedConfigLog(ctx, identity.serverId, {
+            source: "preset",
+            actor: presetActor,
+            sourceMeta: {
+                kind: "preset",
+                presetId: preset.name,
+                key: `${configurationSourceId(identity)}:${preset.name}`,
+            },
+            feature: "presets",
+            setting: `preset ${preset.name}`,
+            summary: `Applied preset ${preset.name} (${appliedFamilies.join(", ")})`,
+            changes: plan.changes.map((item) => ({
+                path: `${item.family}.${item.setting}`,
+                before: item.from,
+                after: item.to,
+            })),
+        })
     }
     return plan
 }
@@ -200,7 +236,7 @@ export const apply = serviceMutation({
             },
             input.name,
             input.token,
-            { kind: "chat", createdAt: identity.createdAt, actor: { userId: who.userId, source: "command" } },
+            { kind: "chat", createdAt: identity.createdAt, actor: { userId: who.userId, source: "chat" } },
         )
         return { plan }
     },

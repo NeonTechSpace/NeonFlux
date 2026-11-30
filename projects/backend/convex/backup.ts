@@ -1180,7 +1180,7 @@ async function auditChannel(ctx: MutationCtx, plan: Doc<"backupPlans">, item: Do
     await recordAudit(
         ctx,
         plan.serverId,
-        { userId: plan.ownerId, source: "command" },
+        { userId: plan.ownerId, source: "backup" },
         {
             kind: "setting",
             feature: "structure",
@@ -1188,6 +1188,7 @@ async function auditChannel(ctx: MutationCtx, plan: Doc<"backupPlans">, item: Do
             summary: `${verb} channel ${item.name ?? item.sourceId} from a backup`,
             ...(changes.length ? { changes } : {}),
         },
+        { mirror: false },
     )
 }
 /**
@@ -1355,7 +1356,7 @@ async function orderOutcome(
         await recordAudit(
             ctx,
             plan.serverId,
-            { userId: plan.ownerId, source: "command" },
+            { userId: plan.ownerId, source: "backup" },
             {
                 kind: "setting",
                 feature: "structure",
@@ -1363,6 +1364,7 @@ async function orderOutcome(
                 summary: `Moved ${item.orderMoves?.length ?? 0} channels to their order in a backup`,
                 ...(changes.length ? { changes } : {}),
             },
+            { mirror: false },
         )
     }
     await backupSetRetention(ctx, plan)

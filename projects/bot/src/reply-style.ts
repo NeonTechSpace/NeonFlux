@@ -28,6 +28,8 @@ export type RenderedReply = { readonly content: string } | { readonly embeds: re
 
 /** The dashboard's accent colour */
 export const ACCENT = 0x5560e6
+/** Explicit zero-ping allowedMentions payload accepted by Fluxerly (Fluxerly rejects { parse: [] }) */
+export const NO_MENTIONS = { users: [], roles: [], everyone: false, repliedUser: false } as const
 // Fluxerly checks each embed part against these lengths and 25 fields. All embeds of one message may hold 6000 characters together and its
 // text 2000. Both keep room for the server name a private reply adds, and footers stay at 1024 so a title, a full
 // description piece and the footer always fit one embed

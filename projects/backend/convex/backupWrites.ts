@@ -495,12 +495,13 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                 await writeGeneral(
                     ctx,
                     serverId,
-                    { userId: ownerId, source: "command" },
+                    { userId: ownerId, source: "backup" },
                     { prefix: item.value.prefix, replyStyle },
                     row?.revision ?? 0,
                     undefined,
                     undefined,
                     "backup",
+                    { mirror: false },
                 )
             if ((row?.nickname ?? null) !== nickname) {
                 await writeNickname(
@@ -523,12 +524,13 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             await writeAnalyticsEnabled(
                 ctx,
                 serverId,
-                { userId: ownerId, source: "command" },
+                { userId: ownerId, source: "backup" },
                 item.value.enabled,
                 undefined,
                 undefined,
                 undefined,
                 "backup",
+                { mirror: false },
             )
             break
         case "voiceGenerator": {
@@ -702,11 +704,11 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             })
         }
     }
-    // A restore confirmed by the owner records each written item in the audit log
+    // A restore confirmed by the owner records each written item in the audit log; one coalesced Bot Config card is emitted when the plan settles
     await recordAudit(
         ctx,
         serverId,
-        { userId: ownerId, source: "command" },
+        { userId: ownerId, source: "backup" },
         {
             kind: "setting",
             feature: family ?? auditFeature[item.family] ?? "roles",
@@ -714,6 +716,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             summary: `Restored ${item.sourceId} from a backup`,
             ...(w.changes ? { changes: w.changes } : {}),
         },
+        { mirror: false },
     )
 }
 /** Sets a member's XP in the current season to the archived value, creating the profile when it is missing. Reward roles follow at the member's next activity */

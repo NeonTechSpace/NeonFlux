@@ -679,3 +679,67 @@ export function projectMetadataEvent(
         }
     }
 }
+
+export interface TrackedVoiceState {
+    readonly channelId: string
+    readonly isMuted: boolean
+    readonly isDeafened: boolean
+}
+
+/** Projects a voice state transition into a voice-join, voice-leave, voice-move or voice-state metadata event */
+export function projectVoiceMetadataEvent(
+    previous: TrackedVoiceState | undefined,
+    current: {
+        readonly userId: string
+        readonly channelId: string | null
+        readonly isMuted: boolean
+        readonly isDeafened: boolean
+    },
+    scope: MetadataProjectionScope,
+): MetadataLogsEvent | undefined {
+    if (!id(current.userId)) return undefined
+    const base = (
+        type: "voice-join" | "voice-leave" | "voice-move" | "voice-state",
+        channelId: string,
+        changedFields: string[],
+        details?: Details,
+    ): MetadataLogsEvent => ({
+        originServerId: scope.serverId,
+        category: "voice",
+        type,
+        source: { kind: "observation", sessionId: scope.sessionId, sequence: scope.sequence },
+        observedAt: scope.observedAt,
+        actor: { kind: "unknown" },
+        resourceIds: [current.userId],
+        changedFields,
+        count: 1,
+        channelId,
+        outcome: "observed",
+        ...(details ? { details } : {}),
+    })
+    if (current.channelId === null) {
+        if (!previous || !id(previous.channelId)) return undefined
+        return base("voice-leave", previous.channelId, [])
+    }
+    if (!id(current.channelId)) return undefined
+    if (!previous) return base("voice-join", current.channelId, [])
+    if (previous.channelId !== current.channelId) {
+        if (!id(previous.channelId)) return base("voice-join", current.channelId, [])
+        return base("voice-move", current.channelId, [], {
+            fromChannelId: previous.channelId,
+            toChannelId: current.channelId,
+        })
+    }
+    const changes: Change[] = []
+    if (previous.isMuted !== current.isMuted)
+        changes.push({ field: "muted", before: yes(previous.isMuted), after: yes(current.isMuted) })
+    if (previous.isDeafened !== current.isDeafened)
+        changes.push({ field: "deafened", before: yes(previous.isDeafened), after: yes(current.isDeafened) })
+    if (!changes.length) return undefined
+    return base(
+        "voice-state",
+        current.channelId,
+        changes.map((c) => c.field),
+        { changes },
+    )
+}

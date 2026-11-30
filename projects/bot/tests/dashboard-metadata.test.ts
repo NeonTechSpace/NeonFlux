@@ -6,6 +6,7 @@ import { Clock, Effect, Redacted } from "effect"
 import type { DashboardMetadataJob, DashboardMetadataExecuteRequest } from "@neonflux/contracts/dashboard"
 import type { MetadataLogsSettings } from "@neonflux/contracts/metadata-logs"
 import { processDashboardMetadataPass } from "../src/dashboard-metadata.ts"
+import { metadataRechecks } from "../src/metadata-log-events.ts"
 import { metadataLogCategories } from "../src/metadata-log-command.ts"
 import { mockBackend } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -153,4 +154,107 @@ test("Dashboard metadata uses actual Manage community authority separately from 
                 ),
             )
         })
+})
+
+test("Dashboard metadata routes-batch deduplicates shared channel checks and auto-defaults omitted ownerId to the guild owner", async (t) => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures
+                const p = platform(bot, {
+                    actorOwner: false,
+                    actorPermissions: Permissions.ManageGuild | Permissions.ViewChannel | Permissions.SendMessages,
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                p.guildRoute.remove()
+                bot.rest.respond("GET /guilds/:id", { body: f.guild({ owner_id: p.targetId }) })
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: f.user() })
+                bot.rest.respond(`GET /users/${p.targetId}`, { body: f.user({ id: p.targetId }) })
+                const now = yield* Clock.currentTimeMillis
+                const job: DashboardMetadataJob = {
+                    id: "synthetic_routes_batch_job",
+                    actorId: f.ids.user,
+                    expectedConfigRevision: 0,
+                    operation: {
+                        type: "routes-batch",
+                        expectedRevision: 0,
+                        enabled: true,
+                        preset: "single",
+                        syncModerationLogChannel: true,
+                        routes: [
+                            { category: "settings", enabled: true, channelId: f.ids.channel },
+                            { category: "moderation", enabled: true, channelId: f.ids.channel },
+                            { category: "security", enabled: true, channelId: f.ids.channel },
+                            { category: "voice", enabled: false },
+                        ],
+                    },
+                    state: "queued",
+                    createdAt: now,
+                    expiresAt: now + 120000,
+                }
+                const settings: MetadataLogsSettings = {
+                    enabled: true,
+                    revision: 2,
+                    configRevision: 1,
+                    routes: metadataLogCategories.map((category) => ({
+                        category,
+                        revision: 1,
+                        enabled: category === "settings" || category === "moderation" || category === "security",
+                        ...(category === "settings" || category === "moderation" || category === "security"
+                            ? { channelId: f.ids.channel, ownerId: p.targetId }
+                            : {}),
+                    })),
+                    eventRoutes: [],
+                    allChannels: true,
+                    webhookPosts: false,
+                    messageChannelIds: [],
+                    excludedChannelIds: [],
+                    retained: 0,
+                    capacity: 10000,
+                    retentionMs: 2592000000,
+                    suppressed: 0,
+                }
+                const executions: DashboardMetadataExecuteRequest[] = []
+                mockBackend(t, (call) => {
+                    if (call.path === "/dashboard-metadata/ready") return { jobs: [job] }
+                    assert.equal(call.path, "/dashboard-metadata/execute")
+                    const request = call.body as DashboardMetadataExecuteRequest
+                    executions.push(request)
+                    return { job: { ...job, state: "applied" }, settings }
+                })
+                let rechecked = 0
+                metadataRechecks.set(f.ids.guild, () =>
+                    Effect.sync(() => {
+                        rechecked += 1
+                    }),
+                )
+                try {
+                    yield* processDashboardMetadataPass(
+                        {
+                            token,
+                            serverId: f.ids.guild,
+                            backend: {
+                                url: "https://synthetic.invalid",
+                                secret: Redacted.make("synthetic-dashboard-secret"),
+                            },
+                        },
+                        bot.client,
+                    )
+                } finally {
+                    metadataRechecks.delete(f.ids.guild)
+                }
+                assert.equal(executions.length, 1)
+                assert.equal(executions[0]!.resolvedOwnerId, p.targetId)
+                assert.deepEqual(Object.keys(executions[0]!.recipientOwners ?? {}), [f.ids.channel])
+                assert.equal(executions[0]!.recipientOwners?.[f.ids.channel]?.actor.userId, p.targetId)
+                assert.equal(p.channel.requests().length, 1)
+                assert.equal(rechecked, 1)
+            }),
+        ),
+    )
 })

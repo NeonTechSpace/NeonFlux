@@ -482,6 +482,24 @@ test("Bug 1: SafetySettings diffs against baseValues/dirtyKeys so remote staffRo
     assert.equal(calls[0]?.revision, props.remote.configRevision + 1)
 })
 
+test("SafetySettings shows the active Moderation log channel read-only and links to Logging", async () => {
+    const opened: string[] = []
+    const { ui, props, calls } = setup(SafetySettings, "moderation", {
+        ...moderation,
+        settings: { ...moderation.settings, logChannelId: "30" },
+    })
+    ui.rerender(createElement(SafetySettings, { ...props, openSection: (sectionId) => opened.push(sectionId) }))
+    const form = section(ui, "Moderation and staff")
+    assert.equal(form.queryByLabelText("Moderation log channel"), null)
+    assert.ok(form.getByText(/Moderation log channel:/))
+    fireEvent.click(form.getByRole("button", { name: "Configure in Logging" }))
+    assert.deepEqual(opened, ["logs"])
+    fireEvent.click(form.getByLabelText("Appeals enabled"))
+    await submit(form)
+    assert.equal(calls.length, 1)
+    assert.equal("logChannelId" in (calls[0]!.operation as { patch: Record<string, unknown> }).patch, false)
+})
+
 test("Autoresponder creation saves the complete supported reply, trigger, restrictions and default cooldown atomically", async () => {
     const { ui, calls } = setup(ResponseSettings, "responses", {
         settings: { customEnabled: true, autoEnabled: true },

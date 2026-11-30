@@ -9,6 +9,7 @@ import type {
     DashboardConfigurationSnapshot,
     DashboardTemplatesView,
 } from "@neonflux/backend/dashboard-contracts"
+import type { SectionId } from "./dashboard-sections"
 import { SettingsForm } from "./settings-form"
 import type { FormSaveMeta, FormSaveResult, FormValues, SettingsFormProps } from "./settings-form"
 
@@ -38,6 +39,7 @@ export interface ConfigSectionProps<F extends DashboardConfigurationFamily> {
     loadTemplatesPage?: (() => void) | undefined
     templatesHasMore?: boolean | undefined
     removedDefinitions?: string[] | undefined
+    openSection?: ((section: SectionId) => void) | undefined
 }
 /** The props shared by the forms of one list row, and whether the row is gone from the loaded pages while a draft keeps it */
 export function rowCard<P extends { connected: boolean }>(common: P, removed: string[] | undefined, row: string) {

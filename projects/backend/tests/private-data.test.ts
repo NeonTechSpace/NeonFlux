@@ -146,13 +146,13 @@ test("Only the server owner sets the private data role, from a command or the we
         (await audit()).map(({ source, feature, setting, summary }) => ({ source, feature, setting, summary })),
         [
             {
-                source: "website",
+                source: "dashboard",
                 feature: "moderation",
                 setting: "private-role",
                 summary: "privateDataRoleId: 40 → none",
             },
             {
-                source: "command",
+                source: "chat",
                 feature: "moderation",
                 setting: "private-role",
                 summary: "privateDataRoleId: none → 40",
@@ -406,7 +406,7 @@ test("Views list cases and appeals newest first in pages, open a case with its c
             setting,
             summary,
         }))
-    const viewer = { actorId: "20", actorName: "Viewer", source: "website", feature: "private-data" }
+    const viewer = { actorId: "20", actorName: "Viewer", source: "dashboard", feature: "private-data" }
     assert.deepEqual(views, [
         { ...viewer, setting: "Member history", summary: "Member 22" },
         { ...viewer, setting: "Waiting appeals", summary: "Waiting appeals after appeal 1" },

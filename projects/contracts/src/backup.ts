@@ -315,7 +315,12 @@ const values = {
         Schema.makeFilter(
             (v) =>
                 unique(v.routes, (route) => route.category) &&
-                metadataCategories.every((category) => v.routes.some((route) => route.category === category)) &&
+                (["membership", "resources", "messages", "settings", "operations", "security"] as const).every(
+                    (category) => v.routes.some((route) => route.category === category),
+                ) &&
+                (v.routes.some((route) => route.category === "audit") ||
+                    (v.routes.some((route) => route.category === "moderation") &&
+                        v.routes.some((route) => route.category === "voice"))) &&
                 unique(v.eventRoutes, (route) => route.eventType) &&
                 [...v.routes, ...v.eventRoutes].every(destination) &&
                 unique(v.messageChannelIds) &&

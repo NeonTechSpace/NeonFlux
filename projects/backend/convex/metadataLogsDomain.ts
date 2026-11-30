@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Id, Int, List } from "@neonflux/contracts/common"
+import { cutText, Id, Int, List } from "@neonflux/contracts/common"
 import {
     MetadataLogsContext,
     MetadataLogsEventInput,
@@ -29,6 +29,8 @@ export {
     METADATA_GRANT_MS,
     METADATA_SETTLE_MS,
     metadataCategories,
+    metadataGroupCategories,
+    auditActionCategory,
     metadataTypes,
     metadataEventTypes,
     metadataEventSelectors,
@@ -43,7 +45,58 @@ export const metadataPalette = {
     settings: [0xfbbf24, 0xf59e0b, 0xd97706, 0xb45309],
     operations: [0xfb7f6b, 0xf25d50, 0xdc443c, 0xb92f2d],
     security: [0xf472b6, 0xec4899, 0xdb2777, 0xbe185d],
+    moderation: [0xf87171, 0xef4444, 0xdc2626, 0xb91c1c],
+    voice: [0x34d399, 0x10b981, 0x059669, 0x047857],
 } as const
+const featureTitles: Record<string, string> = {
+    prefix: "Prefix",
+    replies: "Reply style",
+    nickname: "Bot nickname",
+    presets: "Setup presets",
+    sidebar: "Dashboard link",
+    responses: "Responses",
+    moderation: "Moderation",
+    alerts: "Security alerts",
+    cleanup: "Cleanup",
+    logs: "Channel logs",
+    roles: "Roles",
+    rolepicker: "Role picker",
+    temproles: "Temporary roles",
+    onboarding: "Onboarding",
+    memberlist: "Member list",
+    sticky: "Sticky messages",
+    commandrules: "Command rules",
+    publishing: "Publishing",
+    greetings: "Greetings",
+    schedules: "Schedules",
+    youtube: "YouTube alerts",
+    twitch: "Twitch alerts",
+    lockdown: "Lockdown",
+    antinuke: "Anti-nuke",
+    jail: "Jail",
+    rights: "Staff rights",
+    feeds: "Feeds",
+    counters: "Counters",
+    boards: "Boards",
+    reminders: "Reminders",
+    giveaways: "Giveaways",
+    tickets: "Tickets",
+    helpdesk: "Help desk",
+    showcase: "Showcases",
+    profile: "Profiles",
+    leveling: "Leveling",
+    milestones: "Milestones",
+    suggestions: "Suggestions",
+    events: "Events",
+    voice: "Temporary voice",
+    lfg: "Looking for group",
+    analytics: "Analytics",
+    structure: "Server structure",
+    mcp: "MCP access",
+}
+const featureLabel = (feature?: string) =>
+    feature ? (featureTitles[feature] ?? `${feature[0]!.toUpperCase()}${feature.slice(1)}`) : "Settings"
+const clipTitle = (value: string) => (value.length > 256 ? `${cutText(value, 255)}…` : value)
 // What a security record means for staff. NeonFlux acts only on the alerts whose action a server turned on
 const securityNotes: Partial<Record<MetadataLogsEventType, string>> = {
     "invite-create": "About: the invite's channel",
@@ -73,10 +126,28 @@ export function metadataTone(event: MetadataLogsEvent): 0 | 1 | 2 | 3 {
               : 2
     if (event.type === "gateway-discontinuity")
         return event.outcome === "reconnected" ? 0 : event.outcome === "disconnected" ? 3 : 1
-    if (event.type === "member-remove") return 1
+    if (event.type === "member-remove" || event.type === "voice-leave") return 1
+    if (event.type === "mod-case") {
+        const action = event.details?.action
+        if (
+            action === "unban" ||
+            action === "untimeout" ||
+            action === "unjail" ||
+            action === "unlock" ||
+            action === "release"
+        )
+            return 0
+        if (action === "ban" || action === "kick" || action === "quarantine" || action === "jail") return 3
+        return 2
+    }
+    if (event.type === "mod-appeal") {
+        const action = event.details?.action
+        return action === "approved" ? 0 : action === "denied" ? 3 : 1
+    }
     if (
         [
             "member-add",
+            "voice-join",
             "role-create",
             "channel-create",
             "thread-create",
@@ -113,18 +184,32 @@ export function metadataPresentation(
         ...(securityNotes[event.type] ? [securityNotes[event.type]!] : []),
     ]
     const content = metadataContent(recordNo, event, serverId, notes)
-    const label =
-        event.auditAction !== undefined
-            ? metadataEventLabel(`audit-entry:${event.auditAction}`)
-            : event.type === "gateway-discontinuity" && event.outcome === "reconnected"
-              ? "Gateway reconnected"
-              : event.type === "gateway-discontinuity" && event.outcome === "disconnected"
-                ? "Gateway disconnected"
-                : metadataEventLabel(event.type)
+    const d = event.details
+    let title: string
+    if (event.category === "settings" && d && (d.feature || d.summary || d.source)) {
+        if (event.source.kind === "preset") title = `Bot Config · Preset applied: ${event.source.presetId}`
+        else if (event.source.kind === "backup-restore") title = "Bot Config · Backup restored"
+        else title = `Bot Config · ${featureLabel(d.feature)} · ${d.setting ?? "settings"}`
+    } else if (event.type === "mod-case" && d) {
+        const action = d.action ? `${d.action[0]!.toUpperCase()}${d.action.slice(1)}` : "Action"
+        title = `Moderation · Case #${d.caseNo ?? recordNo}: ${action}`
+    } else if (event.type === "mod-appeal" && d) {
+        title = `Moderation · Appeal #${d.appealNo ?? recordNo}${d.caseNo ? ` (Case #${d.caseNo})` : ""}`
+    } else {
+        const label =
+            event.auditAction !== undefined
+                ? metadataEventLabel(`audit-entry:${event.auditAction}`)
+                : event.type === "gateway-discontinuity" && event.outcome === "reconnected"
+                  ? "Gateway reconnected"
+                  : event.type === "gateway-discontinuity" && event.outcome === "disconnected"
+                    ? "Gateway disconnected"
+                    : metadataEventLabel(event.type)
+        title = `Metadata #${recordNo}: ${label}`
+    }
     return {
         format: "embed-v1",
         embed: {
-            title: `Metadata #${recordNo}: ${label}`,
+            title: clipTitle(title),
             description: content.slice(content.indexOf("\n") + 1),
             color: metadataPalette[event.category][metadataTone(event)],
         },
@@ -135,7 +220,8 @@ export const metadataIds = (value: unknown, max = 20): string[] =>
     decode(List(Id, max).check(Schema.makeFilter((v) => new Set(v).size === v.length)), value)
 export function metadataEvent(value: unknown, internal = false): MetadataLogsEvent {
     const { originServerId: _origin, ...event } = decode(MetadataLogsEventInput, value)
-    if (event.category === "settings" && !internal) fail(400, "Invalid metadata event")
+    if ((event.category === "settings" || event.category === "moderation") && !internal)
+        fail(400, "Invalid metadata event")
     integer(event.observedAt, Date.now() - 900000, Date.now() + 1000)
     if (event.source.kind === "member-add") {
         if (

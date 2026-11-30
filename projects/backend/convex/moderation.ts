@@ -65,10 +65,17 @@ import {
     retireRecovery,
     state,
 } from "./moderationStore.ts"
+import { recordAudit } from "./auditLog.ts"
 import { decode, fail, requireReadMember, requireServer, fresh, name, source } from "./validation.ts"
 import { protectedStaffRoles } from "./rolesStore.ts"
-import { metadataCoreReceipt, metadataSettingsEvent } from "./metadataLogsStore.ts"
-import { metadataChangedFields } from "./metadataLogsDomain.ts"
+import {
+    admitMetadata,
+    metadataCoreReceipt,
+    normalizeMetadataRoutes,
+    readMetadataSettings,
+    resolveModerationLogChannel,
+} from "./metadataLogsStore.ts"
+import { metadataEvent, metadataNumber } from "./metadataLogsDomain.ts"
 import { ringWork } from "./workSignal.ts"
 import { jailHolds, readJailRecord, readJailSettings, settleJail } from "./jailStore.ts"
 import { rightFor, RIGHTS_SUSPENDED, rightStillStands, spendRight } from "./rightsStore.ts"
@@ -171,29 +178,18 @@ export const manage = serviceMutation({
             type === "watchlist-remove" ||
             type === "private-role"
         ) {
-            const result = await changeConfiguration(
+            return changeConfiguration(
                 ctx,
                 identity.serverId,
                 "moderation",
                 {
                     kind: "chat",
                     createdAt: identity.createdAt,
-                    actor: { userId: who.userId, source: "command" },
+                    actor: { userId: who.userId, source: "chat" },
                     operation: op,
                 },
-                () => applyConfiguration(ctx, identity.serverId, op, now),
+                () => applyConfiguration(ctx, identity.serverId, op, now, who.userId),
             )
-            if (op.type === "settings" && !result.duplicate && result.type === "settings") {
-                const tracked = metadataChangedFields.settings as readonly string[]
-                const changed = Object.keys(op.patch).filter(
-                    (key) =>
-                        tracked.includes(key) &&
-                        JSON.stringify(settings[key as keyof ModerationSettings]) !==
-                            JSON.stringify(result.settings[key as keyof ModerationSettings]),
-                )
-                if (changed.length) await metadataSettingsEvent(ctx, identity, who.userId, "moderation", changed)
-            }
-            return result
         }
         if (op.type === "action") {
             if (via?.suspended) fail(403, RIGHTS_SUSPENDED, "REFUSED")
@@ -297,6 +293,17 @@ export const manage = serviceMutation({
                     decisionReason: "[Erased by owner]",
                     erased: true,
                 })
+            await recordAudit(
+                ctx,
+                identity.serverId,
+                { userId: who.userId, source: "chat" },
+                {
+                    kind: "setting",
+                    feature: "moderation",
+                    setting: "erase",
+                    summary: `Erased text of case #${row.caseNo}`,
+                },
+            )
             return { duplicate: false, type: "erased", cases: 1, appeals: appeals.length }
         }
         fail(400, "Invalid operation")
@@ -580,11 +587,44 @@ export const outcome = serviceMutation({
                 if (recovery.generation < row.caseNo && recovery.type === (row.action === "unban" ? "ban" : "timeout"))
                     await retireRecovery(ctx, recovery)
         }
-        if (row.logChannelId) {
+        const destination = await resolveModerationLogChannel(ctx, row.serverId)
+        if (destination?.mode === "bus") {
+            const admitted = await admitMetadata(
+                ctx,
+                row.serverId,
+                metadataEvent(
+                    {
+                        category: "moderation",
+                        type: "mod-case",
+                        source: { kind: "mod-case", caseNo: row.caseNo },
+                        observedAt: Date.now(),
+                        actor: row.actorId ? { kind: "configuration", userId: row.actorId } : { kind: "unknown" },
+                        resourceIds: row.targetId ? [row.targetId] : [],
+                        changedFields: [],
+                        count: 1,
+                        ...(row.channelId ? { channelId: row.channelId } : {}),
+                        outcome: input.outcome === "failed" ? "failed" : "accepted",
+                        details: {
+                            caseNo: row.caseNo,
+                            action: row.action,
+                            origin: row.origin,
+                            ...(row.grant?.durationSeconds ? { durationSeconds: row.grant.durationSeconds } : {}),
+                            ...(row.viaRight ? { viaRight: row.viaRight } : {}),
+                            ...(row.reason ? { reason: row.reason } : {}),
+                        },
+                    },
+                    true,
+                ),
+            )
+            if (admitted.admitted) {
+                await ctx.db.patch(row._id, { logOutcome: "pending" })
+                await ringWork(ctx)
+            }
+        } else if (destination?.mode === "legacy") {
             await ctx.db.patch(row._id, { logOutcome: "pending" })
             result.log = {
                 logId: row._id,
-                channelId: row.logChannelId,
+                channelId: destination.channelId,
                 caseNo: row.caseNo,
                 action: row.action as NonNullable<ModerationOutcomeResult["log"]>["action"],
                 outcome: input.outcome as "succeeded" | "failed" | "uncertain",
@@ -950,6 +990,7 @@ async function applyConfiguration(
     serverId: string,
     op: ModerationManageOperation,
     now: number,
+    actorId?: string,
 ): Promise<ModerationManageResult> {
     const identity = { serverId },
         current = await state(ctx, serverId),
@@ -961,6 +1002,40 @@ async function applyConfiguration(
             await protectedStaffRoles(ctx, identity.serverId, [...new Set(Object.values(staffRoleIds).flat())])
         }
         await ctx.db.patch(current._id, { config: next })
+        // Keep unified Moderation log route in sync when !logs channel updates logChannelId while metadata logs are enabled
+        if (Object.hasOwn(op.patch, "logChannelId") && settings.logChannelId !== next.logChannelId) {
+            const meta = await readMetadataSettings(ctx, serverId)
+            if (meta?.enabled) {
+                const { routes, eventRoutes } = normalizeMetadataRoutes(meta.routes, meta.eventRoutes)
+                const existing = routes.find((r) => r.category === "moderation")!
+                const fallbackOwner = existing.ownerId ?? routes.find((r) => r.ownerId)?.ownerId ?? actorId
+                if (next.logChannelId && fallbackOwner) {
+                    const updated = {
+                        category: "moderation" as const,
+                        enabled: true,
+                        revision: metadataNumber(existing.revision + 1),
+                        channelId: next.logChannelId,
+                        ownerId: fallbackOwner,
+                    }
+                    await ctx.db.patch(meta._id, {
+                        routes: routes.map((r) => (r.category === "moderation" ? updated : r)),
+                        eventRoutes,
+                        configRevision: meta.configRevision + 1,
+                    })
+                } else if (next.logChannelId === null && (existing.enabled || existing.channelId)) {
+                    const cleared = {
+                        category: "moderation" as const,
+                        enabled: false,
+                        revision: metadataNumber(existing.revision + 1),
+                    }
+                    await ctx.db.patch(meta._id, {
+                        routes: routes.map((r) => (r.category === "moderation" ? cleared : r)),
+                        eventRoutes,
+                        configRevision: meta.configRevision + 1,
+                    })
+                }
+            }
+        }
         // Stored cases and closed appeals take the new period in scheduled pages, so a large history never fails the change
         if ((settings.caseRetentionDays ?? null) !== (next.caseRetentionDays ?? null))
             await ctx.scheduler.runAfter(0, internal.moderationRetention.restamp, {

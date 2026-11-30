@@ -477,7 +477,7 @@ test("metadata authenticates every real adapter route and starts disabled withou
     assert.equal(settings.enabled, false)
     assert.equal(settings.retained, 0)
     assert.equal(settings.capacity, 10000)
-    assert.equal(settings.routes.length, 7)
+    assert.equal(settings.routes.length, 8)
     assert(settings.routes.every((route) => !route.enabled && !route.channelId && !route.ownerId))
     for (const effect of [
         f.wrongStore.manage(f.manageInput({ type: "module", expectedRevision: settings.revision, enabled: true })),
@@ -558,7 +558,7 @@ test("actual ingress rejects every forbidden field and unproven actor before per
 test("audit attribution remains on its exact source entry and cannot attach to nearby observations", async (t) => {
     const f = await fixture(t)
     await f.open()
-    await f.route("audit")
+    await f.route("moderation")
     const audit = f.event({
         category: "audit",
         type: "audit-entry",
@@ -758,6 +758,7 @@ test("DM reports require exact one-to-one recipients, server channel reports nee
 test("core settings hook records actual mutator atomically and exact source replay creates no second audit", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("settings")
     const { createModerationStore } = await import("../../bot/src/moderation-store.ts")
     const moderation = createModerationStore(f.config)
     const request: ModerationManageRequest = {
@@ -772,12 +773,15 @@ test("core settings hook records actual mutator atomically and exact source repl
     const records = (await f.list()).records.filter(
         (r) =>
             r.event.category === "settings" &&
-            r.event.source.kind === "settings" &&
-            r.event.source.messageId === request.messageId,
+            r.event.source.kind === "audit-entry" &&
+            r.event.details?.feature === "moderation",
     )
     assert.equal(records.length, 1)
     assert.deepEqual(records[0]!.event.actor, { kind: "configuration", userId: "10" })
-    assert.deepEqual(new Set(records[0]!.event.changedFields), new Set(["logChannelId", "defcon"]))
+    assert.deepEqual(
+        new Set(records[0]!.event.details?.changes?.map((c) => c.field)),
+        new Set(["logChannelId", "defcon"]),
+    )
     assert.equal(records[0]!.event.outcome, "accepted")
     assert(!JSON.stringify(records).includes("patch"))
     const invalid = {
@@ -862,9 +866,9 @@ test("ten-record query pages and twenty-record work continuations reach the twen
     assert(next.nextBeforeRecordNo)
     assert(next.records.every((r) => r.recordNo < first.nextBeforeRecordNo!))
     assert(!next.records.some((r) => first.records.some((old) => old.recordNo === r.recordNo)))
-    // The 21 admissions and the record of turning the module on
+    // The 21 admissions (settings is unrouted so turning the module on writes zero settings-change records)
     const last = await f.list(next.nextBeforeRecordNo)
-    assert.equal(last.records.length, 2)
+    assert.equal(last.records.length, 1)
     assert.equal(last.nextBeforeRecordNo, undefined)
     assert.equal(
         new Set(
@@ -934,6 +938,7 @@ test("settled expiry and forgetting decrement retained totals while unresolved a
 test("failure observations are rate limited and expose fixed codes without recursive admission", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("operations")
     const event = () =>
         f.event({
             category: "operations",
@@ -1052,7 +1057,7 @@ test("actual projector keeps audit reasons and changes, no bulk text, and origin
     assert.equal(bulk.count, 100)
     const record = await f.admitted(bulk)
     assert(!JSON.stringify(record).includes("SyntheticPrivate"))
-    await f.route("audit")
+    await f.route("moderation")
     const audit = projectMetadataEvent(
         "guildAuditLogEntryCreate",
         {

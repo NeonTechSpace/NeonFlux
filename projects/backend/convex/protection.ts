@@ -14,7 +14,7 @@ import { config, readSettings, receipt, state } from "./moderationStore.ts"
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { decode, fresh, listsChannel } from "./validation.ts"
-import { metadataSettingsEvent } from "./metadataLogsStore.ts"
+import { recordAudit } from "./auditLog.ts"
 
 const byPriority = (a: AutomodRule, b: AutomodRule) =>
     b.priority - a.priority || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
@@ -402,9 +402,18 @@ export const join = serviceMutation({
         if (burst && settings.joinDefcon2 && settings.securityMode === "enforce" && settings.defcon === 3) {
             settings = { ...settings, defcon: 2 }
             await ctx.db.patch((await state(ctx, serverId))._id, { config: settings })
-            await metadataSettingsEvent(ctx, { serverId, messageId: String(result.case.caseNo) }, null, "security", [
-                "defcon",
-            ])
+            await recordAudit(
+                ctx,
+                serverId,
+                { userId: "system", name: "Auto-protection", source: "system" },
+                {
+                    kind: "setting",
+                    feature: "moderation",
+                    setting: "defcon",
+                    summary: "Auto-protection raised DEFCON to 2 after join burst",
+                    changes: [{ path: "defcon", before: 3, after: 2 }],
+                },
+            )
         }
         return { duplicate: false, settings, ...result }
     },

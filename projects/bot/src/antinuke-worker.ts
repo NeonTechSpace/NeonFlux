@@ -27,7 +27,7 @@ import { readNativeMember } from "./member-evidence.ts"
 import { rightRoleIds, rightsRuntimes } from "./rights-memory.ts"
 import { readAuthenticatedBotId, readNativeAccount, readSafetyAuthority } from "./safety-permissions.ts"
 import { replyPrefix, serverReplyStyle } from "./general-settings.ts"
-import { code, renderCard } from "./reply-style.ts"
+import { code, NO_MENTIONS, renderCard } from "./reply-style.ts"
 
 const loadRetryMs = 60000
 // Fluxer's edge answers a plain 429 with a five second wait when busy, and a wait as long as the timeout fails the call unsent, which the
@@ -324,6 +324,7 @@ export function createAntiNuke(store: AntiNukeStore, serverId: string, notify: (
                                     },
                                     serverReplyStyle(serverId),
                                 )[0]!,
+                                allowedMentions: NO_MENTIONS,
                             },
                             { timeoutMs: 5000 },
                         ),

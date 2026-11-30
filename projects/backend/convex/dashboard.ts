@@ -1,5 +1,3 @@
-import { admitMetadata } from "./metadataLogsStore.ts"
-import { metadataEvent } from "./metadataLogsDomain.ts"
 import { ConvexError, v } from "convex/values"
 import { action, mutation, query, internalMutation, internalQuery } from "./_generated/server.js"
 import type { QueryCtx, MutationCtx, ActionCtx } from "./_generated/server.js"
@@ -668,34 +666,13 @@ export const apply = internalMutation({
         const result = await writeGeneral(
             ctx,
             args.serverId,
-            { userId: stored.userId, name: stored.userName, source: "website" },
+            { userId: stored.userId, name: stored.userName, source: "dashboard" },
             { prefix: args.prefix, replyStyle: args.replyStyle },
             args.expectedRevision,
             args.expectedBase,
             args.expectedFieldRevs,
             "dashboard",
         )
-        if (result.saved && result.revision !== args.expectedRevision) {
-            await admitMetadata(
-                ctx,
-                args.serverId,
-                metadataEvent(
-                    {
-                        category: "settings",
-                        type: "settings-change",
-                        source: { kind: "dashboard-setting", scope: "general", revision: result.revision },
-                        observedAt: Date.now(),
-                        actor: { kind: "configuration", userId: stored.userId },
-                        resourceIds: [],
-                        changedFields: ["configuration"],
-                        count: 1,
-                        outcome: "accepted",
-                    },
-                    true,
-                ),
-            )
-            // writeGeneral already marks serverRuntimeReloads and rings the work signal for both cache reload and settings log delivery
-        }
         return result
     },
 })

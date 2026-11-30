@@ -15,6 +15,7 @@ import {
     type DashboardMessageReadyResult,
     type DashboardPublishingReserveResult,
 } from "@neonflux/contracts/dashboard"
+import { recordAudit } from "./auditLog.ts"
 import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { publishingContent } from "./publishingDomain.ts"
@@ -220,7 +221,7 @@ async function completeJob(
             await age(ctx, attempt, Date.now())
             attempt = (await ctx.db.get(attempt._id))!
         }
-        if (attempt.outcome !== "pending")
+        if (attempt.outcome !== "pending") {
             await ctx.db.patch(job._id, {
                 state: attempt.outcome,
                 ...(attempt.messageId ? { messageId: attempt.messageId } : {}),
@@ -233,6 +234,25 @@ async function completeJob(
                                   : "Native message delivery failed",
                       }),
             })
+            if (attempt.outcome === "sent") {
+                const session = await ctx.db.get(job.sessionId)
+                await recordAudit(
+                    ctx,
+                    job.serverId,
+                    {
+                        userId: job.actorId,
+                        ...(session?.userName ? { name: session.userName } : {}),
+                        source: "dashboard",
+                    },
+                    {
+                        kind: "setting",
+                        feature: "publishing",
+                        setting: "dashboard-message",
+                        summary: `Sent dashboard message to <#${job.channelId}>`,
+                    },
+                )
+            }
+        }
     }
     return { job: publicDashboardMessageJob((await ctx.db.get(job._id))!) }
 }

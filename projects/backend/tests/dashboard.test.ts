@@ -142,17 +142,35 @@ test("Logging dashboard jobs share reactive configuration revisions and emit one
     await assert.rejects(
         t.action(api.dashboardMetadata.queue, { ...input, operation: { ...input.operation, enabled: false } }),
     )
+    const recordsUnrouted = await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
+    assert.equal(recordsUnrouted.length, 0)
+    await t.run(async (ctx) => {
+        const state = (await ctx.db.query("metadataLogSettings").first())!
+        await ctx.db.patch(state._id, {
+            routes: state.routes.map((route) =>
+                route.category === "settings" ? { ...route, enabled: true, channelId: "60", ownerId: "20" } : route,
+            ),
+        })
+    })
+    const secondCommit = await t.action(api.dashboardMetadata.queue, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000011",
+        expectedConfigRevision: 1,
+        operation: { type: "webhook-posts", expectedRevision: 2, enabled: true },
+    })
+    assert.equal(secondCommit.applied, true)
     const records = await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
     assert.equal(records.length, 1)
-    assert.deepEqual(records[0]!.event.source, { kind: "dashboard", jobId: committed.jobId, scope: "metadata" })
+    assert.equal(records[0]!.event.source.kind, "audit-entry")
     assert.deepEqual(records[0]!.event.actor, { kind: "configuration", userId: "20" })
-    assert.deepEqual(records[0]!.event.changedFields, ["enabled"])
-    assert.match(records[0]!.presentation!.embed.title, /Settings changed/)
+    assert.equal(records[0]!.event.details?.feature, "logs")
+    assert.equal(records[0]!.event.details?.source, "dashboard")
+    assert.match(records[0]!.presentation!.embed.title, /Bot Config/)
     assert(!JSON.stringify(committed).includes("synthetic-provider-token"))
-    assert.equal((await t.query(api.dashboardMetadata.snapshot, args)).settings.configRevision, 1)
+    assert.equal((await t.query(api.dashboardMetadata.snapshot, args)).settings.configRevision, 2)
     assert.deepEqual(
         await t.action(api.dashboardMetadata.queue, { ...input, requestId: "00000000-0000-4000-8000-000000000002" }),
-        { queued: false, conflict: true, revision: 1 },
+        { queued: false, conflict: true, revision: 2 },
     )
     await assert.rejects(
         t.mutation(internal.metadataLogs.admit, { request: { serverId: "10", event: records[0]!.event } }),

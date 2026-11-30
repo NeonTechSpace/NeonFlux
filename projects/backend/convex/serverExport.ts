@@ -370,7 +370,7 @@ export const start = mutation({
         await recordExport(
             ctx,
             serverId,
-            { userId: session.userId, name: session.userName, source: "website" },
+            { userId: session.userId, name: session.userName, source: "dashboard" },
             resume === true,
         )
         return { status: "ok" }
@@ -391,7 +391,7 @@ export const serviceStart = serviceMutation({
     handler: async (ctx, { request }): Promise<ServerExportStartResult> => {
         const input = decode(ServerExportStartRequest, request),
             context = backupContext(input.context)
-        await recordExport(ctx, input.serverId, { userId: context.ownerId, source: "command" }, false)
+        await recordExport(ctx, input.serverId, { userId: context.ownerId, source: "chat" }, false)
         return { version: SERVER_EXPORT_VERSION }
     },
 })

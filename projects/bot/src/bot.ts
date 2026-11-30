@@ -3114,15 +3114,25 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     }),
             },
             voiceStateUpdate: {
-                handler: ({ event, context }) => voiceRooms?.voiceState(event, context.receipt) ?? Effect.void,
+                handler: ({ event, client, context }) =>
+                    Effect.gen(function* () {
+                        if (voiceRooms) yield* voiceRooms.voiceState(event, context.receipt)
+                        if (admitMetadata) yield* admitMetadata.voiceState(event, client)
+                    }),
             },
             voiceStateSnapshot: {
-                handler: ({ event, context }) =>
-                    voiceRooms?.snapshot(event, context.sessionEpoch, context.receipt) ?? Effect.void,
+                handler: ({ event, client, context }) =>
+                    Effect.gen(function* () {
+                        if (voiceRooms) yield* voiceRooms.snapshot(event, context.sessionEpoch, context.receipt)
+                        if (admitMetadata) yield* admitMetadata.voiceSnapshot(event, client)
+                    }),
             },
             guildDelete: {
                 handler: ({ event, context }) =>
-                    voiceRooms && event.id === config.serverId ? voiceRooms.unavailable(context.receipt) : Effect.void,
+                    Effect.gen(function* () {
+                        if (voiceRooms && event.id === config.serverId) yield* voiceRooms.unavailable(context.receipt)
+                        if (admitMetadata && event.id === config.serverId) yield* admitMetadata.voiceClear()
+                    }),
             },
             guildChannelUpdateBulk: {
                 handler: ({ event, client }) =>

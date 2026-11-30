@@ -54,6 +54,17 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
                 const eventType = lower(op.eventType)
                 return eventType ? [`event-route:${eventType}`] : ["settings"]
             }
+            if (type === "routes-batch") {
+                const scopes = new Set<string>()
+                if (op.enabled !== undefined) scopes.add("settings")
+                if (Array.isArray(op.routes)) {
+                    for (const item of op.routes) {
+                        const category = lower(record(item).category)
+                        if (category) scopes.add(`route:${category}`)
+                    }
+                }
+                return scopes.size ? [...scopes] : ["*"]
+            }
             return ["*"]
         }
         case "moderation": {

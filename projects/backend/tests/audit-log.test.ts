@@ -119,7 +119,7 @@ test("Website and command setting changes record who changed what, newest first,
     }))
     assert.deepEqual(entries, [
         {
-            source: "command",
+            source: "chat",
             actorId: "99",
             actorName: undefined,
             feature: "analytics",
@@ -128,7 +128,7 @@ test("Website and command setting changes record who changed what, newest first,
             kind: "setting",
         },
         {
-            source: "website",
+            source: "dashboard",
             actorId: "20",
             actorName: "Manager",
             feature: "prefix",
@@ -137,7 +137,7 @@ test("Website and command setting changes record who changed what, newest first,
             kind: "setting",
         },
         {
-            source: "command",
+            source: "chat",
             actorId: "99",
             actorName: undefined,
             feature: "prefix",
@@ -146,7 +146,7 @@ test("Website and command setting changes record who changed what, newest first,
             kind: "setting",
         },
         {
-            source: "command",
+            source: "chat",
             actorId: "99",
             actorName: undefined,
             feature: "responses",
@@ -155,7 +155,7 @@ test("Website and command setting changes record who changed what, newest first,
             kind: "setting",
         },
         {
-            source: "website",
+            source: "dashboard",
             actorId: "20",
             actorName: "Manager",
             feature: "leveling",
@@ -166,7 +166,7 @@ test("Website and command setting changes record who changed what, newest first,
     ])
     assert.deepEqual(
         (await page({ feature: "prefix" })).entries.map((entry) => entry.source),
-        ["website", "command"],
+        ["dashboard", "chat"],
     )
     // The page stays short and holds no values. Details show every changed value, authored text included
     const listed = (await page()).entries
@@ -297,17 +297,26 @@ test("A change to a watchlist entry past the first 1,000 has Details with its re
         [`watchlist-add ${last}`, true, `watchlist-remove ${last}`, true],
     )
     assert.deepEqual(await detail(updated!.id), {
-        changes: [{ path: `watchlist[${last}].reason`, before: "Seeded reason", after: "New reason" }],
+        changes: [
+            {
+                path: `watchlist[${last}].reason`,
+                before: "[Redacted: staff watchlist]",
+                after: "[Redacted: staff watchlist]",
+            },
+        ],
         more: 0,
     })
     assert.deepEqual(await detail(removed!.id), {
         changes: [
-            { path: `watchlist[${last}].reason`, before: "New reason" },
+            { path: `watchlist[${last}].reason`, before: "[Redacted: staff watchlist]" },
             { path: `watchlist[${last}].userId`, before: last },
         ],
         more: 0,
     })
-    assert.deepEqual([updated?.summary, removed?.summary], [`watchlist: changed ${last}`, `watchlist: removed ${last}`])
+    assert.deepEqual(
+        [updated?.summary, removed?.summary],
+        ["watchlist: updated 1 entry (reason redacted)", "watchlist: removed 1 entry (reason redacted)"],
+    )
 })
 
 test("Creating and changing a draft past the first 1,000 has Details, as other long lists read by key do", async () => {
@@ -481,8 +490,8 @@ test("The reply style changes from chat and the website at the prefix's revision
         summary,
     }))
     assert.deepEqual(entries, [
-        { source: "website", feature: "replies", setting: "replyStyle", summary: "style: text → embed" },
-        { source: "command", feature: "replies", setting: "replyStyle", summary: "style: embed → text" },
+        { source: "dashboard", feature: "replies", setting: "replyStyle", summary: "style: text → embed" },
+        { source: "chat", feature: "replies", setting: "replyStyle", summary: "style: embed → text" },
     ])
     assert.deepEqual((await page({ feature: "replies" })).entries.length, 2)
 })
@@ -927,4 +936,173 @@ test("Saving identical settings records no redundant audit entry while explicit 
             ["setting", "nickname", "reset"],
         ],
     )
+})
+
+test("Central redactor hard-redacts Tier A secrets and condenses Tier B Fluxer Bot Config embeds", async () => {
+    const { redactAuditEntry, projectAuditForFluxer } = await import("../convex/auditRedactor.ts")
+    const secretEntry = redactAuditEntry({
+        kind: "setting",
+        feature: "mcp",
+        setting: "token https://user:superpass@example.invalid/hook?token=secret123",
+        summary:
+            "Issued nf_mcp_syntheticSecretTokenValue1234567890 for https://discord.com/api/webhooks/123456789/abc_SECRET-xyz",
+        changes: [
+            { path: "token", after: "nf_mcp_syntheticSecretTokenValue1234567890" },
+            { path: "webhookUrl", after: "https://api.fluxer.app/api/webhooks/99/token_secret_99" },
+            { path: "callback", after: "https://alice:hunter2@hooks.example.invalid/push?secret=topsecret&ok=1" },
+            { path: "rules[spam].patterns[0]", after: "synthetic-slur-word" },
+            { path: "rules[spam].patterns[1]", after: "another-blocked-word" },
+            { path: "rules[spam].patterns[2]", before: "old-word" },
+        ],
+    })
+    assert.ok(!JSON.stringify(secretEntry).includes("nf_mcp_"))
+    assert.ok(!JSON.stringify(secretEntry).includes("token_secret_99"))
+    assert.ok(!JSON.stringify(secretEntry).includes("hunter2"))
+    assert.ok(!JSON.stringify(secretEntry).includes("topsecret"))
+    assert.ok(!JSON.stringify(secretEntry).includes("synthetic-slur-word"))
+    assert.ok(!JSON.stringify(secretEntry).includes("old-word"))
+    const patternChange = secretEntry.changes?.find((c) => c.path === "rules[spam].patterns")
+    assert.ok(patternChange)
+    assert.match(String(patternChange.after), /\+2 \/ -1/)
+
+    // Tier B masks watchlist userIds, condenses alerts allowlists, caps prose & escapes backticks, and caps changes at 8
+    const watchlistProjected = projectAuditForFluxer(
+        redactAuditEntry({
+            kind: "setting",
+            feature: "moderation",
+            setting: "watchlist-add 777777",
+            summary: "watchlist: added 777777",
+            changes: [
+                { path: "watchlist[777777].userId", after: "777777" },
+                { path: "watchlist[777777].reason", after: "Synthetic confidential staff note" },
+            ],
+        }),
+    )
+    assert.ok(!JSON.stringify(watchlistProjected).includes("777777"))
+    assert.ok(!JSON.stringify(watchlistProjected).includes("confidential"))
+
+    const alertsProjected = projectAuditForFluxer({
+        kind: "setting",
+        feature: "alerts",
+        setting: "expect",
+        summary: "expectedBotIds updated",
+        changes: [
+            { path: "expectedBotIds", before: ["1", "2"], after: ["1", "2", "3", "4"] },
+            { path: "welcome.text", after: `${"hello `world` ".repeat(15)}` },
+        ],
+    })
+    const botList = alertsProjected.changes.find((c) => c.field === "expectedBotIds")
+    assert.deepEqual(botList, { field: "expectedBotIds", before: "2", after: "4" })
+    const prose = alertsProjected.changes.find((c) => c.field === "welcome.text")
+    assert.ok(prose?.after && prose.after.length <= 105 && !prose.after.includes("`"))
+
+    const cappedProjected = projectAuditForFluxer({
+        kind: "setting",
+        feature: "leveling",
+        setting: "settings",
+        summary: "Updated 12 fields",
+        changes: Array.from({ length: 12 }, (_, i) => ({ path: `field${i}`, before: i, after: i + 1 })),
+    })
+    assert.equal(cappedProjected.changes.length, 8)
+    assert.equal(cappedProjected.moreChanges, 4)
+})
+
+test("Single emission hook mirrors setting changes once, skips private kinds, and coalesces presets and backups", async () => {
+    const { t, args, page } = await fixture()
+    const { metadataState } = await import("../convex/metadataLogsStore.ts")
+    // Route Bot Config (settings) so recordAudit mirrors into metadataLogRecords
+    await t.run(async (ctx) => {
+        const state = await metadataState(ctx, "10")
+        await ctx.db.patch(state._id, {
+            enabled: true,
+            routes: state.routes.map((r) =>
+                r.category === "settings" ? { ...r, enabled: true, channelId: "60", ownerId: "99" } : r,
+            ),
+        })
+    })
+    // 1. Direct dashboard save emits exactly 1 audit entry and 1 rich Bot Config record
+    const saved = await t.action(api.dashboardConfiguration.queue, {
+        ...args,
+        family: "leveling",
+        operation: { type: "settings", expectedRevision: 1, patch: { xpPerMessage: 25 } },
+        expectedConfigRevision: 0,
+        requestId: "00000000-0000-4000-8000-000000000101",
+    })
+    assert.equal(saved.applied, true)
+    const afterOne = await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
+    assert.equal(afterOne.length, 1)
+    assert.equal(afterOne[0]!.event.source.kind, "audit-entry")
+    assert.equal(afterOne[0]!.event.details?.feature, "leveling")
+    assert.equal(afterOne[0]!.event.details?.source, "dashboard")
+    assert.match(afterOne[0]!.presentation!.embed.title, /Bot Config/)
+    assert.match(afterOne[0]!.presentation!.embed.description, /xpPerMessage/)
+
+    // 2. Non-setting audit kinds NEVER mirror to Fluxer
+    await t.run(async (ctx) => {
+        await recordAudit(
+            ctx,
+            "10",
+            { userId: "20", name: "Manager", source: "dashboard" },
+            { kind: "private-data-viewed", feature: "private-data", setting: "Case 1", summary: "Member 77" },
+        )
+        await recordAudit(
+            ctx,
+            "10",
+            { userId: "77", name: "Member", source: "chat" },
+            { kind: "member-data-deleted", feature: "member-data", setting: "delete own data", summary: "Deleted 1" },
+        )
+        await recordAudit(
+            ctx,
+            "10",
+            { userId: "99", name: "Owner", source: "dashboard" },
+            { kind: "server-exported", feature: "export", setting: "Server export", summary: "Started export" },
+        )
+    })
+    assert.equal((await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())).length, 1)
+
+    // 3. Owner case erasure records an audit entry with zero private text and mirrors once
+    await t.run(async (ctx) => {
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 1,
+            sourceId: "manual:1",
+            action: "warn",
+            origin: "manual",
+            targetId: "77",
+            actorId: "99",
+            reason: "Synthetic private reason must never leak",
+            outcome: "succeeded",
+            logOutcome: "none",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+            createdAt: now,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+        })
+    })
+    await t.mutation(internal.moderation.manage, {
+        request: {
+            serverId: "10",
+            messageId: "5001",
+            createdAt: now,
+            actor: {
+                originServerId: "10",
+                userId: "99",
+                roleIds: [],
+                isOwner: true,
+                isAdministrator: false,
+                nativePermissionAuthorized: true,
+            },
+            operation: { type: "erase", caseNo: 1 },
+        },
+    })
+    const eraseEntry = (await page()).entries.find((e) => e.setting === "erase")
+    assert.ok(eraseEntry)
+    assert.equal(eraseEntry.summary, "Erased text of case #1")
+    assert.ok(!JSON.stringify(eraseEntry).includes("Synthetic private reason"))
+    const allLogs = await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
+    assert.equal(allLogs.length, 2)
+    assert.ok(!JSON.stringify(allLogs).includes("Synthetic private reason"))
 })

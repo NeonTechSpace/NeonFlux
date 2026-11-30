@@ -8,10 +8,31 @@ import type {
     DashboardAuditFeature,
     DashboardAuditKind,
     DashboardAuditPage,
+    DashboardAuditSource,
 } from "../dashboard-contracts.js"
 import { dashboardSession } from "./dashboard.ts"
-import { fail, type AuditActor } from "./validation.ts"
+import { projectAuditForFluxer, redactAuditEntry } from "./auditRedactor.ts"
+import { metadataEvent } from "./metadataLogsDomain.ts"
+import { admitMetadata, type MetadataFallbackDestination } from "./metadataLogsStore.ts"
+import { fail, isId, type AuditActor, type LegacyAuditSource } from "./validation.ts"
 import { entryName, valueDiff, type ValueChange } from "./valueDiff.ts"
+import { ringWork } from "./workSignal.ts"
+
+/** Maps legacy stored audit sources ("website" / "command") to the canonical 6-value taxonomy */
+export function normalizeAuditSource(source: LegacyAuditSource): DashboardAuditSource {
+    if (source === "website") return "dashboard"
+    if (source === "command") return "chat"
+    return source
+}
+
+export interface RecordAuditOptions {
+    /** Whether setting entries automatically mirror to the Fluxer Bot Config route. Default true for kind === "setting" */
+    mirror?: boolean
+    /** Allow final disable notices when logging or the Bot Config route was just turned off */
+    forceEnabled?: boolean
+    /** Previous Bot Config destination used for a final disable notice */
+    fallbackDestination?: MetadataFallbackDestination
+}
 
 // The website audit log. Every setting change records one entry, whether it came from the website or a command, and so do
 // a member's deletions of their own data. Entries are kept for 180 days, long enough to look back on a change months later, and
@@ -55,8 +76,8 @@ function detailRows(changes: readonly ValueChange[]) {
 }
 
 /**
- * Records one entry. Changes are the before and after values of every changed leaf, taken from the same views the entry's
- * readers already see, and are kept beside the entry for its Details
+ * Records one entry. Runs Tier A redaction before writing auditLogEntries and auditLogChanges, and when kind === "setting"
+ * and mirroring is enabled, atomically admits a redacted rich Bot Config embed and wakes delivery only if admitted
  */
 export async function recordAudit(
     ctx: MutationCtx,
@@ -69,20 +90,23 @@ export async function recordAudit(
         summary: string
         changes?: readonly ValueChange[]
     },
+    options?: RecordAuditOptions,
 ) {
     const now = Date.now(),
         expiresAt = now + AUDIT_RETENTION_MS,
+        source = normalizeAuditSource(actor.source),
+        redacted = redactAuditEntry(entry),
         // Only setting changes keep values. A private data view, a member's deletion and an export never do
-        detail = entry.kind === "setting" && entry.changes?.length ? detailRows(entry.changes) : undefined
+        detail = redacted.kind === "setting" && redacted.changes?.length ? detailRows(redacted.changes) : undefined
     const entryId = await ctx.db.insert("auditLogEntries", {
         serverId,
-        kind: entry.kind,
-        source: actor.source,
+        kind: redacted.kind,
+        source,
         actorId: actor.userId,
         ...(actor.name ? { actorName: clip(actor.name, 100) } : {}),
-        feature: entry.feature,
-        setting: clip(entry.setting, 100),
-        summary: clip(entry.summary, SUMMARY_LIMIT),
+        feature: redacted.feature,
+        setting: clip(redacted.setting, 100),
+        summary: clip(redacted.summary, SUMMARY_LIMIT),
         ...(detail ? { detail: true as const } : {}),
         createdAt: now,
         expiresAt,
@@ -95,6 +119,99 @@ export async function recordAudit(
             ...(detail.more ? { more: detail.more } : {}),
             expiresAt,
         })
+    if (redacted.kind === "setting" && options?.mirror !== false) {
+        const fluxer = projectAuditForFluxer(redacted)
+        const admitted = await admitMetadata(
+            ctx,
+            serverId,
+            metadataEvent(
+                {
+                    category: "settings",
+                    type: "settings-change",
+                    source: { kind: "audit-entry", entryId: String(entryId) },
+                    observedAt: now,
+                    actor:
+                        source !== "system" && isId(actor.userId)
+                            ? { kind: "configuration", userId: actor.userId }
+                            : { kind: "unknown" },
+                    resourceIds: [],
+                    changedFields: [],
+                    count: 1,
+                    outcome: "accepted",
+                    details: {
+                        feature: redacted.feature,
+                        setting: fluxer.setting,
+                        source,
+                        ...(actor.name ? { actorName: clip(actor.name, 100) } : {}),
+                        summary: fluxer.summary,
+                        ...(fluxer.changes.length ? { changes: fluxer.changes } : {}),
+                        ...(fluxer.moreChanges ? { moreChanges: fluxer.moreChanges } : {}),
+                    },
+                },
+                true,
+            ),
+            options?.forceEnabled ?? false,
+            options?.fallbackDestination,
+        )
+        if (admitted.admitted) await ringWork(ctx)
+    }
+    return entryId
+}
+
+/** Emits a single coalesced Bot Config summary card for multi-item bursts such as preset applies and backup restores */
+export async function emitCoalescedConfigLog(
+    ctx: MutationCtx,
+    serverId: string,
+    input: {
+        source: "preset" | "backup"
+        actor: AuditActor
+        sourceMeta: { kind: "preset"; presetId: string; key: string } | { kind: "backup-restore"; planId: string }
+        feature: DashboardAuditFeature
+        setting: string
+        summary: string
+        changes?: readonly ValueChange[]
+    },
+) {
+    const now = Date.now(),
+        redacted = redactAuditEntry({
+            kind: "setting",
+            feature: input.feature,
+            setting: input.setting,
+            summary: input.summary,
+            ...(input.changes ? { changes: input.changes } : {}),
+        }),
+        fluxer = projectAuditForFluxer(redacted)
+    const admitted = await admitMetadata(
+        ctx,
+        serverId,
+        metadataEvent(
+            {
+                category: "settings",
+                type: "settings-change",
+                source: input.sourceMeta,
+                observedAt: now,
+                actor: isId(input.actor.userId)
+                    ? { kind: "configuration", userId: input.actor.userId }
+                    : { kind: "unknown" },
+                resourceIds: [],
+                changedFields: [],
+                count: 1,
+                outcome: "accepted",
+                details: {
+                    feature: redacted.feature,
+                    setting: fluxer.setting,
+                    source: input.source,
+                    ...(input.actor.name ? { actorName: clip(input.actor.name, 100) } : {}),
+                    summary: fluxer.summary,
+                    ...(fluxer.changes.length ? { changes: fluxer.changes } : {}),
+                    ...(fluxer.moreChanges ? { moreChanges: fluxer.moreChanges } : {}),
+                },
+            },
+            true,
+        ),
+    )
+    if (admitted.admitted) await ringWork(ctx)
+    return admitted
 }
 
 // Bookkeeping that changes with every save and says nothing about the setting itself, and the fields of a stored document that
@@ -266,6 +383,7 @@ export async function auditedChange<T>(
     operation: unknown,
     read: () => Promise<unknown>,
     apply: () => Promise<T>,
+    options?: RecordAuditOptions,
 ): Promise<T> {
     const before = await read(),
         result = await apply()
@@ -278,13 +396,19 @@ export async function auditedChange<T>(
             EXPLICIT_AUDIT_FEATURES.has(feature) ||
             (type !== undefined && EXPLICIT_AUDIT_OPERATIONS.has(type))
         )
-            await recordAudit(ctx, serverId, actor, {
-                kind: "setting",
-                feature,
-                setting: operationLabel(operation),
-                summary: describeChange(before, after),
-                changes,
-            })
+            await recordAudit(
+                ctx,
+                serverId,
+                actor,
+                {
+                    kind: "setting",
+                    feature,
+                    setting: operationLabel(operation),
+                    summary: describeChange(before, after),
+                    changes,
+                },
+                options,
+            )
     }
     return result
 }
@@ -293,7 +417,7 @@ function publicAuditEntry(row: Doc<"auditLogEntries">): DashboardAuditEntry {
     return {
         id: row._id,
         kind: row.kind,
-        source: row.source,
+        source: normalizeAuditSource(row.source),
         actorId: row.actorId,
         ...(row.actorName ? { actorName: row.actorName } : {}),
         feature: row.feature as DashboardAuditFeature,

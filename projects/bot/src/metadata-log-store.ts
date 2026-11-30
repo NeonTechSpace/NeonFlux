@@ -119,6 +119,32 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                             : r?.enabled === op.enabled && r.channelId === op.channelId && r.ownerId === op.ownerId)
                     )
                 }
+                if (op.type === "routes-batch") {
+                    return (
+                        v.settings.configRevision === op.expectedRevision + 1 &&
+                        (op.enabled === undefined || v.settings.enabled === op.enabled) &&
+                        op.routes.every((want) => {
+                            const r = v.settings.routes.find((item) => item.category === want.category)
+                            return (
+                                r !== undefined &&
+                                r.enabled === want.enabled &&
+                                (!want.enabled ||
+                                    (r.channelId === want.channelId &&
+                                        (want.ownerId === undefined || r.ownerId === want.ownerId)))
+                            )
+                        })
+                    )
+                }
+                if (op.category === "audit") {
+                    const r = v.settings.eventRoutes.find((r) => r.eventType === "audit-entry")
+                    return (
+                        v.settings.configRevision === op.expectedRevision + 1 ||
+                        (op.type === "clear"
+                            ? r === undefined
+                            : r?.enabled === op.enabled &&
+                              (!op.enabled || (r.channelId === op.channelId && r.ownerId === op.ownerId)))
+                    )
+                }
                 const r = v.settings.routes.find((r) => r.category === op.category)
                 return (
                     r?.revision === op.expectedRevision + 1 &&

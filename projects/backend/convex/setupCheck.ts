@@ -44,6 +44,7 @@ import { publicRights, readRights } from "./rightsStore.ts"
 import { alertActions, type AlertAction } from "@neonflux/contracts/alerts"
 import { alertKinds } from "./alertsDomain.ts"
 import { metadataTypes } from "./metadataLogsDomain.ts"
+import { publicMetadataSettings } from "./metadataLogsStore.ts"
 
 /** How long the bot has to answer a dashboard permission check (leaves headroom past Convex's 60-second socket inactivity timeout plus 30-second fallback polling) */
 export const SETUP_CHECK_MS = 120000
@@ -160,14 +161,20 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         rights = publicRights(await readRights(ctx, serverId))
     const routed = (routes: Array<{ enabled: boolean; channelId?: string }>) =>
         routes.some((route) => route.enabled && route.channelId)
+    const normalizedLogs = logs ? publicMetadataSettings(logs) : null
     const securityRouted = Boolean(
-        logs?.enabled &&
-        (routed(logs.routes.filter((route) => route.category === "security")) ||
+        normalizedLogs?.enabled &&
+        (routed(normalizedLogs.routes.filter((route) => route.category === "security")) ||
             routed(
-                logs.eventRoutes.filter((route) =>
+                normalizedLogs.eventRoutes.filter((route) =>
                     (metadataTypes.security as readonly string[]).includes(route.eventType),
                 ),
             )),
+    )
+    const moderationRouted = Boolean(
+        normalizedLogs?.enabled &&
+        (routed(normalizedLogs.routes.filter((route) => route.category === "moderation")) ||
+            routed(normalizedLogs.eventRoutes.filter((route) => route.eventType === "mod-case"))),
     )
     return [
         { id: "custom", state: state(responses?.customEnabled ?? true, await definition("custom")) },
@@ -190,7 +197,10 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         },
         {
             id: "logs",
-            state: state(logs?.enabled ?? false, Boolean(logs && (routed(logs.routes) || routed(logs.eventRoutes)))),
+            state: state(
+                normalizedLogs?.enabled ?? false,
+                Boolean(normalizedLogs && (routed(normalizedLogs.routes) || routed(normalizedLogs.eventRoutes))),
+            ),
         },
         {
             id: "reaction",
@@ -310,12 +320,12 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             id: "lockdown",
             state: state(!!lockdown && lockdown.state !== "ended"),
         },
-        // Its incidents need somewhere to reach staff: The staff log, or the metadata log's security category
+        // Its incidents need somewhere to reach staff: The Moderation/Security metadata log route or legacy staff log
         {
             id: "antinuke",
             state: state(
                 (await readAntiNuke(ctx, serverId))?.enabled ?? false,
-                moderation.logChannelId !== null || securityRouted,
+                moderation.logChannelId !== null || moderationRouted || securityRouted,
             ),
         },
         // Jail needs its role and channel, which a setup makes. Rights need a role that holds one

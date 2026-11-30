@@ -1,7 +1,5 @@
 import { DashboardPublishingContext } from "@neonflux/contracts/publishing"
 import type { RolesManageResult } from "@neonflux/contracts/roles"
-import { admitMetadata } from "./metadataLogsStore.ts"
-import { metadataEvent } from "./metadataLogsDomain.ts"
 import { v } from "convex/values"
 import { action, internalMutation } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
@@ -305,29 +303,11 @@ export const execute = serviceMutation({
         const result = await changeRoles(
             ctx,
             { serverId: job.serverId, jobId: job._id },
-            { userId: job.actorId, name: grant.userName, source: "website" },
+            { userId: job.actorId, name: grant.userName, source: "dashboard" },
             { ...(job.operation as Record<string, unknown>), roles: input.roles },
             now,
         )
         await ctx.db.patch(job._id, { state: job.publication ? "configured" : "applied", result })
-        await admitMetadata(
-            ctx,
-            job.serverId,
-            metadataEvent(
-                {
-                    category: "settings",
-                    type: "settings-change",
-                    source: { kind: "dashboard", scope: "roles", jobId: job._id },
-                    observedAt: now,
-                    actor: { kind: "configuration", userId: job.actorId },
-                    resourceIds: [],
-                    changedFields: ["configuration"],
-                    count: 1,
-                    outcome: "accepted",
-                },
-                true,
-            ),
-        )
         return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result }
     },
 })

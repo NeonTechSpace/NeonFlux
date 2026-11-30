@@ -52,7 +52,6 @@ function parseModerationStaff(values: FormValues): Partial<ModerationSettings> {
     return {
         manualModerationEnabled: Boolean(values.manualModerationEnabled),
         appealsEnabled: Boolean(values.appealsEnabled),
-        logChannelId: values.logChannelId ? idValue(values.logChannelId, "moderation log channel") : null,
         staffRoleIds: Object.fromEntries(
             staffScopes.map((scope) => [
                 scope,
@@ -148,10 +147,14 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
         channels = publicationChannels(props.catalog),
         roles = selectableRoles(props.catalog)
     const limit = warningLimit(settings)
+    const activeModerationChannel = settings.logChannelId
+        ? channels.find((channel) => channel.id === settings.logChannelId)?.name
+            ? `#${channels.find((channel) => channel.id === settings.logChannelId)!.name}`
+            : `Channel ${settings.logChannelId}`
+        : "Not configured"
     const settingValues: FormValues = {
         manualModerationEnabled: settings.manualModerationEnabled,
         appealsEnabled: settings.appealsEnabled,
-        logChannelId: settings.logChannelId ?? "",
         keepCases: settings.caseRetentionDays ? "days" : "keep",
         caseRetentionDays: String(settings.caseRetentionDays ?? 180),
         ...Object.fromEntries(
@@ -163,7 +166,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             <ConfigForm<"moderation">
                 {...common}
                 title="Moderation and staff"
-                description="Configure moderation, appeals, staff roles and the existing moderation log destination"
+                description="Configure moderation, appeals, staff roles and case retention"
                 snapshot={{
                     revision,
                     values: settingValues,
@@ -198,14 +201,21 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                 {flagLabels[key]}
                             </label>
                         ))}
-                        <SearchPicker
-                            {...picks}
-                            label="Moderation log channel"
-                            options={channels}
-                            value={values.logChannelId ? [String(values.logChannelId)] : []}
-                            disabled={disabled}
-                            onChange={(ids) => edit("logChannelId", ids[0] ?? "")}
-                        />
+                        <div className="field-help">
+                            <span>Moderation log channel: {activeModerationChannel}</span>
+                            {props.openSection ? (
+                                <>
+                                    {" "}
+                                    <button
+                                        type="button"
+                                        className="secondary"
+                                        onClick={() => props.openSection?.("logs")}
+                                    >
+                                        Configure in Logging
+                                    </button>
+                                </>
+                            ) : null}
+                        </div>
                         <span className="field-help">Changing staff roles needs a current Owner or Administrator</span>
                         {staffScopes.map((scope) => (
                             <SearchPicker

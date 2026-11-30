@@ -1,16 +1,36 @@
 import {
     METADATA_CHANNEL_LIMIT,
+    type MetadataLogsCategory,
     type MetadataLogsConfigurationOperation,
     type MetadataLogsQueryOperation,
     type MetadataLogsManageOperation,
     metadataCategories as metadataLogCategories,
+    metadataGroupCategories as metadataLogGroupCategories,
     metadataEventSelectors as metadataLogEventSelectors,
     metadataEventLabel,
 } from "@neonflux/contracts/metadata-logs"
 import { commands } from "@neontechspace/fluxerly/effect"
 import { argument } from "./command-arguments.ts"
 
-export { metadataLogCategories, metadataLogEventSelectors, metadataEventLabel }
+export { metadataLogCategories, metadataLogGroupCategories, metadataLogEventSelectors, metadataEventLabel }
+const categoryAliases: Record<string, MetadataLogsCategory> = {
+    "bot-config": "settings",
+    settings: "settings",
+    moderation: "moderation",
+    security: "security",
+    "bot-health": "operations",
+    operations: "operations",
+    messages: "messages",
+    members: "membership",
+    membership: "membership",
+    server: "resources",
+    resources: "resources",
+    voice: "voice",
+}
+function parseCategoryAlias(word: string | undefined): MetadataLogsCategory | undefined {
+    if (!word) return undefined
+    return categoryAliases[word.toLowerCase()]
+}
 // Case, spacing and a name's colon aside, so audit member kicked is Audit: Member kicked. Codes keep theirs, as in audit-entry:20.
 // No name or code holds a mention or a channel ID, so a channel or owner never joins one
 const selectorKey = (text: string) =>
@@ -32,7 +52,11 @@ const selectorNames = new Map(
 const selectorOf = (words: readonly string[]) =>
     words.length ? selectorNames.get(selectorKey(words.join(" "))) : undefined
 /** A configuration change as typed in chat. The bot reads its revision right before the write */
-type Unrevised<T> = T extends unknown ? Omit<T, "expectedRevision" | "recipientOwner"> : never
+type Unrevised<T> = T extends { type: "routes-batch" }
+    ? never
+    : T extends unknown
+      ? Omit<T, "expectedRevision" | "recipientOwner">
+      : never
 // A route's owner may be left out, and the sender owns it then
 type Owned<T> = T extends { type: "route" | "event-route" } ? Omit<T, "ownerId"> & { ownerId?: string } : T
 export type MetadataLogChange = Owned<Unrevised<MetadataLogsConfigurationOperation>>
@@ -92,7 +116,11 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
         return { type: "manage", operation: { type: "module", enabled: args[2] === "on" } }
     if (verb === "webhook-posts" && args.length === 3 && ["on", "off"].includes(args[2]!))
         return { type: "manage", operation: { type: "webhook-posts", enabled: args[2] === "on" } }
-    const category = metadataLogCategories.find((v) => v === args[2])
+    const rawCategory = args[2]?.toLowerCase()
+    const category = parseCategoryAlias(rawCategory)
+    // Legacy "audit" category maps to the audit-entry catchall event route
+    if (verb === "clear" && args.length === 3 && rawCategory === "audit")
+        return { type: "manage", operation: { type: "event-clear", eventType: "audit-entry" } }
     // The event is every word between the verb and the fixed words after it
     const inherited = verb === "inherit" ? selectorOf(args.slice(2)) : undefined
     if (inherited) return { type: "manage", operation: { type: "event-clear", eventType: inherited } }
@@ -119,6 +147,27 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
         }
     const routeChannelId = commands.parseArgument(args[3], argument.channel),
         routeOwnerId = args.length === 6 ? commands.parseArgument(args[4], argument.user) : undefined
+    if (
+        verb === "route" &&
+        rawCategory === "audit" &&
+        (args.length === 5 || (args.length === 6 && routeOwnerId)) &&
+        routeChannelId &&
+        ["on", "off"].includes(args.at(-1)!)
+    ) {
+        const enabled = args.at(-1) === "on"
+        return {
+            type: "manage",
+            operation: enabled
+                ? {
+                      type: "event-route",
+                      eventType: "audit-entry",
+                      enabled: true,
+                      channelId: routeChannelId,
+                      ...(routeOwnerId ? { ownerId: routeOwnerId } : {}),
+                  }
+                : { type: "event-route", eventType: "audit-entry", enabled: false },
+        }
+    }
     if (verb === "clear" && args.length === 3 && category)
         return { type: "manage", operation: { type: "clear", category } }
     if (
@@ -203,7 +252,7 @@ export const metadataLogHelp = [
     "!logs metadata status: Whether metadata logs are on, and any channel NeonFlux cannot post in",
     "!logs metadata categories: Where each category posts",
     "!logs metadata route <category> <channel> [owner] on|off: Send a category to a channel. The owner is you unless you name one",
-    "Categories: membership, resources, messages, audit, settings, operations, security",
+    "Categories: bot-config (settings), moderation, security, bot-health (operations), messages, members (membership), server (resources), voice",
     "!logs metadata channels all [excluded IDs]: Log message edits and deletions from every channel except the excluded ones",
     "!logs metadata channels <channel IDs|none> <excluded IDs|none>: Log message edits and deletions from only these channels",
     "!logs metadata channels|exclude add|remove <channel IDs>: Add channels to the listed or excluded channels, or remove them",

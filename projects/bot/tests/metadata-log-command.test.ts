@@ -30,7 +30,35 @@ test("metadata grammar leaves existing moderation log commands unchanged and tak
     })
     assert.deepEqual(parseMetadataLogCommand(["metadata", "clear", "audit"]), {
         type: "manage",
-        operation: { type: "clear", category: "audit" },
+        operation: { type: "event-clear", eventType: "audit-entry" },
+    })
+    assert.deepEqual(parseMetadataLogCommand(["metadata", "route", "bot-config", f.ids.channel, f.ids.user, "on"]), {
+        type: "manage",
+        operation: {
+            type: "route",
+            category: "settings",
+            channelId: f.ids.channel,
+            ownerId: f.ids.user,
+            enabled: true,
+        },
+    })
+    assert.deepEqual(parseMetadataLogCommand(["metadata", "route", "bot-health", f.ids.channel, "on"]), {
+        type: "manage",
+        operation: { type: "route", category: "operations", channelId: f.ids.channel, enabled: true },
+    })
+    assert.deepEqual(parseMetadataLogCommand(["metadata", "route", "voice", f.ids.channel, "on"]), {
+        type: "manage",
+        operation: { type: "route", category: "voice", channelId: f.ids.channel, enabled: true },
+    })
+    assert.deepEqual(parseMetadataLogCommand(["metadata", "route", "audit", f.ids.channel, f.ids.user, "on"]), {
+        type: "manage",
+        operation: {
+            type: "event-route",
+            eventType: "audit-entry",
+            channelId: f.ids.channel,
+            ownerId: f.ids.user,
+            enabled: true,
+        },
     })
     assert.deepEqual(parseMetadataLogCommand(["metadata", "channels", f.ids.channel, "none"]), {
         type: "manage",

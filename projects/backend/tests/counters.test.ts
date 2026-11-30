@@ -96,8 +96,8 @@ test("bad values and missing authority are refused, and every change has an audi
     assert.deepEqual(
         entries.map((entry) => [entry.feature, entry.source]),
         [
-            ["counters", "command"],
-            ["counters", "command"],
+            ["counters", "chat"],
+            ["counters", "chat"],
         ],
     )
 })

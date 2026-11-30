@@ -433,7 +433,7 @@ test("The owner's DM export reads every settings family, leveling, cases and app
         [
             {
                 kind: "server-exported",
-                source: "command",
+                source: "chat",
                 actorId: "20",
                 feature: "export",
                 setting: "Server export",
@@ -500,7 +500,7 @@ test("A website export starts only after the bot's check finds the owner, reads 
     const second = await page(first.page.cursor)
     assert.ok(second.status === "ok" && second.page.section === "settings" && second.page.family === "analytics")
     assert.deepEqual(await exports(), [
-        ["website", "Owner", "Continued after a new access check"],
-        ["website", "Owner", "Started a readable export, format version 2"],
+        ["dashboard", "Owner", "Continued after a new access check"],
+        ["dashboard", "Owner", "Started a readable export, format version 2"],
     ])
 })

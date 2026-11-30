@@ -264,6 +264,8 @@ test("Strict finite ingress rejects private bodies and invented attribution at e
 test("Stable native IDs and raw join epochs dedupe separately from session observation sequences", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("moderation", "30")
+    await f.route("messages", "30")
     const observation = f.event()
     await f.admitted(observation)
     assert.equal((await f.read(await f.admit(observation))).reason, "duplicate")
@@ -316,10 +318,10 @@ test("Security alerts have their own category, and name an actor only from their
         changedFields: ["never-expires", "unlimited-uses"],
         actor: { kind: "event", userId: "12" },
     })
-    const unrouted = await f.admitted({ ...invite, details: { inviteCode: "AbC123" } })
-    assert.equal(unrouted.delivery, null)
-    assert.deepEqual(unrouted.event.actor, { kind: "event", userId: "12" })
-    assert.ok(unrouted.presentation!.embed.description.includes("Code: `AbC123`"))
+    const beforeUnrouted = await f.counters()
+    const unroutedResult = await f.read(await f.admit({ ...invite, details: { inviteCode: "AbC123" } }))
+    assert.deepEqual(unroutedResult, { admitted: false, duplicate: false, reason: "unrouted" })
+    assert.deepEqual(await f.counters(), beforeUnrouted)
     for (const inviteCode of ["has space", "back`tick", "x".repeat(65)])
         await status(
             await f.admit({
@@ -330,6 +332,9 @@ test("Security alerts have their own category, and name an actor only from their
             400,
         )
     await f.route("security", "32")
+    const routedInvite = await f.admitted({ ...invite, details: { inviteCode: "AbC123" } })
+    assert.deepEqual(routedInvite.event.actor, { kind: "event", userId: "12" })
+    assert.ok(routedInvite.presentation!.embed.description.includes("Code: `AbC123`"))
     assert.equal(
         (await f.admitted(f.event({ category: "security", type: "bot-join", resourceIds: ["40"], changedFields: [] })))
             .delivery?.channelId,
@@ -362,6 +367,7 @@ test("Security alerts have their own category, and name an actor only from their
 test("Actual role and channel bulk projections admit one resource record with the provider payload count and 20 IDs", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("resources", "30")
     const { projectMetadataEvent } = await import("../../bot/src/metadata-log-projector.ts")
     for (const [index, name] of ["guildRoleUpdateBulk", "guildChannelUpdateBulk"].entries()) {
         const count = index === 0 ? 25 : 1000,
@@ -485,6 +491,7 @@ test("Unknown-author deletes and bounded bulk summaries are admitted only with e
         ).reason,
         "excluded",
     )
+    await f.route("resources", "35")
     const resource = await f.admitted(
         f.event({
             category: "resources",
@@ -501,6 +508,7 @@ test("Unknown-author deletes and bounded bulk summaries are admitted only with e
 test("Thread events are resource records that name their parent channel and the fields seen to change", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("resources", "30")
     const thread = (
         type: "thread-create" | "thread-update" | "thread-delete",
         extra: Partial<MetadataLogsEvent> = {},
@@ -600,7 +608,7 @@ test("Message events answer messages-off without writing until a message event i
         authorBot: false,
         privateChannel: false,
     })
-    assert.equal((await f.read(await f.admit(update))).reason, "excluded")
+    assert.equal((await f.read(await f.admit(update))).reason, "unrouted")
     // Listed mode with no channel logs nothing
     await f.read(
         await f.manage({
@@ -873,6 +881,7 @@ test("Admin mutator and eligible recipient owner are independently checked and s
 test("Actual core settings hooks are atomic, source-bound and replay-safe after receipt expiry", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("settings", "30")
     const input = {
         ...f.source(),
         actor: owner,
@@ -905,11 +914,14 @@ test("Actual core settings hooks are atomic, source-bound and replay-safe after 
         400,
     )
     const rows = (await f.read(await f.query({ type: "list" }))).records.filter(
-        (r: MetadataLogsRecord) => r.event.source.kind === "settings" && r.event.source.messageId === input.messageId,
+        (r: MetadataLogsRecord) => r.event.source.kind === "audit-entry" && r.event.details?.feature === "moderation",
     )
     assert.equal(rows.length, 1)
     assert.deepEqual(rows[0].event.actor, { kind: "configuration", userId: "10" })
-    assert.deepEqual(new Set(rows[0].event.changedFields), new Set(["logChannelId", "defcon"]))
+    assert.deepEqual(
+        new Set(rows[0].event.details?.changes?.map((c: { field: string }) => c.field)),
+        new Set(["logChannelId", "defcon"]),
+    )
     f.advance(86400001)
     await f.cleanup()
     await status(await f.post("/moderation/manage", { ...input, createdAt: f.now() - 86400001 }), 400)
@@ -1430,6 +1442,7 @@ test("Current ticket-slot and moderation-case counters use owning indexed state 
 test("A warning limit change from chat reaches the settings log with the fields it changed", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("settings", "30")
     await f.read(
         await f.post("/moderation/manage", {
             ...f.source(),
@@ -1438,14 +1451,18 @@ test("A warning limit change from chat reaches the settings log with the fields 
         }),
     )
     const logs = (await f.read(await f.query({ type: "list" }))).records.filter(
-        (r: MetadataLogsRecord) => r.event.source.kind === "settings" && r.event.source.scope === "moderation",
+        (r: MetadataLogsRecord) => r.event.source.kind === "audit-entry" && r.event.details?.feature === "moderation",
     )
-    assert.deepEqual(logs.at(-1)?.event.changedFields, ["warningPenaltyEnabled", "warningPenaltyDays"])
+    assert.deepEqual(
+        new Set(logs.at(-1)?.event.details?.changes?.map((c: { field: string }) => c.field)),
+        new Set(["warningPenaltyEnabled", "warningPenaltyDays"]),
+    )
 })
 
 test("Automatic security DEFCON settings hooks use exact backend transactions with no invented human actor", async (t) => {
     const f = await fixture(t)
     await f.open()
+    await f.route("settings", "30")
     await f.read(
         await f.post("/moderation/manage", {
             ...f.source(),
@@ -1482,24 +1499,33 @@ test("Automatic security DEFCON settings hooks use exact backend transactions wi
     const first = await join("21")
     assert.equal(first.settings.defcon, 2)
     const logs = (await f.read(await f.query({ type: "list" }))).records.filter(
-        (r: MetadataLogsRecord) => r.event.source.kind === "settings" && r.event.source.scope === "security",
+        (r: MetadataLogsRecord) =>
+            r.event.source.kind === "audit-entry" &&
+            r.event.details?.feature === "moderation" &&
+            r.event.details?.source === "system",
     )
     assert.equal(logs.length, 1)
     assert.deepEqual(logs[0].event.actor, { kind: "unknown" })
-    assert.equal(logs[0].event.source.messageId, String(first.case.caseNo))
-    assert.deepEqual(logs[0].event.changedFields, ["defcon"])
+    assert.deepEqual(
+        logs[0].event.details?.changes?.map((c: { field: string }) => c.field),
+        ["defcon"],
+    )
+    const beforeRepeat = (await f.counters()).categories.settings
     await join("21")
-    assert.equal((await f.counters()).categories.settings, 3)
+    assert.equal((await f.counters()).categories.settings, beforeRepeat)
     await f.defcon(3)
     f.advance(11000)
     await join("22")
     const second = await join("23")
     assert.equal(second.settings.defcon, 2)
     const final = (await f.read(await f.query({ type: "list" }))).records.filter(
-        (r: MetadataLogsRecord) => r.event.source.kind === "settings" && r.event.source.scope === "security",
+        (r: MetadataLogsRecord) =>
+            r.event.source.kind === "audit-entry" &&
+            r.event.details?.feature === "moderation" &&
+            r.event.details?.source === "system",
     )
     assert.equal(final.length, 2)
-    assert.notEqual(final[0].event.source.messageId, final[1].event.source.messageId)
+    assert.notEqual(final[0].event.source.entryId, final[1].event.source.entryId)
 })
 
 test("Route disable remains available at DEFCON one while new destination configuration stays guarded", async (t) => {
@@ -1533,7 +1559,7 @@ test("Event overrides inherit groups, explicitly disable and restore inheritance
         config = (await f.settings()).configRevision
     const disabled = { type: "event-route", eventType: "member-update", expectedRevision: config, enabled: false }
     await f.read(await f.manage(disabled))
-    assert.equal((await f.admitted()).delivery, null)
+    assert.deepEqual(await f.read(await f.admit()), { admitted: false, duplicate: false, reason: "unrouted" })
     assert.equal((await f.reserve(old)).channelId, "30", "Already admitted group work keeps its original binding")
     await status(await f.manage(disabled), 409)
     await f.read(
@@ -1583,7 +1609,7 @@ test("Event overrides inherit groups, explicitly disable and restore inheritance
 test("Individual audit actions override the audit catchall and group without inferring departure causes", async (t) => {
     const f = await fixture(t)
     await f.open()
-    await f.route("audit", "32")
+    await f.route("moderation", "32")
     const configure = async (eventType: string, enabled: boolean, channelId?: string) =>
         f.read(
             await f.manage({
@@ -1608,11 +1634,11 @@ test("Individual audit actions override the audit catchall and group without inf
         })
     const kicked = await f.admitted(audit(20)),
         unbanned = await f.admitted(audit(23)),
-        banned = await f.admitted(audit(22))
+        banned = await f.read(await f.admit(audit(22)))
     assert.equal(kicked.delivery!.channelId, "34")
     assert.equal(kicked.delivery!.routeEventType, "audit-entry:20")
     assert.equal(unbanned.delivery!.channelId, "33")
-    assert.equal(banned.delivery, null)
+    assert.deepEqual(banned, { admitted: false, duplicate: false, reason: "unrouted" })
     assert.match(kicked.presentation!.embed.title, /Member kicked/)
     assert.match(unbanned.presentation!.embed.title, /: Audit: Member unbanned$/)
     const departure = await f.admitted(f.event({ type: "member-remove", changedFields: [] }))
@@ -2041,4 +2067,199 @@ test("The largest records stay within one embed description, counting what does 
     // A member-chosen name cannot start a line, a mention or formatting
     assert.equal(metadataPlain("**Boss**\n<@1> [x](y)"), "\\*\\*Boss\\*\\* \\<\\@1\\> \\[x\\]\\(y\\)")
     assert.equal(metadataPlain("abcdef", 4), "abc…")
+})
+
+test("Layer 1 zero-write gating drops unrouted events without writes, and legacy 7-route rows normalize cleanly", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    // Only membership is routed; security, resources, voice, operations, moderation, settings are unrouted
+    await f.route("membership", "30", "10", false)
+    await f.route("settings", "31", "10", true)
+    const beforeCounts = await f.counters()
+    for (const event of [
+        f.event({ category: "membership", type: "member-add", changedFields: [] }),
+        f.event({ category: "resources", type: "role-create", resourceIds: ["40"], changedFields: [] }),
+        f.event({ category: "security", type: "bot-join", resourceIds: ["40"], changedFields: [] }),
+        f.event({
+            category: "operations",
+            type: "backend-failure",
+            resourceIds: [],
+            changedFields: [],
+            outcome: "failed",
+        }),
+        f.event({ category: "voice", type: "voice-join", resourceIds: ["20"], channelId: "50", changedFields: [] }),
+    ]) {
+        const res = await f.read(await f.admit(event))
+        assert.deepEqual(res, { admitted: false, duplicate: false, reason: "unrouted" })
+    }
+    assert.deepEqual(await f.counters(), beforeCounts)
+
+    // Opt-in voice events admit when voice is routed and track authorId for member data rights
+    await f.route("voice", "35", "10", true)
+    const joined = await f.admitted(
+        f.event({
+            category: "voice",
+            type: "voice-join",
+            resourceIds: ["20"],
+            channelId: "50",
+            changedFields: [],
+        }),
+    )
+    assert.equal(joined.delivery?.channelId, "35")
+    assert.match(joined.presentation!.embed.title, /Voice channel joined/)
+    const moved = await f.admitted(
+        f.event({
+            category: "voice",
+            type: "voice-move",
+            resourceIds: ["20"],
+            channelId: "51",
+            changedFields: [],
+            details: { fromChannelId: "50", toChannelId: "51" },
+        }),
+    )
+    assert.match(moved.presentation!.embed.description, /From: <#50>/)
+    assert.match(moved.presentation!.embed.description, /To: <#51>/)
+    const byMember = await f.backend.run((ctx) =>
+        ctx.db
+            .query("metadataLogRecords")
+            .withIndex("by_member_data", (q) => q.eq("authorId", "20").eq("serverId", "1"))
+            .collect(),
+    )
+    assert.equal(
+        byMember.some((row) => row.recordNo === joined.recordNo),
+        true,
+    )
+
+    // Legacy 7-route stored row with enabled audit channel normalizes into 8 routes + synthesized audit-entry catchall
+    await f.backend.run(async (ctx) => {
+        const row = (await ctx.db.query("metadataLogSettings").first())!
+        await ctx.db.patch(row._id, {
+            routes: [
+                { category: "membership", revision: 1, enabled: false },
+                { category: "resources", revision: 1, enabled: false },
+                { category: "messages", revision: 1, enabled: false },
+                { category: "audit", revision: 2, enabled: true, channelId: "39", ownerId: "10" },
+                { category: "settings", revision: 1, enabled: false },
+                { category: "operations", revision: 1, enabled: false },
+                { category: "security", revision: 1, enabled: false },
+            ],
+            eventRoutes: [],
+        })
+    })
+    const normalized = await f.settings()
+    assert.equal(normalized.routes.length, 8)
+    assert.equal(
+        normalized.routes.some((r: { category: string }) => r.category === "audit"),
+        false,
+    )
+    assert.equal(
+        normalized.eventRoutes.some(
+            (r: { eventType: string; channelId?: string }) => r.eventType === "audit-entry" && r.channelId === "39",
+        ),
+        true,
+    )
+    const auditBan = await f.admitted(
+        f.event({
+            category: "audit",
+            type: "audit-entry",
+            source: { kind: "audit", auditEntryId: "9001" },
+            actor: { kind: "audit", userId: "11" },
+            auditAction: 22,
+            changedFields: [],
+        }),
+    )
+    assert.equal(auditBan.delivery?.channelId, "39")
+    // Removing synthesized catchall falls back to natural grouped category (22 -> moderation, 72 -> messages, 24 -> membership, 10 -> resources)
+    const { auditActionCategory } = await import("@neonflux/contracts/metadata-logs")
+    assert.deepEqual(
+        [auditActionCategory(22), auditActionCategory(24), auditActionCategory(72), auditActionCategory(10)],
+        ["moderation", "membership", "messages", "resources"],
+    )
+})
+
+test("Atomic routes-batch configures presets, syncs moderation.logChannelId, and routes mod-case via Moderation bus without double-posting", async (t) => {
+    const f = await fixture(t)
+    const { applyMetadataConfiguration } = await import("../convex/metadataLogsStore.ts")
+    const before = await f.settings()
+    // Apply 3-channel preset via routes-batch with resolvedOwnerId auto-defaulting omitted ownerIds
+    await f.backend.run((ctx) =>
+        applyMetadataConfiguration(
+            ctx,
+            "1",
+            { userId: "10", source: "dashboard" },
+            {
+                type: "routes-batch",
+                expectedRevision: before.configRevision,
+                enabled: true,
+                preset: "three-channel",
+                syncModerationLogChannel: true,
+                routes: [
+                    { category: "moderation", enabled: true, channelId: "31" },
+                    { category: "security", enabled: true, channelId: "31" },
+                    { category: "settings", enabled: true, channelId: "32" },
+                    { category: "operations", enabled: true, channelId: "32" },
+                    { category: "messages", enabled: true, channelId: "33" },
+                    { category: "membership", enabled: true, channelId: "33" },
+                    { category: "resources", enabled: true, channelId: "33" },
+                    { category: "voice", enabled: false },
+                ],
+            },
+            undefined,
+            {
+                resolvedOwnerId: "10",
+                recipientOwners: {
+                    "31": f.context("10", "31"),
+                    "32": f.context("10", "32"),
+                    "33": f.context("10", "33"),
+                },
+            },
+        ),
+    )
+    const after = await f.settings()
+    assert.equal(after.enabled, true)
+    assert.equal(after.configRevision, before.configRevision + 1)
+    assert.equal(after.routes.find((r: { category: string }) => r.category === "moderation")?.channelId, "31")
+    assert.equal(after.routes.find((r: { category: string }) => r.category === "moderation")?.ownerId, "10")
+    // Bidirectional sync updated moderationSettings.config.logChannelId to "31"
+    const modSettings = await f.backend.run((ctx) => ctx.db.query("moderationSettings").first())
+    assert.equal(modSettings?.config.logChannelId, "31")
+    // Routing manifest returned by work({ type: "messages" }) lists all 7 active categories (not voice)
+    const manifest = await f.read(await f.work({ type: "messages" }))
+    assert.equal(manifest.enabled, true)
+    assert.equal(manifest.activeCategories.includes("moderation"), true)
+    assert.equal(manifest.activeCategories.includes("voice"), false)
+
+    // Moderation case routes via the Moderation bus (result.log is null, mod-case record admitted with no authorId)
+    const prepared = await f.read(
+        await f.post("/moderation/manage", {
+            ...f.source(),
+            actor: owner,
+            operation: {
+                type: "action",
+                action: { type: "warn", targetId: "20", reason: "Synthetic test warn" },
+                context: {
+                    botActionAuthorized: true,
+                    actorCanManageTarget: true,
+                    botCanManageTarget: true,
+                    targetProtected: false,
+                    botId: "999",
+                },
+            },
+        }),
+    )
+    const settled = await f.read(
+        await f.post("/moderation/outcome", {
+            serverId: "1",
+            actionId: prepared.case.actionId,
+            caseNo: prepared.case.caseNo,
+            outcome: "succeeded",
+        }),
+    )
+    assert.equal(settled.log, undefined)
+    const modRecords = await f.backend.run(async (ctx) =>
+        (await ctx.db.query("metadataLogRecords").collect()).filter((r) => r.event.type === "mod-case"),
+    )
+    assert.equal(modRecords.length, 1)
+    assert.equal(modRecords[0]!.delivery?.channelId, "31")
+    assert.equal(modRecords[0]!.authorId, undefined)
 })

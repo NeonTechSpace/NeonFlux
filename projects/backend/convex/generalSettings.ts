@@ -27,7 +27,7 @@ import {
     validExpectedFieldRevs,
     type FieldChangeSource,
 } from "./configurationScopeRevisions.ts"
-import { auditChanges, describeChange, recordAudit } from "./auditLog.ts"
+import { auditChanges, describeChange, recordAudit, type RecordAuditOptions } from "./auditLog.ts"
 import { canonicalJson, decode, fail, fresh, type AuditActor } from "./validation.ts"
 
 export const readGeneral = (ctx: QueryCtx | MutationCtx, serverId: string) =>
@@ -53,6 +53,7 @@ export async function writeGeneral(
     rawExpectedBase?: unknown,
     rawExpectedFieldRevs?: unknown,
     fieldSource?: FieldChangeSource,
+    auditOptions?: RecordAuditOptions,
 ): Promise<DashboardSaveResult> {
     if (change.prefix !== undefined && !validPrefix(change.prefix))
         fail(400, "Use one to five punctuation characters for the prefix")
@@ -109,19 +110,26 @@ export async function writeGeneral(
         at: next.updatedAt,
     })
     // A website or MCP change wakes the bot's reload pass so prefix and reply style caches refresh immediately
-    if (actor.source === "website") await markRuntimeReload(ctx, serverId, "general")
+    if (actor.source === "dashboard" || actor.source === "mcp" || actor.source === "website")
+        await markRuntimeReload(ctx, serverId, "general")
     // The reply style is summarized as style
     for (const key of changed) {
         const label = key === "prefix" ? key : "style",
             was = { [label]: before[key] },
             now = { [label]: after[key] }
-        await recordAudit(ctx, serverId, actor, {
-            kind: "setting",
-            feature: key === "prefix" ? "prefix" : "replies",
-            setting: key,
-            summary: describeChange(was, now),
-            changes: auditChanges(was, now),
-        })
+        await recordAudit(
+            ctx,
+            serverId,
+            actor,
+            {
+                kind: "setting",
+                feature: key === "prefix" ? "prefix" : "replies",
+                setting: key,
+                summary: describeChange(was, now),
+                changes: auditChanges(was, now),
+            },
+            auditOptions,
+        )
     }
     return {
         saved: true,

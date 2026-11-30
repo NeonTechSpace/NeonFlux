@@ -279,7 +279,7 @@ test("The start and end records name who did it, and anti-nuke's name no one", a
         await ctx.db.patch(logs._id, {
             enabled: true,
             routes: logs.routes.map((route) =>
-                route.category === "security" ? { ...route, enabled: true, channelId: "60" } : route,
+                route.category === "security" ? { ...route, enabled: true, channelId: "60", ownerId: "10" } : route,
             ),
         })
     })
@@ -405,4 +405,40 @@ test("Anti-nuke starts a lockdown only where its settings allow", async () => {
     assert.equal(started.lockdown?.reason, "Anti-nuke incident 3")
     assert.equal(started.lockdown?.startedBy, undefined)
     assert.equal((await auto()).refused, "already-on")
+})
+
+test("Lockdown suppresses legacy moderation logChannelId notes when Security route is active and falls back when off", async () => {
+    const f = fixture()
+    const { state: moderationState } = await import("../convex/moderationStore.ts")
+    await f.t.run(async (ctx) => {
+        const mod = await moderationState(ctx, "10")
+        await ctx.db.patch(mod._id, {
+            config: { ...mod.config, logChannelId: "70" },
+        })
+        const logs = await metadataState(ctx, "10")
+        await ctx.db.patch(logs._id, {
+            enabled: true,
+            routes: logs.routes.map((route) =>
+                route.category === "security" ? { ...route, enabled: true, channelId: "60", ownerId: "20" } : route,
+            ),
+        })
+    })
+    await f.manage({ type: "on", plan: [row("31")] })
+    const workWhileRouted = await claim(f)
+    assert.deepEqual(workWhileRouted.notes, [])
+    // Lift, turn Security route off, and start a fresh lockdown to verify legacy fallback returns
+    await report(f, "done", "31")
+    await f.manage({ type: "off" })
+    await claim(f)
+    await report(f, "done", "31")
+    await f.t.run(async (ctx) => {
+        const logs = (await ctx.db.query("metadataLogSettings").first())!
+        await ctx.db.patch(logs._id, {
+            routes: logs.routes.map((route) => (route.category === "security" ? { ...route, enabled: false } : route)),
+        })
+    })
+    await f.manage({ type: "on", plan: [row("31")] })
+    const workWhileUnrouted = await claim(f)
+    assert.equal(workWhileUnrouted.notes.length, 1)
+    assert.equal(workWhileUnrouted.notes[0]!.logChannelId, "70")
 })

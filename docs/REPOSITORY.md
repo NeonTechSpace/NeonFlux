@@ -152,7 +152,7 @@ The requests and answers between them live in the feature's module of the [contr
 | Optional work limits and the bill guard | `optional-work`, `usage` | `usage` | `service` |
 | Dashboard | `dashboard`, `general-settings` | `dashboard`, `configuration`, `generalSettings` | `dashboard`, `general` |
 | Web verification | `verification` | `verification`, `motionCaptcha`, `captchaDomain`, `turnstile` | `verification` |
-| Audit log and member data rights | `member-data` | `auditLog`, `configurationChange`, `memberData` | `member-data` |
+| Audit log and member data rights | `member-data` | `auditLog`, `auditRedactor`, `configurationChange`, `memberData` | `member-data` |
 
 Keep one-consumer code in its owning package, and introduce a shared package only for a demonstrated shared responsibility.
 Update this guide when ownership or navigation changes

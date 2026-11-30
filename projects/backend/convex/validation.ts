@@ -144,8 +144,11 @@ export const epoch = (value: unknown): string => decode(IsoTime, value, "Invalid
 export function requireReadMember(row: Record<string, unknown>, userId: string) {
     if (Object.hasOwn(row, "memberUserId") && row.memberUserId !== userId) fail(403, "Native evidence member mismatch")
 }
+/** Canonical 6-value source taxonomy plus legacy stored values accepted during zero-downtime migration */
+export type AuditSource = "dashboard" | "chat" | "mcp" | "preset" | "backup" | "system"
+export type LegacyAuditSource = AuditSource | "website" | "command"
 /** Who made a change. The website knows the signed-in name, while commands carry only the member ID */
-export type AuditActor = { userId: string; name?: string | undefined; source: "website" | "command" }
+export type AuditActor = { userId: string; name?: string | undefined; source: LegacyAuditSource }
 export type ConfigurationIdentity = {
     serverId: string
     actorId: string

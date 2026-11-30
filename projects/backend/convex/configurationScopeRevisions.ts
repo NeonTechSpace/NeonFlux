@@ -32,7 +32,9 @@ function clipActorName(name?: string): string | undefined {
 /** Derives canonical FieldChangeSource from an AuditActor unless an explicit source override is given */
 export function sourceFromAuditActor(actor: AuditActor, override?: FieldChangeSource): FieldChangeSource {
     if (override) return override
-    if (actor.source === "command") return "chat"
+    if (actor.source === "command" || actor.source === "chat") return "chat"
+    if (actor.source === "mcp" || actor.source === "preset" || actor.source === "backup" || actor.source === "system")
+        return actor.source
     if (actor.name && /\(MCP:/.test(actor.name)) return "mcp"
     return "dashboard"
 }

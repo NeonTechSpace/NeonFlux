@@ -27,7 +27,7 @@ afterEach(cleanup)
 const entry = (id: string, changes: Partial<DashboardAuditEntry> = {}): DashboardAuditEntry => ({
     id,
     kind: "setting",
-    source: "command",
+    source: "chat",
     actorId: "99",
     feature: "leveling",
     setting: "settings",
@@ -61,7 +61,7 @@ function setup(failing = false, detail?: (entryId: string) => DashboardAuditDeta
                             ]
                           : [
                                 entry("1", {
-                                    source: "website",
+                                    source: "dashboard",
                                     actorName: "Manager",
                                     actorId: "20",
                                     feature: "prefix",
@@ -128,8 +128,8 @@ const rows = (ui: ReturnType<typeof render>) =>
 test("The audit log shows who changed what and from where, newest first", () => {
     const { ui } = setup()
     assert.deepEqual(rows(ui), [
-        [shown, "Manager (20)", "Website", "Prefix", "prefix", "prefix: ! → ?"],
-        [shown, "99", "Command", "Moderation and safety", "Private data viewed", "case 4. Viewed a private case"],
+        [shown, "Manager (20)", "Dashboard", "Prefix", "prefix", "prefix: ! → ?"],
+        [shown, "99", "Chat", "Moderation and safety", "Private data viewed", "case 4. Viewed a private case"],
     ])
 })
 
@@ -140,7 +140,7 @@ test("Older and Newer page with the cursor, and a feature filter starts again fr
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Older" }))
     })
-    assert.deepEqual(rows(ui), [[shown, "99", "Command", "Leveling", "settings", "enabled: off → on"]])
+    assert.deepEqual(rows(ui), [[shown, "99", "Chat", "Leveling", "settings", "enabled: off → on"]])
     assert.equal((ui.getByRole("button", { name: "Older" }) as HTMLButtonElement).disabled, true)
     await act(async () => {
         fireEvent.change(ui.getByRole("combobox", { name: "Feature" }), { target: { value: "member-data" } })
@@ -149,7 +149,7 @@ test("Older and Newer page with the cursor, and a feature filter starts again fr
         [
             shown,
             "70",
-            "Command",
+            "Chat",
             "Member data",
             "Member deleted their own data",
             "Deleted 2 records: AFK status 1, Leveling XP 1",

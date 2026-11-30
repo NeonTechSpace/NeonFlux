@@ -1,4 +1,8 @@
-import type { DashboardAuditEntry, DashboardAuditFeature } from "@neonflux/backend/dashboard-contracts"
+import type {
+    DashboardAuditEntry,
+    DashboardAuditFeature,
+    DashboardAuditSource,
+} from "@neonflux/backend/dashboard-contracts"
 import type { ConvexReactClient } from "convex/react"
 import { Fragment, useEffect, useState } from "react"
 import { FieldChanges } from "./change-table"
@@ -57,6 +61,14 @@ export const auditFeatures: Record<DashboardAuditFeature, string> = {
     export: "Server export",
     structure: "Server structure",
     mcp: "MCP access",
+}
+const auditSourceLabels: Record<DashboardAuditSource, string> = {
+    dashboard: "Dashboard",
+    chat: "Chat",
+    mcp: "MCP",
+    preset: "Preset",
+    backup: "Backup",
+    system: "System",
 }
 const kinds: Record<Exclude<DashboardAuditEntry["kind"], "setting">, string> = {
     "member-data-deleted": "Member deleted their own data",
@@ -203,7 +215,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                                 <tr>
                                     <td>{localTime(entry.createdAt)}</td>
                                     <td>{entry.actorName ? `${entry.actorName} (${entry.actorId})` : entry.actorId}</td>
-                                    <td>{entry.source === "website" ? "Website" : "Command"}</td>
+                                    <td>{auditSourceLabels[entry.source] ?? entry.source}</td>
                                     <td>{auditFeatures[entry.feature]}</td>
                                     <td>
                                         {entry.kind === "setting" ? (

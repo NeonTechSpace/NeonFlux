@@ -29,6 +29,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { incidentRecordFields } from "./antiNukeDomain.ts"
 import { changeConfiguration } from "./configurationChange.ts"
 import { admitSecurityRecord } from "./lockdownStore.ts"
+import { isMetadataRouteActive } from "./metadataLogsStore.ts"
 import { config as moderationConfig, readSettings as readModeration, requireAdministrator } from "./moderationStore.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { decode, fail, source } from "./validation.ts"
@@ -266,12 +267,17 @@ export const finish = serviceMutation({
         if (row?.outcome !== "pending" && row?.outcome !== "uncertain") return { recorded: false, admitted: false }
         const fields = { outcome: input.outcome, ...(input.lockdown ? { lockdown: input.lockdown } : {}) }
         await ctx.db.patch(row._id, fields)
-        // Metadata logs start off, so the staff log hears of it too, once. A status settled later adds nothing
+        // Emit to the unified Security route when active; fall back to legacy moderation.logChannelId only when Security is off
         if (row.outcome !== "pending") return { recorded: true, admitted: false }
-        const logChannelId = moderationConfig(await readModeration(ctx, input.serverId)).logChannelId
+        const admitted = await recordIncident(ctx, { ...row, ...fields })
+        const securityActive =
+            admitted || (await isMetadataRouteActive(ctx, input.serverId, "security", "anti-nuke-incident"))
+        const logChannelId = securityActive
+            ? null
+            : moderationConfig(await readModeration(ctx, input.serverId)).logChannelId
         return {
             recorded: true,
-            admitted: await recordIncident(ctx, { ...row, ...fields }),
+            admitted,
             ...(logChannelId ? { logChannelId } : {}),
         }
     },

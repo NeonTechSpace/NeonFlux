@@ -426,3 +426,69 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
     assert.equal(jobView?.state, "done")
     assert.equal(jobView?.result?.type, "messages")
 })
+
+test("MCP readAuditLog blocks sensitive families and private-data, filters them from unfiltered reads, and normalizes sources", async () => {
+    const backend = convexBackend(modules)
+    const { sessionToken } = await backend.action(api.dashboard.admit, {
+        accessToken: "synthetic-mcp-provider-token",
+    })
+    const created = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Audit Reader",
+        scope: "read",
+        ttlDays: 30,
+    })
+    await backend.run(async (ctx) => {
+        const base = { serverId: "10", actorId: "20", createdAt: Date.now(), expiresAt: Date.now() + 86400000 }
+        await ctx.db.insert("auditLogEntries", {
+            ...base,
+            kind: "setting",
+            source: "website",
+            feature: "leveling",
+            setting: "settings",
+            summary: "xpPerMessage: 15 → 20",
+        })
+        await ctx.db.insert("auditLogEntries", {
+            ...base,
+            kind: "setting",
+            source: "command",
+            feature: "moderation",
+            setting: "watchlist-add 77",
+            summary: "watchlist: added 1 entry (reason redacted)",
+        })
+        await ctx.db.insert("auditLogEntries", {
+            ...base,
+            kind: "private-data-viewed",
+            source: "dashboard",
+            feature: "private-data",
+            setting: "Case 1",
+            summary: "Member 77",
+        })
+        await ctx.db.insert("auditLogEntries", {
+            ...base,
+            kind: "setting",
+            source: "dashboard",
+            feature: "antinuke",
+            setting: "settings",
+            summary: "enabled: off → on",
+        })
+    })
+    for (const blocked of [...MCP_BLOCKED_FAMILIES, "private-data"]) {
+        await assert.rejects(
+            () => backend.query(api.dashboardMcp.readAuditLog, { bearerToken: created.token, feature: blocked }),
+            /blocked over MCP/,
+        )
+    }
+    const auditPage = await backend.query(api.dashboardMcp.readAuditLog, {
+        bearerToken: created.token,
+        limit: 20,
+    })
+    assert.deepEqual(
+        auditPage.entries.map((e) => [e.feature, e.source, e.kind]),
+        [
+            ["leveling", "dashboard", "setting"],
+            ["mcp", "dashboard", "setting"],
+        ],
+    )
+})
