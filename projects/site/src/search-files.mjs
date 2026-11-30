@@ -1,7 +1,174 @@
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { docsTargets } from "./docs/versions.js"
+
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url))
+const isoDate = /^\d{4}-\d{2}-\d{2}$/
+const lastmodPaths = ["projects/site/src", "projects/site/content/docs"]
+const homeSourceFiles = [
+    "projects/site/src/pages/index.astro",
+    "projects/site/src/layouts/Home.astro",
+    "projects/site/src/features.js",
+    "projects/site/src/scripts/home.js",
+    "projects/site/src/styles/home.css",
+]
+const featureSourceFiles = ["projects/site/src/pages/features/[feature].astro", "projects/site/src/features.js"]
+
+function isValidIsoDate(value) {
+    if (typeof value !== "string" || !isoDate.test(value)) return false
+    const parsed = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+function compareStrings(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0
+}
+
+export function nonDefaultDocsPrefixes(targets = docsTargets()) {
+    const prefixes = new Set()
+    for (const target of targets) {
+        if (target.alias) prefixes.add(target.alias)
+        if (!target.isDefault && target.base) prefixes.add(target.base)
+    }
+    return [...prefixes].toSorted(compareStrings)
+}
+
+export function buildRobotsTxt(site, disallows = ["/pagefind/", ...nonDefaultDocsPrefixes()]) {
+    const rules = [...new Set(disallows.filter(Boolean))].map((prefix) => `Disallow: ${prefix}`)
+    const lines = ["User-agent: *", ...rules]
+    return `${lines.join("\n")}\n\nSitemap: ${new URL("sitemap.xml", site).href}\n`
+}
+
+export function buildRedirects() {
+    return "/docs/latest /docs/ 302\n/docs/latest/* /docs/:splat 302\n"
+}
+
+function newestDate(fileDates, files) {
+    if (!fileDates) return undefined
+    const isMap = fileDates instanceof Map
+    let best = ""
+    for (const file of files) {
+        const date = isMap ? fileDates.get(file) : Object.hasOwn(fileDates, file) ? fileDates[file] : undefined
+        if (isValidIsoDate(date) && date > best) best = date
+    }
+    return best || undefined
+}
+
+export function routeLastmodResolver(fileDates, defaultDocsFolder, fallback) {
+    if (!fileDates || (fileDates instanceof Map && fileDates.size === 0)) return () => fallback
+    return (pathname) => {
+        const clean = pathname.replace(/^\/|\/$/g, "")
+        if (!clean) return newestDate(fileDates, homeSourceFiles) ?? fallback
+        if (clean.startsWith("features/")) return newestDate(fileDates, featureSourceFiles) ?? fallback
+        if (clean === "docs")
+            return newestDate(fileDates, [`projects/site/content/docs/${defaultDocsFolder}/index.md`]) ?? fallback
+        if (clean.startsWith("docs/")) {
+            const slug = clean.slice("docs/".length)
+            return newestDate(fileDates, [`projects/site/content/docs/${defaultDocsFolder}/${slug}.md`]) ?? fallback
+        }
+        return fallback
+    }
+}
+
+export function buildSitemap(site, pathnames, lastmod) {
+    const resolveDate = typeof lastmod === "function" ? lastmod : () => lastmod
+    const byLoc = new Map()
+    for (const pathname of pathnames) {
+        const loc = new URL(pathname, site).href
+        if (!byLoc.has(loc)) byLoc.set(loc, pathname)
+    }
+    const entries = [...byLoc.entries()]
+        .toSorted(([a], [b]) => compareStrings(a, b))
+        .map(([loc, pathname]) => {
+            const date = resolveDate(pathname)
+            const stamp = isValidIsoDate(date) ? `<lastmod>${date}</lastmod>` : ""
+            return `    <url><loc>${loc.replaceAll("&", "&amp;")}</loc>${stamp}</url>`
+        })
+    const body = entries.length ? `${entries.join("\n")}\n` : ""
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}</urlset>\n`
+}
+
+function hasNoindexRule(headersText, pattern) {
+    let inBlock = false
+    for (const rawLine of headersText.split(/\r?\n/)) {
+        const trimmed = rawLine.trim()
+        if (!trimmed) {
+            inBlock = false
+            continue
+        }
+        if (trimmed.startsWith("#")) continue
+        if (!/^\s/.test(rawLine)) {
+            inBlock = trimmed === pattern
+            continue
+        }
+        if (inBlock && /^x-robots-tag\s*:\s*noindex\b/i.test(trimmed)) return true
+    }
+    return false
+}
+
+export function appendDocsNoindexHeaders(headersText, prefixes = nonDefaultDocsPrefixes()) {
+    const blocks = []
+    const added = new Set()
+    for (const prefix of prefixes) {
+        if (!prefix) continue
+        const pattern = `${prefix}*`
+        if (added.has(pattern) || hasNoindexRule(headersText, pattern)) continue
+        added.add(pattern)
+        blocks.push(`${pattern}\n  X-Robots-Tag: noindex`)
+    }
+    const base = headersText.trimEnd()
+    if (!blocks.length) return base ? `${base}\n` : ""
+    return base ? `${base}\n\n${blocks.join("\n\n")}\n` : `${blocks.join("\n\n")}\n`
+}
+
+// Collect the latest commit date (YYYY-MM-DD) for tracked files under the site source and docs paths
+// in one fast git pass, returning null on shallow checkouts or git errors
+function readGitFileDates(warn = console.warn) {
+    try {
+        const isShallow = execFileSync("git", ["rev-parse", "--is-shallow-repository"], {
+            cwd: repoRoot,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+        }).trim()
+        if (isShallow === "true") {
+            warn("Sitemap lastmod: Shallow git checkout, falling back to build date")
+            return null
+        }
+        const log = execFileSync("git", ["log", "HEAD", "--format=DATE:%cs", "--name-only", "--", ...lastmodPaths], {
+            cwd: repoRoot,
+            encoding: "utf8",
+            maxBuffer: 16 * 1024 * 1024,
+            stdio: ["ignore", "pipe", "pipe"],
+        })
+        const dates = new Map()
+        let current = ""
+        for (const raw of log.split("\n")) {
+            const line = raw.trim()
+            if (!line) continue
+            if (line.startsWith("DATE:")) {
+                current = line.slice(5)
+            } else if (isValidIsoDate(current) && !dates.has(line)) {
+                dates.set(line, current)
+            }
+        }
+        if (!dates.size) {
+            warn("Sitemap lastmod: Git log returned no matching file dates, falling back to build date")
+            return null
+        }
+        return dates
+    } catch (error) {
+        const rawStderr = error && typeof error === "object" && "stderr" in error ? error.stderr : ""
+        const stderr = (
+            typeof rawStderr === "string" ? rawStderr : Buffer.isBuffer(rawStderr) ? rawStderr.toString("utf8") : ""
+        ).trim()
+        const reason = stderr || (error instanceof Error ? error.message : String(error))
+        warn(`Sitemap lastmod: Unable to read git dates (${reason}), falling back to build date`)
+        return null
+    }
+}
 
 async function collectHtmlFiles(root) {
     const out = []
@@ -36,41 +203,48 @@ function collectInlineScriptTokens(htmlFiles, contents) {
     return tokens
 }
 
-// Writes sitemap.xml, robots.txt and hashed CSP _headers after every build. The sitemap lists the pages that were built
-// and allowed in search, so no page is ever listed by hand, and redirects, the 404 page and docs versions other than
-// the main one stay out
+// Writes sitemap.xml, robots.txt, _redirects and hashed CSP _headers after every build. The sitemap lists the pages
+// that were built and allowed in search, so no page is ever listed by hand, and redirects, the 404 page and docs
+// versions other than the main one stay out
 export default function searchFiles() {
     let site = ""
     return {
         name: "neonflux-search-files",
         hooks: {
             "astro:config:done": ({ config }) => {
-                site = config.site
+                site = config.site ?? ""
             },
             "astro:build:done": async ({ dir, pages }) => {
-                const listed = []
+                if (!site) throw new Error("The search files integration needs `site` in astro.config.mjs")
+                const listedPathnames = []
                 for (const { pathname } of pages) {
                     const file = new URL(`${pathname.replace(/^\//, "")}index.html`, dir)
                     const html = await readFile(file, "utf8").catch(() => "")
-                    if (html && !/<meta name="robots" content="noindex"/.test(html))
-                        listed.push(new URL(pathname, site).href)
+                    if (html && !/<meta name="robots" content="noindex"/.test(html)) listedPathnames.push(pathname)
                 }
-                const entries = listed.toSorted().map((address) => `    <url><loc>${address}</loc></url>`)
-                await writeFile(
-                    new URL("sitemap.xml", dir),
-                    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries.join("\n")}\n</urlset>\n`,
-                )
-                await writeFile(
-                    new URL("robots.txt", dir),
-                    `User-agent: *\nDisallow: /pagefind/\n\nSitemap: ${new URL("sitemap.xml", site).href}\n`,
-                )
+                const forcedDate = isValidIsoDate(process.env.SITE_BUILD_DATE) ? process.env.SITE_BUILD_DATE : undefined
+                const fallback = forcedDate ?? new Date().toISOString().slice(0, 10)
+                const fileDates = forcedDate ? null : readGitFileDates()
+                const targets = docsTargets()
+                const defaultDocsFolder = targets.find((target) => target.isDefault)?.folder ?? "nightly"
+                const nonDefaultPrefixes = nonDefaultDocsPrefixes(targets)
+                const resolveLastmod = routeLastmodResolver(fileDates, defaultDocsFolder, fallback)
+
+                await writeFile(new URL("sitemap.xml", dir), buildSitemap(site, listedPathnames, resolveLastmod))
+                await writeFile(new URL("robots.txt", dir), buildRobotsTxt(site, ["/pagefind/", ...nonDefaultPrefixes]))
+                await writeFile(new URL("_redirects", dir), buildRedirects())
+
                 const distPath = fileURLToPath(dir)
                 const htmlFiles = await collectHtmlFiles(distPath)
                 const contents = await Promise.all(htmlFiles.map((file) => readFile(file, "utf8")))
                 const tokens = collectInlineScriptTokens(htmlFiles, contents)
                 const headersUrl = new URL("_headers", dir)
                 const headers = await readFile(headersUrl, "utf8")
-                await writeFile(headersUrl, headers.replace("__INLINE_SCRIPT_HASHES__", tokens.join(" ")))
+                const renderedHeaders = appendDocsNoindexHeaders(
+                    headers.replace("__INLINE_SCRIPT_HASHES__", tokens.join(" ")),
+                    nonDefaultPrefixes,
+                )
+                await writeFile(headersUrl, renderedHeaders)
             },
         },
     }

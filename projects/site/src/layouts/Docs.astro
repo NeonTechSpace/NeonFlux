@@ -3,23 +3,28 @@ import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardUrl } from "../dashboard-url.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
-import { pageGraph } from "../seo.js"
+import { docsIndexGraph, organization, pageGraph, techArticleGraph } from "../seo.js"
 import "../styles/docs.css"
 
 const { title, description, headings, target, targets, slug, nav, slugsByFolder } = Astro.props
 
 const homeTitle = "Docs home"
+const seoTitle = slug === "index" ? "NeonFlux docs | Setup, commands and self-hosting" : `${title} | NeonFlux docs`
 const flat = [{ slug: "index", title: homeTitle }, ...nav.flatMap((section) => section.groups.flatMap((group) => group.pages))]
 const index = flat.findIndex((page) => page.slug === slug)
 const previous = index > 0 ? flat[index - 1] : undefined
 const next = index >= 0 ? flat[index + 1] : undefined
 const outline = headings.filter((heading) => heading.depth === 2)
 const links = versionLinks(targets, slugsByFolder, target, slug)
-const graph = pageGraph([
+const trail = pageGraph([
     { name: "NeonFlux", path: "/" },
     { name: "Docs", path: target.base },
     ...(slug === "index" ? [] : [{ name: title, path: pageHref(target, slug) }]),
 ])
+const graph =
+    slug === "index"
+        ? [...docsIndexGraph({ title: seoTitle, description, path: pageHref(target, slug) }), ...trail]
+        : [techArticleGraph({ title, description, path: pageHref(target, slug) }), ...trail, organization]
 const holds = (group) => group.pages.some((page) => page.slug === slug)
 const shownPart = Math.max(nav.findIndex((section) => section.groups.some((group) => holds(group))), 0)
 const onHome = slug === "index"
@@ -38,7 +43,7 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <Seo
-            title={slug === "index" ? title : `${title} | NeonFlux docs`}
+            title={seoTitle}
             {description}
             canonical={pageHref(target, slug)}
             noindex={!target.isDefault}
@@ -147,7 +152,11 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
                             </summary>
                             <nav aria-label="Documentation version">
                                 {links.map((link) => (
-                                    <a href={link.href} aria-current={link.current ? "true" : undefined}>
+                                    <a
+                                        href={link.href}
+                                        aria-current={link.current ? "true" : undefined}
+                                        rel={!link.isDefault ? "nofollow" : undefined}
+                                    >
                                         {link.label}
                                     </a>
                                 ))}

@@ -28,12 +28,19 @@
     line-gap-override: 0%;
     size-adjust: 100%;
 }
+@font-face {
+    font-family: "JetBrains Mono";
+    src: url("/fonts/jetbrains-mono.woff2") format("woff2");
+    font-weight: 100 800;
+    font-display: swap;
+}
 
 :root {
     color-scheme: dark;
     font-synthesis: none;
     --font-display: "Bricolage", "Bricolage Fallback", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
     --font-sans: "Atkinson", "Atkinson Fallback", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
     --bg: #080914;
     --surface: rgb(15 17 34 / 70%);
     --surface-solid: #13152a;
@@ -526,7 +533,7 @@ kbd {
     border: 1px solid var(--border-strong);
     background: rgb(10 11 22 / 75%);
     color: var(--muted);
-    font-family: ui-monospace, "Cascadia Code", monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 600;
     line-height: 1.5;
@@ -2605,7 +2612,7 @@ pre {
     font-size: 13px;
     margin: 6px 0;
     overflow-wrap: anywhere;
-    font-family: ui-monospace, "Cascadia Code", monospace;
+    font-family: var(--font-mono);
 }
 .field-help {
     display: block;
@@ -2929,7 +2936,7 @@ summary:active {
 .json-editor > textarea {
     width: 100%;
     box-sizing: border-box;
-    font-family: ui-monospace, "Cascadia Code", monospace;
+    font-family: var(--font-mono);
 }
 .message-preview {
     margin-top: 24px;
@@ -3964,7 +3971,7 @@ summary:active {
     background: rgb(110 160 255 / 12%);
     border: 1px solid rgb(134 152 242 / 24%);
     color: var(--text);
-    font-family: ui-monospace, "Cascadia Code", monospace;
+    font-family: var(--font-mono);
     font-size: 12.5px;
 }
 .verification-ref-row {

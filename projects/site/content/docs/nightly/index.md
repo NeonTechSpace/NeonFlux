@@ -1,6 +1,6 @@
 ---
 title: NeonFlux docs
-description: An open-source bot for Fluxer, for one server or many
+description: Setup guides, command reference and self-hosting instructions for NeonFlux, an open-source Fluxer bot for one community or many
 ---
 
 ## First commands

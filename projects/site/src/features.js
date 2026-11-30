@@ -160,6 +160,74 @@ export const FE = [
 // The opening box on the homepage draws exactly these. Its shader and picture sheet are made for this many
 export const BOX = FE.filter((feature) => !feature.notInBox)
 
+export const FEATURE_ART = {
+    mod: "/art/b-38-moderation-gavel.webp",
+    auto: "/art/b-15-guard-shield.webp",
+    guard: "/art/b-25-errors-beacon.webp",
+    roles: "/art/b-51-roles-tags.webp",
+    ver: "/art/b-36-permission-lock.webp",
+    wel: "/art/b-34-welcome-door.webp",
+    tic: "/art/b-39-support-lifebuoy.webp",
+    help: "/art/b-18-api-book.webp",
+    lev: "/art/b-46-levels-trophy.webp",
+    eve: "/art/b-13-events-bell.webp",
+    pro: "/art/b-35-member-badge.webp",
+    msg: "/art/b-32-announce-megaphone.webp",
+    voi: "/art/b-42-music-headphones.webp",
+}
+
+export const FEATURE_MENU_HINT = {
+    mod: "Warnings, timeouts, bans and cases",
+    auto: "Spam, scam links and banned words",
+    guard: "Anti-nuke, lockdown and jail",
+    roles: "Members pick their own",
+    ver: "A check before members get in",
+    wel: "Greetings and a newcomer checklist",
+    tic: "Private help from staff",
+    help: "Saved answers and member ideas",
+    lev: "Levels and reward roles",
+    eve: "RSVPs and reminders",
+    pro: "A page for each member",
+    msg: "Scheduled posts and live alerts",
+    voi: "Temporary rooms for groups",
+}
+
+export const homeHero = {
+    claim: 'Most bots just say "trust me"',
+    sub: "They are sealed shut with secret rules, paywalls and zero proof they work as promised",
+}
+
+export const homeFaqs = [
+    {
+        question: "Can I invite this bot to my server?",
+        answer: "No hosted public invite is offered. NeonFlux is built to self-host: run your own copy for one community or as a multi-server bot",
+    },
+    {
+        question: "What does it cost?",
+        answer: "The code is free under Apache 2.0. You only pay for wherever you choose to run it",
+    },
+    {
+        question: "What do I need to run it?",
+        answer: "Node, pnpm, a Fluxer bot account and a Convex deployment for the backend, either on Convex Cloud or self-hosted",
+    },
+    {
+        question: "Why Convex for the backend?",
+        answer: "Convex gives the dashboard instant live updates and reliable state for best-in-class UX, with open-source SDKs and a source-available, self-hostable backend (FSL-1.1-Apache-2.0, converting to Apache 2.0 after two years) so you are never locked into a closed platform",
+    },
+    {
+        question: "Are there slash commands?",
+        answer: "Fluxer doesn't let bots register them yet, so commands start with a prefix you can change",
+    },
+    {
+        question: "Do I have to use chat commands?",
+        answer: "No. The dashboard has the settings too, and changes from either place show in the same audit log",
+    },
+    {
+        question: "What does it keep about members?",
+        answer: "Things like levels, warnings and RSVPs. In a DM with the bot, any member can see and export it and delete most of it",
+    },
+]
+
 export const homeTitle = "NeonFlux: The open-source Fluxer bot you can own"
 export const homeDescription =
     "An open-source Fluxer bot you can host for yourself or for others, with moderation, roles, tickets, welcome messages, leveling and events"

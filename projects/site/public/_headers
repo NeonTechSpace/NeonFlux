@@ -18,11 +18,29 @@
 /pagefind/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
+/favicon*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/icon-*.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/og-image.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /404.html
+  X-Robots-Tag: noindex
+
+/sitemap.xml
   X-Robots-Tag: noindex
 
 /llms.txt
   X-Robots-Tag: noindex
 
 /llms-full.txt
+  X-Robots-Tag: noindex
+
+/550cfdbc3630a3c0cee3732ddb52cd67.txt
   X-Robots-Tag: noindex

@@ -32,6 +32,7 @@ export function versionLinks(targets, slugsByFolder, current, slug) {
     return targets.map((target) => ({
         label: target.label,
         current: target.folder === current.folder,
+        isDefault: target.isDefault,
         href: pageHref(target, slugsByFolder.get(target.folder)?.has(slug) ? slug : "index"),
     }))
 }

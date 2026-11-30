@@ -8,7 +8,8 @@
         "build": "node ../scripts/heavy.mjs --shell \"astro build && pagefind --site dist\"",
         "preview": "astro preview --host localhost --port 4321",
         "test": "node ../scripts/heavy.mjs node --test tests/*.test.mjs",
-        "check": "pnpm run build && pnpm run test"
+        "check": "pnpm run build && pnpm run test",
+        "indexnow": "node scripts/indexnow.mjs"
     },
     "dependencies": {
         "@astrojs/markdown-remark": "7.3.5",

@@ -1,6 +1,6 @@
 ---
 title: Command rules
-description: Limit a built-in command to certain channels or roles
+description: Limit built-in NeonFlux commands to specific Fluxer channels or roles while keeping core safety and setup commands available
 ---
 
 A rule limits where a built-in command works and who can use it, such as `!rank` only in #bot-commands. Server owners and members with Administrator or Manage community manage rules

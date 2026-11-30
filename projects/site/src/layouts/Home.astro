@@ -2,6 +2,7 @@
 import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardUrl } from "../dashboard-url.js"
+import { FE, FEATURE_ART, FEATURE_MENU_HINT, featurePath, homeFaqs, homeHero } from "../features.js"
 import "../styles/home.css"
 
 const { title, description, graph, feature = false } = Astro.props
@@ -61,7 +62,25 @@ const { title, description, graph, feature = false } = Astro.props
                             <path d="M5 9l7 7 7-7" />
                         </svg>
                     </button>
-                    <div class="fmp" id="fmp" hidden><ul id="fml"></ul></div>
+                    <div class="fmp" id="fmp" hidden>
+                        <ul id="fml">
+                            {
+                                FE.map((f) => (
+                                    <li>
+                                        <a href={featurePath(f)} data-k={f.k}>
+                                            <span class="fmi" aria-hidden="true">
+                                                <img src={FEATURE_ART[f.k]} alt="" loading="lazy" />
+                                            </span>
+                                            <span class="fmt">
+                                                <b>{f.n}<i class="fmh" aria-hidden="true"></i></b>
+                                                <small>{FEATURE_MENU_HINT[f.k]}</small>
+                                            </span>
+                                        </a>
+                                    </li>
+                                ))
+                            }
+                        </ul>
+                    </div>
                 </div>
                 <a class="opt keep" href="/docs/">Docs</a
                 ><a class="opt" href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
@@ -81,23 +100,23 @@ const { title, description, graph, feature = false } = Astro.props
                 <section class="calm pad">
                     <div>
                         <h2 class="calm-h">Neon<span class="g">Flux</span></h2>
-                        <p class="tag big">Open-source Fluxer bot you can self-host for one community or run for many</p>
+                        <p class="tag big">One free, open Fluxer bot. No locked lids, no paywalls, no "trust me"</p>
                         <ul>
                             <li>
-                                <b>One bot for your whole server</b
-                                ><span>Moderation, roles, tickets, levels, events and more in one place</span>
+                                <b>Every server tool in one box</b
+                                ><span>Welcome friends, stop trolls, hand out roles, host events, tickets, voice rooms and more</span>
                             </li>
                             <li>
-                                <b>Nothing hidden inside</b
-                                ><span>Every line is open source under Apache 2.0 so anyone can verify how it works</span>
+                                <b>Easy to run. Open to check</b
+                                ><span>Moderation, automod, privacy controls and backups in one calm place anyone can verify</span>
                             </li>
                             <li>
-                                <b>Built to be yours</b
-                                ><span>Self-host, change any part and keep your own data</span>
+                                <b>Simple setup, run it your way</b
+                                ><span>Use a simple dashboard or chat. Free to run your own copy for your server</span>
                             </li>
                         </ul>
                         <div class="acts">
-                            <a class="main" href={dashboardUrl}>Open dashboard</a
+                            <a class="main" href="#try">Try the tools</a
                             ><a class="alt" href="/docs/self-hosting/overview/"
                                 >Run your own</a
                             >
@@ -121,18 +140,18 @@ const { title, description, graph, feature = false } = Astro.props
                         <div class="anchor" id="anchor"></div>
                         <div id="hits"></div>
                         <div class="h-say">
-                            <p class="tag">Open-source Fluxer bot</p>
-                            <div class="stk h-claim" id="claim"></div>
-                            <div class="stk h-sub" id="sub"></div>
+                            <p class="tag">Free, open Fluxer bot</p>
+                            <div class="stk h-claim" id="claim"><p class="on">{homeHero.claim}</p></div>
+                            <div class="stk h-sub" id="sub"><p class="on">{homeHero.sub}</p></div>
                             <div class="acts" id="hacts">
-                                <a class="main" href={dashboardUrl}>Open dashboard</a
+                                <a class="main" href="#try">Try the tools</a
                                 ><a class="alt" href="/docs/self-hosting/overview/">Run your own</a>
                             </div>
-                            <div class="ticks" id="ticks" role="group" aria-label="Open the box step by step">
-                                <button type="button" aria-label="Step 1: Most bots are black boxes"><b></b></button
-                                ><button type="button" aria-label="Step 2: One bot for your whole server"><b></b></button
-                                ><button type="button" aria-label="Step 3: Nothing hidden inside"><b></b></button
-                                ><button type="button" aria-label="Step 4: Open it and make it yours"><b></b></button>
+                            <div class="ticks" id="ticks" role="group" aria-label="Unbox NeonFlux step by step">
+                                <button type="button" aria-label='Step 1: Most bots just say "trust me"'><b></b></button
+                                ><button type="button" aria-label="Step 2: This one lets you look inside"><b></b></button
+                                ><button type="button" aria-label="Step 3: So you can check how it all works"><b></b></button
+                                ><button type="button" aria-label="Step 4: So pop the lid"><b></b></button>
                             </div>
                             <p class="hint">
                                 <svg
@@ -145,8 +164,8 @@ const { title, description, graph, feature = false } = Astro.props
                                     aria-hidden="true"
                                 >
                                     <path d="M5 9l7 7 7-7" /></svg
-                                ><span id="hint">Scroll to open the box</span><span id="knr" aria-live="polite"></span
-                                ><a class="skip" href="#try">Or try an example</a>
+                                ><span id="hint">Scroll to unbox it</span><span id="knr" aria-live="polite"></span
+                                ><a class="skip" href="#wk">See a week in action</a>
                             </p>
                         </div>
                         <button class="knock" id="knock" aria-label="Knock on the box"></button>
@@ -695,59 +714,91 @@ pnpm run start</code></pre>
                             </li>
                         </ol>
                     </section>
+                    <section class="sec pad" id="fluxerly" aria-labelledby="fluxerly-title">
+                        <div class="fx-card">
+                            <div class="fx-copy">
+                                <p class="fx-kicker rv">The SDK underneath</p>
+                                <h2 class="rv" id="fluxerly-title">Built on <span class="fx-g">Fluxerly.js</span></h2>
+                                <p class="lead rv">
+                                    NeonFlux runs on Fluxerly.js, an open-source Fluxer SDK by NeonTechSpace. Every
+                                    command, gateway event and background worker talks to Fluxer through its Effect API
+                                </p>
+                                <ul class="fx-list">
+                                    <li>
+                                        <strong>JavaScript, TypeScript and Effect</strong>
+                                        <span>Write a bot in one file, or build on the Effect API NeonFlux uses</span>
+                                    </li>
+                                    <li>
+                                        <strong>Rate limits, retries and typed errors</strong>
+                                        <span>Fluxer buckets, gateway reconnects and structured failures come built in</span>
+                                    </li>
+                                    <li>
+                                        <strong>Offline test client</strong>
+                                        <span>Exercise commands and workers against an in-memory Fluxer client with no token</span>
+                                    </li>
+                                </ul>
+                                <div class="acts rv">
+                                    <a
+                                        class="main fx-visit"
+                                        href="https://fluxerly.neontechspace.com/"
+                                        target="_blank"
+                                        rel="noopener"
+                                        >Visit Fluxerly.js</a
+                                    ><a
+                                        class="alt"
+                                        href="https://github.com/NeonTechSpace/Fluxerly.js"
+                                        aria-label="Fluxerly.js on GitHub"
+                                        target="_blank"
+                                        rel="noopener"
+                                        >View on GitHub</a
+                                    >
+                                </div>
+                            </div>
+                            <div class="fx-visual rv">
+                                <div class="fx-stage">
+                                    <div class="fx-conductor" data-fx-conductor>
+                                        <img
+                                            class="fx-art"
+                                            src="/art/fluxerly/mascot.webp"
+                                            alt="Fluxerly.js mascot, a blue and violet cosmic conductor"
+                                            width="584"
+                                            height="838"
+                                            loading="lazy"
+                                            decoding="async"
+                                            data-fx-mascot
+                                        />
+                                        <div
+                                            class="fx-face"
+                                            style="left: 7.449%; top: 41.885%; width: 84.932%; height: 48.628%"
+                                            data-fx-face
+                                            aria-hidden="true"
+                                        ></div>
+                                    </div>
+                                </div>
+                                <a
+                                    class="fx-pkg"
+                                    href="https://www.npmjs.com/package/@neontechspace/fluxerly"
+                                    target="_blank"
+                                    rel="noopener"
+                                    aria-label="@neontechspace/fluxerly on npm"
+                                    ><code>@neontechspace/fluxerly</code></a
+                                >
+                            </div>
+                        </div>
+                    </section>
                     <section class="sec pad" id="faq">
                         <div class="faq-head">
                             <h2 class="rv">Questions</h2>
                         </div>
                         <div class="qs">
-                            <details>
-                                <summary>Can I invite this bot to my server?</summary>
-                                <p>
-                                    Yes once public hosting opens. You can also self-host your own copy for one
-                                    community or run it as a public bot for many
-                                </p>
-                            </details>
-                            <details>
-                                <summary>What does it cost?</summary>
-                                <p>The code is free under Apache 2.0. You only pay for wherever you choose to run it</p>
-                            </details>
-                            <details>
-                                <summary>What do I need to run it?</summary>
-                                <p>
-                                    Node, pnpm, a Fluxer bot account and a Convex deployment for the backend, either on
-                                    Convex Cloud or self-hosted
-                                </p>
-                            </details>
-                            <details>
-                                <summary>Why Convex for the backend?</summary>
-                                <p>
-                                    Convex gives the dashboard instant live updates and reliable state for best-in-class
-                                    UX, with open-source SDKs and a source-available, self-hostable backend
-                                    (FSL-1.1-Apache-2.0, converting to Apache 2.0 after two years) so you are never
-                                    locked into a closed platform
-                                </p>
-                            </details>
-                            <details>
-                                <summary>Are there slash commands?</summary>
-                                <p>
-                                    Fluxer doesn't let bots register them yet, so commands start with a prefix you can
-                                    change
-                                </p>
-                            </details>
-                            <details>
-                                <summary>Do I have to use chat commands?</summary>
-                                <p>
-                                    No. The dashboard has the settings too, and changes from either place show in the
-                                    same audit log
-                                </p>
-                            </details>
-                            <details>
-                                <summary>What does it keep about members?</summary>
-                                <p>
-                                    Things like levels, warnings and RSVPs. In a DM with the bot, any member can see and
-                                    export it and delete most of it
-                                </p>
-                            </details>
+                            {
+                                homeFaqs.map((item) => (
+                                    <details>
+                                        <summary>{item.question}</summary>
+                                        <p>{item.answer}</p>
+                                    </details>
+                                ))
+                            }
                         </div>
                     </section>
                     <div class="end pad" id="end">
@@ -766,6 +817,7 @@ pnpm run start</code></pre>
                     <footer class="foot pad">
                         <strong class="foot-brand"><BrandMark size={20} /><span>NeonFlux, open source under Apache 2.0</span></strong
                         ><a href="/docs/">Docs</a
+                        ><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a
                         ><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
                         ><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a>
                         <p class="lgl">

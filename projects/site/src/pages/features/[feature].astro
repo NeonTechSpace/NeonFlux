@@ -1,12 +1,17 @@
 ---
 import { FE, featureDescription, featureDocs, featureExtraLinks, featurePath, featureTitle } from "../../features.js"
 import Home from "../../layouts/Home.astro"
-import { pageGraph } from "../../seo.js"
+import { featurePageGraph } from "../../seo.js"
 
 export const getStaticPaths = () => FE.map((feature) => ({ params: { feature: feature.d }, props: { feature } }))
 
 const { feature } = Astro.props
-const graph = pageGraph([{ name: "NeonFlux", path: "/" }, { name: feature.n, path: featurePath(feature) }])
+const graph = featurePageGraph({
+    name: feature.n,
+    title: featureTitle(feature),
+    description: featureDescription(feature),
+    path: featurePath(feature),
+})
 ---
 
 <Home title={featureTitle(feature)} description={featureDescription(feature)} {graph} feature>
