@@ -242,7 +242,9 @@ export default defineSchema({
         expiresAt: v.number(),
     })
         .index("by_server", ["serverId"])
+        .index("by_server_created", ["serverId", "createdAt"])
         .index("by_server_feature", ["serverId", "feature"])
+        .index("by_server_feature_created", ["serverId", "feature", "createdAt"])
         .index("by_expiry", ["expiresAt"]),
     // An audit entry's changed values, kept apart so the live log page reads only the short entries. A value over 8,000 code
     // units keeps its start and its full length in cut, and more counts the changes past 512 KiB that were not stored
@@ -2885,6 +2887,7 @@ export default defineSchema({
         viaRight: v.optional(botRight),
     })
         .index("by_server_case", ["serverId", "caseNo"])
+        .index("by_server_created", ["serverId", "createdAt"])
         .index("by_server_user", ["serverId", "targetId", "caseNo"])
         .index("by_server_user_action", ["serverId", "targetId", "action", "caseNo"])
         .index("by_server_user_origin", ["serverId", "targetId", "origin", "caseNo"])

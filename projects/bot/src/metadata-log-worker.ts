@@ -1,11 +1,26 @@
-import type { MetadataLogsEventType } from "@neonflux/contracts/metadata-logs"
+import {
+    METADATA_WORK_PAGE,
+    type MetadataLogsEventType,
+    type MetadataLogsRecord,
+} from "@neonflux/contracts/metadata-logs"
 import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import type { MetadataLogsStore } from "./metadata-log-store.ts"
 import { metadataLogBinding } from "./metadata-log-store.ts"
-import { executeMetadataLogRecord, MetadataLogHandlingError } from "./metadata-logs.ts"
+import {
+    executeMetadataLogBatch,
+    executeMetadataLogRecord,
+    embedCharCount,
+    MAX_BATCH_EMBEDS,
+    MetadataLogHandlingError,
+    packMetadataLogBatches,
+} from "./metadata-logs.ts"
 import { createMetadataObservationSession } from "./metadata-log-projector.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
+
+/** Adaptive coalescing window when fewer than 10 small records are due (flushes immediately at 10 embeds, >= 4,500 chars, or >= 1.5s old) */
+export const METADATA_BATCH_WINDOW_MS = 1500
+export const METADATA_BATCH_IMMEDIATE_CHARS = 4500
 
 export function createMetadataOperationReporter(store: MetadataLogsStore, serverId: string) {
     const observation = createMetadataObservationSession(),
@@ -50,15 +65,29 @@ export function processMetadataLogsPass(
     client: Client,
     cursor?: string,
     report?: ReturnType<typeof createMetadataOperationReporter>,
+    options?: { readonly batchWindowMs?: number },
 ) {
     return Effect.gen(function* () {
-        const page = yield* store.work({ serverId, operation: { type: "discover", ...(cursor ? { cursor } : {}) } })
-        if (page.type !== "work" || page.records.length > 20)
+        let page = yield* store.work({ serverId, operation: { type: "discover", ...(cursor ? { cursor } : {}) } })
+        if (page.type !== "work" || page.records.length > METADATA_WORK_PAGE)
             return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
+        // Adaptive micro-batching window: hold briefly when a small fresh batch can coalesce burst siblings
+        const batchWindowMs = options?.batchWindowMs ?? 0
+        if (batchWindowMs > 0 && page.records.length > 0 && page.records.length < MAX_BATCH_EMBEDS && !cursor) {
+            const now = yield* Clock.currentTimeMillis
+            const oldestAdmitted = Math.min(...page.records.map((r) => r.admittedAt))
+            const totalChars = page.records.reduce((sum, r) => sum + embedCharCount(r.presentation.embed), 0)
+            const remaining = batchWindowMs - Math.max(0, now - oldestAdmitted)
+            if (remaining > 0 && totalChars < METADATA_BATCH_IMMEDIATE_CHARS) {
+                yield* Effect.sleep(`${Math.min(batchWindowMs, remaining)} millis`)
+                const refreshed = yield* store.work({ serverId, operation: { type: "discover" } })
+                if (refreshed.type === "work" && refreshed.records.length <= METADATA_WORK_PAGE) page = refreshed
+            }
+        }
         let attempted = 0,
             sent = 0
-        for (const record of page.records)
-            yield* executeMetadataLogRecord(store, serverId, client, record).pipe(
+        const runSingle = (record: MetadataLogsRecord) =>
+            executeMetadataLogRecord(store, serverId, client, record).pipe(
                 Effect.tap((result) =>
                     Effect.sync(() => {
                         if (result.attempted) attempted++
@@ -80,15 +109,54 @@ export function processMetadataLogsPass(
                           }),
                 ),
             )
+        for (const group of packMetadataLogBatches(page.records)) {
+            if (group.kind === "single") {
+                yield* runSingle(group.record)
+                continue
+            }
+            const batchResult = yield* executeMetadataLogBatch(
+                store,
+                serverId,
+                client,
+                group.channelId,
+                group.records,
+            ).pipe(
+                Effect.catchCause((cause) =>
+                    Cause.hasInterrupts(cause)
+                        ? Effect.failCause(cause)
+                        : Effect.gen(function* () {
+                              if (report) yield* report("delivery-failure")
+                              for (const record of group.records) {
+                                  if (!record.delivery) continue
+                                  yield* store
+                                      .work({
+                                          serverId,
+                                          operation: { type: "defer", binding: metadataLogBinding(record.delivery) },
+                                      })
+                                      .pipe(Effect.catch(() => Effect.void))
+                              }
+                              return { attempted: 0, sent: 0, fallback: [] as MetadataLogsRecord[] }
+                          }),
+                ),
+            )
+            attempted += batchResult.attempted
+            sent += batchResult.sent
+            for (const record of batchResult.fallback) yield* runSingle(record)
+        }
         return { considered: page.records.length, attempted, sent, nextCursor: page.nextCursor }
     })
 }
-export function startMetadataLogsWorker(store: MetadataLogsStore, serverId: string, client: Client) {
+export function startMetadataLogsWorker(
+    store: MetadataLogsStore,
+    serverId: string,
+    client: Client,
+    batchWindowMs = METADATA_BATCH_WINDOW_MS,
+) {
     return Effect.gen(function* () {
         let cursor: string | undefined
         const report = createMetadataOperationReporter(store, serverId)
         const { wake } = yield* startSignalledWorker(
-            Effect.suspend(() => processMetadataLogsPass(store, serverId, client, cursor, report)),
+            Effect.suspend(() => processMetadataLogsPass(store, serverId, client, cursor, report, { batchWindowMs })),
             // A refused cursor would fail every later pass the same way, so the next pass starts a new walk
             Effect.suspend(() => {
                 cursor = undefined
@@ -97,9 +165,10 @@ export function startMetadataLogsWorker(store: MetadataLogsStore, serverId: stri
                     report("backend-failure"),
                 )
             }),
-            (result) =>
-                Effect.sync(() => {
+            (result, wakeNext) =>
+                Effect.gen(function* () {
                     cursor = result.nextCursor
+                    if (result.nextCursor && result.considered > 0) yield* wakeNext
                 }),
         )
         const discontinuities = () => {

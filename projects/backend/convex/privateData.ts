@@ -13,6 +13,7 @@ import type {
     DashboardPrivateData,
     DashboardPrivateResult,
     DashboardPrivateView,
+    DashboardTimelineUnmaskedCase,
 } from "../dashboard-contracts.js"
 import { antiNukeIncidentPage } from "./antiNuke.ts"
 import { recordAudit } from "./auditLog.ts"
@@ -159,6 +160,32 @@ async function readPrivateData(
                 .take(PRIVATE_PAGE_SIZE)
             return { type: "history", userId, ...cases(rows), appeals: appeals.map(publicAppeal) }
         }
+        case "timeline-unmask": {
+            const unique = validateTimelineCaseNos(view.caseNos)
+            const unmasked: Record<string, DashboardTimelineUnmaskedCase> = {}
+            for (const caseNo of unique) {
+                const row = await ctx.db
+                    .query("moderationCases")
+                    .withIndex("by_server_case", (q) => q.eq("serverId", serverId).eq("caseNo", caseNo))
+                    .unique()
+                if (!row) continue
+                const durationSeconds =
+                    row.grant && "durationSeconds" in row.grant && typeof row.grant.durationSeconds === "number"
+                        ? row.grant.durationSeconds
+                        : undefined
+                unmasked[String(row.caseNo)] = {
+                    caseNo: row.caseNo,
+                    ...(row.targetId ? { targetId: row.targetId } : {}),
+                    reason: row.erased ? "[Erased by owner]" : row.reason,
+                    ...(row.ruleName && !row.erased ? { ruleName: row.ruleName } : {}),
+                    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+                    correctionCount: row.correctionCount,
+                    erased: row.erased,
+                    voided: row.voided,
+                }
+            }
+            return { type: "timeline-unmask", cases: unmasked }
+        }
     }
 }
 // What the audit log keeps of a view: its kind and subject member, never the private content
@@ -203,7 +230,28 @@ function viewed(view: DashboardPrivateView, data: DashboardPrivateData) {
             }
         case "history":
             return { setting: "Member history", summary: `Member ${data.userId}` }
+        case "timeline-unmask": {
+            const count = Object.keys(data.cases).length
+            return {
+                setting: "Timeline unmask",
+                summary: `Unmasked ${count} case${count === 1 ? "" : "s"} in timeline`,
+            }
+        }
     }
+}
+
+function validateTimelineCaseNos(caseNos: readonly number[]): number[] {
+    if (!Array.isArray(caseNos) || caseNos.length < 1 || caseNos.length > PRIVATE_PAGE_SIZE)
+        fail(400, "Choose between 1 and 25 cases to unmask")
+    const unique: number[] = []
+    const seen = new Set<number>()
+    for (const raw of caseNos) {
+        const n = integer(raw, 1, Number.MAX_SAFE_INTEGER)
+        if (seen.has(n)) fail(400, "Case numbers must be distinct")
+        seen.add(n)
+        unique.push(n)
+    }
+    return unique
 }
 
 const viewValidator = v.union(
@@ -213,6 +261,7 @@ const viewValidator = v.union(
     v.object({ type: v.literal("open-appeals"), afterAppealNo: v.optional(v.number()) }),
     v.object({ type: v.literal("incidents"), beforeIncidentNo: v.optional(v.number()) }),
     v.object({ type: v.literal("history"), userId: v.string(), beforeCaseNo: v.optional(v.number()) }),
+    v.object({ type: v.literal("timeline-unmask"), caseNos: v.array(v.number()) }),
 )
 /** The viewer's passed check while it is fresh. Otherwise the answer that stands, or a new check the bot is asked for */
 export async function privateCheck(
@@ -252,8 +301,9 @@ export async function freshOwnerCheck(ctx: Pick<QueryCtx, "db">, serverId: strin
 export const view = mutation({
     args: { ...sessionArgs, view: viewValidator },
     handler: async (ctx, { sessionToken, serverId, view }): Promise<DashboardPrivateResult> => {
-        const session = await privateSession(ctx, sessionToken, serverId),
-            check = await privateCheck(ctx, serverId, session.userId)
+        const session = await privateSession(ctx, sessionToken, serverId)
+        if (view.type === "timeline-unmask") validateTimelineCaseNos(view.caseNos)
+        const check = await privateCheck(ctx, serverId, session.userId)
         if ("status" in check) return check
         const data = await readPrivateData(ctx, serverId, view)
         await recordAudit(

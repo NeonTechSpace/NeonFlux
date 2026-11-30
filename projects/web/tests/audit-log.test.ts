@@ -6,8 +6,14 @@ import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
 import type {
     DashboardAuditDetail,
-    DashboardAuditEntry,
-    DashboardAuditPage,
+    DashboardAuditSource,
+    DashboardPrivateAccess,
+    DashboardPrivateResult,
+    DashboardPrivateView,
+    DashboardTimelineAuditEntry,
+    DashboardTimelineCaseEntry,
+    DashboardTimelinePage,
+    DashboardTimelineStream,
 } from "@neonflux/backend/dashboard-contracts"
 import { AuditLogSection } from "../src/audit-log.tsx"
 import type { SectionProps } from "../src/dashboard-sections.tsx"
@@ -24,9 +30,10 @@ for (const [name, value] of Object.entries({
 const { render, fireEvent, cleanup, act, within } = await import("@testing-library/react")
 afterEach(cleanup)
 
-const entry = (id: string, changes: Partial<DashboardAuditEntry> = {}): DashboardAuditEntry => ({
+const auditEntry = (id: string, changes: Partial<DashboardTimelineAuditEntry> = {}): DashboardTimelineAuditEntry => ({
     id,
     kind: "setting",
+    stream: "config",
     source: "chat",
     actorId: "99",
     feature: "leveling",
@@ -35,66 +42,158 @@ const entry = (id: string, changes: Partial<DashboardAuditEntry> = {}): Dashboar
     createdAt: Date.UTC(2026, 0, 2, 3, 4),
     ...changes,
 })
+const caseEntry = (caseNo: number, changes: Partial<DashboardTimelineCaseEntry> = {}): DashboardTimelineCaseEntry => ({
+    id: `case:${caseNo}`,
+    kind: "moderation-case",
+    stream: "moderation",
+    caseNo,
+    action: "warn",
+    origin: "manual",
+    outcome: "succeeded",
+    actorId: "99",
+    createdAt: Date.UTC(2026, 0, 2, 3, 4),
+    erased: false,
+    voided: false,
+    masked: true,
+    summary: `Case #${caseNo} · warn (manual): Private details hidden`,
+    ...changes,
+})
 const shown = localTime(Date.UTC(2026, 0, 2, 3, 4))
-function setup(failing = false, detail?: (entryId: string) => DashboardAuditDetail | null) {
-    const asked: Array<{ cursor: string | null; feature?: string }> = [],
-        details: string[] = []
-    const page = (args: { cursor: string | null; feature?: string }): DashboardAuditPage =>
+
+interface SetupOptions {
+    failing?: boolean
+    detail?: (entryId: string) => DashboardAuditDetail | null
+    includeCases?: boolean
+    access?: DashboardPrivateAccess
+    onPrivateView?: (view: DashboardPrivateView) => DashboardPrivateResult | Promise<DashboardPrivateResult>
+}
+
+function setup(options: SetupOptions = {}) {
+    const { failing = false, detail, includeCases = false, onPrivateView } = options
+    const asked: Array<{
+        cursor: string | null
+        stream?: DashboardTimelineStream
+        source?: DashboardAuditSource
+        feature?: string
+    }> = []
+    const details: string[] = []
+    const privateCalls: DashboardPrivateView[] = []
+    let currentAccess: DashboardPrivateAccess = options.access ?? {
+        serverId: "2",
+        roleConfigured: true,
+        check: null,
+    }
+    const accessListeners = new Set<() => void>()
+
+    const page = (args: {
+        cursor: string | null
+        stream?: DashboardTimelineStream
+        source?: DashboardAuditSource
+        feature?: string
+    }): DashboardTimelinePage =>
         args.cursor === "older"
             ? {
                   serverId: "2",
-                  entries: [entry("3", { setting: "settings", summary: "enabled: off → on" })],
+                  entries: [auditEntry("3", { setting: "settings", summary: "enabled: off → on" })],
                   nextCursor: null,
               }
             : {
                   serverId: "2",
                   entries:
-                      args.feature === "member-data"
+                      args.stream === "moderation"
                           ? [
-                                entry("4", {
-                                    kind: "member-data-deleted",
-                                    feature: "member-data",
-                                    setting: "delete own data",
-                                    summary: "Deleted 2 records: AFK status 1, Leveling XP 1",
-                                    actorId: "70",
+                                caseEntry(12),
+                                caseEntry(11, {
+                                    erased: true,
+                                    summary: "Case #11 · warn (manual): Erased by owner",
                                 }),
                             ]
-                          : [
-                                entry("1", {
-                                    source: "dashboard",
-                                    actorName: "Manager",
-                                    actorId: "20",
-                                    feature: "prefix",
-                                    setting: "prefix",
-                                    summary: "prefix: ! → ?",
-                                    ...(detail ? { detail: true as const } : {}),
-                                }),
-                                entry("2", {
-                                    kind: "private-data-viewed",
-                                    feature: "moderation",
-                                    setting: "case 4",
-                                    summary: "Viewed a private case",
-                                }),
-                            ],
+                          : args.feature === "member-data"
+                            ? [
+                                  auditEntry("4", {
+                                      kind: "member-data-deleted",
+                                      stream: "governance",
+                                      feature: "member-data",
+                                      setting: "delete own data",
+                                      summary: "Deleted 2 records: AFK status 1, Leveling XP 1",
+                                      actorId: "70",
+                                  }),
+                              ]
+                            : [
+                                  auditEntry("1", {
+                                      source: "dashboard",
+                                      actorName: "Manager",
+                                      actorId: "20",
+                                      feature: "prefix",
+                                      setting: "prefix",
+                                      summary: "prefix: ! → ?",
+                                      ...(detail ? { detail: true as const } : {}),
+                                  }),
+                                  auditEntry("2", {
+                                      kind: "private-data-viewed",
+                                      stream: "governance",
+                                      feature: "moderation",
+                                      setting: "case 4",
+                                      summary: "Viewed a private case",
+                                  }),
+                                  ...(includeCases ? [caseEntry(12)] : []),
+                              ],
                   nextCursor: "older",
               }
+
     const client = {
-        watchQuery: (ref: unknown, args: { cursor: string | null; feature?: string; entryId?: string }) => {
-            if (getFunctionName(ref as never) === "auditLog:entry") {
+        watchQuery: (
+            ref: unknown,
+            args: {
+                cursor?: string | null
+                stream?: DashboardTimelineStream
+                source?: DashboardAuditSource
+                feature?: string
+                entryId?: string
+            },
+        ) => {
+            const name = getFunctionName(ref as never)
+            if (name === "auditLog:entry") {
                 details.push(args.entryId!)
                 return { localQueryResult: () => detail!(args.entryId!), onUpdate: () => () => {} }
             }
-            assert.equal(getFunctionName(ref as never), "auditLog:page")
-            asked.push({ cursor: args.cursor, ...(args.feature ? { feature: args.feature } : {}) })
+            if (name === "privateData:access") {
+                return {
+                    localQueryResult: () => currentAccess,
+                    onUpdate: (cb: () => void) => {
+                        accessListeners.add(cb)
+                        return () => accessListeners.delete(cb)
+                    },
+                }
+            }
+            assert.equal(name, "auditLog:timeline")
+            asked.push({
+                cursor: args.cursor ?? null,
+                ...(args.stream && args.stream !== "all" ? { stream: args.stream } : {}),
+                ...(args.source ? { source: args.source } : {}),
+                ...(args.feature ? { feature: args.feature } : {}),
+            })
             return {
                 localQueryResult: () => {
                     if (failing) throw new Error("Synthetic expired sign-in")
-                    return page(args)
+                    return page({
+                        cursor: args.cursor ?? null,
+                        ...(args.stream ? { stream: args.stream } : {}),
+                        ...(args.source ? { source: args.source } : {}),
+                        ...(args.feature ? { feature: args.feature } : {}),
+                    })
                 },
                 onUpdate: () => () => {},
             }
         },
+        mutation: async (ref: unknown, args: { view?: DashboardPrivateView }) => {
+            const name = getFunctionName(ref as never)
+            assert.equal(name, "privateData:view")
+            privateCalls.push(args.view!)
+            return onPrivateView ? await onPrivateView(args.view!) : { status: "refused" }
+        },
     } as unknown as ConvexReactClient
+
     const props = {
         section: "audit",
         client,
@@ -113,8 +212,17 @@ function setup(failing = false, detail?: (entryId: string) => DashboardAuditDeta
         sectionHref: () => "/",
         openSection: () => {},
     } satisfies SectionProps
-    return { ui: render(createElement(AuditLogSection, props)), asked, details }
+
+    const setAccess = async (next: DashboardPrivateAccess) => {
+        currentAccess = next
+        await act(async () => {
+            for (const listener of accessListeners) listener()
+        })
+    }
+
+    return { ui: render(createElement(AuditLogSection, props)), asked, details, privateCalls, setAccess }
 }
+
 const rows = (ui: ReturnType<typeof render>) =>
     within(ui.getAllByRole("table")[0]!)
         .getAllByRole("row")
@@ -133,7 +241,7 @@ test("The audit log shows who changed what and from where, newest first", () => 
     ])
 })
 
-test("Older and Newer page with the cursor, and a feature filter starts again from the newest entries", async () => {
+test("Older and Newer page with the cursor, and stream, source and feature filters start again from the newest entries", async () => {
     const { ui, asked } = setup()
     const newer = ui.getByRole("button", { name: "Newer" }) as HTMLButtonElement
     assert.equal(newer.disabled, true)
@@ -155,34 +263,47 @@ test("Older and Newer page with the cursor, and a feature filter starts again fr
             "Deleted 2 records: AFK status 1, Leveling XP 1",
         ],
     ])
-    assert.deepEqual(asked, [{ cursor: null }, { cursor: "older" }, { cursor: null, feature: "member-data" }])
+    await act(async () => {
+        fireEvent.change(ui.getByRole("combobox", { name: "Source" }), { target: { value: "mcp" } })
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Moderation" }))
+    })
+    assert.deepEqual(asked, [
+        { cursor: null },
+        { cursor: "older" },
+        { cursor: null, feature: "member-data" },
+        { cursor: null, source: "mcp", feature: "member-data" },
+        { cursor: null, stream: "moderation", source: "mcp", feature: "member-data" },
+    ])
 })
 
 test("A failed audit log query shows its error and no loading message", () => {
-    const { ui } = setup(true)
+    const { ui } = setup({ failing: true })
     assert.ok(ui.getByRole("alert"))
     assert.ok(ui.queryByRole("status") === null)
 })
 
 test("Details opens the before and after values of one entry, with channel and role names and notes on what was not stored", async () => {
     const long = "Synthetic authored reply ".repeat(10)
-    const { ui, details } = setup(false, (entryId) =>
-        entryId === "1"
-            ? {
-                  changes: [
-                      { path: "logChannelId", before: "50", after: "51" },
-                      { path: "roleIds[0]", after: "40" },
-                      { path: "definitions[rules].reply.text", before: "Hi", after: long, cut: 9000 },
-                      {
-                          path: "permissions for <@&40>",
-                          before: "Allow View channel. Deny none",
-                          after: "Allow none. Deny View channel",
-                      },
-                  ],
-                  more: 3,
-              }
-            : null,
-    )
+    const { ui, details } = setup({
+        detail: (entryId) =>
+            entryId === "1"
+                ? {
+                      changes: [
+                          { path: "logChannelId", before: "50", after: "51" },
+                          { path: "roleIds[0]", after: "40" },
+                          { path: "definitions[rules].reply.text", before: "Hi", after: long, cut: 9000 },
+                          {
+                              path: "permissions for <@&40>",
+                              before: "Allow View channel. Deny none",
+                              after: "Allow none. Deny View channel",
+                          },
+                      ],
+                      more: 3,
+                  }
+                : null,
+    })
     // Only entries with stored values offer Details, and nothing is read before it opens
     assert.equal(ui.getAllByRole("button", { name: "Details" }).length, 1)
     assert.deepEqual(details, [])
@@ -207,11 +328,9 @@ test("Details opens the before and after values of one entry, with channel and r
             ["~ Changed", "Log channel ID", "#general"],
             ["+ Added", "Role IDs[0]", "none"],
             ["~ Changed", "Definitions[rules].reply.textShows the first 8,000 of 9,000 characters", "Hi"],
-            // A restored channel's permissions name the role they are for, as the restore check does
             ["~ Changed", "Permissions for @Member", "Allow View channel. Deny none"],
         ],
     )
-    // A role ID is named from the catalog, an unknown channel keeps its ID, and a long value starts collapsed
     assert.ok(within(table).getByText("@Member"))
     assert.ok(within(table).getByText("51"))
     assert.equal(table.querySelector("details")?.open, false)
@@ -221,4 +340,119 @@ test("Details opens the before and after values of one entry, with channel and r
         fireEvent.click(toggle)
     })
     assert.equal(ui.getAllByRole("table").length, 1)
+})
+
+test("Masked moderation cases reveal details only after a live passed check, open the case drawer, and re-mask on demand or access loss", async () => {
+    let passed = false
+    const { ui, privateCalls, setAccess } = setup({
+        includeCases: true,
+        onPrivateView: (view): DashboardPrivateResult => {
+            if (!passed) return { status: "checking" }
+            if (view.type === "timeline-unmask") {
+                return {
+                    status: "ok",
+                    data: {
+                        type: "timeline-unmask",
+                        cases: {
+                            "12": {
+                                caseNo: 12,
+                                targetId: "55",
+                                reason: "Synthetic spam warning",
+                                ruleName: "Spam guard",
+                                correctionCount: 1,
+                                erased: false,
+                                voided: false,
+                            },
+                        },
+                    },
+                }
+            }
+            if (view.type === "case" && view.caseNo === 12) {
+                return {
+                    status: "ok",
+                    data: {
+                        type: "case",
+                        case: {
+                            caseNo: 12,
+                            actionId: "a".repeat(32),
+                            sourceId: "manual:12",
+                            action: "warn",
+                            origin: "manual",
+                            targetId: "55",
+                            actorId: "99",
+                            reason: "Synthetic spam warning",
+                            outcome: "succeeded",
+                            logOutcome: "sent",
+                            notificationOutcome: "none",
+                            erased: false,
+                            voided: false,
+                            correctionCount: 1,
+                            createdAt: Date.UTC(2026, 0, 2, 3, 4),
+                            expiresAt: Number.MAX_SAFE_INTEGER,
+                        },
+                        corrections: [
+                            {
+                                type: "reason",
+                                actorId: "99",
+                                createdAt: Date.UTC(2026, 0, 2, 3, 5),
+                                previousReason: "Old",
+                                reason: "Synthetic spam warning",
+                            },
+                        ],
+                        appeals: [],
+                    },
+                }
+            }
+            return { status: "refused" }
+        },
+    })
+
+    // Initially masked with zero target or reason text on screen
+    assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
+    assert.equal(ui.queryByText(/Synthetic spam warning/), null)
+
+    // Clicking Unmask runs a live check, then completes once access updates to passed
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+    })
+    assert.ok(ui.getByText(/Checking your access with NeonFlux/))
+    assert.deepEqual(privateCalls, [{ type: "timeline-unmask", caseNos: [12] }])
+
+    passed = true
+    await setAccess({
+        serverId: "2",
+        roleConfigured: true,
+        check: { state: "passed", requestedAt: Date.now(), checkedAt: Date.now(), validUntil: Date.now() + 120_000 },
+    })
+    assert.ok(ui.getByText(/Member 55: Synthetic spam warning \(Spam guard\)/))
+    assert.ok(ui.getByRole("button", { name: "Re-mask" }))
+
+    // Opening the inline Case details drawer fetches the case and shows corrections
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Case details" }))
+    })
+    assert.ok(ui.getByRole("region", { name: "Case 12 details" }))
+    assert.ok(ui.getByText("Corrections (1)"))
+
+    // Losing passed access auto-remasks and closes the drawer immediately
+    await setAccess({
+        serverId: "2",
+        roleConfigured: true,
+        check: null,
+    })
+    assert.equal(ui.queryByText(/Synthetic spam warning/), null)
+    assert.equal(ui.queryByRole("region", { name: "Case 12 details" }), null)
+    assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
+})
+
+test("Unauthorized manager unmask attempt shows a refusal alert and leaves cases masked", async () => {
+    const { ui } = setup({
+        includeCases: true,
+        onPrivateView: () => ({ status: "refused" }),
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+    })
+    assert.match(ui.getByRole("alert").textContent ?? "", /private data role/)
+    assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
 })

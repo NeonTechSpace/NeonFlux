@@ -448,3 +448,97 @@ test("A member without Manage community reaches private cases only while the ser
     await setRole(t, undefined)
     await assert.rejects(t.query(api.privateData.access, args), /Private cases unavailable/)
 })
+
+test("timeline-unmask enforces live role/owner authorization, validates caseNos bounds, masks erased text, and logs one audit entry", async () => {
+    const { t, view, ready, record, audit } = await fixture()
+    await setRole(t, "40")
+    await t.run(async (ctx) => {
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 1,
+            sourceId: "manual:1",
+            action: "warn",
+            origin: "manual",
+            targetId: "55",
+            actorId: "99",
+            reason: "Synthetic unmasked reason",
+            ruleName: "Links filter",
+            outcome: "succeeded",
+            logOutcome: "sent",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 2,
+            createdAt: now,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+        })
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 2,
+            sourceId: "automod:2",
+            action: "timeout",
+            origin: "automod",
+            targetId: "56",
+            actorId: "99",
+            reason: "Erased secret text that must never leak",
+            ruleName: "Erased secret rule",
+            outcome: "succeeded",
+            logOutcome: "sent",
+            notificationOutcome: "none",
+            erased: true,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+            createdAt: now + 1000,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+        })
+    })
+
+    // Validation rejects empty, duplicate, and > 25 caseNos
+    await assert.rejects(view({ type: "timeline-unmask", caseNos: [] }))
+    await assert.rejects(view({ type: "timeline-unmask", caseNos: [1, 1] }))
+    await assert.rejects(view({ type: "timeline-unmask", caseNos: Array.from({ length: 26 }, (_, i) => i + 1) }))
+
+    // Non-privileged manager (no privateDataRoleId) is refused after live bot check
+    assert.deepEqual(await view({ type: "timeline-unmask", caseNos: [1, 2] }), { status: "checking" })
+    assert.equal((await ready()).length, 1)
+    await record(member(["99"]))
+    assert.deepEqual(await view({ type: "timeline-unmask", caseNos: [1, 2] }), { status: "refused" })
+
+    // After refusal window expires, member holding privateDataRoleId "40" unmasks both cases
+    now += 11_000
+    assert.deepEqual(await view({ type: "timeline-unmask", caseNos: [1, 2] }), { status: "checking" })
+    await record(member(["40"]))
+    const unmasked = await view({ type: "timeline-unmask", caseNos: [1, 2] })
+    assert.ok(unmasked.status === "ok" && unmasked.data.type === "timeline-unmask")
+    assert.deepEqual(unmasked.data.cases, {
+        "1": {
+            caseNo: 1,
+            targetId: "55",
+            reason: "Synthetic unmasked reason",
+            ruleName: "Links filter",
+            correctionCount: 2,
+            erased: false,
+            voided: false,
+        },
+        "2": {
+            caseNo: 2,
+            targetId: "56",
+            reason: "[Erased by owner]",
+            correctionCount: 0,
+            erased: true,
+            voided: false,
+        },
+    })
+    assert.ok(!JSON.stringify(unmasked).includes("Erased secret"))
+
+    // Exactly 1 private-data-viewed audit entry recorded without private text
+    const entries = await audit()
+    assert.equal(entries.length, 1)
+    assert.equal(entries[0]!.kind, "private-data-viewed")
+    assert.equal(entries[0]!.feature, "private-data")
+    assert.equal(entries[0]!.setting, "Timeline unmask")
+    assert.equal(entries[0]!.summary, "Unmasked 2 cases in timeline")
+    assert.ok(!JSON.stringify(entries).includes("Synthetic unmasked reason"))
+})

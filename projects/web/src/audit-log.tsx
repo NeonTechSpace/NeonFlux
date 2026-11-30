@@ -2,6 +2,10 @@ import type {
     DashboardAuditEntry,
     DashboardAuditFeature,
     DashboardAuditSource,
+    DashboardPrivateData,
+    DashboardTimelineEntry,
+    DashboardTimelineStream,
+    DashboardTimelineUnmaskedCase,
 } from "@neonflux/backend/dashboard-contracts"
 import type { ConvexReactClient } from "convex/react"
 import { Fragment, useEffect, useState } from "react"
@@ -10,6 +14,7 @@ import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import type { MentionNames } from "./mentions"
+import { requestError } from "./request-error"
 import { localTime } from "./time"
 
 /** Features the log can be filtered by, named as the dashboard names their sections */
@@ -70,6 +75,12 @@ const auditSourceLabels: Record<DashboardAuditSource, string> = {
     backup: "Backup",
     system: "System",
 }
+const streamOptions: ReadonlyArray<{ id: DashboardTimelineStream; label: string }> = [
+    { id: "all", label: "All" },
+    { id: "config", label: "Bot Config" },
+    { id: "moderation", label: "Moderation" },
+    { id: "governance", label: "Governance" },
+]
 const kinds: Record<Exclude<DashboardAuditEntry["kind"], "setting">, string> = {
     "member-data-deleted": "Member deleted their own data",
     "private-data-viewed": "Private data viewed",
@@ -112,47 +123,310 @@ function EntryDetail({
     )
 }
 
-/** Setting changes from the website and chat, members' deletions of their own data and views of private cases, newest first in pages of 25 */
+function CaseDetailDrawer({
+    data,
+    loading,
+    error,
+    caseNo,
+    onClose,
+}: {
+    data: Extract<DashboardPrivateData, { type: "case" }> | null
+    loading: boolean
+    error: string
+    caseNo: number
+    onClose: () => void
+}) {
+    return (
+        <section className="panel" aria-label={`Case ${caseNo} details`}>
+            <div className="panel-heading">
+                <h3>Case #{caseNo}</h3>
+                <button type="button" className="secondary" onClick={onClose}>
+                    Close
+                </button>
+            </div>
+            {error && (
+                <p className="notice error" role="alert">
+                    {error}
+                </p>
+            )}
+            {loading && <p role="status">Loading case details…</p>}
+            {data && (
+                <>
+                    <p>
+                        <strong>Action:</strong> {data.case.action}
+                        {data.case.voided ? " (voided)" : ""} · <strong>Outcome:</strong> {data.case.outcome} ·{" "}
+                        <strong>Origin:</strong> {data.case.origin}
+                    </p>
+                    <p>
+                        <strong>Member:</strong> {data.case.targetId ?? "None"} · <strong>Moderator:</strong>{" "}
+                        {data.case.actorId ?? "Automatic"} · <strong>When:</strong> {localTime(data.case.createdAt)}
+                    </p>
+                    <p>
+                        <strong>Reason:</strong>{" "}
+                        {data.case.erased ? <em>Erased by the server owner</em> : data.case.reason || "No reason given"}
+                    </p>
+                    {data.corrections.length > 0 && (
+                        <>
+                            <h4>Corrections ({data.corrections.length})</h4>
+                            <ul className="request-list">
+                                {data.corrections.map((item, idx) => (
+                                    <li key={`${item.createdAt}-${idx}`}>
+                                        {localTime(item.createdAt)} · {item.actorId}:{" "}
+                                        {item.type === "void" ? `Voided (${item.reason})` : item.reason}
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+                    {data.appeals.length > 0 && (
+                        <>
+                            <h4>Appeals ({data.appeals.length})</h4>
+                            <ul className="request-list">
+                                {data.appeals.map((appeal) => (
+                                    <li key={appeal.appealNo}>
+                                        Appeal #{appeal.appealNo} ({appeal.status}) ·{" "}
+                                        {appeal.erased ? "Erased by the server owner" : appeal.text}
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+                </>
+            )}
+        </section>
+    )
+}
+
+function entryMatchesSearch(
+    entry: DashboardTimelineEntry,
+    query: string,
+    unmasked?: DashboardTimelineUnmaskedCase,
+): boolean {
+    if (entry.kind === "moderation-case") {
+        return [
+            `case #${entry.caseNo}`,
+            entry.action,
+            entry.origin,
+            entry.outcome,
+            entry.actorId ?? "automatic",
+            entry.summary,
+            unmasked?.targetId ?? "",
+            unmasked?.reason ?? "",
+            unmasked?.ruleName ?? "",
+        ]
+            .join(" ")
+            .toLowerCase()
+            .includes(query)
+    }
+    return [
+        entry.actorName ?? "",
+        entry.actorId,
+        entry.source,
+        auditFeatures[entry.feature],
+        entry.setting,
+        entry.summary,
+    ]
+        .join(" ")
+        .toLowerCase()
+        .includes(query)
+}
+
+/** Unified role-masked dashboard timeline merging configuration audit entries, governance events and masked moderation cases */
 export function AuditLogSection({ client, sessionToken, serverId, catalog }: SectionProps) {
-    const [feature, setFeature] = useState(""),
+    const [stream, setStream] = useState<DashboardTimelineStream>("all"),
+        [source, setSource] = useState<DashboardAuditSource | "">(""),
+        [feature, setFeature] = useState(""),
         [queryInput, setQueryInput] = useState(""),
         [debouncedQuery, setDebouncedQuery] = useState(""),
         [cursors, setCursors] = useState<string[]>([]),
         [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+
+    const [unmaskRequested, setUnmaskRequested] = useState(false),
+        [unmaskState, setUnmaskState] = useState<"idle" | "checking" | "unmasked" | "refused" | "failed">("idle"),
+        [unmaskError, setUnmaskError] = useState(""),
+        [unmaskedCases, setUnmaskedCases] = useState<Record<string, DashboardTimelineUnmaskedCase>>({})
+
+    const [drawerCaseNo, setDrawerCaseNo] = useState<number | null>(null),
+        [drawerLoading, setDrawerLoading] = useState(false),
+        [drawerError, setDrawerError] = useState(""),
+        [drawerData, setDrawerData] = useState<Extract<DashboardPrivateData, { type: "case" }> | null>(null)
+
     useEffect(() => {
         const timer = setTimeout(() => setDebouncedQuery(queryInput.trim().toLowerCase()), 200)
         return () => clearTimeout(timer)
     }, [queryInput])
+
     const cursor = cursors.at(-1) ?? null
-    const { data, error, current } = useLiveQuery(client, dashboardApi.auditLog, {
+    const { data, error, current } = useLiveQuery(client, dashboardApi.auditTimeline, {
         sessionToken,
         serverId,
-        cursor,
+        stream,
+        ...(source ? { source } : {}),
         ...(feature ? { feature } : {}),
+        cursor,
     })
+    const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
+    const check = access.data?.check
+    const checkAnswerKey =
+        check && check.state !== "queued" ? `${check.state}:${check.checkedAt ?? check.requestedAt}` : "none"
+
+    const visibleCaseNos = data
+        ? data.entries
+              .filter((entry): entry is Extract<DashboardTimelineEntry, { kind: "moderation-case" }> => {
+                  return entry.kind === "moderation-case"
+              })
+              .map((entry) => entry.caseNo)
+        : []
+    const visibleCaseKey = visibleCaseNos.join(",")
+
+    const clearUnmasked = () => {
+        setUnmaskRequested(false)
+        setUnmaskState("idle")
+        setUnmaskError("")
+        setUnmaskedCases({})
+        setDrawerCaseNo(null)
+        setDrawerData(null)
+        setDrawerError("")
+    }
+
+    // Clear unmasked details if the active server changes
+    useEffect(() => {
+        clearUnmasked()
+    }, [serverId])
+
+    // Re-mask immediately if live access check stops being passed or expires
+    useEffect(() => {
+        if (!unmaskRequested && unmaskState !== "unmasked") return
+        if (unmaskState === "unmasked" && (!check || check.state !== "passed")) {
+            clearUnmasked()
+            return
+        }
+        if (check?.state === "passed" && check.validUntil !== undefined) {
+            const remaining = check.validUntil - Date.now()
+            if (remaining <= 0) {
+                clearUnmasked()
+                return
+            }
+            const timer = setTimeout(() => clearUnmasked(), remaining)
+            return () => clearTimeout(timer)
+        }
+    }, [unmaskRequested, unmaskState, check?.state, check?.validUntil])
+
+    // Run live bot-verified timeline-unmask mutation when requested or when the access check finishes passing
+    useEffect(() => {
+        if (!unmaskRequested || !visibleCaseNos.length) return
+        if (visibleCaseNos.every((caseNo) => Object.hasOwn(unmaskedCases, String(caseNo)))) {
+            if (unmaskState !== "unmasked") setUnmaskState("unmasked")
+            return
+        }
+        let active = true
+        setUnmaskError("")
+        client
+            .mutation(dashboardApi.privateView, {
+                sessionToken,
+                serverId,
+                view: { type: "timeline-unmask", caseNos: visibleCaseNos },
+            })
+            .then(
+                (result) => {
+                    if (!active) return
+                    if (result.status === "checking") {
+                        setUnmaskState("checking")
+                    } else if (result.status === "refused") {
+                        setUnmaskedCases({})
+                        setUnmaskState("refused")
+                        setUnmaskRequested(false)
+                    } else if (result.status === "failed") {
+                        setUnmaskedCases({})
+                        setUnmaskState("failed")
+                        setUnmaskRequested(false)
+                    } else if (result.status === "ok" && result.data.type === "timeline-unmask") {
+                        const { cases } = result.data
+                        setUnmaskedCases((prev) => ({ ...prev, ...cases }))
+                        setUnmaskState("unmasked")
+                    }
+                },
+                (cause) => {
+                    if (!active) return
+                    setUnmaskError(
+                        requestError(cause, "Private cases could not be unmasked. Check your connection and try again"),
+                    )
+                    setUnmaskRequested(false)
+                    setUnmaskState("idle")
+                },
+            )
+        return () => {
+            active = false
+        }
+    }, [unmaskRequested, visibleCaseKey, checkAnswerKey])
+
+    const openCaseDrawer = (caseNo: number) => {
+        setDrawerCaseNo(caseNo)
+        setDrawerData(null)
+        setDrawerError("")
+        setDrawerLoading(true)
+        client
+            .mutation(dashboardApi.privateView, {
+                sessionToken,
+                serverId,
+                view: { type: "case", caseNo },
+            })
+            .then(
+                (result) => {
+                    setDrawerLoading(false)
+                    if (result.status === "ok" && result.data.type === "case") {
+                        setDrawerData(result.data)
+                    } else if (result.status === "refused") {
+                        clearUnmasked()
+                        setUnmaskState("refused")
+                    } else {
+                        setDrawerError("Case details require a fresh passed access check")
+                    }
+                },
+                (cause) => {
+                    setDrawerLoading(false)
+                    setDrawerError(requestError(cause, "Case details could not be loaded"))
+                },
+            )
+    }
+
     const next = current ? data?.nextCursor : null
     const visibleEntries = data
         ? debouncedQuery
             ? data.entries.filter((entry) =>
-                  [
-                      entry.actorName ?? "",
-                      entry.actorId,
-                      entry.source,
-                      auditFeatures[entry.feature],
-                      entry.setting,
-                      entry.summary,
-                  ]
-                      .join(" ")
-                      .toLowerCase()
-                      .includes(debouncedQuery),
+                  entryMatchesSearch(
+                      entry,
+                      debouncedQuery,
+                      entry.kind === "moderation-case" ? unmaskedCases[String(entry.caseNo)] : undefined,
+                  ),
               )
             : data.entries
         : []
+
+    const hasCases = visibleCaseNos.length > 0
+    const isUnmasked = unmaskState === "unmasked" && Object.keys(unmaskedCases).length > 0
+
     return (
         <section className="panel" aria-labelledby="audit-title">
             <div className="panel-heading">
                 <h2 id="audit-title">Audit log</h2>
                 <div className="audit-controls">
+                    <div role="group" aria-label="Timeline stream" className="actions">
+                        {streamOptions.map((option) => (
+                            <button
+                                key={option.id}
+                                type="button"
+                                className={stream === option.id ? undefined : "secondary"}
+                                aria-pressed={stream === option.id}
+                                onClick={() => {
+                                    setStream(option.id)
+                                    setCursors([])
+                                }}
+                            >
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
                     <label className="inline-field">
                         Filter page
                         <input
@@ -161,6 +435,23 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                             placeholder="Actor, action or change…"
                             onChange={(event) => setQueryInput(event.target.value)}
                         />
+                    </label>
+                    <label className="inline-field">
+                        Source
+                        <select
+                            value={source}
+                            onChange={(event) => {
+                                setSource(event.target.value as DashboardAuditSource | "")
+                                setCursors([])
+                            }}
+                        >
+                            <option value="">All sources</option>
+                            {Object.entries(auditSourceLabels).map(([id, label]) => (
+                                <option key={id} value={id}>
+                                    {label}
+                                </option>
+                            ))}
+                        </select>
                     </label>
                     <label className="inline-field">
                         Feature
@@ -179,13 +470,49 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                             ))}
                         </select>
                     </label>
+                    {(hasCases || isUnmasked) && (
+                        <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => {
+                                if (isUnmasked || unmaskRequested) clearUnmasked()
+                                else {
+                                    setUnmaskState("checking")
+                                    setUnmaskRequested(true)
+                                }
+                            }}
+                        >
+                            {isUnmasked ? "Re-mask" : "Unmask private cases"}
+                        </button>
+                    )}
                 </div>
             </div>
             <p className="muted">
-                Every setting change, from this website or a chat command, every member's deletion of their own data,
-                every view of private cases and every server export. Details shows the values a setting change had
-                before and after. Entries are kept for 180 days
+                Unified timeline of configuration saves, governance events and masked moderation cases. Details shows
+                the values a setting change had before and after. Moderation target IDs and reasons stay hidden until
+                unmasked through a live access check. Audit entries are kept for 180 days
             </p>
+            {unmaskState === "checking" && <p role="status">Checking your access with NeonFlux…</p>}
+            {isUnmasked && (
+                <p className="muted" role="status">
+                    Private cases unmasked for this session
+                </p>
+            )}
+            {unmaskState === "refused" && (
+                <p className="notice error" role="alert">
+                    Only the server owner or members with the private data role can unmask private moderation cases
+                </p>
+            )}
+            {unmaskState === "failed" && (
+                <p className="notice error" role="alert">
+                    NeonFlux could not verify your private data access right now. Try again shortly
+                </p>
+            )}
+            {unmaskError && (
+                <p className="notice error" role="alert">
+                    {unmaskError}
+                </p>
+            )}
             {error && (
                 <p className="notice error" role="alert">
                     The audit log is unavailable. Refresh your sign-in or check your server permission
@@ -210,60 +537,116 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                         </tr>
                     </thead>
                     <tbody>
-                        {visibleEntries.map((entry) => (
-                            <Fragment key={entry.id}>
-                                <tr>
-                                    <td>{localTime(entry.createdAt)}</td>
-                                    <td>{entry.actorName ? `${entry.actorName} (${entry.actorId})` : entry.actorId}</td>
-                                    <td>{auditSourceLabels[entry.source] ?? entry.source}</td>
-                                    <td>{auditFeatures[entry.feature]}</td>
-                                    <td>
-                                        {entry.kind === "setting" ? (
-                                            entry.setting
-                                        ) : (
-                                            <strong>{kinds[entry.kind]}</strong>
-                                        )}
-                                    </td>
-                                    <td>
-                                        {entry.kind === "private-data-viewed"
-                                            ? `${entry.setting}. ${entry.summary}`
-                                            : entry.summary}
-                                        {entry.detail && (
-                                            <>
-                                                {" "}
-                                                <button
-                                                    type="button"
-                                                    className="secondary"
-                                                    aria-expanded={open.has(entry.id)}
-                                                    onClick={() => {
-                                                        const next = new Set(open)
-                                                        if (!next.delete(entry.id)) next.add(entry.id)
-                                                        setOpen(next)
-                                                    }}
-                                                >
-                                                    Details
-                                                </button>
-                                            </>
-                                        )}
-                                    </td>
-                                </tr>
-                                {entry.detail && open.has(entry.id) && (
-                                    <tr className="audit-detail">
-                                        <td colSpan={6}>
-                                            <EntryDetail
-                                                client={client}
-                                                sessionToken={sessionToken}
-                                                serverId={serverId}
-                                                entryId={entry.id}
-                                                names={catalog}
-                                            />
+                        {visibleEntries.map((entry) => {
+                            if (entry.kind === "moderation-case") {
+                                const unmasked = unmaskedCases[String(entry.caseNo)]
+                                return (
+                                    <tr key={entry.id}>
+                                        <td>{localTime(entry.createdAt)}</td>
+                                        <td>{entry.actorId ?? "Automatic"}</td>
+                                        <td>{entry.origin === "manual" ? "Chat" : "System"}</td>
+                                        <td>Moderation and safety</td>
+                                        <td>
+                                            <strong>
+                                                Case #{entry.caseNo} ({entry.action}
+                                                {entry.voided ? ", voided" : ""})
+                                            </strong>
+                                        </td>
+                                        <td>
+                                            {unmasked ? (
+                                                <>
+                                                    {unmasked.targetId ? `Member ${unmasked.targetId}: ` : ""}
+                                                    {unmasked.erased ? (
+                                                        <em>Erased by the server owner</em>
+                                                    ) : (
+                                                        unmasked.reason || "No reason given"
+                                                    )}
+                                                    {unmasked.ruleName ? ` (${unmasked.ruleName})` : ""}{" "}
+                                                    <button
+                                                        type="button"
+                                                        className="secondary"
+                                                        onClick={() => openCaseDrawer(entry.caseNo)}
+                                                    >
+                                                        Case details
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                entry.summary
+                                            )}
                                         </td>
                                     </tr>
-                                )}
-                            </Fragment>
-                        ))}
+                                )
+                            }
+                            return (
+                                <Fragment key={entry.id}>
+                                    <tr>
+                                        <td>{localTime(entry.createdAt)}</td>
+                                        <td>
+                                            {entry.actorName ? `${entry.actorName} (${entry.actorId})` : entry.actorId}
+                                        </td>
+                                        <td>{auditSourceLabels[entry.source] ?? entry.source}</td>
+                                        <td>{auditFeatures[entry.feature]}</td>
+                                        <td>
+                                            {entry.kind === "setting" ? (
+                                                entry.setting
+                                            ) : (
+                                                <strong>{kinds[entry.kind]}</strong>
+                                            )}
+                                        </td>
+                                        <td>
+                                            {entry.kind === "private-data-viewed"
+                                                ? `${entry.setting}. ${entry.summary}`
+                                                : entry.summary}
+                                            {entry.detail && (
+                                                <>
+                                                    {" "}
+                                                    <button
+                                                        type="button"
+                                                        className="secondary"
+                                                        aria-expanded={open.has(entry.id)}
+                                                        onClick={() => {
+                                                            const nextOpen = new Set(open)
+                                                            if (!nextOpen.delete(entry.id)) nextOpen.add(entry.id)
+                                                            setOpen(nextOpen)
+                                                        }}
+                                                    >
+                                                        Details
+                                                    </button>
+                                                </>
+                                            )}
+                                        </td>
+                                    </tr>
+                                    {entry.detail && open.has(entry.id) && (
+                                        <tr className="audit-detail">
+                                            <td colSpan={6}>
+                                                <EntryDetail
+                                                    client={client}
+                                                    sessionToken={sessionToken}
+                                                    serverId={serverId}
+                                                    entryId={entry.id}
+                                                    names={catalog}
+                                                />
+                                            </td>
+                                        </tr>
+                                    )}
+                                </Fragment>
+                            )
+                        })}
                     </tbody>
                 </table>
+            )}
+            {drawerCaseNo !== null && (
+                <CaseDetailDrawer
+                    caseNo={drawerCaseNo}
+                    data={drawerData}
+                    loading={drawerLoading}
+                    error={drawerError}
+                    onClose={() => {
+                        setDrawerCaseNo(null)
+                        setDrawerData(null)
+                        setDrawerError("")
+                    }}
+                />
             )}
             <div className="actions">
                 <button
@@ -278,9 +661,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                     type="button"
                     className="secondary"
                     disabled={!next}
-                    onClick={() => {
-                        if (next) setCursors([...cursors, next])
-                    }}
+                    onClick={() => next && setCursors([...cursors, next])}
                 >
                     Older
                 </button>

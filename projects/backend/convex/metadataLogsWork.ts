@@ -1,8 +1,14 @@
 import { v } from "convex/values"
 import {
+    METADATA_MAX_BATCH_CHARS,
+    METADATA_WORK_PAGE,
     MetadataLogsWorkRequest,
     auditActionCategory,
+    metadataEmbedCharCount,
+    sameMetadataLogBinding,
     type MetadataLogsDelivery,
+    type MetadataLogsGrant,
+    type MetadataLogsRecord,
     type MetadataLogsWorkResult,
 } from "@neonflux/contracts/metadata-logs"
 import { serviceMutation } from "./serviceGuard.ts"
@@ -26,6 +32,11 @@ import { ringWork } from "./workSignal.ts"
 import { decode, fail, requireId, integer } from "./validation.ts"
 
 export const METADATA_ATTEMPTS = 3
+function createBatchId(): string {
+    const bytes = new Uint8Array(16)
+    crypto.getRandomValues(bytes)
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+}
 async function saveAttempt(
     ctx: MutationCtx,
     row: Doc<"metadataLogRecords">,
@@ -169,7 +180,7 @@ export const work = serviceMutation({
                 .withIndex("by_work", (q) =>
                     q.eq("serverId", serverId).eq("actionable", true).lte("nextCheckAt", throughAt),
                 )
-                .paginate({ numItems: 20, cursor: walk ? walk[2]! : null })
+                .paginate({ numItems: METADATA_WORK_PAGE, cursor: walk ? walk[2]! : null })
             const records = []
             for (const record of page.page) {
                 const row = await settleMetadataReservation(ctx, record)
@@ -217,6 +228,202 @@ export const work = serviceMutation({
                     .map((route) => route.eventType),
                 disabledEvents: settings.eventRoutes.filter((route) => !route.enabled).map((route) => route.eventType),
             }
+        }
+        if (op.type === "reserve-batch") {
+            const context = cleanupContext(op.context),
+                settings = await deliverySettings(ctx, serverId)
+            if (!settings?.enabled) fail(409, "Metadata delivery paused")
+            await metadataAutomation(ctx, serverId, context, op.channelId)
+            const batchId = createBatchId(),
+                skipped: number[] = [],
+                valid: Array<{
+                    row: Doc<"metadataLogRecords">
+                    binding: ReturnType<typeof metadataBinding>
+                    payload: ReturnType<typeof metadataCanonicalPayload>
+                }> = []
+            let totalChars = 0
+            for (const rawBinding of op.bindings) {
+                const b = metadataBinding(rawBinding)
+                if (b.channelId !== op.channelId) fail(400, "Batch bindings must share one channel")
+                const existing = await ctx.db
+                    .query("metadataLogRecords")
+                    .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("recordNo", b.recordNo))
+                    .unique()
+                if (!existing?.delivery) {
+                    skipped.push(b.recordNo)
+                    continue
+                }
+                const settled = await settleMetadataReservation(ctx, existing),
+                    d = settled.delivery
+                if (
+                    !d ||
+                    settled.expiresAt <= now ||
+                    !sameMetadataLogBinding(d, b) ||
+                    d.batchDisabled ||
+                    !metadataDeliveryOpen(settings, settled) ||
+                    (d.state !== "queued" &&
+                        !(d.state === "failed" && d.noDispatch && !d.problem && d.generation < METADATA_ATTEMPTS))
+                ) {
+                    skipped.push(b.recordNo)
+                    continue
+                }
+                const payload = metadataCanonicalPayload(settled),
+                    chars = metadataEmbedCharCount(payload.embed)
+                if (totalChars + chars > METADATA_MAX_BATCH_CHARS) {
+                    skipped.push(b.recordNo)
+                    continue
+                }
+                totalChars += chars
+                valid.push({ row: settled, binding: b, payload })
+            }
+            if (valid.length < 2) {
+                return {
+                    type: "reserved-batch",
+                    batchId,
+                    grants: [],
+                    skipped: op.bindings.map((b) => b.recordNo),
+                }
+            }
+            const grants: MetadataLogsGrant[] = [],
+                batchSize = valid.length
+            for (const [embedIndex, item] of valid.entries()) {
+                const d = item.row.delivery!
+                const generation = d.state === "failed" ? metadataNumber(d.generation + 1) : d.generation
+                const freshBinding = { ...item.binding, moduleRevision: settings.revision, generation }
+                const grant: MetadataLogsGrant = {
+                    ...freshBinding,
+                    botId: context.botId,
+                    dispatchExpiresAt: now + METADATA_GRANT_MS,
+                    nativeDeadlineMs: 5000 as const,
+                    ...item.payload,
+                    batchId,
+                    embedIndex,
+                    batchSize,
+                }
+                const next: MetadataLogsDelivery = {
+                    ...freshBinding,
+                    state: "reserved",
+                    nextCheckAt: grant.dispatchExpiresAt + METADATA_SETTLE_MS + 1,
+                    grant,
+                    batchId,
+                    embedIndex,
+                    batchSize,
+                }
+                await saveAttempt(ctx, item.row, next)
+                await metadataDelivery(ctx, item.row, next, { claimToken: undefined })
+                grants.push(grant)
+            }
+            return { type: "reserved-batch", batchId, grants, skipped }
+        }
+        if (op.type === "claim-batch") {
+            const context = cleanupContext(op.context),
+                settings = await deliverySettings(ctx, serverId)
+            await metadataAutomation(ctx, serverId, context, op.channelId)
+            const loaded: Array<{ row: Doc<"metadataLogRecords">; valid: boolean }> = [],
+                staleRecordNos: number[] = []
+            for (const rawBinding of op.bindings) {
+                const b = metadataBinding(rawBinding)
+                if (b.channelId !== op.channelId) fail(400, "Batch bindings must share one channel")
+                const row = await ctx.db
+                    .query("metadataLogRecords")
+                    .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("recordNo", b.recordNo))
+                    .unique()
+                const d = row?.delivery
+                const ok =
+                    !!row &&
+                    !!d &&
+                    !!settings?.enabled &&
+                    sameMetadataLogBinding(d, b) &&
+                    metadataDeliveryOpen(settings, row) &&
+                    d.state === "reserved" &&
+                    !!d.grant &&
+                    d.batchId === op.batchId &&
+                    d.grant.batchId === op.batchId &&
+                    d.moduleRevision === settings.revision &&
+                    d.grant.botId === context.botId &&
+                    d.grant.dispatchExpiresAt > now &&
+                    d.claimedAt === undefined
+                if (!ok) staleRecordNos.push(b.recordNo)
+                if (row) loaded.push({ row, valid: ok })
+            }
+            if (staleRecordNos.length > 0) {
+                // Abort atomically before any Fluxer POST and release still-valid unclaimed reservations for immediate retry
+                for (const item of loaded) {
+                    if (!item.valid || !item.row.delivery) continue
+                    const released: MetadataLogsDelivery = {
+                        ...item.row.delivery,
+                        state: "failed",
+                        noDispatch: true,
+                        finishedAt: now,
+                        nextCheckAt: now,
+                    }
+                    await saveAttempt(ctx, item.row, released)
+                    await metadataDelivery(ctx, item.row, released, { claimToken: undefined })
+                }
+                return { type: "claimed-batch", claimed: false, batchId: op.batchId, grants: [], staleRecordNos }
+            }
+            const grants: MetadataLogsGrant[] = []
+            for (const item of loaded) {
+                const d = item.row.delivery!
+                const next: MetadataLogsDelivery = { ...d, claimedAt: now }
+                await saveAttempt(ctx, item.row, next, op.claimToken)
+                await metadataDelivery(ctx, item.row, next, { claimToken: op.claimToken })
+                grants.push(d.grant!)
+            }
+            return { type: "claimed-batch", claimed: true, batchId: op.batchId, grants, staleRecordNos: [] }
+        }
+        if (op.type === "outcome-batch") {
+            const messageId = op.messageId === undefined ? undefined : requireId(op.messageId)
+            if (op.outcome === "sent" && !messageId) fail(400, "Known metadata message required for sent outcome")
+            const records: MetadataLogsRecord[] = []
+            for (const rawBinding of op.bindings) {
+                const b = metadataBinding(rawBinding)
+                if (b.channelId !== op.channelId) fail(400, "Batch bindings must share one channel")
+                const row = await metadataBoundRecord(ctx, serverId, b),
+                    d = row.delivery
+                if (
+                    !d.grant ||
+                    d.claimedAt === undefined ||
+                    row.claimToken !== op.claimToken ||
+                    d.batchId !== op.batchId
+                )
+                    fail(409, "Metadata batch claim capability required")
+                integer(op.observedAt, Math.max(0, d.claimedAt - 1000), now + 1000)
+                if (messageId && d.messageId && d.messageId !== messageId)
+                    fail(409, "Metadata message identity changed")
+                if (d.state !== "reserved") {
+                    if (!messageId || d.messageId) {
+                        records.push(publicMetadataRecord(row))
+                        continue
+                    }
+                    const patched = { ...d, messageId }
+                    await saveAttempt(ctx, row, patched)
+                    records.push(await metadataDelivery(ctx, row, patched))
+                    continue
+                }
+                const aged = now > d.grant.dispatchExpiresAt + METADATA_SETTLE_MS,
+                    batchInvalid = !aged && op.outcome === "failed" && op.batchInvalid === true,
+                    unsent = !aged && op.outcome === "failed" && (op.unsent === true || batchInvalid),
+                    retryDelay = batchInvalid ? 0 : (op.retryAfterMs ?? 60000)
+                const next: MetadataLogsDelivery = {
+                    ...d,
+                    state: aged ? "uncertain" : (op.outcome as "sent" | "failed" | "uncertain"),
+                    ...(unsent ? { noDispatch: true as const } : {}),
+                    ...(batchInvalid ? { batchDisabled: true as const } : {}),
+                    finishedAt: now,
+                    nextCheckAt: unsent ? now + retryDelay : now,
+                    ...(messageId ? { messageId } : {}),
+                }
+                await saveAttempt(ctx, row, next)
+                if (unsent) {
+                    const { claimedAt: _claimed, ...open } = next
+                    records.push(await metadataDelivery(ctx, row, open, { claimToken: undefined }))
+                } else {
+                    await syncModerationCaseLogOutcome(ctx, row, next.state as "sent" | "failed" | "uncertain")
+                    records.push(await metadataDelivery(ctx, row, next))
+                }
+            }
+            return { type: "outcome-batch", batchId: op.batchId, records }
         }
         const binding = metadataBinding(op.binding),
             row = await metadataBoundRecord(ctx, serverId, binding),
@@ -287,6 +494,7 @@ export const work = serviceMutation({
                     state: "reserved",
                     nextCheckAt: grant.dispatchExpiresAt + METADATA_SETTLE_MS + 1,
                     grant,
+                    ...(d.batchDisabled ? { batchDisabled: true as const } : {}),
                 }
                 await saveAttempt(ctx, row, next)
                 await metadataDelivery(ctx, row, next, { claimToken: undefined })
@@ -332,8 +540,8 @@ export const work = serviceMutation({
                 state: aged ? "uncertain" : (op.outcome as "sent" | "failed" | "uncertain"),
                 ...(unsent ? { noDispatch: true as const } : {}),
                 finishedAt: now,
-                // A post stopped by a rate limit waits a minute, so its tries do not all fall in one limit window
-                nextCheckAt: unsent ? now + 60000 : now,
+                // A post stopped by a rate limit waits at least Retry-After (default 60s), so its tries do not all fall in one limit window
+                nextCheckAt: unsent ? now + (op.retryAfterMs ?? 60000) : now,
                 ...(messageId ? { messageId } : {}),
             }
             await saveAttempt(ctx, row, next)

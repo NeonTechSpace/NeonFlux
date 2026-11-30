@@ -853,11 +853,11 @@ test("metadata configuration receipts bind actor operation and monotonic source 
     assert.deepEqual(await f.counters(), accepted)
 })
 
-test("ten-record query pages and twenty-record work continuations reach the twenty-first blocked candidate fairly", async (t) => {
+test("ten-record query pages and twenty-five-record work continuations reach the twenty-sixth blocked candidate fairly", async (t) => {
     const f = await fixture(t)
     await f.open()
     const records: MetadataLogsRecord[] = []
-    for (let i = 0; i < 21; i++) records.push(await f.admitted())
+    for (let i = 0; i < 26; i++) records.push(await f.admitted())
     const first = await f.list()
     assert.equal(first.records.length, 10)
     assert(first.nextBeforeRecordNo)
@@ -866,9 +866,9 @@ test("ten-record query pages and twenty-record work continuations reach the twen
     assert(next.nextBeforeRecordNo)
     assert(next.records.every((r) => r.recordNo < first.nextBeforeRecordNo!))
     assert(!next.records.some((r) => first.records.some((old) => old.recordNo === r.recordNo)))
-    // The 21 admissions (settings is unrouted so turning the module on writes zero settings-change records)
+    // The 26 admissions (settings is unrouted so turning the module on writes zero settings-change records)
     const last = await f.list(next.nextBeforeRecordNo)
-    assert.equal(last.records.length, 1)
+    assert.equal(last.records.length, 6)
     assert.equal(last.nextBeforeRecordNo, undefined)
     assert.equal(
         new Set(
@@ -876,21 +876,21 @@ test("ten-record query pages and twenty-record work continuations reach the twen
                 .filter((r) => r.event.category === "membership")
                 .map((r) => r.recordNo),
         ).size,
-        21,
+        26,
     )
     const work = await f.discover()
-    assert.equal(work.records.length, 20)
+    assert.equal(work.records.length, 25)
     assert(work.nextCursor)
     const final = await f.discover(work.nextCursor)
     assert.equal(final.records.length, 1)
-    assert.equal(final.records[0]!.recordNo, records[20]!.recordNo)
+    assert.equal(final.records[0]!.recordNo, records[25]!.recordNo)
     for (const record of work.records) {
         assert(record.delivery)
         await f.work({ type: "defer", binding: binding(record.delivery) })
     }
     const later = await f.discover()
     assert(
-        later.records.some((r) => r.recordNo === records[20]!.recordNo),
+        later.records.some((r) => r.recordNo === records[25]!.recordNo),
         "Deferral moves blocked owners out of due priority",
     )
 })
@@ -1399,6 +1399,9 @@ test("a post stopped by a rate limit returns unclaimed, stays readable and is se
     assert.equal(stopped.delivery!.noDispatch, true)
     assert.equal(stopped.delivery!.claimedAt, undefined)
     assert((await f.list()).records.some((row) => row.recordNo === record.recordNo))
+    assert.equal((await f.discover()).records.length, 0)
+    // Fluxer asked for retry_after: 120s so the delivery stays held at 60s and wakes at 120s
+    f.advance(60000)
     assert.equal((await f.discover()).records.length, 0)
     f.advance(60000)
     assert.equal((await f.discover()).records.length, 1)

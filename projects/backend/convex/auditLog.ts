@@ -9,6 +9,10 @@ import type {
     DashboardAuditKind,
     DashboardAuditPage,
     DashboardAuditSource,
+    DashboardTimelineAuditEntry,
+    DashboardTimelineCaseEntry,
+    DashboardTimelineEntry,
+    DashboardTimelinePage,
 } from "../dashboard-contracts.js"
 import { dashboardSession } from "./dashboard.ts"
 import { projectAuditForFluxer, redactAuditEntry } from "./auditRedactor.ts"
@@ -450,6 +454,235 @@ export const page = query({
             serverId,
             entries: result.page.map(publicAuditEntry),
             nextCursor: result.isDone ? null : result.continueCursor,
+        }
+    },
+})
+
+const VALID_AUDIT_SOURCES = new Set<string>(["dashboard", "chat", "mcp", "preset", "backup", "system"])
+const TIMELINE_SCAN_LIMIT = 64
+
+interface TimelineCursor {
+    a?: { t: number; id: string }
+    c?: { t: number; no: number }
+}
+
+function parseTimelineCursor(raw: string | null): TimelineCursor {
+    if (raw === null) return {}
+    if (raw.length > 512) fail(400, "Invalid timeline cursor")
+    try {
+        const parsed = JSON.parse(raw) as unknown
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) fail(400, "Invalid timeline cursor")
+        const obj = parsed as Record<string, unknown>
+        const out: TimelineCursor = {}
+        if (obj.a !== undefined) {
+            if (
+                typeof obj.a !== "object" ||
+                obj.a === null ||
+                typeof (obj.a as Record<string, unknown>).t !== "number" ||
+                !Number.isSafeInteger((obj.a as Record<string, unknown>).t) ||
+                typeof (obj.a as Record<string, unknown>).id !== "string"
+            )
+                fail(400, "Invalid timeline cursor")
+            out.a = {
+                t: (obj.a as { t: number }).t,
+                id: (obj.a as { id: string }).id,
+            }
+        }
+        if (obj.c !== undefined) {
+            if (
+                typeof obj.c !== "object" ||
+                obj.c === null ||
+                typeof (obj.c as Record<string, unknown>).t !== "number" ||
+                !Number.isSafeInteger((obj.c as Record<string, unknown>).t) ||
+                typeof (obj.c as Record<string, unknown>).no !== "number" ||
+                !Number.isSafeInteger((obj.c as Record<string, unknown>).no)
+            )
+                fail(400, "Invalid timeline cursor")
+            out.c = {
+                t: (obj.c as { t: number }).t,
+                no: (obj.c as { no: number }).no,
+            }
+        }
+        return out
+    } catch {
+        fail(400, "Invalid timeline cursor")
+    }
+}
+
+function formatModerationActionLabel(action: string): string {
+    return action ? `${action[0]!.toUpperCase()}${action.slice(1)}` : "Action"
+}
+
+/** Strictly masked moderation case projection for the reactive timeline: never emits targetId, reason, ruleName or incident */
+function maskedTimelineCase(row: Doc<"moderationCases">): DashboardTimelineCaseEntry {
+    const label = formatModerationActionLabel(row.action)
+    const note = row.erased ? "Erased by owner" : "Private details hidden"
+    return {
+        kind: "moderation-case",
+        stream: "moderation",
+        id: `case:${row.caseNo}`,
+        caseNo: row.caseNo,
+        action: row.action,
+        origin: row.origin,
+        outcome: row.outcome,
+        ...(row.actorId ? { actorId: row.actorId } : {}),
+        createdAt: row.createdAt,
+        erased: row.erased,
+        voided: row.voided,
+        masked: true,
+        summary: `Case #${row.caseNo} · ${label} (${row.origin}): ${note}`,
+    }
+}
+
+/**
+ * Reactive unified dashboard timeline: K-way merges auditLogEntries and strictly masked moderationCases newest-first
+ * with bounded reads and composite cursor pagination. Unmasking happens only through bot-verified privateData.view
+ */
+export const timeline = query({
+    args: {
+        sessionToken: v.string(),
+        serverId: v.string(),
+        stream: v.optional(
+            v.union(v.literal("all"), v.literal("config"), v.literal("moderation"), v.literal("governance")),
+        ),
+        source: v.optional(v.string()),
+        feature: v.optional(v.string()),
+        cursor: v.union(v.string(), v.null()),
+    },
+    handler: async (
+        ctx,
+        { sessionToken, serverId, stream = "all", source, feature, cursor },
+    ): Promise<DashboardTimelinePage> => {
+        await dashboardSession(ctx, sessionToken, serverId)
+        if (feature !== undefined && !/^[a-z-]{1,32}$/.test(feature)) fail(400, "Invalid audit feature")
+        if (source !== undefined && !VALID_AUDIT_SOURCES.has(source)) fail(400, "Invalid audit source")
+        const cur = parseTimelineCursor(cursor)
+        const wantAudit = stream !== "moderation"
+        const wantCases =
+            (stream === "all" || stream === "moderation") &&
+            (feature === undefined || feature === "moderation") &&
+            (source === undefined || source === "chat" || source === "system")
+
+        const auditItems: Array<{ entry: DashboardTimelineAuditEntry; cursorKey: { t: number; id: string } }> = []
+        let auditHasMore = false
+        if (wantAudit) {
+            const rawAudit =
+                feature !== undefined
+                    ? cur.a
+                        ? await ctx.db
+                              .query("auditLogEntries")
+                              .withIndex("by_server_feature_created", (q) =>
+                                  q.eq("serverId", serverId).eq("feature", feature).lte("createdAt", cur.a!.t),
+                              )
+                              .order("desc")
+                              .take(TIMELINE_SCAN_LIMIT)
+                        : await ctx.db
+                              .query("auditLogEntries")
+                              .withIndex("by_server_feature_created", (q) =>
+                                  q.eq("serverId", serverId).eq("feature", feature),
+                              )
+                              .order("desc")
+                              .take(TIMELINE_SCAN_LIMIT)
+                    : cur.a
+                      ? await ctx.db
+                            .query("auditLogEntries")
+                            .withIndex("by_server_created", (q) =>
+                                q.eq("serverId", serverId).lte("createdAt", cur.a!.t),
+                            )
+                            .order("desc")
+                            .take(TIMELINE_SCAN_LIMIT)
+                      : await ctx.db
+                            .query("auditLogEntries")
+                            .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
+                            .order("desc")
+                            .take(TIMELINE_SCAN_LIMIT)
+            const sortedAudit = [...rawAudit].sort((a, b) =>
+                b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : b._id.localeCompare(a._id),
+            )
+            for (const row of sortedAudit) {
+                if (cur.a && (row.createdAt > cur.a.t || (row.createdAt === cur.a.t && row._id >= cur.a.id))) continue
+                const rowStream: "config" | "governance" = row.kind === "setting" ? "config" : "governance"
+                if (stream !== "all" && rowStream !== stream) continue
+                const normalizedSource = normalizeAuditSource(row.source)
+                if (source !== undefined && normalizedSource !== source) continue
+                if (auditItems.length < AUDIT_PAGE_SIZE + 1) {
+                    auditItems.push({
+                        entry: { ...publicAuditEntry(row), stream: rowStream },
+                        cursorKey: { t: row.createdAt, id: String(row._id) },
+                    })
+                }
+            }
+            auditHasMore = auditItems.length > AUDIT_PAGE_SIZE
+        }
+
+        const caseItems: Array<{ entry: DashboardTimelineCaseEntry; cursorKey: { t: number; no: number } }> = []
+        let casesHasMore = false
+        if (wantCases) {
+            const rawCases = cur.c
+                ? await ctx.db
+                      .query("moderationCases")
+                      .withIndex("by_server_created", (q) => q.eq("serverId", serverId).lte("createdAt", cur.c!.t))
+                      .order("desc")
+                      .take(TIMELINE_SCAN_LIMIT)
+                : await ctx.db
+                      .query("moderationCases")
+                      .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
+                      .order("desc")
+                      .take(TIMELINE_SCAN_LIMIT)
+            const sortedCases = [...rawCases].sort((a, b) =>
+                b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : b.caseNo - a.caseNo,
+            )
+            for (const row of sortedCases) {
+                if (cur.c && (row.createdAt > cur.c.t || (row.createdAt === cur.c.t && row.caseNo >= cur.c.no)))
+                    continue
+                const caseSource: DashboardAuditSource = row.origin === "manual" ? "chat" : "system"
+                if (source !== undefined && caseSource !== source) continue
+                if (caseItems.length < AUDIT_PAGE_SIZE + 1) {
+                    caseItems.push({
+                        entry: maskedTimelineCase(row),
+                        cursorKey: { t: row.createdAt, no: row.caseNo },
+                    })
+                }
+            }
+            casesHasMore = caseItems.length > AUDIT_PAGE_SIZE
+        }
+
+        const merged: DashboardTimelineEntry[] = []
+        let ai = 0,
+            ci = 0
+        let lastAuditCursor = cur.a,
+            lastCaseCursor = cur.c
+        while (merged.length < AUDIT_PAGE_SIZE && (ai < auditItems.length || ci < caseItems.length)) {
+            const nextAudit = auditItems[ai],
+                nextCase = caseItems[ci]
+            const pickAudit =
+                nextAudit !== undefined &&
+                (nextCase === undefined || nextAudit.entry.createdAt >= nextCase.entry.createdAt)
+            if (pickAudit) {
+                merged.push(nextAudit.entry)
+                lastAuditCursor = nextAudit.cursorKey
+                ai++
+            } else if (nextCase) {
+                merged.push(nextCase.entry)
+                lastCaseCursor = nextCase.cursorKey
+                ci++
+            }
+        }
+
+        const hasMore = ai < auditItems.length || ci < caseItems.length || auditHasMore || casesHasMore
+        const nextCursorObj: TimelineCursor = {
+            ...(lastAuditCursor ? { a: lastAuditCursor } : {}),
+            ...(lastCaseCursor ? { c: lastCaseCursor } : {}),
+        }
+        const nextCursor =
+            hasMore && (nextCursorObj.a !== undefined || nextCursorObj.c !== undefined)
+                ? JSON.stringify(nextCursorObj)
+                : null
+
+        return {
+            serverId,
+            entries: merged,
+            nextCursor,
         }
     },
 })

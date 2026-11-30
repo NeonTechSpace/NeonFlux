@@ -1254,12 +1254,17 @@ Edits and deletions of webhook messages are logged as `webhook-message-update` a
 `!logs metadata webhook-posts on|off` also logs what webhooks post as `webhook-message-create`. It starts off, and while it is off a webhook's message costs no backend call and no read. While it is on, each server records up to 30 posts at once and then 30 a minute, and skips the rest, which count as skipped optional work. The bill guard pauses it. Excluded channels, listed mode, ticket channels and log channels apply as they do for member messages, so a webhook posting in a log channel cannot make a loop. A channel the backend answered as excluded for one of these events is remembered in memory until the next logs change, so a webhook there spends no token and no backend call
 
 Each server keeps at most 10000 records, and the oldest is evicted when a new one arrives. Delivery runs as NeonFlux
-under the server automation policy, and DEFCON 1 pauses it. Disabling keeps records, and re-enabling can deliver the
-backlog. A post that waits while logs or its category or event route are off, or while DEFCON 1 pauses delivery, costs
-no requests until they are turned back on or DEFCON is set to 2 or 3, and it is dropped if its record expires first. A
-send with an unknown result is never repeated. Use `!logs delivery reconcile` to recheck it. A send that a rate limit or
-another retryable failure stopped before it ran is known to be unsent, so it is tried again a minute later, up to three
-tries in all. A post whose send never returned a message has nothing to recheck. The reply says to look in the log channel, and
+under the server automation policy, and DEFCON 1 pauses it. Eligible queued or retried records targeting the same log
+channel coalesce over a 1.5-second window into multi-embed posts of up to 10 embeds and 5,800 characters (flushing
+immediately once 10 embeds or 4,500 characters are ready). If Fluxer answers `400 invalidFormBody` for a batch, every
+record in that batch disables batching and retries immediately as a single-embed post. Disabling keeps records, and
+re-enabling can deliver the backlog. A post that waits while logs or its category or event route are off, or while
+DEFCON 1 pauses delivery, costs no requests until they are turned back on or DEFCON is set to 2 or 3, and it is dropped
+if its record expires first. A send with an unknown result is never repeated. Use `!logs delivery reconcile` to recheck
+it, verifying each batched record against its assigned embed slot independently. A send that a rate limit or another
+retryable failure stopped before it ran is known to be unsent, so it is tried again after Fluxer's `Retry-After` wait
+(or a minute by default), up to three tries in all. A post whose send never returned a message has nothing to recheck.
+The reply says to look in the log channel, and
 once its window has passed `!logs metadata forget <record> confirm` removes the record, which no retention removes.
 Metadata settings change only in a server channel, and a change sent in a DM says so. When Fluxer answers that a log
 channel no longer exists, each post for it fails without being sent and is not tried again. `!logs events show` says so

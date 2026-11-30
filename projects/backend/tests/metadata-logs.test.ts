@@ -1140,9 +1140,9 @@ test("A settings record names every dashboard family, so no website change abort
 test("Every page of a walk reads up to the time of its first page, while the clock moves and with a stale or foreign cursor", async (t) => {
     const f = await fixture(t)
     await f.open()
-    for (let i = 0; i < 45; i++) await f.admitted()
+    for (let i = 0; i < 55; i++) await f.admitted()
     const first = await f.read(await f.work({ type: "discover" }))
-    assert.equal(first.records.length, 20)
+    assert.equal(first.records.length, 25)
     const bound = f.now()
     assert.ok(first.nextCursor.startsWith(`${bound}:`), "the cursor carries its walk's time")
     // Records due after the walk started wait for the next walk, as Convex accepts a cursor only for the query that made it
@@ -1150,25 +1150,25 @@ test("Every page of a walk reads up to the time of its first page, while the clo
     const late = await f.admitted()
     f.advance(1000)
     const second = await f.read(await f.work({ type: "discover", cursor: first.nextCursor }))
-    assert.equal(second.records.length, 20)
+    assert.equal(second.records.length, 25)
     assert.ok(second.nextCursor.startsWith(`${bound}:`), "the time stays the same on every page")
     f.advance(1000)
     const third = await f.read(await f.work({ type: "discover", cursor: second.nextCursor }))
     const walked = [first, second, third].flatMap((page) => page.records.map((r: MetadataLogsRecord) => r.recordNo))
-    assert.equal(walked.length, 45)
-    assert.equal(new Set(walked).size, 45)
+    assert.equal(walked.length, 55)
+    assert.equal(new Set(walked).size, 55)
     assert.equal(walked.includes(late.recordNo), false)
     assert.equal(third.nextCursor, undefined)
     // A new walk finds it, and a cursor from before this form starts a new walk rather than failing
     const again = await f.read(await f.work({ type: "discover", cursor: "not-a-walk" }))
-    assert.equal(again.records.length, 20)
+    assert.equal(again.records.length, 25)
 })
-test("Indexed pages advance past twenty deferred entries without conflating query and work cursors", async (t) => {
+test("Indexed pages advance past twenty-five deferred entries without conflating query and work cursors", async (t) => {
     const f = await fixture(t)
     await f.open()
-    for (let i = 0; i < 21; i++) await f.admitted()
+    for (let i = 0; i < 26; i++) await f.admitted()
     const first = await f.read(await f.work({ type: "discover" }))
-    assert.equal(first.records.length, 20)
+    assert.equal(first.records.length, 25)
     assert(first.nextCursor)
     const last = await f.read(await f.work({ type: "discover", cursor: first.nextCursor }))
     assert.equal(last.records.length, 1)
@@ -2262,4 +2262,346 @@ test("Atomic routes-batch configures presets, syncs moderation.logChannelId, and
     assert.equal(modRecords.length, 1)
     assert.equal(modRecords[0]!.delivery?.channelId, "31")
     assert.equal(modRecords[0]!.authorId, undefined)
+})
+
+test("Batch delivery reserves, claims, and settles multiple same-channel embeds with shared messageId, embedIndex, and mod-case sync", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.route("moderation", "30", "10", true)
+    const r1 = await f.admitted()
+    const r2 = await f.admitted()
+    // Admit a moderation case routed via the same channel "30"
+    const prepared = await f.read(
+        await f.post("/moderation/manage", {
+            ...f.source(),
+            actor: owner,
+            operation: {
+                type: "action",
+                action: { type: "warn", targetId: "20", reason: "Synthetic batch warn" },
+                context: {
+                    botActionAuthorized: true,
+                    actorCanManageTarget: true,
+                    botCanManageTarget: true,
+                    targetProtected: false,
+                    botId: "999",
+                },
+            },
+        }),
+    )
+    await f.read(
+        await f.post("/moderation/outcome", {
+            serverId: "1",
+            actionId: prepared.case.actionId,
+            caseNo: prepared.case.caseNo,
+            outcome: "succeeded",
+        }),
+    )
+    const modRecord = (await f.backend.run((ctx) => ctx.db.query("metadataLogRecords").collect())).find(
+        (r) => r.event.type === "mod-case",
+    )!
+    assert.ok(modRecord?.delivery)
+
+    const reserved = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(r1.delivery!), binding(r2.delivery!), binding(modRecord.delivery)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(reserved.type, "reserved-batch")
+    assert.equal(reserved.grants.length, 3)
+    assert.deepEqual(reserved.skipped, [])
+    const batchId = reserved.grants[0].batchId
+    assert.ok(typeof batchId === "string" && batchId.length > 0)
+    assert.deepEqual(
+        reserved.grants.map((g: MetadataLogsGrant) => [g.embedIndex, g.batchSize, g.batchId]),
+        [
+            [0, 3, batchId],
+            [1, 3, batchId],
+            [2, 3, batchId],
+        ],
+    )
+
+    const claimToken = "a".repeat(32)
+    const claimed = await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId,
+            bindings: reserved.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken,
+        }),
+    )
+    assert.equal(claimed.type, "claimed-batch")
+    assert.equal(claimed.claimed, true)
+    assert.equal(claimed.grants.length, 3)
+
+    const settled = await f.read(
+        await f.work({
+            type: "outcome-batch",
+            channelId: "30",
+            batchId,
+            bindings: claimed.grants.map((g: MetadataLogsGrant) => binding(g)),
+            claimToken,
+            outcome: "sent",
+            messageId: "777001",
+            observedAt: f.now(),
+        }),
+    )
+    assert.equal(settled.type, "outcome-batch")
+    assert.equal(settled.records.length, 3)
+    for (const [idx, rec] of (settled.records as MetadataLogsRecord[]).entries()) {
+        assert.equal(rec.delivery?.state, "sent")
+        assert.equal(rec.delivery?.messageId, "777001")
+        assert.equal(rec.delivery?.batchId, batchId)
+        assert.equal(rec.delivery?.embedIndex, idx)
+        assert.equal(rec.delivery?.batchSize, 3)
+    }
+    const modCase = await f.backend.run((ctx) => ctx.db.query("moderationCases").first())
+    assert.equal(modCase?.logOutcome, "sent")
+})
+
+test("Batch reserve enforces 5,800-char cap, claim-batch aborts atomically on drift, and batchInvalid/429/uncertain/reconcile preserve embedIndex safety", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.route("messages", "30", "10", true)
+    // 1. 4 x ~1,750-char message embeds exceed 5,800 chars, so reserve-batch keeps first 3 and skips the 4th
+    const bigText = "Synthetic long message body ".repeat(58)
+    const bigRecords: MetadataLogsRecord[] = []
+    for (let i = 0; i < 4; i++) {
+        bigRecords.push(
+            await f.admitted(
+                f.event({
+                    category: "messages",
+                    type: "message-delete",
+                    source: { kind: "message-delete", messageId: `600${i}` },
+                    resourceIds: [`600${i}`],
+                    changedFields: [],
+                    channelId: "40",
+                    authorBot: false,
+                    privateChannel: false,
+                    details: { authorId: "20", text: bigText },
+                }),
+            ),
+        )
+    }
+    const bigReserved = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: bigRecords.map((r) => binding(r.delivery!)),
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(bigReserved.grants.length, 3)
+    assert.deepEqual(bigReserved.skipped, [bigRecords[3]!.recordNo])
+
+    // 2. Partial drift between reserve-batch and claim-batch aborts atomically and releases valid sibling records
+    const driftSibling = await f.admitted()
+    const mixed = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(bigRecords[3]!.delivery!), binding(driftSibling.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(mixed.grants.length, 2)
+    // Disable messages route while membership stays enabled -> bigRecords[3] drifts, sibling stays valid
+    await f.route("messages", "30", "10", false)
+    const driftedClaim = await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: mixed.batchId,
+            bindings: mixed.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: "b".repeat(32),
+        }),
+    )
+    assert.equal(driftedClaim.type, "claimed-batch")
+    assert.equal(driftedClaim.claimed, false)
+    assert.deepEqual(driftedClaim.staleRecordNos, [bigRecords[3]!.recordNo])
+    // Valid sibling was released cleanly for immediate retry without being claimed
+    const releasedSibling = await f.read(await f.query({ type: "show", recordNo: driftSibling.recordNo }))
+    assert.equal(releasedSibling.record.delivery.state, "failed")
+    assert.equal(releasedSibling.record.delivery.noDispatch, true)
+    assert.equal(releasedSibling.record.delivery.claimedAt, undefined)
+    assert.equal(releasedSibling.record.delivery.nextCheckAt, f.now())
+
+    // 3. batchInvalid: true sets batchDisabled: true and immediate retry; reserve-batch skips batchDisabled while single reserve accepts it
+    const a = await f.admitted()
+    const b = await f.admitted()
+    const res1 = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(a.delivery!), binding(b.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(res1.grants.length, 2)
+    const token1 = "c".repeat(32)
+    await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: res1.batchId,
+            bindings: res1.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: token1,
+        }),
+    )
+    const invalidated = await f.read(
+        await f.work({
+            type: "outcome-batch",
+            channelId: "30",
+            batchId: res1.batchId,
+            bindings: res1.grants.map((g: MetadataLogsGrant) => binding(g)),
+            claimToken: token1,
+            outcome: "failed",
+            unsent: true,
+            batchInvalid: true,
+            observedAt: f.now(),
+        }),
+    )
+    for (const rec of invalidated.records as MetadataLogsRecord[]) {
+        assert.equal(rec.delivery?.state, "failed")
+        assert.equal(rec.delivery?.noDispatch, true)
+        assert.equal(rec.delivery?.batchDisabled, true)
+        assert.equal(rec.delivery?.nextCheckAt, f.now())
+    }
+    const skipBatch = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: (invalidated.records as MetadataLogsRecord[]).map((r) => binding(r.delivery!)),
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.equal(skipBatch.grants.length, 0)
+    assert.deepEqual(skipBatch.skipped, [a.recordNo, b.recordNo])
+    // Single reserve still succeeds for a batchDisabled record
+    const singleGrant = await f.reserve(invalidated.records[0])
+    assert.equal(singleGrant.recordNo, a.recordNo)
+    assert.equal(singleGrant.embedIndex, undefined)
+
+    // 4. 429 retryAfterMs holds batch records until now + retryAfterMs
+    const c = await f.admitted()
+    const d = await f.admitted()
+    const res2 = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(c.delivery!), binding(d.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    const token2 = "d".repeat(32)
+    await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: res2.batchId,
+            bindings: res2.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: token2,
+        }),
+    )
+    const limited = await f.read(
+        await f.work({
+            type: "outcome-batch",
+            channelId: "30",
+            batchId: res2.batchId,
+            bindings: res2.grants.map((g: MetadataLogsGrant) => binding(g)),
+            claimToken: token2,
+            outcome: "failed",
+            unsent: true,
+            retryAfterMs: 90000,
+            observedAt: f.now(),
+        }),
+    )
+    for (const rec of limited.records as MetadataLogsRecord[]) {
+        assert.equal(rec.delivery?.state, "failed")
+        assert.equal(rec.delivery?.noDispatch, true)
+        assert.equal(rec.delivery?.nextCheckAt, f.now() + 90000)
+    }
+
+    // 5. uncertain marks all batch records uncertain, and reconcile strictly enforces matching embedIndex
+    const e1 = await f.admitted()
+    const e2 = await f.admitted()
+    const res3 = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: [binding(e1.delivery!), binding(e2.delivery!)],
+            context: f.context("10", "30"),
+        }),
+    )
+    const token3 = "e".repeat(32)
+    await f.read(
+        await f.work({
+            type: "claim-batch",
+            channelId: "30",
+            batchId: res3.batchId,
+            bindings: res3.grants.map((g: MetadataLogsGrant) => binding(g)),
+            context: f.context("10", "30"),
+            claimToken: token3,
+        }),
+    )
+    const uncertain = await f.read(
+        await f.work({
+            type: "outcome-batch",
+            channelId: "30",
+            batchId: res3.batchId,
+            bindings: res3.grants.map((g: MetadataLogsGrant) => binding(g)),
+            claimToken: token3,
+            outcome: "uncertain",
+            messageId: "777002",
+            observedAt: f.now(),
+        }),
+    )
+    assert.deepEqual(
+        (uncertain.records as MetadataLogsRecord[]).map((r) => [r.delivery?.state, r.delivery?.embedIndex]),
+        [
+            ["uncertain", 0],
+            ["uncertain", 1],
+        ],
+    )
+    // Advance past the 120s grant + 30s settle window; wrong embedIndex is refused with 409, exact embedIndex settles to sent
+    f.advance(160_000)
+    const obsBase = {
+        originServerId: "1",
+        botId: "999",
+        observedAt: f.now(),
+        channelId: "30",
+        messageId: "777002",
+        status: "match" as const,
+        content: "",
+        embed: uncertain.records[1].presentation.embed,
+    }
+    await status(
+        await f.manage({
+            type: "reconcile",
+            binding: binding(uncertain.records[1].delivery),
+            observation: { ...obsBase, embedIndex: 0 },
+        }),
+        409,
+    )
+    const reconciled = await f.read(
+        await f.manage({
+            type: "reconcile",
+            binding: binding(uncertain.records[1].delivery),
+            observation: { ...obsBase, embedIndex: 1 },
+        }),
+    )
+    assert.equal(reconciled.recorded, true)
+    assert.equal(reconciled.record.delivery.resolution, "match")
+    assert.equal(reconciled.record.delivery.embedIndex, 1)
+    // Sibling slot 0 remains unresolved until reconciled independently
+    const sibling = await f.read(await f.query({ type: "show", recordNo: e1.recordNo }))
+    assert.equal(sibling.record.delivery.state, "uncertain")
+    assert.equal(sibling.record.delivery.resolution, undefined)
 })

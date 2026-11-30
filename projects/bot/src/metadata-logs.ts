@@ -1,7 +1,14 @@
-import type { MetadataLogsEmbed, MetadataLogsRecord, MetadataLogsObservation } from "@neonflux/contracts/metadata-logs"
+import {
+    METADATA_MAX_BATCH_CHARS,
+    METADATA_MAX_BATCH_EMBEDS,
+    metadataEmbedCharCount,
+    type MetadataLogsEmbed,
+    type MetadataLogsRecord,
+    type MetadataLogsObservation,
+} from "@neonflux/contracts/metadata-logs"
 import { randomBytes } from "node:crypto"
 import { errors, snowflakes, type Client, type Message } from "@neontechspace/fluxerly/effect"
-import { Clock, Data, Effect, Exit } from "effect"
+import { Cause, Clock, Data, Effect, Exit } from "effect"
 import { object } from "./metadata-log-projector.ts"
 import {
     MetadataLogPermissionError,
@@ -10,6 +17,10 @@ import {
 } from "./metadata-log-permissions.ts"
 import { metadataLogBinding, type MetadataLogsStore } from "./metadata-log-store.ts"
 import { NO_MENTIONS } from "./reply-style.ts"
+
+export const MAX_BATCH_EMBEDS = METADATA_MAX_BATCH_EMBEDS
+export const MAX_BATCH_CHARS = METADATA_MAX_BATCH_CHARS
+export const embedCharCount = metadataEmbedCharCount
 
 export class MetadataLogHandlingError extends Data.TaggedError("MetadataLogHandlingError")<{
     readonly stage: "response" | "authority" | "expired" | "private"
@@ -22,10 +33,31 @@ interface ExpectedMetadataLogMessage {
     readonly content: string
     readonly embed: MetadataLogsEmbed
     readonly serverId: string
+    readonly embedIndex?: number | undefined
+}
+
+function isInvalidFormBodyCause(cause: Cause.Cause<unknown>): boolean {
+    if (errors.apiCode(cause) === "invalidFormBody") return true
+    const squashed = Cause.squash(cause)
+    if (typeof squashed === "object" && squashed !== null) {
+        const record = squashed as { status?: unknown; reason?: unknown }
+        if (record.status === 400 || record.reason === "invalidInput") return true
+    }
+    return false
+}
+
+function clampedRetryAfterMs(cause: Cause.Cause<unknown>): number | undefined {
+    const ms = errors.retryAfterMs(cause)
+    if (typeof ms !== "number" || !Number.isFinite(ms)) return undefined
+    return Math.min(600000, Math.max(1000, Math.ceil(ms)))
 }
 
 export function matchesMetadataLogMessage(message: Message, expected: ExpectedMetadataLogMessage) {
-    const embed = message.embeds.length === 1 ? message.embeds[0] : undefined
+    const validEmbedCount =
+        expected.embedIndex !== undefined
+            ? message.embeds.length >= 1 && message.embeds.length <= MAX_BATCH_EMBEDS
+            : message.embeds.length === 1
+    const embed = validEmbedCount ? message.embeds[expected.embedIndex ?? 0] : undefined
     const matchesEmbed =
         !!embed &&
         (embed.type === undefined || embed.type === "rich") &&
@@ -53,7 +85,12 @@ export function matchesMetadataLogSnapshot(raw: unknown, expected: ExpectedMetad
     const v = object(raw),
         author = object(v?.author)
     const embeds = v?.embeds
-    const embed = Array.isArray(embeds) && embeds.length === 1 ? object(embeds[0]) : undefined
+    const validEmbedCount =
+        Array.isArray(embeds) &&
+        (expected.embedIndex !== undefined
+            ? embeds.length >= 1 && embeds.length <= MAX_BATCH_EMBEDS
+            : embeds.length === 1)
+    const embed = validEmbedCount ? object(embeds[expected.embedIndex ?? 0]) : undefined
     const matchesEmbed =
         !!embed &&
         (embed.type === undefined || embed.type === "rich") &&
@@ -73,6 +110,54 @@ export function matchesMetadataLogSnapshot(raw: unknown, expected: ExpectedMetad
         (v.attachments === undefined || (Array.isArray(v.attachments) && v.attachments.length === 0)) &&
         (v.webhook_id === undefined || v.webhook_id === null)
     )
+}
+
+export type MetadataLogWorkGroup =
+    | { readonly kind: "single"; readonly record: MetadataLogsRecord }
+    | { readonly kind: "batch"; readonly channelId: string; readonly records: readonly MetadataLogsRecord[] }
+
+/**
+ * Greedily packs eligible pending records targeting the same channel into batches of up to 10 embeds
+ * and 5,800 UTF-16 code units, preserving record order. Records marked batchDisabled or exceeding the
+ * combined budget run through the single-embed path
+ */
+export function packMetadataLogBatches(records: readonly MetadataLogsRecord[]): MetadataLogWorkGroup[] {
+    const groups: MetadataLogWorkGroup[] = [],
+        byChannel = new Map<string, MetadataLogsRecord[]>()
+    for (const record of records) {
+        const d = record.delivery
+        const eligible =
+            d !== null &&
+            d.claimedAt === undefined &&
+            !d.batchDisabled &&
+            (d.state === "queued" || (d.state === "failed" && d.noDispatch === true)) &&
+            embedCharCount(record.presentation.embed) <= MAX_BATCH_CHARS
+        if (!eligible) {
+            groups.push({ kind: "single", record })
+            continue
+        }
+        const list = byChannel.get(d.channelId) ?? []
+        list.push(record)
+        byChannel.set(d.channelId, list)
+    }
+    for (const [channelId, channelRecords] of byChannel) {
+        let current: MetadataLogsRecord[] = [],
+            chars = 0
+        const flush = () => {
+            if (current.length === 1) groups.push({ kind: "single", record: current[0]! })
+            else if (current.length >= 2) groups.push({ kind: "batch", channelId, records: current })
+            current = []
+            chars = 0
+        }
+        for (const record of channelRecords) {
+            const size = embedCharCount(record.presentation.embed)
+            if (current.length > 0 && (current.length >= MAX_BATCH_EMBEDS || chars + size > MAX_BATCH_CHARS)) flush()
+            current.push(record)
+            chars += size
+        }
+        flush()
+    }
+    return groups
 }
 
 /**
@@ -147,6 +232,7 @@ export function executeMetadataLogRecord(
                 : undefined
         // The SDK calls a failure retryable only when nothing was sent, such as a rate limit, so the post may retry
         const unsent = Exit.isFailure(sent) && errors.isRetryable(sent.cause)
+        const retryAfterMs = unsent ? clampedRetryAfterMs(sent.cause) : undefined
         yield* store.work({
             serverId,
             operation: {
@@ -156,10 +242,141 @@ export function executeMetadataLogRecord(
                 outcome: messageId ? "sent" : unsent ? "failed" : "uncertain",
                 ...(messageId ? { messageId } : {}),
                 ...(unsent ? { unsent: true as const } : {}),
+                ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
                 observedAt: yield* Clock.currentTimeMillis,
             },
         })
         return { attempted: true, sent: messageId !== undefined }
+    })
+}
+
+/**
+ * Reserves, atomically claims, and delivers 2..10 embeds targeting one channel in a single Fluxer POST.
+ * Falls back cleanly to single-embed delivery on reservation shortfall, route drift before claim,
+ * or Fluxer 400 invalidFormBody, while preserving at-most-once uncertainty after wire dispatch
+ */
+export function executeMetadataLogBatch(
+    store: MetadataLogsStore,
+    serverId: string,
+    client: Client,
+    channelId: string,
+    records: readonly MetadataLogsRecord[],
+) {
+    return Effect.gen(function* () {
+        if (records.length < 2) return { attempted: 0, sent: 0, fallback: [...records] }
+        const read = yield* readMetadataLogAutomationContext(client, serverId, channelId).pipe(
+            Effect.catch((error) =>
+                error instanceof MetadataLogPermissionError && error.stage === "missing"
+                    ? Effect.succeed(undefined)
+                    : Effect.fail(error),
+            ),
+        )
+        if (!read) {
+            for (const record of records) {
+                if (!record.delivery) continue
+                yield* store
+                    .work({
+                        serverId,
+                        operation: { type: "destination-missing", binding: metadataLogBinding(record.delivery) },
+                    })
+                    .pipe(Effect.catch(() => Effect.void))
+            }
+            return { attempted: 0, sent: 0, fallback: [] as MetadataLogsRecord[] }
+        }
+        const { context } = read
+        if (!context.botAuthorized) return yield* Effect.fail(new MetadataLogHandlingError({ stage: "authority" }))
+        const bindings = records
+            .map((r) => (r.delivery ? metadataLogBinding(r.delivery) : undefined))
+            .filter((b): b is ReturnType<typeof metadataLogBinding> => b !== undefined)
+        if (bindings.length < 2) return { attempted: 0, sent: 0, fallback: [...records] }
+
+        const reserved = yield* store.work({
+            serverId,
+            operation: { type: "reserve-batch", channelId, bindings, context },
+        })
+        if (reserved.type !== "reserved-batch")
+            return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
+        if (reserved.grants.length < 2) {
+            // Fewer than two records remained eligible for batching; let caller deliver each via single-record path
+            return { attempted: 0, sent: 0, fallback: [...records] }
+        }
+        const batchId = reserved.batchId,
+            claimToken = randomBytes(16).toString("hex"),
+            grantBindings = reserved.grants.map((grant) => metadataLogBinding(grant))
+        const claimed = yield* store.work({
+            serverId,
+            operation: { type: "claim-batch", channelId, batchId, bindings: grantBindings, context, claimToken },
+        })
+        if (claimed.type !== "claimed-batch")
+            return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
+        if (!claimed.claimed) {
+            // Drift detected before any Fluxer send; non-stale records return to single-record path
+            const stale = new Set(claimed.staleRecordNos)
+            return {
+                attempted: 0,
+                sent: 0,
+                fallback: records.filter((r) => !stale.has(r.recordNo)),
+            }
+        }
+        const startedAt = yield* Clock.currentTimeMillis
+        if (claimed.grants.some((grant) => startedAt >= grant.dispatchExpiresAt)) {
+            yield* store.work({
+                serverId,
+                operation: {
+                    type: "outcome-batch",
+                    channelId,
+                    batchId,
+                    bindings: grantBindings,
+                    claimToken,
+                    outcome: "failed",
+                    observedAt: startedAt,
+                },
+            })
+            return { attempted: 0, sent: 0, fallback: [] as MetadataLogsRecord[] }
+        }
+        const sent = yield* Effect.exit(
+            client.messages.send(
+                channelId,
+                {
+                    content: "",
+                    embeds: claimed.grants.map((grant) => grant.embed),
+                    allowedMentions: NO_MENTIONS,
+                },
+                { timeoutMs: 8000 },
+            ),
+        )
+        const messageId =
+            Exit.isSuccess(sent) &&
+            snowflakes.isValid(sent.value.id) &&
+            sent.value.id !== "0" &&
+            sent.value.channelId === channelId
+                ? sent.value.id
+                : undefined
+        const unsent = Exit.isFailure(sent) && errors.isRetryable(sent.cause)
+        const batchInvalid = !unsent && Exit.isFailure(sent) && isInvalidFormBodyCause(sent.cause)
+        const retryAfterMs = unsent ? clampedRetryAfterMs(sent.cause) : undefined
+        yield* store.work({
+            serverId,
+            operation: {
+                type: "outcome-batch",
+                channelId,
+                batchId,
+                bindings: grantBindings,
+                claimToken,
+                outcome: messageId ? "sent" : unsent || batchInvalid ? "failed" : "uncertain",
+                ...(messageId ? { messageId } : {}),
+                ...(unsent || batchInvalid ? { unsent: true as const } : {}),
+                ...(batchInvalid ? { batchInvalid: true as const } : {}),
+                ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+                observedAt: yield* Clock.currentTimeMillis,
+            },
+        })
+        const skippedSet = new Set(reserved.skipped)
+        return {
+            attempted: claimed.grants.length,
+            sent: messageId ? claimed.grants.length : 0,
+            fallback: records.filter((r) => skippedSet.has(r.recordNo)),
+        }
     })
 }
 
@@ -198,6 +415,7 @@ export function observeMetadataLogRecord(
                 content: d.grant.content,
                 embed: d.grant.embed,
                 serverId,
+                embedIndex: d.grant.embedIndex,
             })
                 ? "match"
                 : "conflict"
@@ -209,7 +427,13 @@ export function observeMetadataLogRecord(
             botId: d.grant.botId,
             observedAt: yield* Clock.currentTimeMillis,
             status,
-            ...(status === "match" ? { content: d.grant.content, embed: d.grant.embed } : {}),
+            ...(status === "match"
+                ? {
+                      content: d.grant.content,
+                      embed: d.grant.embed,
+                      ...(d.grant.embedIndex !== undefined ? { embedIndex: d.grant.embedIndex } : {}),
+                  }
+                : {}),
         } satisfies MetadataLogsObservation
     })
 }

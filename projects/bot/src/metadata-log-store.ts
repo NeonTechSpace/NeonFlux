@@ -171,8 +171,63 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                                     (r.delivery.state === "failed" && r.delivery.noDispatch === true)),
                         )
                     )
+                if (op.type === "reserve-batch") {
+                    if (v.type !== "reserved-batch") return false
+                    const byNo = new Map(op.bindings.map((b) => [b.recordNo, b]))
+                    return (
+                        v.grants.every((g, index) => {
+                            const b = byNo.get(g.recordNo)
+                            return (
+                                b !== undefined &&
+                                g.channelId === op.channelId &&
+                                g.routeRevision === b.routeRevision &&
+                                g.ownerId === b.ownerId &&
+                                g.routeEventType === b.routeEventType &&
+                                g.moduleRevision >= b.moduleRevision &&
+                                (g.generation === b.generation || g.generation === b.generation + 1) &&
+                                g.botId === op.context.botId &&
+                                g.dispatchExpiresAt <= now + 120000 &&
+                                g.batchId === v.batchId &&
+                                g.embedIndex === index &&
+                                g.batchSize === v.grants.length
+                            )
+                        }) && v.skipped.every((recordNo) => byNo.has(recordNo))
+                    )
+                }
+                if (op.type === "claim-batch") {
+                    if (v.type !== "claimed-batch" || v.batchId !== op.batchId) return false
+                    const byNo = new Map(op.bindings.map((b) => [b.recordNo, b]))
+                    if (!v.claimed)
+                        return v.grants.length === 0 && v.staleRecordNos.every((recordNo) => byNo.has(recordNo))
+                    return (
+                        v.staleRecordNos.length === 0 &&
+                        v.grants.length === op.bindings.length &&
+                        v.grants.every((g) => {
+                            const b = byNo.get(g.recordNo)
+                            return (
+                                b !== undefined &&
+                                sameMetadataLogBinding(g, b) &&
+                                g.botId === op.context.botId &&
+                                g.batchId === op.batchId &&
+                                g.dispatchExpiresAt <= now + 120000
+                            )
+                        })
+                    )
+                }
+                if (op.type === "outcome-batch") {
+                    if (v.type !== "outcome-batch" || v.batchId !== op.batchId) return false
+                    const byNo = new Map(op.bindings.map((b) => [b.recordNo, b]))
+                    return (
+                        v.records.length === op.bindings.length &&
+                        v.records.every((r) => {
+                            const b = byNo.get(r.recordNo)
+                            return b !== undefined && !!r.delivery && sameMetadataLogBinding(r.delivery, b)
+                        })
+                    )
+                }
                 if (v.type === "record")
                     return (
+                        "binding" in op &&
                         v.record.recordNo === op.binding.recordNo &&
                         !!v.record.delivery &&
                         sameMetadataLogBinding(v.record.delivery, op.binding) &&
@@ -181,7 +236,8 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                 if (
                     v.type !== (op.type === "reserve" ? "reserved" : "claimed") ||
                     !("grant" in v) ||
-                    !("context" in op)
+                    !("context" in op) ||
+                    !("binding" in op)
                 )
                     return false
                 const g = v.grant,

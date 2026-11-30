@@ -1106,3 +1106,99 @@ test("Single emission hook mirrors setting changes once, skips private kinds, an
     assert.equal(allLogs.length, 2)
     assert.ok(!JSON.stringify(allLogs).includes("Synthetic private reason"))
 })
+
+test("Unified timeline K-way merges audit entries and masked moderation cases newest-first with composite cursor, filters, and zero private text on wire", async () => {
+    const { t, args } = await fixture()
+    const base = start + 10_000
+    await t.run(async (ctx) => {
+        // Insert 15 setting/governance audit entries and 15 moderation cases with interleaved & tied timestamps
+        for (let i = 1; i <= 15; i++) {
+            const ts = base + i * 1000
+            await ctx.db.insert("auditLogEntries", {
+                serverId: "10",
+                kind: i % 5 === 0 ? "private-data-viewed" : "setting",
+                source: i % 3 === 0 ? "mcp" : i % 2 === 0 ? "chat" : "dashboard",
+                actorId: "20",
+                ...(i % 2 !== 0 ? { actorName: "Manager" } : {}),
+                feature: i % 5 === 0 ? "private-data" : i % 4 === 0 ? "prefix" : "leveling",
+                setting: i % 5 === 0 ? "Cases list" : "settings",
+                summary: i % 5 === 0 ? "Newest cases" : `xpPerMessage: ${i} → ${i + 1}`,
+                createdAt: ts,
+                expiresAt: ts + AUDIT_RETENTION_MS,
+            })
+            await ctx.db.insert("moderationCases", {
+                serverId: "10",
+                caseNo: i,
+                sourceId: `manual:${i}`,
+                action: i % 2 === 0 ? "ban" : "warn",
+                origin: i % 3 === 0 ? "automod" : "manual",
+                targetId: `secret-target-${i}`,
+                actorId: "99",
+                reason: `Secret private reason #${i}`,
+                ...(i % 3 === 0 ? { ruleName: `Secret automod rule #${i}` } : {}),
+                outcome: "succeeded",
+                logOutcome: "sent",
+                notificationOutcome: "none",
+                erased: i === 15,
+                voided: i === 14,
+                blocksPublic: false,
+                correctionCount: 0,
+                // Even i ties the audit entry's exact timestamp; odd i sits 500ms ahead
+                createdAt: i % 2 === 0 ? ts : ts + 500,
+                expiresAt: Number.MAX_SAFE_INTEGER,
+            })
+        }
+    })
+
+    // Walk full merged timeline across 2 pages (25 + 5 = 30 entries) with zero duplicates or skips
+    const page1 = await t.query(api.auditLog.timeline, { ...args, cursor: null })
+    assert.equal(page1.entries.length, 25)
+    assert.ok(page1.nextCursor)
+    const page2 = await t.query(api.auditLog.timeline, { ...args, cursor: page1.nextCursor })
+    assert.equal(page2.entries.length, 5)
+    assert.equal(page2.nextCursor, null)
+
+    const all = [...page1.entries, ...page2.entries]
+    assert.equal(all.length, 30)
+    assert.equal(new Set(all.map((e) => e.id)).size, 30)
+    for (let i = 1; i < all.length; i++) {
+        assert.ok(all[i - 1]!.createdAt >= all[i]!.createdAt, "Timeline must stay newest-first")
+    }
+
+    // Strict zero-private-data wire check across all pages
+    const serialized = JSON.stringify(all)
+    assert.ok(!serialized.includes("secret-target-"))
+    assert.ok(!serialized.includes("Secret private reason"))
+    assert.ok(!serialized.includes("Secret automod rule"))
+
+    const caseEntries = all.filter((e) => e.kind === "moderation-case")
+    assert.equal(caseEntries.length, 15)
+    for (const c of caseEntries) {
+        assert.equal(c.masked, true)
+        assert.equal("targetId" in c, false)
+        assert.equal("reason" in c, false)
+        assert.equal("ruleName" in c, false)
+        assert.equal("incident" in c, false)
+    }
+    const erasedCase = caseEntries.find((c) => c.caseNo === 15)!
+    const normalCase = caseEntries.find((c) => c.caseNo === 14)!
+    assert.match(erasedCase.summary, /Erased by owner/)
+    assert.match(normalCase.summary, /Private details hidden/)
+
+    // Stream, source, and feature filters
+    const modOnly = await t.query(api.auditLog.timeline, { ...args, cursor: null, stream: "moderation" })
+    assert.equal(modOnly.entries.length, 15)
+    assert.ok(modOnly.entries.every((e) => e.kind === "moderation-case"))
+
+    const govOnly = await t.query(api.auditLog.timeline, { ...args, cursor: null, stream: "governance" })
+    assert.equal(govOnly.entries.length, 3)
+    assert.ok(govOnly.entries.every((e) => e.stream === "governance" && e.kind === "private-data-viewed"))
+
+    const mcpOnly = await t.query(api.auditLog.timeline, { ...args, cursor: null, stream: "config", source: "mcp" })
+    assert.ok(mcpOnly.entries.length > 0)
+    assert.ok(mcpOnly.entries.every((e) => e.kind !== "moderation-case" && e.source === "mcp"))
+
+    const prefixOnly = await t.query(api.auditLog.timeline, { ...args, cursor: null, feature: "prefix" })
+    assert.ok(prefixOnly.entries.length > 0)
+    assert.ok(prefixOnly.entries.every((e) => e.kind !== "moderation-case" && e.feature === "prefix"))
+})

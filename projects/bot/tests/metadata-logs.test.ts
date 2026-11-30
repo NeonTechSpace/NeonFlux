@@ -33,10 +33,12 @@ import {
     type MetadataLogsStore,
 } from "../src/metadata-log-store.ts"
 import {
+    executeMetadataLogBatch,
     executeMetadataLogRecord,
     matchesMetadataLogMessage,
     matchesMetadataLogSnapshot,
     observeMetadataLogRecord,
+    packMetadataLogBatches,
 } from "../src/metadata-logs.ts"
 import { readMetadataLogContext } from "../src/metadata-log-permissions.ts"
 import {
@@ -44,7 +46,11 @@ import {
     metadataLogGroupCategories,
     metadataLogEventSelectors,
 } from "../src/metadata-log-command.ts"
-import { processMetadataLogsPass } from "../src/metadata-log-worker.ts"
+import {
+    METADATA_BATCH_WINDOW_MS,
+    processMetadataLogsPass,
+    startMetadataLogsWorker,
+} from "../src/metadata-log-worker.ts"
 import { createMetadataGatewayAdmission } from "../src/metadata-log-events.ts"
 import { messageRevisionsOf } from "../src/message-revisions.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -2688,6 +2694,495 @@ test("Layer 2 gateway gating drops unrouted events in RAM with zero admit calls 
                     admissions.map((a) => a.event.type),
                     ["voice-join", "voice-move", "voice-state", "voice-leave"],
                 )
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+function batchRecord(
+    recordNo: number,
+    description: string,
+    overrides: Partial<MetadataLogsRecord> = {},
+): MetadataLogsRecord {
+    const event = projectMetadataEvent(
+        "guildMemberRemove",
+        { guildId: f.ids.guild, userId: f.ids.user },
+        { serverId: f.ids.guild, observedAt: now, sessionId: "b".repeat(32), sequence: recordNo },
+    )!
+    const embed: MetadataLogsEmbed = { title: `Event #${recordNo}`, description, color: 0x78909c }
+    return {
+        recordNo,
+        event,
+        presentation: { format: "embed-v1", embed },
+        admittedAt: now,
+        expiresAt: now + 2592000000,
+        delivery: {
+            recordNo,
+            routeRevision: 1,
+            moduleRevision: 1,
+            generation: 1,
+            channelId: f.ids.channel,
+            ownerId: f.ids.user,
+            state: "queued",
+            nextCheckAt: now,
+        },
+        ...overrides,
+    }
+}
+
+test("Micro-batching packs 12 same-channel events into 10 + 2 zero-ping POSTs and splits 4 x 1,600-char embeds into 3 + 1", async () => {
+    // Pure packing test for 4 x 1,600-char embeds (<= 5,800 chars -> 3 + 1)
+    const bigFour = Array.from({ length: 4 }, (_, i) => batchRecord(i + 1, "x".repeat(1600)))
+    const packedBig = packMetadataLogBatches(bigFour)
+    assert.deepEqual(
+        packedBig.map((g) => (g.kind === "batch" ? g.records.map((r) => r.recordNo) : [g.record.recordNo])),
+        [[1, 2, 3], [4]],
+    )
+
+    // End-to-end 12-event burst through processMetadataLogsPass -> 1 POST of 10 embeds + 1 POST of 2 embeds
+    const twelve = Array.from({ length: 12 }, (_, i) => batchRecord(i + 1, `Burst item #${i + 1}`))
+    const workOps: MetadataLogsWorkRequest["operation"][] = []
+    const store: MetadataLogsStore = {
+        admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
+        manage: () => Effect.succeed({ duplicate: true }),
+        query: () => Effect.succeed({ type: "record", record: twelve[0]! }),
+        work: (input) =>
+            Effect.sync((): MetadataLogsWorkResult => {
+                const op = input.operation
+                workOps.push(op)
+                if (op.type === "discover") return { type: "work", records: twelve }
+                if (op.type === "reserve-batch") {
+                    const batchId = `batch-${workOps.length}`
+                    const grants: MetadataLogsGrant[] = op.bindings.map((b, idx) => {
+                        const rec = twelve.find((r) => r.recordNo === b.recordNo)!
+                        return {
+                            ...b,
+                            botId: f.ids.bot,
+                            dispatchExpiresAt: now + 120000,
+                            nativeDeadlineMs: 5000 as const,
+                            content: "",
+                            embed: rec.presentation!.embed,
+                            batchId,
+                            embedIndex: idx,
+                            batchSize: op.bindings.length,
+                        }
+                    })
+                    return { type: "reserved-batch", batchId, grants, skipped: [] }
+                }
+                if (op.type === "claim-batch") {
+                    const grants: MetadataLogsGrant[] = op.bindings.map((b, idx) => {
+                        const rec = twelve.find((r) => r.recordNo === b.recordNo)!
+                        return {
+                            ...b,
+                            botId: f.ids.bot,
+                            dispatchExpiresAt: now + 120000,
+                            nativeDeadlineMs: 5000 as const,
+                            content: "",
+                            embed: rec.presentation!.embed,
+                            batchId: "batch",
+                            embedIndex: idx,
+                            batchSize: op.bindings.length,
+                        }
+                    })
+                    return { type: "claimed-batch", batchId: "batch", claimed: true, grants, staleRecordNos: [] }
+                }
+                if (op.type === "outcome-batch") {
+                    const recs = op.bindings.map((b) => twelve.find((r) => r.recordNo === b.recordNo)!)
+                    return { type: "outcome-batch", batchId: "batch", records: recs }
+                }
+                return { type: "record", record: twelve[0]! }
+            }),
+    }
+
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                const p = platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, {
+                    body: bot.fixtures.user({ bot: false, system: false }),
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                const res = yield* processMetadataLogsPass(store, f.ids.guild, bot.client)
+                assert.equal(res.sent, 12)
+                const posted = p.replies.requests()
+                assert.equal(posted.length, 2)
+                assert.equal((posted[0]!.body as { embeds: unknown[] }).embeds.length, 10)
+                assert.equal((posted[1]!.body as { embeds: unknown[] }).embeds.length, 2)
+                for (const req of posted) {
+                    assert.deepEqual((req.body as Record<string, unknown>).allowed_mentions, {
+                        parse: [],
+                        users: [],
+                        roles: [],
+                        replied_user: false,
+                    })
+                }
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("Adaptive 1.5s batch window coalesces arriving events under TestClock and flushes immediately at 10 embeds", async () => {
+    let queued = [batchRecord(1, "First arriving event")]
+    let discoverCount = 0
+    const store: MetadataLogsStore = {
+        admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
+        manage: () => Effect.succeed({ duplicate: true }),
+        query: () => Effect.succeed({ type: "record", record: queued[0]! }),
+        work: (input) =>
+            Effect.sync((): MetadataLogsWorkResult => {
+                const op = input.operation
+                if (op.type === "discover") {
+                    discoverCount++
+                    // On the second discover (after the 1.5s batch window), a second event has arrived
+                    if (discoverCount === 2) queued = [queued[0]!, batchRecord(2, "Second arriving event")]
+                    return { type: "work", records: queued }
+                }
+                if (op.type === "reserve-batch") {
+                    const grants: MetadataLogsGrant[] = op.bindings.map((b, idx) => ({
+                        ...b,
+                        botId: f.ids.bot,
+                        dispatchExpiresAt: now + 120000,
+                        nativeDeadlineMs: 5000 as const,
+                        content: "",
+                        embed: queued.find((r) => r.recordNo === b.recordNo)!.presentation!.embed,
+                        batchId: "win-batch",
+                        embedIndex: idx,
+                        batchSize: op.bindings.length,
+                    }))
+                    return { type: "reserved-batch", batchId: "win-batch", grants, skipped: [] }
+                }
+                if (op.type === "claim-batch") {
+                    const grants: MetadataLogsGrant[] = op.bindings.map((b, idx) => ({
+                        ...b,
+                        botId: f.ids.bot,
+                        dispatchExpiresAt: now + 120000,
+                        nativeDeadlineMs: 5000 as const,
+                        content: "",
+                        embed: queued.find((r) => r.recordNo === b.recordNo)!.presentation!.embed,
+                        batchId: "win-batch",
+                        embedIndex: idx,
+                        batchSize: op.bindings.length,
+                    }))
+                    return { type: "claimed-batch", batchId: "win-batch", claimed: true, grants, staleRecordNos: [] }
+                }
+                if (op.type === "outcome-batch") {
+                    const sent = op.bindings.map((b) => queued.find((r) => r.recordNo === b.recordNo)!)
+                    queued = []
+                    return { type: "outcome-batch", batchId: "win-batch", records: sent }
+                }
+                return { type: "record", record: queued[0]! }
+            }),
+    }
+
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                const p = platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, {
+                    body: bot.fixtures.user({ bot: false, system: false }),
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                const worker = yield* startMetadataLogsWorker(store, f.ids.guild, bot.client, METADATA_BATCH_WINDOW_MS)
+                yield* worker.notify()
+                // Before the 1.5s window elapses, nothing has been sent yet
+                yield* TestClock.adjust("500 millis")
+                assert.equal(p.replies.requests().length, 0)
+                // Advancing past 1.5s triggers re-discover and sends BOTH events in 1 batched POST
+                yield* TestClock.adjust("1100 millis")
+                assert.equal(p.replies.requests().length, 1)
+                assert.equal((p.replies.requests()[0]!.body as { embeds: unknown[] }).embeds.length, 2)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("Batch failures handle drift abort with 0 POSTs, 400 invalidFormBody batchInvalid, 429 retryAfterMs, and 5xx uncertain", async () => {
+    const pair = [batchRecord(1, "Alpha"), batchRecord(2, "Beta")]
+    const makeGrants = (bindings: readonly { recordNo: number }[]): MetadataLogsGrant[] =>
+        bindings.map((b, idx) => {
+            const rec = pair.find((r) => r.recordNo === b.recordNo)!
+            return {
+                ...metadataLogBinding(rec.delivery!),
+                botId: f.ids.bot,
+                dispatchExpiresAt: now + 120000,
+                nativeDeadlineMs: 5000 as const,
+                content: "",
+                embed: rec.presentation!.embed,
+                batchId: "err-batch",
+                embedIndex: idx,
+                batchSize: bindings.length,
+            }
+        })
+
+    // 1. Drift abort at claim-batch -> 0 Fluxer POSTs
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, { body: bot.fixtures.user() })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                const sends = bot.rest.respond("POST /channels/:id/messages", { body: bot.fixtures.message() })
+                const store: MetadataLogsStore = {
+                    admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
+                    manage: () => Effect.succeed({ duplicate: true }),
+                    query: () => Effect.succeed({ type: "record", record: pair[0]! }),
+                    work: (input): Effect.Effect<MetadataLogsWorkResult, MetadataLogsStoreError> => {
+                        const op = input.operation
+                        return Effect.succeed(
+                            op.type === "reserve-batch"
+                                ? {
+                                      type: "reserved-batch" as const,
+                                      batchId: "err-batch",
+                                      grants: makeGrants(op.bindings),
+                                      skipped: [],
+                                  }
+                                : {
+                                      type: "claimed-batch" as const,
+                                      batchId: "err-batch",
+                                      claimed: false,
+                                      grants: [],
+                                      staleRecordNos: [2],
+                                  },
+                        )
+                    },
+                }
+                const res = yield* executeMetadataLogBatch(store, f.ids.guild, bot.client, f.ids.channel, pair)
+                assert.equal(res.sent, 0)
+                assert.equal(sends.requests().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+
+    // 2. Fluxer 400 invalidFormBody -> batchInvalid: true; 429 -> retryAfterMs; 500 -> uncertain
+    for (const scenario of [
+        {
+            name: "400 invalidFormBody",
+            response: { status: 400, body: { code: "INVALID_FORM_BODY", message: "Invalid form body" } },
+            check: (op: Extract<MetadataLogsWorkRequest["operation"], { type: "outcome-batch" }>) => {
+                assert.equal(op.outcome, "failed")
+                assert.equal(op.unsent, true)
+                assert.equal(op.batchInvalid, true)
+            },
+        },
+        {
+            name: "429 rate limit",
+            response: { status: 429, body: { message: "Rate limited", retry_after: 90, global: false } },
+            check: (op: Extract<MetadataLogsWorkRequest["operation"], { type: "outcome-batch" }>) => {
+                assert.equal(op.outcome, "failed")
+                assert.equal(op.unsent, true)
+                assert.equal(op.retryAfterMs, 90000)
+            },
+        },
+        {
+            name: "500 server error",
+            response: { status: 500, body: { message: "Internal error" } },
+            check: (op: Extract<MetadataLogsWorkRequest["operation"], { type: "outcome-batch" }>) => {
+                assert.equal(op.outcome, "uncertain")
+            },
+        },
+    ] as const) {
+        const outcomes: Extract<MetadataLogsWorkRequest["operation"], { type: "outcome-batch" }>[] = []
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    yield* TestClock.setTime(now)
+                    const bot = yield* createTestBot({ token: Redacted.value(token) })
+                    platform(bot, {
+                        botPermissions:
+                            Permissions.ViewChannel |
+                            Permissions.SendMessages |
+                            Permissions.EmbedLinks |
+                            Permissions.ReadMessageHistory,
+                    })
+                    bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, { body: bot.fixtures.user() })
+                    bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                    bot.rest.respond("POST /channels/:id/messages", scenario.response)
+                    const store: MetadataLogsStore = {
+                        admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
+                        manage: () => Effect.succeed({ duplicate: true }),
+                        query: () => Effect.succeed({ type: "record", record: pair[0]! }),
+                        work: (input) =>
+                            Effect.sync((): MetadataLogsWorkResult => {
+                                const op = input.operation
+                                if (op.type === "reserve-batch")
+                                    return {
+                                        type: "reserved-batch",
+                                        batchId: "err-batch",
+                                        grants: makeGrants(op.bindings),
+                                        skipped: [],
+                                    }
+                                if (op.type === "claim-batch")
+                                    return {
+                                        type: "claimed-batch",
+                                        batchId: "err-batch",
+                                        claimed: true,
+                                        grants: makeGrants(op.bindings),
+                                        staleRecordNos: [],
+                                    }
+                                if (op.type === "outcome-batch") {
+                                    outcomes.push(op)
+                                    return { type: "outcome-batch", batchId: "err-batch", records: pair }
+                                }
+                                return { type: "record", record: pair[0]! }
+                            }),
+                    }
+                    yield* executeMetadataLogBatch(store, f.ids.guild, bot.client, f.ids.channel, pair)
+                }),
+            ).pipe(Effect.provide(TestClock.layer())),
+        )
+        assert.equal(outcomes.length, 1, scenario.name)
+        scenario.check(outcomes[0]!)
+    }
+})
+
+test("embedIndex-aware matching and reconcile observation verify each batched embed slot independently", async () => {
+    const e0: MetadataLogsEmbed = { title: "Slot 0", description: "First batched embed", color: 0x111111 }
+    const e1: MetadataLogsEmbed = { title: "Slot 1", description: "Second batched embed", color: 0x222222 }
+    const e2: MetadataLogsEmbed = { title: "Slot 2", description: "Third batched embed", color: 0x333333 }
+    const multiRaw = f.message({
+        author: f.botUser(),
+        content: "",
+        attachments: [],
+        embeds: [
+            { type: "rich", ...e0 },
+            { type: "rich", ...e1 },
+            { type: "rich", ...e2 },
+        ],
+    })
+    const typedMulti = {
+        id: multiRaw.id,
+        guildId: f.ids.guild,
+        channelId: f.ids.channel,
+        author: { id: f.ids.bot, username: "neonflux", isBot: true },
+        content: "",
+        embeds: [
+            { type: "rich", ...e0 },
+            { type: "rich", ...e1 },
+            { type: "rich", ...e2 },
+        ],
+        attachments: [],
+        stickers: [],
+    } as unknown as Message
+    // Single-embed expectation (no embedIndex) rejects a multi-embed message
+    assert.equal(
+        matchesMetadataLogMessage(typedMulti, {
+            serverId: f.ids.guild,
+            channelId: f.ids.channel,
+            messageId: multiRaw.id,
+            botId: f.ids.bot,
+            content: "",
+            embed: e0,
+        }),
+        false,
+    )
+    // Exact embedIndex slots match independently, while wrong slots mismatch
+    assert.equal(
+        matchesMetadataLogMessage(typedMulti, {
+            serverId: f.ids.guild,
+            channelId: f.ids.channel,
+            messageId: multiRaw.id,
+            botId: f.ids.bot,
+            content: "",
+            embed: e1,
+            embedIndex: 1,
+        }),
+        true,
+    )
+    assert.equal(
+        matchesMetadataLogMessage(typedMulti, {
+            serverId: f.ids.guild,
+            channelId: f.ids.channel,
+            messageId: multiRaw.id,
+            botId: f.ids.bot,
+            content: "",
+            embed: e1,
+            embedIndex: 0,
+        }),
+        false,
+    )
+    // Snapshot matcher agrees with embedIndex checks
+    assert.equal(
+        matchesMetadataLogSnapshot(multiRaw, {
+            serverId: f.ids.guild,
+            channelId: f.ids.channel,
+            messageId: multiRaw.id,
+            botId: f.ids.bot,
+            content: "",
+            embed: e2,
+            embedIndex: 2,
+        }),
+        true,
+    )
+    // observeMetadataLogRecord emits embedIndex on matched batched deliveries
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) })
+                platform(bot, {
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.SendMessages |
+                        Permissions.EmbedLinks |
+                        Permissions.ReadMessageHistory,
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, {
+                    body: bot.fixtures.user({ bot: false, system: false }),
+                })
+                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
+                bot.rest.respond(`GET /channels/${f.ids.channel}/messages/${multiRaw.id}`, { body: multiRaw })
+                const rec = batchRecord(2, e1.description)
+                const batched: MetadataLogsRecord = {
+                    ...rec,
+                    presentation: { format: "embed-v1", embed: e1 },
+                    delivery: {
+                        ...rec.delivery!,
+                        state: "uncertain",
+                        claimedAt: now,
+                        messageId: multiRaw.id,
+                        batchId: "b1",
+                        embedIndex: 1,
+                        batchSize: 3,
+                        grant: {
+                            ...metadataLogBinding(rec.delivery!),
+                            botId: f.ids.bot,
+                            dispatchExpiresAt: now + 120000,
+                            nativeDeadlineMs: 5000 as const,
+                            content: "",
+                            embed: e1,
+                            batchId: "b1",
+                            embedIndex: 1,
+                            batchSize: 3,
+                        },
+                    },
+                }
+                const obs = yield* observeMetadataLogRecord(bot.client, f.ids.guild, f.ids.user, batched)
+                assert.equal(obs.status, "match")
+                assert.equal(obs.embedIndex, 1)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

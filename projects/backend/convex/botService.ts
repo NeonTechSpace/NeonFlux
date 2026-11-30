@@ -561,7 +561,7 @@ export const boardsWork = botMutation(65536, boards.work)
 export const metadataLogsQuery = botQuery(65536, metadataLogs.query)
 export const metadataLogsManage = botMutation(65536, metadataLogs.manage)
 export const metadataLogsAdmit = botMutation(65536, metadataLogs.admit)
-export const metadataLogsWork = botMutation(65536, metadataLogsWorkModule.work)
+export const metadataLogsWork = botMutation(131072, metadataLogsWorkModule.work)
 
 export const analyticsSettings = botQuery(4096, analytics.settings)
 export const analyticsSummary = botQuery(4096, analytics.summary)

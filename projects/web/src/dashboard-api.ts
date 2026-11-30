@@ -37,6 +37,7 @@ export const dashboardApi = {
     profileRemove: api.profiles.remove,
     profileBirthday: api.profiles.birthday,
     auditLog: api.auditLog.page,
+    auditTimeline: api.auditLog.timeline,
     auditEntry: api.auditLog.entry,
     privateAccess: api.privateData.access,
     privateView: api.privateData.view,

@@ -152,6 +152,9 @@ export const metadataGrantValidator = v.object({
     nativeDeadlineMs: v.literal(5000),
     content: v.literal(""),
     embed: metadataEmbedValidator,
+    batchId: v.optional(v.string()),
+    embedIndex: v.optional(v.number()),
+    batchSize: v.optional(v.number()),
 })
 export const metadataDeliveryValidator = v.object({
     ...metadataBindingFields,
@@ -165,4 +168,8 @@ export const metadataDeliveryValidator = v.object({
     reconciledAt: v.optional(v.number()),
     resolution: v.optional(v.union(v.literal("match"), v.literal("absent"))),
     problem: v.optional(v.literal("channel")),
+    batchId: v.optional(v.string()),
+    embedIndex: v.optional(v.number()),
+    batchSize: v.optional(v.number()),
+    batchDisabled: v.optional(v.literal(true)),
 })

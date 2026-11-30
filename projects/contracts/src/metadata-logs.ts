@@ -6,6 +6,9 @@ export const METADATA_RETENTION = 2592000000,
     METADATA_DAY = 86400000,
     METADATA_CAPACITY = 10000,
     METADATA_PAGE = 20,
+    METADATA_WORK_PAGE = 25,
+    METADATA_MAX_BATCH_EMBEDS = 10,
+    METADATA_MAX_BATCH_CHARS = 5800,
     METADATA_GRANT_MS = 120000,
     METADATA_SETTLE_MS = 10000
 /** Message text a record keeps per side: Fluxer's longest message, MAX_MESSAGE_LENGTH_PREMIUM, so no text is cut */
@@ -662,7 +665,13 @@ export const MetadataLogsDeliveryState = Schema.Literals([
     "uncertain",
     "cancelled",
 ])
+const BatchId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{16,32}$/))
+const ClaimToken = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))
 export const MetadataLogsEmbed = Schema.Struct({ title: text(256), description: text(4096), color: Int(0, 16777215) })
+/** Total UTF-16 code units across a metadata log embed (Fluxer enforces a 6,000-character combined embed budget per message) */
+export function metadataEmbedCharCount(embed: Pick<typeof MetadataLogsEmbed.Type, "title" | "description">): number {
+    return embed.title.length + embed.description.length
+}
 export const MetadataLogsGrant = Schema.Struct({
     ...bindingFields,
     botId: Id,
@@ -670,6 +679,9 @@ export const MetadataLogsGrant = Schema.Struct({
     nativeDeadlineMs: Schema.Literal(5000),
     content: Schema.Literal(""),
     embed: MetadataLogsEmbed,
+    batchId: Schema.optionalKey(BatchId),
+    embedIndex: Schema.optionalKey(Int(0, METADATA_MAX_BATCH_EMBEDS - 1)),
+    batchSize: Schema.optionalKey(Int(1, METADATA_MAX_BATCH_EMBEDS)),
 })
 export const MetadataLogsDelivery = Schema.Struct({
     ...bindingFields,
@@ -684,6 +696,11 @@ export const MetadataLogsDelivery = Schema.Struct({
     resolution: Schema.optionalKey(Schema.Literals(["match", "absent"])),
     /** Fluxer answered that the log channel does not exist, so this post failed unsent and is never tried again */
     problem: Schema.optionalKey(Schema.Literal("channel")),
+    batchId: Schema.optionalKey(BatchId),
+    embedIndex: Schema.optionalKey(Int(0, METADATA_MAX_BATCH_EMBEDS - 1)),
+    batchSize: Schema.optionalKey(Int(1, METADATA_MAX_BATCH_EMBEDS)),
+    /** Set after a batched Fluxer 400 invalidFormBody so this record retries alone instead of blocking sibling embeds */
+    batchDisabled: Schema.optionalKey(Schema.Literal(true)),
 }).check(
     Schema.makeFilter(
         (v) =>
@@ -778,12 +795,30 @@ export const MetadataLogsManageResult = Schema.Union([
 export const MetadataLogsWorkResult = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("work"),
-        records: array(MetadataLogsRecord),
+        records: array(MetadataLogsRecord, METADATA_WORK_PAGE),
         nextCursor: Schema.optionalKey(text(8192)),
     }),
     Schema.Struct({ type: Schema.Literal("reserved"), grant: MetadataLogsGrant }),
     Schema.Struct({ type: Schema.Literal("claimed"), claimed: Schema.Boolean, grant: MetadataLogsGrant }),
     Schema.Struct({ type: Schema.Literal("record"), record: MetadataLogsRecord }),
+    Schema.Struct({
+        type: Schema.Literal("reserved-batch"),
+        batchId: BatchId,
+        grants: array(MetadataLogsGrant, METADATA_MAX_BATCH_EMBEDS),
+        skipped: array(Int(1), METADATA_MAX_BATCH_EMBEDS),
+    }),
+    Schema.Struct({
+        type: Schema.Literal("claimed-batch"),
+        claimed: Schema.Boolean,
+        batchId: BatchId,
+        grants: array(MetadataLogsGrant, METADATA_MAX_BATCH_EMBEDS),
+        staleRecordNos: array(Int(1), METADATA_MAX_BATCH_EMBEDS),
+    }),
+    Schema.Struct({
+        type: Schema.Literal("outcome-batch"),
+        batchId: BatchId,
+        records: array(MetadataLogsRecord, METADATA_MAX_BATCH_EMBEDS),
+    }),
     /** Whether message events reach a log channel, whether what webhooks post is logged too, and the active routing manifest */
     Schema.Struct({
         type: Schema.Literal("messages"),
@@ -821,6 +856,7 @@ export const MetadataLogsObservation = Schema.Struct({
     status: Schema.Literals(["match", "absent", "conflict", "unknown"]),
     content: Schema.optionalKey(Str(2000)),
     embed: Schema.optionalKey(MetadataLogsEmbed),
+    embedIndex: Schema.optionalKey(Int(0, METADATA_MAX_BATCH_EMBEDS - 1)),
 })
 const moduleOperation = Schema.Struct({
     type: Schema.Literal("module"),
@@ -944,6 +980,9 @@ export const MetadataLogsQueryRequest = Schema.Struct({
     privateRead: Schema.optionalKey(MetadataLogsPrivateRead),
     operation: MetadataLogsQueryOperation,
 })
+const batchBindings = List(MetadataLogsBinding, METADATA_MAX_BATCH_EMBEDS).check(
+    Schema.makeFilter((v) => v.length >= 2 && new Set(v.map((b) => b.recordNo)).size === v.length),
+)
 export const MetadataLogsWorkOperation = Schema.Union([
     Schema.Struct({ type: Schema.Literal("discover"), cursor: Schema.optionalKey(Str(8192)) }),
     /** Whether the server's message events reach a log channel, which the bot asks when the server starts so it keeps message text at once */
@@ -953,7 +992,7 @@ export const MetadataLogsWorkOperation = Schema.Union([
         type: Schema.Literal("claim"),
         binding: MetadataLogsBinding,
         context: MetadataLogsContext,
-        claimToken: Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/)),
+        claimToken: ClaimToken,
     }),
     // destination-missing reports that Fluxer answered that the post's channel does not exist
     Schema.Struct({
@@ -968,6 +1007,34 @@ export const MetadataLogsWorkOperation = Schema.Union([
         messageId: Schema.optionalKey(Id),
         /** With a failure: Fluxer's rate limit stopped the post, so nothing was sent and it may be tried again */
         unsent: Schema.optionalKey(Schema.Literal(true)),
+        retryAfterMs: Schema.optionalKey(Int(1000, 600000)),
+        observedAt: Millis,
+    }),
+    Schema.Struct({
+        type: Schema.Literal("reserve-batch"),
+        channelId: Id,
+        bindings: batchBindings,
+        context: MetadataLogsContext,
+    }),
+    Schema.Struct({
+        type: Schema.Literal("claim-batch"),
+        channelId: Id,
+        batchId: BatchId,
+        bindings: batchBindings,
+        context: MetadataLogsContext,
+        claimToken: ClaimToken,
+    }),
+    Schema.Struct({
+        type: Schema.Literal("outcome-batch"),
+        channelId: Id,
+        batchId: BatchId,
+        bindings: batchBindings,
+        claimToken: ClaimToken,
+        outcome: Schema.Literals(["sent", "failed", "uncertain"]),
+        messageId: Schema.optionalKey(Id),
+        unsent: Schema.optionalKey(Schema.Literal(true)),
+        batchInvalid: Schema.optionalKey(Schema.Literal(true)),
+        retryAfterMs: Schema.optionalKey(Int(1000, 600000)),
         observedAt: Millis,
     }),
 ])

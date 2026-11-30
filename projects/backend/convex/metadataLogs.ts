@@ -135,8 +135,11 @@ export const manage = serviceMutation({
             )
             if (
                 (o.status === "match" &&
-                    (o.content !== d.grant.content || !equalMetadataEmbed(o.embed, d.grant.embed))) ||
-                (o.status !== "match" && (o.content !== undefined || o.embed !== undefined))
+                    (o.content !== d.grant.content ||
+                        !equalMetadataEmbed(o.embed, d.grant.embed) ||
+                        o.embedIndex !== d.grant.embedIndex)) ||
+                (o.status !== "match" &&
+                    (o.content !== undefined || o.embed !== undefined || o.embedIndex !== undefined))
             )
                 fail(409, "Metadata canonical observation mismatch")
             if (o.status === "unknown" || o.status === "conflict")

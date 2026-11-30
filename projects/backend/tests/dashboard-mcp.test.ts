@@ -467,6 +467,33 @@ test("MCP readAuditLog blocks sensitive families and private-data, filters them 
         })
         await ctx.db.insert("auditLogEntries", {
             ...base,
+            kind: "private-data-viewed",
+            source: "dashboard",
+            feature: "private-data",
+            setting: "Timeline unmask",
+            summary: "Unmasked 3 moderation cases on timeline",
+        })
+        await ctx.db.insert("moderationCases", {
+            serverId: "10",
+            caseNo: 1,
+            sourceId: "manual:1",
+            action: "ban",
+            origin: "manual",
+            targetId: "77",
+            actorId: "99",
+            reason: "Private moderation text MCP must never read",
+            outcome: "succeeded",
+            logOutcome: "none",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+            createdAt: Date.now(),
+            expiresAt: Number.MAX_SAFE_INTEGER,
+        })
+        await ctx.db.insert("auditLogEntries", {
+            ...base,
             kind: "setting",
             source: "dashboard",
             feature: "antinuke",
@@ -491,4 +518,6 @@ test("MCP readAuditLog blocks sensitive families and private-data, filters them 
             ["mcp", "dashboard", "setting"],
         ],
     )
+    assert.ok(!JSON.stringify(auditPage).includes("Private moderation text"))
+    assert.ok(!JSON.stringify(auditPage).includes("Timeline unmask"))
 })

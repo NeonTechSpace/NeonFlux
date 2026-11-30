@@ -44,6 +44,19 @@ export type DashboardPrivateView =
     | { type: "open-appeals"; afterAppealNo?: number }
     | { type: "incidents"; beforeIncidentNo?: number }
     | { type: "history"; userId: string; beforeCaseNo?: number }
+    /** Unmasks up to 25 moderation cases visible on the current unified timeline page */
+    | { type: "timeline-unmask"; caseNos: number[] }
+/** Unmasked private fields returned only after live bot access verification */
+export interface DashboardTimelineUnmaskedCase {
+    caseNo: number
+    targetId?: string
+    reason: string
+    ruleName?: string
+    durationSeconds?: number
+    correctionCount: number
+    erased: boolean
+    voided: boolean
+}
 /** Lists are newest first in pages of 25, and a next number continues with older entries. Waiting appeals are oldest first and continue with newer ones. An erased case or appeal keeps only its erasure marker */
 export type DashboardPrivateData =
     | { type: "cases"; cases: ModerationCase[]; nextBeforeCaseNo?: number }
@@ -58,6 +71,7 @@ export type DashboardPrivateData =
     | { type: "open-appeals"; appeals: Appeal[]; nextAfterAppealNo?: number }
     | { type: "incidents"; incidents: AntiNukeIncident[]; nextBeforeIncidentNo?: number }
     | { type: "history"; userId: string; cases: ModerationCase[]; nextBeforeCaseNo?: number; appeals: Appeal[] }
+    | { type: "timeline-unmask"; cases: Record<string, DashboardTimelineUnmaskedCase> }
 /** checking waits for a live check, which DashboardPrivateAccess reports. refused and failed repeat the latest check's answer */
 export type DashboardPrivateResult =
     { status: "checking" | "refused" | "failed" } | { status: "ok"; data: DashboardPrivateData }
@@ -249,6 +263,32 @@ export interface DashboardAuditDetail {
 export interface DashboardAuditPage {
     serverId: string
     entries: DashboardAuditEntry[]
+    nextCursor: string | null
+}
+export type DashboardTimelineStream = "all" | "config" | "moderation" | "governance"
+export interface DashboardTimelineAuditEntry extends DashboardAuditEntry {
+    stream: "config" | "governance"
+}
+/** Always-masked moderation case row emitted on the reactive unified timeline with zero target or reason text on the wire */
+export interface DashboardTimelineCaseEntry {
+    kind: "moderation-case"
+    stream: "moderation"
+    id: string
+    caseNo: number
+    action: ModerationCase["action"]
+    origin: ModerationCase["origin"]
+    outcome: ModerationCase["outcome"]
+    actorId?: string
+    createdAt: number
+    erased: boolean
+    voided: boolean
+    masked: true
+    summary: string
+}
+export type DashboardTimelineEntry = DashboardTimelineAuditEntry | DashboardTimelineCaseEntry
+export interface DashboardTimelinePage {
+    serverId: string
+    entries: DashboardTimelineEntry[]
     nextCursor: string | null
 }
 export interface FieldConflictDetail {
