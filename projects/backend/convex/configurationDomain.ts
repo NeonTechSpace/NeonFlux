@@ -119,6 +119,7 @@ function operation(family: DashboardConfigurationFamily, value: unknown) {
 type Critical = {
     type: string
     enabled?: unknown
+    channelId?: unknown
     patch?: Record<string, unknown>
     mappings?: unknown[]
     mode?: unknown
@@ -128,6 +129,7 @@ export function configurationCritical(family: DashboardConfigurationFamily, valu
     const op = (family === "responses" ? (value as { operation: unknown }).operation : value) as Critical,
         patch = Object.entries(op.patch ?? {})
     if (family === "leveling" && op.type === "mappings" && op.mappings?.length === 0) return true
+    if (family === "suggestions" && op.type === "configure" && op.channelId === null) return true
     // Lifting a lockdown, reading its uncertain channels, turning anti-nuke down and giving roles back stay reachable at DEFCON 1
     if (family === "lockdown" && (op.type === "off" || op.type === "settle")) return true
     if (

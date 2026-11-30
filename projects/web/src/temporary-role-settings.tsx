@@ -6,41 +6,18 @@ import {
 import type { TemporaryRoleProblem } from "@neonflux/contracts/temporary-roles"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { idsValue } from "./configuration-values"
+import { durationText, durationValue, idsValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { selectableRoles } from "./catalog-options"
 import { localTime } from "./time"
 
-const units = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 } as const
-/**
- * A duration in the chat command's form, such as 90s, 30m, 12h, 7d, 2w or 1d12h, from 1 minute to 100 years. Units come
- * in w, d, h, m, s order and each at most once, as in chat. Empty means none
- */
-function durationValue(value: string | boolean | undefined, label: string): number | null {
-    const text = typeof value === "string" ? value.trim().toLowerCase() : ""
-    if (!text) return null
-    const match = /^(?:(\d{1,8})w)?(?:(\d{1,8})d)?(?:(\d{1,8})h)?(?:(\d{1,8})m)?(?:(\d{1,8})s)?$/.exec(text),
-        seconds = match
-            ? (["w", "d", "h", "m", "s"] as const).reduce(
-                  (sum, unit, index) => sum + Number(match[index + 1] ?? 0) * units[unit],
-                  0,
-              )
-            : 0
-    if (seconds < TEMPORARY_ROLE_MIN_SECONDS || seconds > TEMPORARY_ROLE_MAX_SECONDS)
-        throw new FormInputError(
-            `Enter the ${label} as a number with s, m, h, d or w, such as 7d or 1d12h, from 1 minute to 100 years, or leave it empty`,
-        )
-    return seconds
-}
-function durationText(seconds: number | undefined) {
-    if (seconds === undefined) return ""
-    const [unit, size] = Object.entries(units)
-        .reverse()
-        .find(([, size]) => seconds % size === 0)!
-    return `${seconds / size}${unit}`
-}
+const temporaryDuration = (value: string | boolean | undefined, label: string) =>
+    durationValue(value, TEMPORARY_ROLE_MIN_SECONDS, TEMPORARY_ROLE_MAX_SECONDS, label, {
+        optional: true,
+        rangeText: "from 1 minute to 100 years",
+    })
 const problems: Record<TemporaryRoleProblem, string> = {
     permission: "NeonFlux lacks Manage roles. Grant it to the NeonFlux role",
     role: "The role ranks at or above the NeonFlux role or has staff permissions. Move the NeonFlux role above it",
@@ -86,8 +63,8 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
         </>
     )
     const operation = (roleId: string) => (values: FormValues) => {
-        const defaultSeconds = durationValue(values.defaultSeconds, "default duration"),
-            maxSeconds = durationValue(values.maxSeconds, "longest duration")
+        const defaultSeconds = temporaryDuration(values.defaultSeconds, "default duration"),
+            maxSeconds = temporaryDuration(values.maxSeconds, "longest duration")
         if (defaultSeconds !== null && maxSeconds !== null && defaultSeconds > maxSeconds)
             throw new FormInputError("The default duration is longer than the longest duration")
         return { type: "role" as const, roleId, defaultSeconds, maxSeconds }

@@ -15,6 +15,58 @@ export function numberValue(value: string | boolean | undefined, min: number, ma
         throw new FormInputError(`Choose ${label} between ${min} and ${max}`)
     return parsed
 }
+const DURATION_UNITS = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 } as const
+/**
+ * A duration in the chat command's form, such as 90s, 30m, 12h, 7d, 2w or 1d12h. Units come in w, d, h, m, s order and
+ * each at most once, as in chat. With optional set, an empty string returns null
+ */
+export function durationValue(
+    value: string | boolean | undefined,
+    minSeconds: number,
+    maxSeconds: number,
+    label: string,
+    options: { optional: true; rangeText?: string },
+): number | null
+export function durationValue(
+    value: string | boolean | undefined,
+    minSeconds: number,
+    maxSeconds: number,
+    label: string,
+    options?: { optional?: false; rangeText?: string },
+): number
+export function durationValue(
+    value: string | boolean | undefined,
+    minSeconds: number,
+    maxSeconds: number,
+    label: string,
+    options?: { optional?: boolean; rangeText?: string },
+): number | null {
+    const text = typeof value === "string" ? value.trim().toLowerCase() : ""
+    if (!text && options?.optional) return null
+    const match = text
+        ? /^(?:(\d{1,8})w)?(?:(\d{1,8})d)?(?:(\d{1,8})h)?(?:(\d{1,8})m)?(?:(\d{1,8})s)?$/.exec(text)
+        : null
+    const seconds = match
+        ? (["w", "d", "h", "m", "s"] as const).reduce(
+              (sum, unit, index) => sum + Number(match[index + 1] ?? 0) * DURATION_UNITS[unit],
+              0,
+          )
+        : 0
+    if (seconds < minSeconds || seconds > maxSeconds) {
+        const range = options?.rangeText ?? `from ${durationText(minSeconds)} to ${durationText(maxSeconds)}`
+        throw new FormInputError(
+            `Enter the ${label} as a number with s, m, h, d or w, such as 7d or 1d12h, ${range}${options?.optional ? ", or leave it empty" : ""}`,
+        )
+    }
+    return seconds
+}
+export function durationText(seconds: number | undefined): string {
+    if (seconds === undefined) return ""
+    const [unit, size] = Object.entries(DURATION_UNITS)
+        .reverse()
+        .find(([, size]) => seconds % size === 0)!
+    return `${seconds / size}${unit}`
+}
 /** A calendar day, YYYY-MM-DD, that exists */
 function dateValue(value: unknown): string {
     if (

@@ -90,6 +90,44 @@ test("Starting needs a channel and a prize, and queues the same start as the com
     assert.deepEqual(calls, [{ type: "start", channelId: "124", prize: "Game key", winners: 1, lengthSeconds: 86400 }])
 })
 
+test("Giveaway duration accepts seconds through 60 days and rejects out-of-range durations", async () => {
+    const { ui, calls } = setup({ settings, giveaways: [] })
+    const form = section(ui, "Start a giveaway")
+    const picker = form.getByRole("combobox", { name: "Channel", hidden: true })
+    fireEvent.focus(picker)
+    fireEvent.change(picker, { target: { value: "general" } })
+    fireEvent.keyDown(picker, { key: "Enter" })
+    fireEvent.change(form.getByLabelText("Prize"), { target: { value: "Sticker pack" } })
+    const duration = form.getByLabelText(/Duration/)
+    for (const bad of ["59s", "61d", "forever", ""]) {
+        fireEvent.change(duration, { target: { value: bad } })
+        await submit(form, "Start giveaway")
+        assert.match(form.getByRole("alert").textContent ?? "", /from 60s to 60d/)
+    }
+    assert.equal(calls.length, 0)
+    ui.unmount()
+    for (const [text, expected] of [
+        ["60s", 60],
+        ["90s", 90],
+        ["1d12h", 129600],
+        ["60d", 5184000],
+    ] as const) {
+        const fresh = setup({ settings, giveaways: [] })
+        const freshForm = section(fresh.ui, "Start a giveaway")
+        const freshPicker = freshForm.getByRole("combobox", { name: "Channel", hidden: true })
+        fireEvent.focus(freshPicker)
+        fireEvent.change(freshPicker, { target: { value: "general" } })
+        fireEvent.keyDown(freshPicker, { key: "Enter" })
+        fireEvent.change(freshForm.getByLabelText("Prize"), { target: { value: "Sticker pack" } })
+        fireEvent.change(freshForm.getByLabelText(/Duration/), { target: { value: text } })
+        await submit(freshForm, "Start giveaway")
+        const last = fresh.calls.at(-1)
+        assert(last?.type === "start")
+        assert.equal(last.lengthSeconds, expected)
+        fresh.ui.unmount()
+    }
+})
+
 test("A running giveaway can be ended or cancelled, an ended one rerolled, and each shows what staff should know", async () => {
     const { ui, calls } = setup({
         settings,

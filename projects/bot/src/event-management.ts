@@ -1,11 +1,11 @@
 import type {
+    EventsConfigurationOperation,
     EventsDefinition,
     EventsContext,
     EventsQueryRequest,
     EventsQueryResult,
     EventsMemberCursor,
     EventsDelivery,
-    EventsManageOperation,
 } from "@neonflux/contracts/events"
 import { format, links, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Clock, Data, Effect } from "effect"
@@ -78,6 +78,7 @@ function eventChange(command: EventCommand, event: EventsDefinition, movedTo?: n
             : `${name} sends no reminders now`
     if (change?.type === "template")
         return event.template ? `${name} now uses template ${event.template.name}` : `${name} no longer uses a template`
+    if (change?.type === "destination") return `${name} now posts in ${format.channelMention(event.channelId)}`
     return change?.type === "cancel" ? `${name} cancelled` : `${name} is ${eventStates[event.state].toLowerCase()}`
 }
 export function handleEventCommand(
@@ -466,7 +467,7 @@ export function handleEventCommand(
             return
         }
         // Chat changes apply to the current settings or event, so of two staff changes the later one wins
-        let operation: EventsManageOperation
+        let operation: EventsConfigurationOperation
         let destination = here
         let found: EventsDefinition | undefined
         let movedTo: number | undefined
@@ -490,6 +491,7 @@ export function handleEventCommand(
             if (command.type === "forget") operation = { type: "forget", ...target, confirm: "forget" }
             else if (command.type === "change") {
                 const change = command.change
+                if (change.type === "destination") destination = change.channelId
                 if (change.type !== "template" || change.templateName === null) operation = { ...change, ...target }
                 else {
                     if (!publishing) {
@@ -579,6 +581,7 @@ export function handleEventCommand(
         }
         const isWrite =
             operation.type === "publish" ||
+            operation.type === "destination" ||
             (found?.cardPostNo !== undefined && !["settings", "cancel", "forget", "reconcile"].includes(operation.type))
         if (!isWrite && operation.type !== "create") destination = here
         const result = yield* store.manage({

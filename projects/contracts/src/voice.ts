@@ -80,6 +80,7 @@ export const VoiceManageOperation = Schema.Union([
         template: VoiceTemplate,
         userLimit: VoiceUserLimit,
         region: VoiceRegion,
+        panel: Schema.optionalKey(Schema.Boolean),
     }),
     Schema.Struct({
         type: Schema.Literal("generator-set"),

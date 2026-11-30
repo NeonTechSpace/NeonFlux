@@ -566,9 +566,11 @@ export async function applySuggestionsConfiguration(
         )
             fail(409, "Suggestion settings changed")
         if (op.type === "configure") {
-            if (!context) fail(403, "Native suggestion manager required")
             const channelId = op.channelId
-            if (channelId !== null) await suggestionDestination(ctx, identity.serverId, context, channelId)
+            if (channelId !== null) {
+                if (!context) fail(403, "Native suggestion manager required")
+                await suggestionDestination(ctx, identity.serverId, context, channelId)
+            }
             await ctx.db.patch(state._id, suggestionChannelPatch(channelId))
         } else {
             if (op.enabled && !state.channelId) fail(409, "Choose the suggestions channel first", "REFUSED")

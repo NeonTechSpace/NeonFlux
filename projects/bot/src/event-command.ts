@@ -15,6 +15,7 @@ export type EventChange =
     | { type: "capacity"; capacity: number | null }
     | { type: "reminders"; offsets: number[] }
     | { type: "template"; templateName: string | null }
+    | { type: "destination"; channelId: string }
     | { type: "publish" | "cancel" }
 export type EventCommand =
     | { type: "help" }
@@ -67,6 +68,7 @@ export const eventHelpAll = [
     "!event repeat <name> daily|weekly <every> [<dates>|until YYYY-MM-DD|ongoing] | off: Repeat an event, with no end unless you give one",
     "!event move <name> <date> YYYY-MM-DDTHH:mm [earlier|later]: Move one date by its number. It keeps its replies",
     '!event title <name> "title" ["description"]: Change its text',
+    "!event destination <name> #channel: Move a draft event to another channel",
     "!event template <name> <template>|off: Use a publishing template for its card",
     "!event capacity <name> <seats>|off: Limit Going seats",
     "!event reminders <name> <minutes> [minutes …] | off: Up to 20 reminders, in minutes before the start, up to 179 days for a repeat, less when it runs more often than weekly",
@@ -195,6 +197,8 @@ export function parseEventCommand(args: readonly string[]): EventCommand | { err
         (args.length === 3 || text(args[3], EVENTS_DESCRIPTION_LIMIT, true))
     )
         return { type: "change", name: event, change: { type: "content", title: args[2]!, description: args[3] ?? "" } }
+    if (verb === "destination" && args.length === 3 && channelId)
+        return { type: "change", name: event, change: { type: "destination", channelId } }
     if (verb === "template" && args.length === 3 && (args[2] === "off" || name(args[2])))
         return {
             type: "change",

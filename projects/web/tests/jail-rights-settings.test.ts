@@ -122,6 +122,35 @@ test("The rights section states what it cannot limit and sends each change as on
     assert.deepEqual(calls, [{ type: "revoke", roleId: "50" }])
 })
 
+test("Revoking rights lets staff uncheck rights to keep or keep all checked to revoke every right", async () => {
+    const { ui, calls } = setup(
+        "rights",
+        rightsView({
+            settings: {
+                ...defaultRightsSettings(),
+                enabled: true,
+                grants: [{ roleId: "50", rights: ["kick", "ban", "timeout"] }],
+            },
+        }),
+    )
+    const form = ui.getByRole("region", { name: "Revoke from Staff", hidden: true })
+    const boxes = Array.from(form.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
+    assert.equal(boxes.length, 3)
+    assert.ok(boxes.every((box) => box.checked))
+    // Unchecking every right refuses to queue
+    fireEvent.click(boxes[0]!)
+    fireEvent.click(boxes[1]!)
+    fireEvent.click(boxes[2]!)
+    await save(ui, "Revoke")
+    assert.equal(calls.length, 0)
+    assert.match(form.textContent ?? "", /Choose at least one right to revoke/)
+    // Checking two rights revokes only those rights
+    fireEvent.click(boxes[0]!)
+    fireEvent.click(boxes[2]!)
+    await save(ui, "Revoke")
+    assert.deepEqual(calls, [{ type: "revoke", roleId: "50", rights: ["kick", "timeout"] }])
+})
+
 test("A member is cleared by ID, and a bad ID is not sent", async () => {
     const { ui, calls } = setup("rights", rightsView())
     await save(ui, "Clear member")

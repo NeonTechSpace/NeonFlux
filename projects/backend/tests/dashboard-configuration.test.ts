@@ -890,3 +890,121 @@ test("Changing staff or support roles needs the owner or an Administrator, while
     assert.equal(await needsAdmin("tickets", { ...category, supportRoleIds: ["60"] }), true)
     assert.equal(await needsAdmin("tickets", { ...category, supportRoleIds: [] }), false)
 })
+
+test("Voice generator-add honors panel false, suggestions clear channel works at DEFCON 1 for admins only, and schedules expose recent deliveries", async () => {
+    const f = await fixture()
+    // Voice generator-add with panel: false persists panel: false
+    await f.apply(
+        "voice",
+        {
+            type: "generator-add",
+            channelName: "Lobby",
+            categoryId: null,
+            template: "{owner}'s room",
+            userLimit: null,
+            region: null,
+            panel: false,
+        },
+        { context: { originServerId: "10", channelId: "77" } },
+    )
+    const voice = await f.snapshot("voice")
+    if (voice.family !== "voice") throw new Error("Wrong family")
+    assert.equal(voice.data.generators[0]?.panel, false)
+
+    // Suggestions clear channel to null requires Owner/Admin, needs no channel context, never direct-commits, and works at DEFCON 1
+    await f.apply(
+        "suggestions",
+        { type: "configure", expectedRevision: 1, channelId: "50", ownerId: "99" },
+        { context: context("50"), references: f.references(["50"]) },
+    )
+    await f.apply("suggestions", { type: "settings", expectedRevision: 2, enabled: true })
+    await f.apply(
+        "moderation",
+        { type: "settings", patch: { defcon: 1 } },
+        { actor: { ...manager, isAdministrator: true } },
+    )
+    const clearTarget = await f.t.run((ctx) =>
+        configurationNativeTarget(ctx, "10", "suggestions", {
+            type: "configure",
+            expectedRevision: 3,
+            channelId: null,
+        }),
+    )
+    assert.equal(clearTarget.requiresOwnerAdmin, true)
+    assert.equal(clearTarget.channelId, undefined)
+    assert.equal(clearTarget.ownerId, undefined)
+    const clearJob = await f.queue("suggestions", { type: "configure", expectedRevision: 3, channelId: null })
+    assert.equal(clearJob.queued, true)
+    assert(clearJob.jobId)
+    // Non-admin manager is refused
+    const nonAdmin = await botCall(f.t, "/dashboard-configuration/execute", {
+        serverId: "10",
+        originServerId: "10",
+        jobId: clearJob.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        actor: manager,
+    })
+    assert.equal(nonAdmin.status, 403)
+    // Admin succeeds at DEFCON 1 even without target channel context
+    await f.execute(clearJob.jobId, { actor: { ...manager, isAdministrator: true } })
+    const afterClear = await f.snapshot("suggestions")
+    if (afterClear.family !== "suggestions") throw new Error("Wrong family")
+    assert.equal(afterClear.data.settings.channelId, undefined)
+    assert.equal(afterClear.data.settings.enabled, false)
+
+    // Schedule snapshot exposes recent deliveries for selective occurrenceNos forget
+    await f.apply(
+        "moderation",
+        { type: "settings", patch: { defcon: 3 } },
+        { actor: { ...manager, isAdministrator: true } },
+    )
+    await f.apply("publishing", {
+        type: "draft-create",
+        kind: "draft",
+        name: "news",
+        content: { content: "Weekly post" },
+    })
+    const futureMinute = "2026-02-01T10:00",
+        resolved = resolveCivilInstant(futureMinute, "UTC", "reject")
+    await f.apply(
+        "schedules",
+        {
+            type: "create",
+            name: "weekly",
+            source: { kind: "draft", name: "news", revision: 1 },
+            channelId: "50",
+            calendar: { localMinute: futureMinute, zone: "UTC", fold: "reject", recurrence: { type: "none" } },
+        },
+        {
+            context: context("50"),
+            references: f.references(["50"]),
+            calendar: {
+                localMinute: futureMinute,
+                zone: "UTC",
+                fold: "reject",
+                recurrence: { type: "none" },
+                dates: [{ localMinute: futureMinute, dueAt: resolved.instantAt, offsetMinutes: 0 }],
+            },
+        },
+    )
+    const schedBefore = await f.snapshot("schedules")
+    if (schedBefore.family !== "schedules") throw new Error("Wrong family")
+    assert.equal(schedBefore.data.schedules[0]?.deliveries?.length, 1)
+    const occNo = schedBefore.data.schedules[0]!.deliveries![0]!.occurrenceNo
+    assert.equal(schedBefore.data.schedules[0]!.deliveries![0]!.state, "queued")
+    await f.apply("schedules", { type: "cancel", scheduleNo: 1, expectedRevision: 1 })
+    const schedCancelled = await f.snapshot("schedules")
+    if (schedCancelled.family !== "schedules") throw new Error("Wrong family")
+    assert.equal(schedCancelled.data.schedules[0]!.deliveries![0]!.state, "cancelled")
+    await f.apply(
+        "schedules",
+        { type: "forget", scheduleNo: 1, expectedRevision: 2, confirm: "forget", occurrenceNos: [occNo] },
+        { actor: { ...manager, isAdministrator: true } },
+    )
+    const schedAfter = await f.snapshot("schedules")
+    if (schedAfter.family !== "schedules") throw new Error("Wrong family")
+    assert.equal(schedAfter.data.schedules.length, 1)
+    assert.deepEqual(schedAfter.data.schedules[0]!.deliveries, [])
+})

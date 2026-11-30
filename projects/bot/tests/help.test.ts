@@ -170,6 +170,7 @@ const helpAlls: Record<string, readonly string[]> = {
     level: levelHelpAll,
     voice: voiceHelpAll,
     roles: roleHelpAll.roles,
+    verify: roleHelpAll.verify,
     autorole: roleHelpAll.autorole,
     custom: managementHelpAll("custom"),
     auto: managementHelpAll("auto"),

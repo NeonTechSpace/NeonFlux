@@ -769,6 +769,7 @@ export function handleRoleCommand(
                           fields: [
                               ["Reaction roles", onOff(s.panelsEnabled)],
                               ["Rules verification", onOff(s.verificationEnabled)],
+                              ["Advanced verification", onOff(Boolean(s.advancedVerificationEnabled))],
                               ["Panels", code(`${prefix}roles list`)],
                           ],
                       },
@@ -850,6 +851,8 @@ export function handleRoleCommand(
                 fresh ? moderationActor(fresh) : actor,
             )
         }
+        if (command.type === "advanced")
+            result = yield* manage({ type: "settings", patch: { advancedVerificationEnabled: command.enabled } })
         if (command.type === "humans")
             result = yield* manage({ type: "settings", patch: { humansOnly: command.humansOnly } })
         if (command.type === "mode")
@@ -1275,15 +1278,17 @@ export function handleRoleCommand(
             yield* reply(
                 command.type === "module"
                     ? `${name === "roles" ? "Role panels" : name === "verify" ? "Rules verification" : "Autorole"} ${command.enabled ? "on" : "off"}`
-                    : command.type === "humans"
-                      ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
-                      : command.type === "autorole"
-                        ? `${format.roleMention(command.roleId)} ${command.operation === "add" ? "added to" : "removed from"} autorole`
-                        : command.type === "reservation"
-                          ? command.roleIds.length
-                              ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
-                              : `Reservation for ${format.userMention(command.userId)} removed`
-                          : "Role settings saved",
+                    : command.type === "advanced"
+                      ? `Advanced verification ${command.enabled ? "on" : "off"}`
+                      : command.type === "humans"
+                        ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
+                        : command.type === "autorole"
+                          ? `${format.roleMention(command.roleId)} ${command.operation === "add" ? "added to" : "removed from"} autorole`
+                          : command.type === "reservation"
+                            ? command.roleIds.length
+                                ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
+                                : `Reservation for ${format.userMention(command.userId)} removed`
+                            : "Role settings saved",
             )
         }
     }).pipe(

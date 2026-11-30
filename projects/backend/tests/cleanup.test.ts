@@ -1254,3 +1254,28 @@ test("A channel without a cleanup policy is refused with a sentence that says so
     await f.open()
     await refused(await f.query({ type: "show", channelId: "31" }), 404, /No cleanup is set up for that channel/)
 })
+
+test("Chat policy-delete works over /cleanup/manage and stays reachable at DEFCON 1", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    const current = await f.policy()
+    await read(await f.manage({ type: "enable", channelId: "30", expectedRevision: current.revision, enabled: false }))
+    const disabled = await f.policy()
+    await f.db.run(async (ctx) => {
+        const existing = await ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", "1"))
+            .unique()
+        if (existing) await ctx.db.patch(existing._id, { config: { ...existing.config, defcon: 1 } })
+    })
+    const deleted = await read(
+        await f.manage({
+            type: "policy-delete",
+            channelId: "30",
+            expectedRevision: disabled.revision,
+            confirm: true,
+        }),
+    )
+    assert.deepEqual(deleted, { duplicate: false, type: "forgotten", removed: 1, complete: true })
+    await status(await f.query({ type: "show", channelId: "30" }), 404)
+})

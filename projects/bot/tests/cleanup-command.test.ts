@@ -34,6 +34,18 @@ test("cleanup grammar requires explicit ages and enable confirmation without rev
         confirmed: true,
     })
     assert.deepEqual(parseCleanupCommand(["disable", channel]), { type: "disable", channelId: f.ids.channel })
+    assert.deepEqual(parseCleanupCommand(["delete", channel]), {
+        type: "delete",
+        channelId: f.ids.channel,
+        confirmed: false,
+    })
+    assert.deepEqual(parseCleanupCommand(["delete", channel, "confirm"]), {
+        type: "delete",
+        channelId: f.ids.channel,
+        confirmed: true,
+    })
+    assert.equal(cleanupCritical(parseCleanupCommand(["delete", channel, "confirm"])), true)
+    assert.ok("error" in parseCleanupCommand(["delete", channel, "yes"]))
     assert.deepEqual(parseCleanupCommand(["module", "on"]), { type: "module", enabled: true })
     assert.deepEqual(parseCleanupCommand(["status"]), { type: "status" })
     assert.deepEqual(parseCleanupCommand(["status", channel]), { type: "status", channelId: f.ids.channel })

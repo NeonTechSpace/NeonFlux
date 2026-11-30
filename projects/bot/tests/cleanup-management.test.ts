@@ -76,6 +76,11 @@ function remote() {
                     policy.enabled = op.enabled
                     policy.revision++
                 }
+                if (op.type === "policy-delete") {
+                    const index = policies.findIndex((p) => p.channelId === op.channelId)
+                    if (index >= 0) policies.splice(index, 1)
+                    return { duplicate: false, type: "forgotten", removed: 1, complete: true } as CleanupManageResult
+                }
                 return { duplicate: false, type: "policy", policy } as CleanupManageResult
             }),
     }
@@ -597,6 +602,44 @@ test("module and policy cards show a limit only once it is 80% used", async () =
                     ["Excluded messages", "79"],
                 ])
                 withinLimits(busy)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+test("cleanup delete asks for confirmation, deletes policies including deleted channels and reports missing policies", async () => {
+    const r = remote()
+    const deletedChannelId = "999999999999999999"
+    r.policies.push({ ...r.policy, channelId: deletedChannelId, revision: 4 })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const { bot, send } = yield* open(r.store)
+                const prompt = (yield* send(`!cleanup delete <#${f.ids.channel}>`)).content ?? ""
+                assert.match(prompt, /Confirm: !cleanup delete/)
+                assert.equal(r.calls.length, 0)
+                const deleted = (yield* send(`!cleanup delete <#${f.ids.channel}> confirm`)).content ?? ""
+                assert.equal(deleted, `Cleanup rule for <#${f.ids.channel}> deleted`)
+                assert.deepEqual(r.calls[0]?.operation, {
+                    type: "policy-delete",
+                    channelId: f.ids.channel,
+                    expectedRevision: 1,
+                    confirm: true,
+                })
+                // Missing target channel falls back to message.channelId for admin verification and deletes the retained rule
+                bot.rest.respond(`GET /channels/${deletedChannelId}`, { status: 404, body: { message: "Not Found" } })
+                const deletedMissing = (yield* send(`!cleanup delete ${deletedChannelId} confirm`)).content ?? ""
+                assert.equal(deletedMissing, `Cleanup rule for <#${deletedChannelId}> deleted`)
+                assert.deepEqual(r.calls[1]?.operation, {
+                    type: "policy-delete",
+                    channelId: deletedChannelId,
+                    expectedRevision: 4,
+                    confirm: true,
+                })
+                // Deleting a channel with no rule replies cleanly without calling manage
+                const missing = (yield* send(`!cleanup delete <#${f.ids.channel}> confirm`)).content ?? ""
+                assert.equal(missing, `No cleanup rule exists for <#${f.ids.channel}>`)
+                assert.equal(r.calls.length, 2)
                 assert.equal(bot.failures().length, 0)
             }),
         ),

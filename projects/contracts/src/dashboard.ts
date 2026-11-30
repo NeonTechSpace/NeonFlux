@@ -189,7 +189,12 @@ export const DashboardConfigurationOperationMap = {
     ]),
     leveling: Schema.Union([levelingSettings, levelingMappings.mapFields(Struct.omit(["roles"]))]),
     milestones: Schema.Union([milestoneSettings, milestoneConfigure, milestoneSwitch]),
-    suggestions: Schema.Union([suggestionSettings, Schema.Struct({ ...suggestionConfigure.fields, ownerId: Id })]),
+    suggestions: Schema.Union([
+        suggestionSettings,
+        Schema.Struct({ ...suggestionConfigure.fields, ownerId: optional(Id) }).check(
+            Schema.makeFilter((v) => v.channelId === null || v.ownerId !== undefined),
+        ),
+    ]),
     cleanup: Schema.Union([
         cleanupModule,
         cleanupEnable,

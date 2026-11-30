@@ -817,6 +817,7 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
                 template: "{owner}'s room",
                 userLimit: null,
                 region: null,
+                panel: true,
             },
         ])
         cleanup()

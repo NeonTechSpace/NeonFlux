@@ -597,6 +597,18 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                     </>
                 )}
             />
+            {settings.channelId && (
+                <ConfigForm<"suggestions">
+                    {...common}
+                    title="Clear suggestion channel"
+                    description="Remove the suggestion channel and turn suggestions off. Existing suggestions keep their destination. Only the server owner or an Administrator can clear it"
+                    submitUnchanged
+                    snapshot={{ revision, values: {}, context: settings.revision }}
+                    submitLabel="Clear suggestion channel"
+                    operation={() => ({ type: "configure", expectedRevision: settings.revision, channelId: null })}
+                    fields={() => null}
+                />
+            )}
         </div>
     )
 }

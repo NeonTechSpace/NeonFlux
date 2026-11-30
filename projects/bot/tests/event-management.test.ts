@@ -1062,3 +1062,49 @@ test("a published event's time, repeat and single dates change after replies, ke
         ),
     )
 })
+test("event destination checks permissions on the new channel and sends a destination operation", async () => {
+    const f = createFixtures()
+    const nextChannel = "123456789012345699"
+    const base = eventsBoundary()
+    const writes: EventsManageRequest[] = []
+    const remote = eventsBoundary({
+        manage: (input) => {
+            writes.push(input)
+            if (input.operation.type === "destination") {
+                return Effect.succeed({
+                    duplicate: false,
+                    type: "event",
+                    event: { ...base.event, state: "draft", revision: 3, channelId: input.operation.channelId },
+                })
+            }
+            return base.store.manage(input)
+        },
+    })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: f.ids.guild }, { events: remote.store }),
+                    ),
+                    p = platform(bot)
+                bot.rest.respond(`GET /channels/${nextChannel}`, {
+                    body: bot.fixtures.channel({ id: nextChannel, type: 0 }),
+                })
+                yield* bot.ready()
+                assert.equal(
+                    yield* say(bot, p, `!event destination study <#${nextChannel}>`),
+                    `Event study now posts in <#${nextChannel}>`,
+                )
+                const write = writes[0]!
+                assert.equal(write.context.channelId, nextChannel)
+                assert.deepEqual(write.operation, {
+                    type: "destination",
+                    eventNo: 1,
+                    expectedRevision: 2,
+                    channelId: nextChannel,
+                })
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})

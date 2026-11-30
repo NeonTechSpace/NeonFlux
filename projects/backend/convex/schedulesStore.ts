@@ -11,7 +11,13 @@ import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 
 import { canonicalPublishingContent, publishingContent } from "./publishingDomain.ts"
-import { advanceSchedule, automationContext, scheduleContentSource, SCHEDULES_DAY } from "./schedulesDomain.ts"
+import {
+    advanceSchedule,
+    automationContext,
+    scheduleContentSource,
+    SCHEDULES_BATCH,
+    SCHEDULES_DAY,
+} from "./schedulesDomain.ts"
 import { fail } from "./validation.ts"
 import { civilDayEnded, civilResume, materializeCivil } from "./civilDomain.ts"
 import { CIVIL_WINDOW } from "@neonflux/contracts/civil"
@@ -270,6 +276,13 @@ export const upcomingSchedule = (ctx: SchedulesRead, row: Doc<"schedules">, now:
             q.eq("serverId", row.serverId).eq("scheduleNo", row.scheduleNo).eq("active", true).gt("dueAt", now),
         )
         .take(CIVIL_WINDOW)
+/** Recent deliveries of a schedule, newest first, for selective forget in the dashboard */
+export const recentScheduleDeliveries = (ctx: SchedulesRead, row: Doc<"schedules">) =>
+    ctx.db
+        .query("scheduleDeliveries")
+        .withIndex("by_schedule_occurrence", (q) => q.eq("serverId", row.serverId).eq("scheduleNo", row.scheduleNo))
+        .order("desc")
+        .take(SCHEDULES_BATCH)
 /** Stores dates as queued deliveries of the schedule's current plan */
 export async function addSchedulePlan(
     ctx: MutationCtx,

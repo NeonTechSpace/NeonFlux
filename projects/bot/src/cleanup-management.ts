@@ -7,7 +7,7 @@ import type {
     CleanupCounts,
     CleanupSweep,
     CleanupQueryRequest,
-    CleanupManageOperation,
+    CleanupManagementOperation,
 } from "@neonflux/contracts/cleanup"
 import { CLEANUP_EXCLUSIONS_PER_LIST, CLEANUP_POLICY_LIMIT } from "@neonflux/contracts/cleanup"
 import { format, links, snowflakes, type BotEventContext } from "@neontechspace/fluxerly/effect"
@@ -161,7 +161,15 @@ export function handleCleanupCommand(
         }
         const channelId = "channelId" in command && command.channelId ? command.channelId : message.channelId
         const fresh = (destructive = !cleanupCritical(command)) =>
-            readCleanupContext(client, serverId, message.author.id, channelId, destructive)
+            command.type === "delete"
+                ? readCleanupContext(client, serverId, message.author.id, channelId, false).pipe(
+                      Effect.catch(() =>
+                          channelId !== message.channelId
+                              ? readCleanupContext(client, serverId, message.author.id, message.channelId, false)
+                              : Effect.fail(new CleanupPermissionError({ stage: "authority" })),
+                      ),
+                  )
+                : readCleanupContext(client, serverId, message.author.id, channelId, destructive)
         const query = (operation: CleanupQueryRequest["operation"]) =>
             fresh(false).pipe(Effect.flatMap((context) => store.query({ serverId, context, operation })))
         const where = format.channelMention(channelId),
@@ -253,6 +261,13 @@ export function handleCleanupCommand(
             )
             return
         }
+        if (command.type === "delete" && !command.confirmed) {
+            yield* fresh(false)
+            yield* reply(
+                `Deleting removes the cleanup rule for ${where}. Turn cleanup off in that channel first\nConfirm: ${prefix}cleanup delete ${where} confirm`,
+            )
+            return
+        }
         const staff = yield* fresh()
         // Chat changes apply to the current revision, read right before the write, so the last of two changes wins. A channel without a policy has revision 0
         const current = yield* store.query({
@@ -266,7 +281,11 @@ export function handleCleanupCommand(
                 : current.type === "policies"
                   ? (current.policies.find((p) => p.channelId === channelId)?.revision ?? 0)
                   : yield* Effect.fail(new CleanupHandlingError({ stage: "response" }))
-        const operation: CleanupManageOperation =
+        if (command.type === "delete" && expectedRevision < 1) {
+            yield* reply(`No cleanup rule exists for ${where}`)
+            return
+        }
+        const operation: CleanupManagementOperation =
             command.type === "enable" || command.type === "disable"
                 ? {
                       type: "enable",
@@ -275,7 +294,9 @@ export function handleCleanupCommand(
                       enabled: command.type === "enable",
                       ...(command.type === "enable" ? { confirm: true as const } : {}),
                   }
-                : { ...command, expectedRevision }
+                : command.type === "delete"
+                  ? { type: "policy-delete", channelId, expectedRevision, confirm: true as const }
+                  : { ...command, expectedRevision }
         const result = yield* store.manage({
             serverId,
             context: staff,
@@ -286,6 +307,7 @@ export function handleCleanupCommand(
         if (result.duplicate) return
         if (worker) yield* worker.notify()
         if (result.type === "settings") yield* reply(`Cleanup is now ${onOff(result.settings.enabled).toLowerCase()}`)
+        else if (result.type === "forgotten") yield* reply(`Cleanup rule for ${where} deleted`)
         else if (result.type === "policy")
             yield* reply(
                 command.type === "configure"

@@ -11,6 +11,7 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
+import { FormInputError } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 
 const rightNames: Record<BotRight, string> = {
@@ -129,12 +130,36 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                     key={grant.roleId}
                     draftKey={`revoke-${grant.roleId}`}
                     title={`Revoke from ${roleName(grant.roleId)}`}
-                    description="Takes every right from this role. The owner or an Administrator can do this, at every DEFCON level"
+                    description="Choose which rights to take from this role, or leave all checked to revoke every right. The owner or an Administrator can do this, at every DEFCON level"
                     submitLabel="Revoke"
                     submitUnchanged
-                    snapshot={{ revision, values: {} }}
-                    operation={() => ({ type: "revoke", roleId: grant.roleId })}
-                    fields={() => null}
+                    snapshot={{
+                        revision,
+                        values: Object.fromEntries(grant.rights.map((right) => [`right-${right}`, true])),
+                        context: grant.rights.join(","),
+                    }}
+                    operation={(values) => {
+                        const selected = grant.rights.filter((right) => Boolean(values[`right-${right}`]))
+                        if (!selected.length) throw new FormInputError("Choose at least one right to revoke")
+                        return {
+                            type: "revoke",
+                            roleId: grant.roleId,
+                            ...(selected.length < grant.rights.length ? { rights: selected } : {}),
+                        }
+                    }}
+                    fields={(values, edit, disabled) =>
+                        grant.rights.map((right) => (
+                            <label key={right}>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values[`right-${right}`])}
+                                    disabled={disabled}
+                                    onChange={(event) => edit(`right-${right}`, event.target.checked)}
+                                />
+                                {rightNames[right]}
+                            </label>
+                        ))
+                    }
                 />
             ))}
             {BOT_RIGHTS.map((right) => (

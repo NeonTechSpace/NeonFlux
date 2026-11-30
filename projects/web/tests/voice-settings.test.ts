@@ -93,6 +93,7 @@ test("Adding a generator queues every room setting with the shared configuration
                 template: "{owner} hangout",
                 userLimit: 6,
                 region: "eu-west",
+                panel: true,
             },
             revision: 7,
         },
@@ -116,6 +117,7 @@ test("Adding a generator with the shown defaults queues it without any edit", as
                 template: "{owner}'s room",
                 userLimit: null,
                 region: null,
+                panel: true,
             },
             revision: 7,
         },
@@ -165,15 +167,20 @@ test("Generator settings keep the exact revision and only rename when the name c
         },
     })
     cleanup()
-    // The card can be turned off, and the add form has no such choice since new generators start with it on
+    // The controls card can be turned off on existing generators and on initial add
     const panel = setup({ generators: [{ ...generator, panel: false }], rooms: 0 }),
         card = section(panel.ui, "Generator Join to create")
     const box = card.getByLabelText(/Post a controls card/) as HTMLInputElement
     assert.equal(box.checked, false)
-    assert.equal(section(panel.ui, "Add generator").queryByLabelText(/Post a controls card/) === null, true)
+    const addForm = section(panel.ui, "Add generator")
+    const addBox = addForm.getByLabelText(/Post a controls card/) as HTMLInputElement
+    assert.equal(addBox.checked, true)
+    fireEvent.click(addBox)
+    await submit(addForm)
+    assert.equal((panel.calls[0]?.operation as { panel?: boolean }).panel, false)
     fireEvent.click(box)
     await submit(card)
-    assert.deepEqual((panel.calls[0]?.operation as { patch: { panel: boolean } }).patch.panel, true)
+    assert.deepEqual((panel.calls[1]?.operation as { patch: { panel: boolean } }).patch.panel, true)
 })
 
 test("Invalid templates never reach the queue, and a generator is removed on the first click", async () => {
@@ -256,6 +263,7 @@ test("Attaching an existing voice channel offers only non-generator voice channe
                 template: "{owner}'s room",
                 userLimit: null,
                 region: null,
+                panel: true,
             },
             revision: 7,
         },

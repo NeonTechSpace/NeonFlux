@@ -326,7 +326,7 @@ export const CleanupManageRequest = Schema.Struct({
     ...ModerationSource.fields,
     serverId: Id,
     context: CleanupContext,
-    operation: CleanupManageOperation,
+    operation: CleanupManagementOperation,
 })
 export const CleanupQueryRequest = Schema.Struct({
     serverId: Id,

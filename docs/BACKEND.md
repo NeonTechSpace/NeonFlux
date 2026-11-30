@@ -360,7 +360,7 @@ Each suggestion stores its text, status, vote counts and a protected card. Each 
 
 Limits are 1,000 staff receipts and
 10,000 member receipts a day. A server keeps any number of suggestions and a suggestion any number of votes, and reaction votes write no receipts. `card-index` answers 200 cards a page with a `cursor` while more remain. Terminal suggestions expire after 180 days. Forgetting removes backend data without deleting
-posted cards. A `configure` with a null channel clears the destination and turns suggestions off, and its revision check
+posted cards. A `configure` with a null channel clears the destination and turns suggestions off, stays reachable at DEFCON 1 without channel context for the owner or an Administrator, and its revision check
 works as for any other configuration
 
 While DEFCON is below 3, `list` returns no cards and the work dispatcher does not list the server for suggestions, as while suggestions or publishing are off. Cards keep their changes and stay due, and returning to DEFCON 3 raises the work signal, so the bot lists them at once
@@ -377,7 +377,7 @@ bot's permissions, the module and policy switches, and DEFCON. The atomic backen
 delete. A claim of a queued target reserves it in the same mutation, so each deletion costs one claim and one outcome. The bot deletes a page it read moments ago with one bulk request, so a `claim-batch` of up to 50 targets of one channel or thread, under one claim token and with the message facts of that read, reserves them together, and one `outcome-batch` records the bulk request's outcome for all of them. Targets that turned ineligible are settled as skipped and left out of the grants, and a target another claim holds stays with it. The backend refuses message facts older than a minute. A batch is never sent twice. Every target expires 30
 days after it settles, also one whose deletion failed or has an unknown result, because a message delete is safe to
 repeat once its record is gone. Retention keeps an expired target that is still active and checks it again a day later,
-so kept targets never hold up later expired ones. A policy can be deleted once none of its targets is active. A sweep
+so kept targets never hold up later expired ones. A policy can be deleted from the dashboard or chat with `policy-delete` once none of its targets is active, including at DEFCON 1. A sweep
 that reached the end of a channel sets the policy's next check 15 minutes ahead. `advance` of a page with history left sets it to now, so the channel is due again at once, unless a deletion of that page failed or has an unknown result, which waits a minute
 
 A sweep also covers the policy channel's active threads. `cleanupSweeps`, `cleanupPages` and `cleanupTargets` carry an optional `threadId` for the thread whose history is read, while the binding's `channelId` stays the policy channel. An `advance` after an empty page may name `nextThreadId`, which must be greater than the current thread's ID and below the cutoff's ID boundary. The sweep then reads that thread from the cutoff boundary instead of completing, so thread IDs only grow and every sweep ends. The bot picks the oldest such thread from the server's active threads, and a sweep completes after an empty page with no next thread. Publishing and panel protection is checked against the message's own channel or thread

@@ -2571,3 +2571,12 @@ test("Native timeout and backend quarantine block public deselection and its dis
     )
     assert.equal((await read(await f.dispatch(recovery, timed))).claimed, true)
 })
+
+test("Turning advanced verification off stays reachable at DEFCON 1 while turning it on is blocked", async (test) => {
+    const f = fixture(test)
+    await read(await f.settings({ advancedVerificationEnabled: true }))
+    await read(await f.http("/moderation/manage", f.manageRequest({ type: "settings", patch: { defcon: 1 } })))
+    const off = await read(await f.settings({ advancedVerificationEnabled: false }))
+    assert.equal(off.settings.advancedVerificationEnabled, false)
+    await status(await f.settings({ advancedVerificationEnabled: true }), 403)
+})

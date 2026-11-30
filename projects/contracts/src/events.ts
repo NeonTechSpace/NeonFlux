@@ -530,7 +530,10 @@ export const EventsConfigurationOperation = Schema.Union([
     Schema.Struct({ type: Schema.Literal("destination"), eventNo: Int(1), expectedRevision: Int(1), channelId: Id }),
 ])
 export type EventsConfigurationOperation = typeof EventsConfigurationOperation.Type
-export const EventsManageRequest = Schema.Struct({ ...EventsSource.fields, operation: EventsManageOperation })
+export const EventsManageRequest = Schema.Struct({
+    ...EventsSource.fields,
+    operation: EventsConfigurationOperation,
+})
 export type EventsManageRequest = typeof EventsManageRequest.Type
 export const EventsQueryRequest = Schema.Struct({
     serverId: Id,

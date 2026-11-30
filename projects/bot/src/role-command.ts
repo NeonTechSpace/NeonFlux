@@ -11,6 +11,7 @@ export type RoleCommand =
     | { type: "reactions"; name: string }
     | { type: "resume"; name: string }
     | { type: "module"; enabled: boolean }
+    | { type: "advanced"; enabled: boolean }
     | { type: "humans"; humansOnly: boolean }
     | { type: "mode"; name: string; exclusive: boolean }
     | { type: "withdrawal"; name?: string }
@@ -59,9 +60,8 @@ export function roleHelp(name: RoleCommandName) {
             "!verify configure @role <emoji>: The access role and the rules panel's reaction",
             "!verify publish #channel <draft-name>: Post the rules panel, written with !publish",
             "!verify module on|off: Turn rules verification on or off",
-            "!verify review <reference>: Help a member who cannot finish the web check, for Administrators",
-            "!verify reconcile [@user] [next] | withdraw [@user]: Check members' access roles a page at a time, or take a member's back, for Administrators",
-            "!verify retire | next: Retire the rules panel and take back its roles, or continue if that stopped",
+            "!verify advanced on|off: Turn web verification on or off",
+            "Send !verify help all for the other commands",
         ].join("\n")
     if (name === "autorole")
         return [
@@ -83,7 +83,7 @@ export function roleHelp(name: RoleCommandName) {
         "Send !roles help all for the other commands",
     ].join("\n")
 }
-/** The forms !roles help and !autorole help leave out, listed by help all */
+/** The forms !roles help, !verify help and !autorole help leave out, listed by help all */
 export const roleHelpAll = {
     roles: [
         "!roles show|enable|disable|delete <name>: Show a panel, turn it on or off, or delete it",
@@ -95,6 +95,11 @@ export const roleHelpAll = {
         "!roles history <name> [next]: A panel's role changes",
         "!roles reactions|resume <name> | jobs: Recheck or finish updating a panel's reactions",
         "!roles reconcile <name> [@user] [next] | withdraw <name> [@user]: Check members' panel roles a page at a time, or take a member's back, for Administrators",
+    ],
+    verify: [
+        "!verify review <reference>: Help a member who cannot finish the web check, for Administrators",
+        "!verify reconcile [@user] [next] | withdraw [@user]: Check members' access roles a page at a time, or take a member's back, for Administrators",
+        "!verify retire | next: Retire the rules panel and take back its roles, or continue if that stopped",
     ],
     autorole: [
         "!autorole unreserve <user-id>: Remove a user's reserved roles",
@@ -145,6 +150,8 @@ export function parseRoleCommand(name: RoleCommandName, args: readonly string[])
     }
     if (name === "verify") {
         const member = memberPage(args.slice(1), verb)
+        if (verb === "advanced" && args.length === 2 && ["on", "off"].includes(args[1]!))
+            return { type: "advanced", enabled: args[1] === "on" }
         if (verb === "review" && args.length === 2 && isToken(args[1]))
             return { type: "verification-review", challengeId: args[1]! }
         if (verb === "retire" && args.length === 1) return { type: "retire" }

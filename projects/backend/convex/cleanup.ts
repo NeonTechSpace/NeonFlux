@@ -44,7 +44,8 @@ export const manage = serviceMutation({
             identity = source(input, Date.now()),
             context = cleanupContext(input.context),
             raw = input.operation
-        const critical = (raw.type === "module" || raw.type === "enable") && raw.enabled === false
+        const critical =
+            raw.type === "policy-delete" || ((raw.type === "module" || raw.type === "enable") && raw.enabled === false)
         await cleanupAdmin(ctx, identity.serverId, context, critical)
         if (!(await cleanupReceipt(ctx, identity, context.actor.userId, raw))) return { duplicate: true }
         return changeConfiguration(

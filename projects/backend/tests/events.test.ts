@@ -89,8 +89,10 @@ function fixture(t: TestContext) {
         },
     })
     const http = (path: string, body: unknown, auth = true) => botCall(db, path, body, auth ? {} : { secret: null })
-    const manage = (operation: EventsManageOperation, current = context()) =>
-        http("/events/manage", { ...source(), context: current, operation })
+    const manage = (
+        operation: import("@neonflux/contracts/events").EventsConfigurationOperation,
+        current = context(),
+    ) => http("/events/manage", { ...source(), context: current, operation })
     const query = (operation: unknown, current = context()) =>
         http("/events/query", { serverId: "1", context: current, operation })
     const calendar = (startsAt = now + 2 * 3600000, count = 1): EventsCalendar => ({
@@ -2452,4 +2454,32 @@ test("Card index lists published open event cards and reaction RSVPs switch, pro
     await f.change({ type: "cancel" }, eventNo)
     const afterCancel = await read(await f.http("/events/work", { serverId: "1", operation: { type: "card-index" } }))
     assert.deepEqual(afterCancel, { type: "card-index", cards: [] })
+})
+
+test("Chat destination moves a draft event to another channel and rejects published events", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    await f.create("drafted", f.now() + 3600000)
+    const draft = await f.event(1)
+    const moved = await read(
+        await f.manage(
+            { type: "destination", eventNo: 1, expectedRevision: draft.revision, channelId: "31" },
+            f.context("10", undefined, "31"),
+        ),
+    )
+    assert.equal(moved.event.channelId, "31")
+    await read(
+        await f.manage(
+            { type: "publish", eventNo: 1, expectedRevision: moved.event.revision },
+            f.context("10", undefined, "31"),
+        ),
+    )
+    const published = await f.event(1)
+    await status(
+        await f.manage(
+            { type: "destination", eventNo: 1, expectedRevision: published.revision, channelId: "30" },
+            f.context("10", undefined, "30"),
+        ),
+        409,
+    )
 })

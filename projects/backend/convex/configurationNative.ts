@@ -284,6 +284,7 @@ export async function configurationNativeTarget(
     if (
         op.type === "policy-delete" ||
         op.type === "forget" ||
+        (family === "suggestions" && op.type === "configure" && op.channelId === null) ||
         (family === "moderation" && patch.defcon !== undefined) ||
         (family === "memberlist" && op.type === "reset") ||
         family === "onboarding" ||

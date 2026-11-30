@@ -4464,3 +4464,40 @@ test("NeonFlux's own reactions on a role panel read nothing and log no warning, 
         ),
     )
 })
+
+test("verify advanced toggles web verification and roles status reports it", async () => {
+    assert.deepEqual(parseRoleCommand("verify", ["advanced", "on"]), { type: "advanced", enabled: true })
+    assert.deepEqual(parseRoleCommand("verify", ["advanced", "off"]), { type: "advanced", enabled: false })
+    assert.ok("error" in parseRoleCommand("verify", ["advanced", "maybe"]))
+    const remote = rolesBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const f = createFixtures()
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { roles: remote.store }),
+                )
+                const p = nativeRoles(bot)
+                yield* bot.ready()
+                const replies = () => p.send.requests().map((r) => r.body as Body)
+                yield* emit(bot, "!verify advanced on")
+                assert.equal(replies().at(-1)!.content, "Advanced verification on")
+                assert.deepEqual(remote.calls.find((c) => c.method === "manage")?.input, {
+                    ...(remote.calls.find((c) => c.method === "manage")!.input as RolesManageRequest),
+                    operation: { type: "settings", patch: { advancedVerificationEnabled: true } },
+                })
+                yield* emit(bot, "!roles status")
+                assert.ok(
+                    replies()
+                        .at(-1)!
+                        .embeds![0]!.fields!.some(
+                            (field) => field.name === "Advanced verification" && field.value === "On",
+                        ),
+                )
+                yield* emit(bot, "!verify advanced off")
+                assert.equal(replies().at(-1)!.content, "Advanced verification off")
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})

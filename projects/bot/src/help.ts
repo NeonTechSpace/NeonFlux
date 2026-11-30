@@ -695,6 +695,7 @@ const moreForms: Readonly<Record<string, readonly string[]>> = {
     voice: voiceHelpAll,
     lfg: lfgHelpAll,
     roles: roleHelpAll.roles,
+    verify: roleHelpAll.verify,
     autorole: roleHelpAll.autorole,
     rolepicker: rolePickerHelpAll,
     cleanup: cleanupHelpAll,

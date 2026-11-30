@@ -179,6 +179,7 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                         template: "{owner}'s room",
                         userLimit: "",
                         region: "",
+                        panel: true,
                     },
                 }}
                 operation={(values) => {
@@ -193,6 +194,7 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                         template: templateValue(values.template),
                         userLimit: limitValue(values.userLimit),
                         region: regionValue(values.region),
+                        panel: Boolean(values.panel),
                     }
                 }}
                 fields={(values, edit, disabled) => fields(values, edit, disabled, "New generator name")}
@@ -211,6 +213,7 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                         template: "{owner}'s room",
                         userLimit: "",
                         region: "",
+                        panel: true,
                     },
                 }}
                 operation={(values) => {
@@ -232,6 +235,7 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                         template: templateValue(values.template),
                         userLimit: limitValue(values.userLimit),
                         region: regionValue(values.region),
+                        panel: Boolean(values.panel),
                     }
                 }}
                 fields={(values, edit, disabled) => (

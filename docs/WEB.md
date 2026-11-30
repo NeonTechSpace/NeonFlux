@@ -176,7 +176,7 @@ Greetings, canned ticket replies and milestones follow their template by name, s
 
 Events and schedules take a local date and time, a time zone, a choice for repeated times and a repeat. **Ends** sets when a repeat stops: Never, after a number of dates or on a date. Times that do not exist are rejected, and the first date may be any time ahead. New events start as drafts and new schedules start disabled. A published event's calendar stays editable until the event is cancelled or completed: Dates that have started stay as they were, upcoming dates keep their numbers and replies, and members who replied Going or Maybe are told by DM. Once a repeat's first date has started, an event's or schedule's form starts at its next date and shows the dates a count has left from there. When every counted date has started, the form shows no count and asks for a new end. Moving one date stays in chat with `!event move`
 
-Each saved schedule has a closed **What it posts and when** panel. It shows the message the schedule copied, which is not the source's latest version, how the schedule repeats, and a table of its stored upcoming dates with the time in the schedule's zone and its UTC offset and the same moment in the viewer's local time. It does not show whether a date was sent or skipped. Chat has `!publish schedule preview` and `!publish schedule dates` for the same copy
+Each saved schedule has a closed **What it posts and when** panel. It shows the message the schedule copied, which is not the source's latest version, how the schedule repeats, and a table of its stored upcoming dates with the time in the schedule's zone and its UTC offset and the same moment in the viewer's local time. The **Forget schedule** form lists up to 20 recent occurrences so settled occurrences can be selected or entered by number to forget selectively while keeping the schedule, or left empty to forget the whole schedule. Chat has `!publish schedule preview` and `!publish schedule dates` for the same copy
 
 ### Leveling
 
@@ -184,7 +184,7 @@ The Leveling section sets message XP, the cooldown, the reward role mode (`stack
 
 ### Forum channels and discussion threads
 
-The channel filters of automod rules and exemptions, honeypots, custom responses, leveling and message logs offer forum and media channels, because a message in a forum post counts as in its forum. The suggestion and event channel pickers also offer forum and media channels. There each suggestion or event card becomes its own forum post, as [the bot guide](BOT.md#suggestions-and-voting) describes. Saving a forum as the suggestion destination asks the bot to add the status tags the forum lacks. When it cannot, the request fails with the fix, such as granting Manage channels or removing tags from the forum
+The channel filters of automod rules and exemptions, honeypots, custom responses, leveling and message logs offer forum and media channels, because a message in a forum post counts as in its forum. The suggestion and event channel pickers also offer forum and media channels. There each suggestion or event card becomes its own forum post, as [the bot guide](BOT.md#suggestions-and-voting) describes. Saving a forum as the suggestion destination asks the bot to add the status tags the forum lacks. When it cannot, the request fails with the fix, such as granting Manage channels or removing tags from the forum. **Clear suggestion channel** removes the destination channel and turns suggestions off for the owner or an Administrator, including at DEFCON 1 or after the channel was deleted
 
 The Events section has **Discussion threads**, the same switch as `!event threads on|off`. Events published while it is on get a discussion thread on their card, and the thread or forum post is archived and locked when the event ends or is cancelled
 
@@ -208,7 +208,7 @@ The Jail section under Moderation shows the role, the channel, how many members 
 
 ### Bot-only staff rights
 
-The Bot-only staff rights section under Moderation states what the feature can and cannot limit, and has the settings of `!mod rights`: The switch, a form that grants rights to a role, a revoke for each role, each right's limit and **Clear a member** by ID. It shows how many members are suspended and not who, since any server manager reads it, and `!mod rights status` names them for staff. Only the server owner turns it on, grants, changes limits and clears a suspension, and the owner or an Administrator can turn it off or revoke, also at DEFCON 1. The bot checks that with a fresh read when it applies the change. Moderating runs only in chat, so no section can act on a member through a right. See [bot-only staff rights](BOT.md#bot-only-staff-rights)
+The Bot-only staff rights section under Moderation states what the feature can and cannot limit, and has the settings of `!mod rights`: The switch, a form that grants rights to a role, per-role revoke checkboxes that revoke selected rights or every right, each right's limit and **Clear a member** by ID. It shows how many members are suspended and not who, since any server manager reads it, and `!mod rights status` names them for staff. Only the server owner turns it on, grants, changes limits and clears a suspension, and the owner or an Administrator can turn it off or revoke, also at DEFCON 1. The bot checks that with a fresh read when it applies the change. Moderating runs only in chat, so no section can act on a member through a right. See [bot-only staff rights](BOT.md#bot-only-staff-rights)
 
 ### Anti-nuke
 
@@ -308,7 +308,7 @@ archive or its key
 
 The Temporary voice section adds, configures and removes generators with the same settings as `!voice generator`: The generator name, the category for new rooms, the room name template, an optional default member limit and a fixed region or automatic routing. Leave the category, limit or region empty for top-level rooms, no limit or automatic routing. The section also shows how many generators and live rooms the server has
 
-Adding a generator has the bot create its voice channel, and a new name renames the generator channel. If the backend rejects an add, the bot deletes the channel it just created. Removing a generator keeps its channel. A generator's form also turns the room controls card on or off for its new rooms. See [temporary voice rooms](BOT.md#temporary-voice-rooms)
+Adding a generator has the bot create its voice channel, and a new name renames the generator channel. If the backend rejects an add, the bot deletes the channel it just created. Removing a generator keeps its channel. Both the add/attach forms and each generator's settings form turn the room controls card on or off for its new rooms. See [temporary voice rooms](BOT.md#temporary-voice-rooms)
 
 ### Your voice room
 
@@ -356,7 +356,7 @@ The Personal reminders section under Community has the switch and how many remin
 
 ### Giveaways
 
-The Giveaways section under Community has the switch and the role a member needs to win, starts a giveaway and lists the 25 newest. Each shows its state, winners, the winners it could not tell by DM and any problem, with the forms that apply: End now and Cancel for a running one and Draw again for an ended one. Each is queued for the bot like other changes, and the card and draw follow as they do for `!giveaway`. The channel list offers text and announcement channels
+The Giveaways section under Community has the switch and the role a member needs to win, starts a giveaway with durations from `60s` to `60d` (such as `90s`, `30m`, `12h`, `7d` or `1d12h`) and lists the 25 newest. Each shows its state, winners, the winners it could not tell by DM and any problem, with the forms that apply: End now and Cancel for a running one and Draw again for an ended one. Each is queued for the bot like other changes, and the card and draw follow as they do for `!giveaway`. The channel list offers text and announcement channels
 
 ### Boards
 

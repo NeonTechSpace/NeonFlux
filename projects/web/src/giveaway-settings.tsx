@@ -13,11 +13,10 @@ import { publicationChannels, selectableRoles } from "./catalog-options"
 import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
-import { numberValue } from "./configuration-values"
+import { durationValue, numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 
-const LENGTH_MINUTES = [GIVEAWAY_LENGTH_SECONDS[0] / 60, GIVEAWAY_LENGTH_SECONDS[1] / 60] as const
 const problems: Record<GiveawayProblem, string> = {
     channel: "Its channel is gone or cannot hold it, so it ended",
     card: "Its card was deleted, so it ended",
@@ -102,7 +101,7 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                     title="Start a giveaway"
                     description="NeonFlux posts a card and members enter by reacting. It needs View channel, Send messages, Add reactions and Read message history there"
                     submitLabel="Start giveaway"
-                    snapshot={{ revision, values: { channelId: "", prize: "", minutes: "1440", winners: "1" } }}
+                    snapshot={{ revision, values: { channelId: "", prize: "", duration: "24h", winners: "1" } }}
                     operation={(values) => {
                         if (typeof values.channelId !== "string" || !values.channelId)
                             throw new FormInputError("Choose a channel for the giveaway")
@@ -116,8 +115,13 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                             channelId: values.channelId,
                             prize,
                             winners: numberValue(values.winners, ...GIVEAWAY_WINNERS, "the number of winners"),
-                            lengthSeconds:
-                                numberValue(values.minutes, ...LENGTH_MINUTES, "how many minutes it runs") * 60,
+                            lengthSeconds: durationValue(
+                                values.duration,
+                                GIVEAWAY_LENGTH_SECONDS[0],
+                                GIVEAWAY_LENGTH_SECONDS[1],
+                                "duration",
+                                { rangeText: "from 60s to 60d" },
+                            ),
                         }
                     }}
                     fields={(values, edit, disabled) => (
@@ -139,15 +143,18 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                                     onChange={(event) => edit("prize", event.target.value)}
                                 />
                             </label>
-                            <NumberField
-                                label="Minutes it runs"
-                                value={String(values.minutes)}
-                                min={LENGTH_MINUTES[0]}
-                                max={LENGTH_MINUTES[1]}
-                                disabled={disabled}
-                                required={false}
-                                onChange={(value) => edit("minutes", value)}
-                            />
+                            <label>
+                                Duration
+                                <input
+                                    maxLength={16}
+                                    value={String(values.duration)}
+                                    disabled={disabled}
+                                    onChange={(event) => edit("duration", event.target.value)}
+                                />
+                                <span className="field-help">
+                                    Use s, m, h, d or w, such as 90s, 30m, 12h, 7d or 1d12h, from 60s to 60d
+                                </span>
+                            </label>
                             <NumberField
                                 label="Winners"
                                 value={String(values.winners)}

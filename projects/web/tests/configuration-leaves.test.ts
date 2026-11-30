@@ -1828,3 +1828,103 @@ test("An event is published on the first click, while cancelling and forgetting 
     }
     assert.equal(calls.length, 1)
 })
+test("Clear suggestion channel queues channelId null when configured and is hidden when unset", async () => {
+    const unset = setup(SuggestionSettings, "suggestions", {
+        settings: {
+            enabled: false,
+            revision: 1,
+            suggestions: 0,
+            voters: 0,
+            staffReceipts: 0,
+            memberReceipts: 0,
+            dirty: 0,
+            blocked: 0,
+        },
+    })
+    assert.equal(unset.ui.queryByRole("region", { name: "Clear suggestion channel", hidden: true }), null)
+    cleanup()
+    const configured = setup(SuggestionSettings, "suggestions", {
+        settings: {
+            enabled: true,
+            channelId: "321",
+            revision: 4,
+            suggestions: 0,
+            voters: 0,
+            staffReceipts: 0,
+            memberReceipts: 0,
+            dirty: 0,
+            blocked: 0,
+        },
+    })
+    await clickOnce(section(configured.ui, "Clear suggestion channel"), "Clear suggestion channel")
+    assert.deepEqual(configured.calls[0]?.operation, { type: "configure", expectedRevision: 4, channelId: null })
+})
+test("Schedule forget supports selecting recent settled occurrences, typing occurrence numbers or forgetting the whole schedule", async () => {
+    const schedule = {
+        scheduleNo: 7,
+        name: "weekly",
+        revision: 2,
+        planRevision: 2,
+        createdBy: "99",
+        channelId: "123",
+        calendar: {
+            localMinute: "2026-10-01T10:00",
+            zone: "UTC",
+            fold: "reject" as const,
+            recurrence: { type: "none" as const },
+            dates: [{ localMinute: "2026-10-01T10:00", dueAt: Date.parse("2026-10-01T10:00Z"), offsetMinutes: 0 }],
+        },
+        source: { kind: "draft" as const, name: "news", revision: 1 },
+        content: { content: "Weekly update" },
+        canonicalContent: { content: "Weekly update" },
+        enabled: false,
+        cancelled: true,
+        activatedAt: 1,
+        createdAt: 1,
+        updatedAt: 2,
+        deliveries: [
+            { occurrenceNo: 10, localMinute: "2026-10-01T10:00", state: "sent" as const },
+            { occurrenceNo: 11, localMinute: "2026-10-08T10:00", state: "queued" as const },
+            { occurrenceNo: 12, localMinute: "2026-10-15T10:00", state: "cancelled" as const },
+        ],
+    }
+    const { ui, calls } = setup(ScheduleSettings, "schedules", {
+        settings: { enabled: true, revision: 1, activatedAt: 1 },
+        schedules: [schedule],
+    })
+    const form = section(ui, "Forget schedule weekly")
+    const queuedBox = form.getByLabelText(/#11/) as HTMLInputElement
+    assert.equal(queuedBox.disabled, true)
+    // Invalid input is refused before queueing
+    fireEvent.click(form.getByLabelText("Confirm forget schedule"))
+    fireEvent.change(form.getByLabelText(/Occurrence numbers to forget/), { target: { value: "0, nope" } })
+    await submit(form)
+    assert.equal(calls.length, 0)
+    assert.match(form.getByRole("alert").textContent ?? "", /positive occurrence numbers/)
+    // Valid checkboxes + text merge and deduplicate
+    fireEvent.click(form.getByLabelText(/#10/))
+    fireEvent.change(form.getByLabelText(/Occurrence numbers to forget/), { target: { value: "10, 15 18" } })
+    await submit(form)
+    assert.deepEqual(calls[0]?.operation, {
+        type: "forget",
+        scheduleNo: 7,
+        expectedRevision: 2,
+        confirm: "forget",
+        occurrenceNos: [10, 15, 18],
+    })
+    // Blank input and no checkboxes forget the whole schedule
+    ui.unmount()
+    const whole = setup(ScheduleSettings, "schedules", {
+        settings: { enabled: true, revision: 1, activatedAt: 1 },
+        schedules: [schedule],
+    })
+    const wholeForm = section(whole.ui, "Forget schedule weekly")
+    fireEvent.click(wholeForm.getByLabelText("Confirm forget schedule"))
+    await submit(wholeForm)
+    assert.deepEqual(whole.calls[0]?.operation, {
+        type: "forget",
+        scheduleNo: 7,
+        expectedRevision: 2,
+        confirm: "forget",
+    })
+})

@@ -709,11 +709,11 @@ commands. Settled role history is kept for 180 days
 
 A member reacts to the rules panel or sends `!verify`. Chat verification uses the server's verification panel whatever
 its name, and `!verify configure` creates it as `rules` and explains a name clash. With advanced verification turned on
-in the dashboard, the bot instead sends a private link to the [web verification](WEB.md#web-verification) flow, where
+with `!verify advanced on` or in the dashboard (`!verify advanced off` turns it off and stays reachable at DEFCON 1), the bot instead sends a private link to the [web verification](WEB.md#web-verification) flow, where
 the member guides a spark along a current visible only in motion. `!verify` always answers in the channel with the next
 step, including when the link could not be sent to the member's direct messages, when the rules panel must be published
 again and when the member is already verified.
-`!verify status` shows whether the acknowledgement was saved and the role granted. Administrators use
+`!verify status` shows whether the acknowledgement was saved and the role granted, and `!roles status` also shows whether advanced verification is on. Administrators use
 `!verify review <reference>` with the reference from the member's link message to help a member who cannot complete the
 web challenge, and `!verify reconcile [@user] [next]`, `withdraw [@user]`, `retire` and `next` for recovery. A review that fails
 says why, such as an unknown reference or a request that is already complete
@@ -1044,6 +1044,7 @@ Commands name an event by its name, in any letter case. A new event follows this
 | `!event repeat <name> off\|daily\|weekly <interval> [<count>\|until YYYY-MM-DD\|ongoing]` | Set repetition. Without an end the event repeats until it is cancelled |
 | `!event move <name> <date> YYYY-MM-DDTHH:mm [reject\|earlier\|later]` | Move one date that has not started to a new start in the event's zone. It keeps its number, length, replies, seats and waitlist |
 | `!event title <name> "title" ["description"]` | Change the text |
+| `!event destination <name> #channel` | Move a draft event to another channel |
 | `!event template <name> <template>\|off` | Use a snapshot of the publishing template as it is now |
 | `!event capacity <name> off\|<seats>` | Limit Going seats |
 | `!event reminders <name> off\|<minutes> [minutes …]` | Set up to 20 reminder offsets in minutes before the start. A single date is stored when it is set, so its reminder can come any time before it, and a reminder whose time has already passed is skipped, never sent late. A repeat's reminders are 1 to 257760 minutes (179 days), since its later date is stored once it is 180 days ahead. A repeat with more than 26 dates stores its next 26 and adds each later date with its reminders as an earlier one starts, so its reminders reach at most 26 dates ahead less one day, such as 36000 minutes (25 days) for a daily repeat. A longer reminder, or a repeat change that would need one, is refused with that reason |
@@ -1185,6 +1186,7 @@ Owners and Administrators use `!cleanup` to delete messages older than a chosen 
 | `!cleanup status #channel messages [next]`                   | List links to the channel's handled messages with their outcome, 10 per page and newest first. `next` shows the following page |
 | `!cleanup enable #channel [confirm]`                         | Enable the policy, including existing old messages                                                                             |
 | `!cleanup disable #channel`                                  | Stop new deletions and keep configuration                                                                                      |
+| `!cleanup delete #channel [confirm]`                         | Delete a disabled channel policy and its history. Works for deleted channels and at DEFCON 1                                   |
 | `!cleanup module on\|off`                                    | Turn the module on or off                                                                                                      |
 | `!cleanup exclude #channel author\|message add\|remove <id> [id...]` | Keep the messages of these authors or these messages. Several IDs or mentions, apart or split by commas, change at once |
 

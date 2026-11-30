@@ -404,7 +404,7 @@ import type {
     RolePickerSettings,
 } from "@neonflux/contracts/role-picker"
 import type { RolesPanel, RolesSettings } from "@neonflux/contracts/roles"
-import type { SchedulesDefinition, SchedulesSettings } from "@neonflux/contracts/schedules"
+import type { SchedulesDefinition, SchedulesDeliveryState, SchedulesSettings } from "@neonflux/contracts/schedules"
 import type { ServerExportPage } from "@neonflux/contracts/server-export"
 import type { MemberAccessLists } from "@neonflux/contracts/shared"
 import type { Showcase, ShowcaseJob, ShowcaseSettings } from "@neonflux/contracts/showcases"
@@ -443,7 +443,14 @@ export interface DashboardConfigurationDataMap {
     suggestions: { settings: SuggestionsSettings }
     cleanup: { settings: CleanupSettings; policies: CleanupPolicy[] }
     events: { settings: EventsSettings; events: EventsDefinition[] }
-    schedules: { settings: SchedulesSettings; schedules: SchedulesDefinition[] }
+    schedules: {
+        settings: SchedulesSettings
+        schedules: Array<
+            SchedulesDefinition & {
+                deliveries?: Array<{ occurrenceNo: number; localMinute: string; state: SchedulesDeliveryState }>
+            }
+        >
+    }
     nickname: { settings: GeneralNickname }
     voice: { generators: VoiceGenerator[]; rooms: number }
     rolepicker: { settings: RolePickerSettings; access: MemberAccessLists }

@@ -14,7 +14,7 @@ import { milestoneSettings, publicMilestoneRoute } from "./milestonesStore.ts"
 import { suggestionSettings, publicSuggestionSettings } from "./suggestionsStore.ts"
 import { cleanupSettings, publicCleanupPolicy, publicCleanupSettings } from "./cleanupStore.ts"
 import { eventResume, eventSettings, publicEvent } from "./eventsStore.ts"
-import { scheduleSettings, publicSchedule, upcomingSchedule } from "./schedulesStore.ts"
+import { scheduleSettings, publicSchedule, recentScheduleDeliveries, upcomingSchedule } from "./schedulesStore.ts"
 import { publicVoiceGenerator, readVoiceGenerators, readVoiceRooms } from "./voice.ts"
 import { readCommandRules } from "./commandRules.ts"
 import { decode, fail } from "./validation.ts"
@@ -366,7 +366,16 @@ export async function configurationData(
                                   .take(size + 1),
                               (row) => row.scheduleNo,
                           )
-                    ).map(async (row) => publicSchedule(row, await upcomingSchedule(ctx, row, Date.now()))),
+                    ).map(async (row) => {
+                        const base = publicSchedule(row, await upcomingSchedule(ctx, row, Date.now()))
+                        if (whole) return base
+                        const deliveries = (await recentScheduleDeliveries(ctx, row)).map((delivery) => ({
+                            occurrenceNo: delivery.occurrenceNo,
+                            localMinute: delivery.localMinute,
+                            state: delivery.state,
+                        }))
+                        return { ...base, deliveries }
+                    }),
                 ),
             }
             break

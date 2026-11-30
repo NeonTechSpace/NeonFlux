@@ -123,6 +123,13 @@ test("event grammar names events in any case, takes no revisions and pages lists
         name: "study",
         change: { type: "template", templateName: null },
     })
+    assert.deepEqual(parseEventCommand(["destination", "Study", "<#123456789012345681>"]), {
+        type: "change",
+        name: "study",
+        change: { type: "destination", channelId: "123456789012345681" },
+    })
+    assert.ok("error" in parse("destination study not-a-channel"))
+    assert.match(eventHelpAll.join("\n"), /^!event destination <name> #channel: /m)
     // Seats go past 500, as many as the server needs
     assert.deepEqual(parse("capacity study 2000"), {
         type: "change",
