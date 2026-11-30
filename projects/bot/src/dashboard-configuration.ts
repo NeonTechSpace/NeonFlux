@@ -395,7 +395,8 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                 Schema.decodeUnknownEffect(DashboardConfigurationReadyResult, { onExcessProperty: "error" }),
             ),
         )
-        for (const job of ready.jobs)
+        for (const job of ready.jobs) {
+            let pendingUndo: Effect.Effect<void> | undefined
             yield* Effect.gen(function* () {
                 if (job.state !== "queued" || (yield* Clock.currentTimeMillis) >= job.expiresAt) return
                 const input = yield* nativeProof(config, client, job)
@@ -456,6 +457,8 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                       })
                     : undefined
                 const native = voice ?? sidebar ?? alerts ?? lockdown ?? antiNuke ?? jail
+                if (native?.undo || ticketPanel?.undo)
+                    pendingUndo = (native?.undo ?? Effect.void).pipe(Effect.andThen(ticketPanel?.undo ?? Effect.void))
                 const executePayload = {
                     ...input,
                     ...(claim?.claimToken ? { claimToken: claim.claimToken } : {}),
@@ -467,36 +470,21 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                         Schema.decodeUnknownEffect(DashboardConfigurationExecuteResult, { onExcessProperty: "error" }),
                     ),
                     Effect.tapError((error) => {
-                        if (!native?.undo && !ticketPanel?.undo) return Effect.void
-                        const undo = (native?.undo ?? Effect.void).pipe(
-                            Effect.andThen(ticketPanel?.undo ?? Effect.void),
-                        )
                         if (
+                            pendingUndo &&
                             error instanceof BackendRequestError &&
                             error.status !== null &&
                             error.status >= 400 &&
                             error.status < 500
-                        )
+                        ) {
+                            const undo = pendingUndo
+                            pendingUndo = undefined
                             return undo
-                        return request("/dashboard-configuration/fail", {
-                            serverId,
-                            jobId: job.id,
-                            ...tagFix(Cause.fail(error)),
-                        }).pipe(
-                            Effect.ignore,
-                            Effect.andThen(request("/dashboard-configuration/claim", { serverId, jobId: job.id })),
-                            Effect.flatMap(
-                                Schema.decodeUnknownEffect(DashboardConfigurationClaim, {
-                                    onExcessProperty: "error",
-                                }),
-                            ),
-                            Effect.flatMap((checked) =>
-                                checked.job.state === "failed" || checked.job.state === "conflict" ? undo : Effect.void,
-                            ),
-                            Effect.catch(() => Effect.void),
-                        )
+                        }
+                        return Effect.void
                     }),
                 )
+                pendingUndo = undefined
                 if (voice) yield* finishVoiceDashboardJob(serverId, result.job.state, voice)
                 else if (native && result.job.state !== "applied") yield* native.undo
                 if (ticketPanel && result.job.state !== "applied") yield* ticketPanel.undo
@@ -681,13 +669,28 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     }
                 }
             }).pipe(
-                Effect.catchCause((cause) =>
-                    Cause.hasInterrupts(cause)
-                        ? Effect.failCause(cause)
-                        : request("/dashboard-configuration/fail", { serverId, jobId: job.id, ...tagFix(cause) }).pipe(
-                              Effect.catch(() => Effect.void),
-                          ),
-                ),
+                Effect.catchCause((cause) => {
+                    if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+                    const undo = pendingUndo
+                    pendingUndo = undefined
+                    const failJob = request("/dashboard-configuration/fail", {
+                        serverId,
+                        jobId: job.id,
+                        ...tagFix(cause),
+                    }).pipe(Effect.ignore)
+                    if (!undo) return failJob
+                    return failJob.pipe(
+                        Effect.andThen(request("/dashboard-configuration/claim", { serverId, jobId: job.id })),
+                        Effect.flatMap(
+                            Schema.decodeUnknownEffect(DashboardConfigurationClaim, { onExcessProperty: "error" }),
+                        ),
+                        Effect.flatMap((checked) =>
+                            checked.job.state === "failed" || checked.job.state === "conflict" ? undo : Effect.void,
+                        ),
+                        Effect.catch(() => Effect.void),
+                    )
+                }),
             )
+        }
     })
 }

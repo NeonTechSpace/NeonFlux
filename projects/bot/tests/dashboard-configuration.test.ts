@@ -1158,9 +1158,9 @@ test("Ticket panel-post fences ambiguous execute timeout with /fail before /clai
                         assert.equal(
                             claimCount,
                             2,
-                            "Must check durable state via /claim after /fail on ambiguous error",
+                            "Must check durable state via /claim after single /fail on ambiguous error",
                         )
-                        assert.deepEqual(callOrder.slice(0, 5), [
+                        assert.deepEqual(callOrder, [
                             "/dashboard-configuration/ready",
                             "/dashboard-configuration/claim",
                             "/dashboard-configuration/execute",
@@ -1174,7 +1174,7 @@ test("Ticket panel-post fences ambiguous execute timeout with /fail before /clai
                         )
                     } else if (scenario === "ambiguous-fenced-failed" || scenario === "ambiguous-fail-response-lost") {
                         assert.equal(claimCount, 2)
-                        assert.deepEqual(callOrder.slice(0, 5), [
+                        assert.deepEqual(callOrder, [
                             "/dashboard-configuration/ready",
                             "/dashboard-configuration/claim",
                             "/dashboard-configuration/execute",
@@ -1189,12 +1189,29 @@ test("Ticket panel-post fences ambiguous execute timeout with /fail before /clai
                     } else if (scenario === "ambiguous-still-queued") {
                         assert.equal(claimCount, 2)
                         assert.deepEqual(
+                            callOrder,
+                            [
+                                "/dashboard-configuration/ready",
+                                "/dashboard-configuration/claim",
+                                "/dashboard-configuration/execute",
+                                "/dashboard-configuration/fail",
+                                "/dashboard-configuration/claim",
+                            ],
+                            "Must NOT issue a second /fail after /claim reports queued",
+                        )
+                        assert.deepEqual(
                             deletedIds,
                             [],
                             "Must NOT delete panel message if /claim still reports queued (in-flight execute could still commit)",
                         )
                     } else {
                         assert.equal(claimCount, 1, "Definite 4xx runs undo directly without extra /claim")
+                        assert.deepEqual(callOrder, [
+                            "/dashboard-configuration/ready",
+                            "/dashboard-configuration/claim",
+                            "/dashboard-configuration/execute",
+                            "/dashboard-configuration/fail",
+                        ])
                         assert.deepEqual(
                             deletedIds,
                             [postedId],
