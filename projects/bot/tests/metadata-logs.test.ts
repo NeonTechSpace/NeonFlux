@@ -3465,10 +3465,11 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
                         return Effect.succeed({ type: "record", record: agedUncertain[0]! })
                     },
                 }
-                const pass = yield* processMetadataLogsPass(store, f.ids.guild, bot.client)
+                const batchResult = yield* executeMetadataLogBatch(store, f.ids.guild, bot.client, f.ids.channel, pair)
                 assert.equal(postCalls, 1)
+                assert.deepEqual(batchResult.fallback, [], "Uncertain aged records must be filtered out of fallback")
                 assert.equal(singleReserveCalls, 0, "Uncertain aged records must not enter single-embed fallback")
-                assert.equal(pass.sent, 0)
+                assert.equal(batchResult.sent, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

@@ -8,7 +8,7 @@ import type {
     DashboardTimelineUnmaskedCase,
 } from "@neonflux/backend/dashboard-contracts"
 import type { ConvexReactClient } from "convex/react"
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { FieldChanges } from "./change-table"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
@@ -294,9 +294,22 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         clearUnmasked()
     }, [serverId])
 
-    // Re-mask immediately if live access check stops being passed or expires
+    const prevCheckState = useRef(check?.state)
+    const hasPrivateDetails = Object.keys(unmaskedCases).length > 0 || drawerCaseNo !== null
+
+    // Re-mask immediately if live access check is refused/failed, stops being passed, or expires
     useEffect(() => {
-        if (!unmaskRequested && unmaskState !== "unmasked") return
+        const previousState = prevCheckState.current
+        prevCheckState.current = check?.state
+        if (!unmaskRequested && unmaskState !== "unmasked" && !hasPrivateDetails) return
+        if (
+            (check?.state === "refused" || check?.state === "failed") &&
+            (hasPrivateDetails || previousState !== check.state)
+        ) {
+            clearUnmasked()
+            setUnmaskState(check.state)
+            return
+        }
         if (unmaskState === "unmasked" && (!check || check.state !== "passed")) {
             clearUnmasked()
             return
@@ -310,7 +323,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
             const timer = setTimeout(() => clearUnmasked(), remaining)
             return () => clearTimeout(timer)
         }
-    }, [unmaskRequested, unmaskState, check?.state, check?.validUntil])
+    }, [unmaskRequested, unmaskState, hasPrivateDetails, check?.state, check?.validUntil])
 
     // Run live bot-verified timeline-unmask mutation when requested or when the access check finishes passing
     useEffect(() => {
@@ -359,11 +372,10 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                 },
                 (cause) => {
                     if (!active) return
+                    clearUnmasked()
                     setUnmaskError(
                         requestError(cause, "Private cases could not be unmasked. Check your connection and try again"),
                     )
-                    setUnmaskRequested(false)
-                    setUnmaskState("idle")
                 },
             )
         return () => {

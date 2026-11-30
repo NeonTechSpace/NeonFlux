@@ -1070,6 +1070,7 @@ test("Ticket panel-post fences ambiguous execute timeout with /fail before /clai
     for (const scenario of [
         "ambiguous-applied",
         "ambiguous-fenced-failed",
+        "ambiguous-fail-response-lost",
         "ambiguous-still-queued",
         "definite-4xx",
     ] as const) {
@@ -1133,8 +1134,14 @@ test("Ticket panel-post fences ambiguous execute timeout with /fail before /clai
                             throw new Error("Synthetic transport timeout after commit")
                         }
                         if (call.path === "/dashboard-configuration/fail") {
-                            if (scenario === "ambiguous-fenced-failed" && persistedState === "queued")
+                            if (
+                                (scenario === "ambiguous-fenced-failed" ||
+                                    scenario === "ambiguous-fail-response-lost") &&
+                                persistedState === "queued"
+                            )
                                 persistedState = "failed"
+                            if (scenario === "ambiguous-fail-response-lost")
+                                throw new Error("Synthetic lost /fail response after commit")
                             return null
                         }
                         throw new Error(`Unexpected path: ${call.path}`)
@@ -1165,7 +1172,7 @@ test("Ticket panel-post fences ambiguous execute timeout with /fail before /clai
                             [],
                             "Must NOT delete bound ticket panel message when already applied",
                         )
-                    } else if (scenario === "ambiguous-fenced-failed") {
+                    } else if (scenario === "ambiguous-fenced-failed" || scenario === "ambiguous-fail-response-lost") {
                         assert.equal(claimCount, 2)
                         assert.deepEqual(callOrder.slice(0, 5), [
                             "/dashboard-configuration/ready",
@@ -1177,7 +1184,7 @@ test("Ticket panel-post fences ambiguous execute timeout with /fail before /clai
                         assert.deepEqual(
                             deletedIds,
                             [postedId],
-                            "Must delete uncommitted panel message once /fail + /claim confirm terminal failed state",
+                            "Must delete uncommitted panel message once /claim confirms terminal failed state even if /fail response was lost",
                         )
                     } else if (scenario === "ambiguous-still-queued") {
                         assert.equal(claimCount, 2)

@@ -483,6 +483,7 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                             jobId: job.id,
                             ...tagFix(Cause.fail(error)),
                         }).pipe(
+                            Effect.ignore,
                             Effect.andThen(request("/dashboard-configuration/claim", { serverId, jobId: job.id })),
                             Effect.flatMap(
                                 Schema.decodeUnknownEffect(DashboardConfigurationClaim, {

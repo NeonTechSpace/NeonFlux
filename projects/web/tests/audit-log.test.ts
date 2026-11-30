@@ -595,3 +595,178 @@ test("Paging to older cases while unmasked enters checking before Convex pushes 
         { type: "timeline-unmask", caseNos: [11] },
     ])
 })
+
+test("Access refusal clears an open case drawer even after switching to a zero-case stream, and privateView rejection clears stale unmasked cache", async () => {
+    for (const mode of ["refused-on-config-stream", "mutation-rejected"] as const) {
+        let checkPassNo = 0
+        let usedPassNo = 0
+        const accessListeners = new Set<() => void>()
+        let currentAccess: DashboardPrivateAccess = {
+            serverId: "2",
+            roleConfigured: true,
+            check: null,
+        }
+        const emitAccess = (next: DashboardPrivateAccess) => {
+            currentAccess = next
+            for (const listener of accessListeners) listener()
+        }
+        const client = {
+            watchQuery: (ref: unknown, args: { cursor?: string | null; stream?: DashboardTimelineStream }) => {
+                const name = getFunctionName(ref as never)
+                if (name === "privateData:access") {
+                    return {
+                        localQueryResult: () => currentAccess,
+                        onUpdate: (cb: () => void) => {
+                            accessListeners.add(cb)
+                            return () => accessListeners.delete(cb)
+                        },
+                    }
+                }
+                assert.equal(name, "auditLog:timeline")
+                return {
+                    localQueryResult: (): DashboardTimelinePage =>
+                        args.stream === "config"
+                            ? { serverId: "2", entries: [auditEntry("1")], nextCursor: null }
+                            : args.cursor === "page-2"
+                              ? { serverId: "2", entries: [caseEntry(11)], nextCursor: null }
+                              : { serverId: "2", entries: [caseEntry(12)], nextCursor: "page-2" },
+                    onUpdate: () => () => {},
+                }
+            },
+            mutation: async (ref: unknown, args: { view?: DashboardPrivateView }): Promise<DashboardPrivateResult> => {
+                assert.equal(getFunctionName(ref as never), "privateData:view")
+                const view = args.view!
+                if (view.type === "case" && view.caseNo === 12) {
+                    return {
+                        status: "ok",
+                        data: {
+                            type: "case",
+                            case: {
+                                caseNo: 12,
+                                actionId: "a".repeat(32),
+                                sourceId: "manual:12",
+                                action: "warn",
+                                origin: "manual",
+                                targetId: "62",
+                                actorId: "99",
+                                reason: "Secret drawer reason",
+                                outcome: "succeeded",
+                                logOutcome: "sent",
+                                notificationOutcome: "none",
+                                erased: false,
+                                voided: false,
+                                correctionCount: 0,
+                                createdAt: Date.UTC(2026, 0, 2, 3, 4),
+                                expiresAt: Number.MAX_SAFE_INTEGER,
+                            },
+                            corrections: [],
+                            appeals: [],
+                        },
+                    }
+                }
+                if (view.type !== "timeline-unmask") return { status: "refused" }
+                if (mode === "mutation-rejected" && view.caseNos.includes(11))
+                    throw new Error("Synthetic revoked session")
+                if (checkPassNo === 0 || usedPassNo === checkPassNo) {
+                    emitAccess({
+                        serverId: "2",
+                        roleConfigured: true,
+                        check: { state: "queued", requestedAt: Date.now() },
+                    })
+                    return { status: "checking" }
+                }
+                usedPassNo = checkPassNo
+                return {
+                    status: "ok",
+                    data: {
+                        type: "timeline-unmask",
+                        cases: {
+                            "12": {
+                                caseNo: 12,
+                                targetId: "62",
+                                reason: "Secret case 12 reason",
+                                correctionCount: 0,
+                                erased: false,
+                                voided: false,
+                            },
+                        },
+                    },
+                }
+            },
+        } as unknown as ConvexReactClient
+
+        const props = {
+            section: "audit",
+            client,
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            userId: "20",
+            connected: true,
+            catalog: { serverId: "2", channels: [], roles: [] },
+            catalogLoading: false,
+            catalogError: false,
+            refreshCatalog: () => {},
+            sectionHref: () => "/",
+            openSection: () => {},
+        } satisfies SectionProps
+
+        const ui = render(createElement(AuditLogSection, props))
+
+        // Unmask Page 1 and open the Case 12 drawer
+        await act(async () => {
+            fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+        })
+        checkPassNo = 1
+        await act(async () => {
+            emitAccess({
+                serverId: "2",
+                roleConfigured: true,
+                check: {
+                    state: "passed",
+                    requestedAt: Date.now(),
+                    checkedAt: Date.now(),
+                    validUntil: Date.now() + 120_000,
+                },
+            })
+        })
+        await act(async () => {
+            fireEvent.click(ui.getByRole("button", { name: "Case details" }))
+        })
+        assert.ok(ui.getByRole("region", { name: "Case 12 details" }))
+
+        // Click Older to start checking Page 2
+        await act(async () => {
+            fireEvent.click(ui.getByRole("button", { name: "Older" }))
+        })
+
+        if (mode === "refused-on-config-stream") {
+            // Switch to Bot Config (zero cases visible) while the fresh check is pending, then refuse access
+            await act(async () => {
+                fireEvent.click(ui.getByRole("button", { name: "Bot Config" }))
+            })
+            await act(async () => {
+                emitAccess({
+                    serverId: "2",
+                    roleConfigured: true,
+                    check: { state: "refused", requestedAt: Date.now(), checkedAt: Date.now() },
+                })
+            })
+            assert.equal(
+                ui.queryByRole("region", { name: "Case 12 details" }),
+                null,
+                "Case details drawer must close immediately on refusal even on a zero-case stream",
+            )
+            assert.equal(ui.queryByText(/Secret drawer reason/), null)
+        } else {
+            // Mutation rejected -> drawer closed, cache cleared, navigating back to Page 1 keeps Case #12 masked
+            assert.equal(ui.queryByRole("region", { name: "Case 12 details" }), null)
+            assert.ok(ui.getByRole("alert"))
+            await act(async () => {
+                fireEvent.click(ui.getByRole("button", { name: "Newer" }))
+            })
+            assert.equal(ui.queryByText(/Secret case 12 reason/), null)
+            assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
+        }
+        cleanup()
+    }
+})
