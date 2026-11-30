@@ -7,7 +7,6 @@ import { AUDIT_RETENTION_MS, auditChanges, describeChange, operationLabel, recor
 import { RETENTION_PASSES } from "../convex/retention.ts"
 import { backupWriteConfig } from "../convex/backupWrites.ts"
 import { convexBackend } from "./convex-backend.ts"
-import { botCall } from "./bot-service.ts"
 
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"] as const
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
@@ -85,16 +84,7 @@ test("Website and command setting changes record who changed what, newest first,
         expectedConfigRevision: 0,
         requestId: "00000000-0000-4000-8000-000000000001",
     })
-    const executed = await botCall(t, "/dashboard-configuration/execute", {
-        serverId: "10",
-        originServerId: "10",
-        jobId: job.jobId,
-        actorId: "20",
-        managerAuthorized: true,
-        observedAt: now,
-        actor: manager,
-    })
-    assert.equal(executed.status, 200)
+    assert.equal(job.applied, true)
     const create = {
         serverId: "10",
         messageId: "1000",
@@ -879,16 +869,7 @@ test("Saving identical settings records no redundant audit entry while explicit 
         expectedConfigRevision: 0,
         requestId: "00000000-0000-4000-8000-000000000099",
     })
-    const executed = await botCall(t, "/dashboard-configuration/execute", {
-        serverId: "10",
-        originServerId: "10",
-        jobId: job.jobId,
-        actorId: "20",
-        managerAuthorized: true,
-        observedAt: now,
-        actor: manager,
-    })
-    assert.equal(executed.status, 200)
+    assert.equal(job.applied, true)
     assert.equal((await page()).entries.length, 0)
 
     // Unchanged role settings also record no audit entry

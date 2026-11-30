@@ -8,6 +8,7 @@ import {
     AnalyticsRecordRequest,
     AnalyticsSettingsRequest,
     AnalyticsSummaryRequest,
+    type AnalyticsManageResult,
     type AnalyticsRecordResult,
     type AnalyticsSettings,
     type AnalyticsSummary,
@@ -15,9 +16,10 @@ import {
 import type { DashboardAnalyticsSnapshot, DashboardSaveResult } from "../dashboard-contracts.js"
 import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
 import { auditChanges, describeChange, recordAudit } from "./auditLog.ts"
+import { validExpectedBase } from "./configurationMerge.ts"
+import { markRuntimeReload } from "./configurationReload.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { decode, fail, isId, type AuditActor } from "./validation.ts"
-import { ringWork } from "./workSignal.ts"
 import {
     addHours,
     analyticsRecord,
@@ -91,24 +93,36 @@ export async function writeAnalyticsEnabled(
     actor: AuditActor,
     enabled: boolean,
     expectedRevision?: number,
+    rawExpectedBase?: unknown,
 ): Promise<DashboardSaveResult> {
     const old = await readAnalyticsSettings(ctx, serverId),
-        revision = old?.revision ?? 0
-    if (expectedRevision !== undefined && expectedRevision !== revision)
-        return { saved: false, conflict: true, revision }
-    if (old?.enabled === enabled || (!old && enabled)) return { saved: true, revision }
-    // The bot learns a change from chat or a restore as it makes it. A website change wakes the bot's dashboard pass, which reads it
+        revision = old?.revision ?? 0,
+        currentEnabled = old?.enabled ?? true
+    let mergedFromRevision: number | undefined
+    if (expectedRevision !== undefined && expectedRevision !== revision) {
+        const expectedBase = validExpectedBase(rawExpectedBase)
+        if (!expectedBase || expectedBase.enabled !== currentEnabled)
+            return {
+                saved: false,
+                conflict: true,
+                revision,
+                conflicts: [{ key: "enabled", currentValue: currentEnabled }],
+            }
+        mergedFromRevision = expectedRevision
+    }
+    if (currentEnabled === enabled)
+        return { saved: true, revision, ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}) }
+    // The bot learns a change from chat or a restore as it makes it. A website change wakes the bot's reload pass
     const website = actor.source === "website"
     const next = {
         enabled,
         revision: revision + 1,
         updatedAt: Date.now(),
         updatedBy: actor.userId,
-        ...(website ? { reloadDue: true as const } : {}),
     }
     if (old) await ctx.db.patch(old._id, next)
     else await ctx.db.insert("analyticsSettings", { serverId, ...next })
-    if (website) await ringWork(ctx)
+    if (website) await markRuntimeReload(ctx, serverId, "analytics")
     await recordAudit(ctx, serverId, actor, {
         kind: "setting",
         feature: "analytics",
@@ -116,34 +130,41 @@ export async function writeAnalyticsEnabled(
         summary: describeChange({ enabled: !enabled }, { enabled }),
         changes: auditChanges({ enabled: !enabled }, { enabled }),
     })
-    return { saved: true, revision: next.revision }
+    return {
+        saved: true,
+        revision: next.revision,
+        ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
+    }
 }
 
 export const settings = serviceQuery({
     args: { request: v.any() },
-    handler: async (ctx, { request }): Promise<AnalyticsSettings> => ({
-        enabled: await enabledFor(ctx, decode(AnalyticsSettingsRequest, request).serverId),
-    }),
+    handler: async (ctx, { request }): Promise<AnalyticsSettings> => {
+        const row = await readAnalyticsSettings(ctx, decode(AnalyticsSettingsRequest, request).serverId)
+        return { enabled: row?.enabled ?? true, revision: row?.revision ?? 0 }
+    },
 })
 
 // managerAuthorized is the bot's fresh Manage community read, and the contract allows only true
 export const manage = serviceMutation({
     args: { request: v.any() },
-    handler: async (ctx, { request }): Promise<AnalyticsSettings> => {
+    handler: async (ctx, { request }): Promise<AnalyticsManageResult> => {
         const input = decode(AnalyticsManageRequest, request)
-        await writeAnalyticsEnabled(ctx, input.serverId, { userId: input.actorId, source: "command" }, input.enabled)
-        return { enabled: input.enabled }
-    },
-})
-
-// The bot's dashboard pass reads the switch the website changed and marks it read, so the running bot applies it at once
-export const reloaded = serviceMutation({
-    args: { request: v.any() },
-    handler: async (ctx, { request }): Promise<AnalyticsSettings> => {
-        const serverId = decode(AnalyticsSettingsRequest, request).serverId,
-            row = await readAnalyticsSettings(ctx, serverId)
-        if (row?.reloadDue) await ctx.db.patch(row._id, { reloadDue: undefined })
-        return { enabled: row?.enabled ?? true }
+        const result = await writeAnalyticsEnabled(
+            ctx,
+            input.serverId,
+            { userId: input.actorId, source: "command" },
+            input.enabled,
+            input.expectedRevision,
+        )
+        if (!result.saved)
+            return {
+                saved: false,
+                conflict: true,
+                enabled: await enabledFor(ctx, input.serverId),
+                revision: result.revision,
+            }
+        return { saved: true, enabled: input.enabled, revision: result.revision }
     },
 })
 
@@ -295,7 +316,13 @@ export const dashboard = query({
     },
 })
 
-const saveArgs = { sessionToken: v.string(), serverId: v.string(), expectedRevision: v.number(), enabled: v.boolean() }
+const saveArgs = {
+    sessionToken: v.string(),
+    serverId: v.string(),
+    expectedRevision: v.number(),
+    enabled: v.boolean(),
+    expectedBase: v.optional(v.any()),
+}
 export const applyDashboard = internalMutation({
     args: { ...saveArgs, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<DashboardSaveResult> => {
@@ -309,6 +336,7 @@ export const applyDashboard = internalMutation({
             { userId: stored.userId, name: stored.userName, source: "website" },
             input.enabled,
             input.expectedRevision,
+            input.expectedBase,
         )
     },
 })

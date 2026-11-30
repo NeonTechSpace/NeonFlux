@@ -90,6 +90,7 @@ import * as boards from "./boards.ts"
 import * as metadataLogs from "./metadataLogs.ts"
 import * as metadataLogsWorkModule from "./metadataLogsWork.ts"
 import * as analytics from "./analytics.ts"
+import * as configurationReload from "./configurationReload.ts"
 import * as backup from "./backup.ts"
 import * as serverExport from "./serverExport.ts"
 import * as structure from "./structure.ts"
@@ -566,7 +567,8 @@ export const analyticsSettings = botQuery(4096, analytics.settings)
 export const analyticsSummary = botQuery(4096, analytics.summary)
 export const analyticsManage = botMutation(4096, analytics.manage)
 export const analyticsRecord = botMutation(65536, analytics.record)
-export const analyticsReloaded = botMutation(4096, analytics.reloaded)
+export const runtimeReloadPending = botQuery(4096, configurationReload.pending)
+export const runtimeReloadAck = botMutation(4096, configurationReload.ack)
 
 export const backupSnapshotPage = botQuery(8192, backup.snapshotPage)
 export const backupQuery = botQuery(262144, backup.query)

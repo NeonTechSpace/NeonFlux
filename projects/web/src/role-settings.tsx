@@ -1,6 +1,6 @@
 import { isId, isName } from "@neonflux/contracts/common"
 import type { ConvexReactClient } from "convex/react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import {
     ROLES_AUTOROLES,
@@ -21,7 +21,7 @@ import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { JobStatus } from "./job-status"
 import { FormInputError, SettingsForm } from "./settings-form"
-import type { FormSaveResult, FormValues } from "./settings-form"
+import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { MessageBuilder } from "./message-builder"
 import { validateMessage } from "./message-content"
@@ -34,6 +34,7 @@ interface Props {
     sessionToken: string
     client: ConvexReactClient
     connected: boolean
+    fresh?: boolean | undefined
     catalog?: DashboardCatalog | undefined
     catalogLoading?: boolean | undefined
     catalogError?: boolean | undefined
@@ -41,7 +42,7 @@ interface Props {
 /** Reaction roles, autorole and verification share one live view of the server's role settings */
 export function RolesSection(props: SectionProps & { section: RoleSection }) {
     const { client, sessionToken, serverId } = props,
-        { data: remote, error } = useLiveQuery(client, dashboardApi.roles, { sessionToken, serverId })
+        { data: remote, error, fresh } = useLiveQuery(client, dashboardApi.roles, { sessionToken, serverId })
     return (
         <>
             {error && (
@@ -57,6 +58,7 @@ export function RolesSection(props: SectionProps & { section: RoleSection }) {
                     sessionToken={sessionToken}
                     client={client}
                     connected={props.connected && !error}
+                    fresh={fresh}
                     catalog={props.catalog}
                     catalogLoading={props.catalogLoading}
                     catalogError={props.catalogError}
@@ -110,23 +112,41 @@ function parseReservations(text: string): RoleReservation[] {
         return { userId, roleIds }
     })
 }
+function parseSectionSettings(values: FormValues, section: RoleSection) {
+    return section === "reaction"
+        ? { panelsEnabled: Boolean(values.enabled) }
+        : section === "autorole"
+          ? {
+                autoroleEnabled: Boolean(values.enabled),
+                humansOnly: Boolean(values.humansOnly),
+                autoroleIds: parseIds(String(values.roleIds), ROLES_AUTOROLES),
+                reservations: parseReservations(String(values.reservations)),
+            }
+          : { verificationEnabled: Boolean(values.enabled), advancedVerificationEnabled: Boolean(values.advanced) }
+}
+const roleFieldMap: Record<RoleSection, Record<string, string>> = {
+    reaction: { enabled: "panelsEnabled" },
+    autorole: {
+        enabled: "autoroleEnabled",
+        humansOnly: "humansOnly",
+        roleIds: "autoroleIds",
+        reservations: "reservations",
+    },
+    verification: { enabled: "verificationEnabled", advanced: "advancedVerificationEnabled" },
+}
 function settingsPatch(
     draft: FormValues,
-    settings: RolesSettings,
     section: RoleSection,
-): Extract<DashboardRoleOperation, { type: "settings" }>["patch"] {
-    const proposed = {
-        ...(section === "reaction"
-            ? { panelsEnabled: Boolean(draft.enabled) }
-            : section === "autorole"
-              ? {
-                    autoroleEnabled: Boolean(draft.enabled),
-                    humansOnly: Boolean(draft.humansOnly),
-                    autoroleIds: parseIds(String(draft.roleIds), ROLES_AUTOROLES),
-                    reservations: parseReservations(String(draft.reservations)),
-                }
-              : { verificationEnabled: Boolean(draft.enabled), advancedVerificationEnabled: Boolean(draft.advanced) }),
-    }
+    meta: FormSaveMeta,
+): {
+    patch: Extract<DashboardRoleOperation, { type: "settings" }>["patch"]
+    expectedBase: Record<string, unknown>
+} {
+    const proposed = parseSectionSettings(draft, section)
+    const base = parseSectionSettings(meta.baseValues, section)
+    const allowed = new Set(
+        [...meta.dirtyKeys].map((key) => roleFieldMap[section][key]).filter((key): key is string => Boolean(key)),
+    )
     if (
         "autoroleIds" in proposed &&
         new Set([
@@ -135,15 +155,14 @@ function settingsPatch(
         ]).size > 1000
     )
         throw new FormInputError("Choose up to one thousand distinct roles across defaults and reservations")
-    const patch = Object.fromEntries(
-        Object.entries(proposed).filter(
-            ([key, value]) =>
-                JSON.stringify(value) !==
-                JSON.stringify(settings[key as keyof RolesSettings] ?? (key === "reservations" ? [] : false)),
-        ),
+    const entries = Object.entries(proposed).filter(
+        ([key, value]) =>
+            allowed.has(key) && JSON.stringify(value) !== JSON.stringify((base as Record<string, unknown>)[key]),
     )
-    if (!Object.keys(patch).length) throw new FormInputError("These values match the current settings")
-    return patch
+    if (!entries.length) throw new FormInputError("These values match the current settings")
+    const patch = Object.fromEntries(entries) as Extract<DashboardRoleOperation, { type: "settings" }>["patch"]
+    const expectedBase = Object.fromEntries(entries.map(([key]) => [key, (base as Record<string, unknown>)[key]]))
+    return { patch, expectedBase }
 }
 const newMapping = (): RolesMapping => ({ emoji: "✅", roleId: "", prerequisiteRoleIds: [], exclusionRoleIds: [] })
 /** A reaction panel posted at its current revision changes under its posted message */
@@ -160,20 +179,35 @@ function panelValues(panel?: RolesPanel): FormValues {
         content: JSON.stringify(panel?.published?.content ?? { content: "" }),
     }
 }
-function panelPatch(draft: FormValues, panel: RolesPanel, section: RoleSection) {
+function panelPatch(draft: FormValues, panel: RolesPanel, section: RoleSection, meta: FormSaveMeta) {
     const mappings = parseMappings(String(draft.mappings), section)
+    const baseMappings = JSON.parse(String(meta.baseValues.mappings)) as RolesMapping[]
     const patch: { enabled?: boolean; exclusive?: boolean; mappings?: RolesMapping[] } = {}
-    if (Boolean(draft.enabled) !== panel.enabled) patch.enabled = Boolean(draft.enabled)
-    if (Boolean(draft.exclusive) !== panel.exclusive) patch.exclusive = Boolean(draft.exclusive)
-    if (JSON.stringify(mappings) !== JSON.stringify(panel.mappings)) patch.mappings = mappings
-    if (!Object.keys(patch).length) patch.enabled = panel.enabled
-    return patch
+    const expectedBase: Record<string, unknown> = {}
+    if (meta.dirtyKeys.has("enabled") && Boolean(draft.enabled) !== Boolean(meta.baseValues.enabled)) {
+        patch.enabled = Boolean(draft.enabled)
+        expectedBase.enabled = Boolean(meta.baseValues.enabled)
+    }
+    if (meta.dirtyKeys.has("exclusive") && Boolean(draft.exclusive) !== Boolean(meta.baseValues.exclusive)) {
+        patch.exclusive = Boolean(draft.exclusive)
+        expectedBase.exclusive = Boolean(meta.baseValues.exclusive)
+    }
+    if (meta.dirtyKeys.has("mappings") && JSON.stringify(mappings) !== JSON.stringify(baseMappings)) {
+        patch.mappings = mappings
+        expectedBase.mappings = baseMappings
+    }
+    if (!Object.keys(patch).length) {
+        patch.enabled = panel.enabled
+        expectedBase.enabled = Boolean(meta.baseValues.enabled)
+    }
+    return { patch, expectedBase }
 }
 
 export function RoleSettings(props: Props) {
-    const { section, remote, sessionToken, client, connected } = props
+    const { section, remote, sessionToken, client, connected, fresh = true } = props
     const scope = useDraftScope(),
         drafts = useDraftVersion()
+    const requestRef = useRef<{ key: string; id: string } | undefined>(undefined)
     const { settings, panels: livePanels, revision, jobs } = remote.roles
     const [remembered, setRemembered] = useState({ source: livePanels, drafts, panels: livePanels })
     const currentNames = new Set(livePanels.map((panel) => panel.name))
@@ -193,16 +227,29 @@ export function RoleSettings(props: Props) {
         operation: DashboardRoleOperation,
         expectedRevision: number,
         publication?: { channelId: string; content: PublishingContent; edit?: true },
+        expectedBase?: Record<string, unknown>,
     ): Promise<FormSaveResult> {
+        const key = JSON.stringify({ section, expectedRevision, operation, publication: publication ?? null })
+        if (requestRef.current?.key !== key) requestRef.current = { key, id: crypto.randomUUID() }
+        const requestId = requestRef.current.id
         const result = await client.action(dashboardApi.queueRole, {
             sessionToken,
             serverId: remote.serverId,
             section,
+            requestId,
             expectedRevision,
             operation,
+            ...(expectedBase && Object.keys(expectedBase).length ? { expectedBase } : {}),
             ...(publication ? { publication } : {}),
         })
-        if (result.conflict) return { saved: false, conflict: true, revision: result.revision }
+        requestRef.current = undefined
+        if (result.conflict)
+            return {
+                saved: false,
+                conflict: true,
+                revision: result.revision,
+                ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+            }
         if (!result.queued || !result.jobId) throw new Error("Change not queued")
         return { queued: true, jobId: result.jobId, revision: result.revision }
     }
@@ -237,12 +284,14 @@ export function RoleSettings(props: Props) {
                 }
                 snapshot={{ revision, values }}
                 connected={connected}
+                fresh={fresh}
                 jobs={jobs}
                 resetAfterApplied
                 submitLabel="Request change"
-                save={(draft, expectedRevision) =>
-                    queue({ type: "settings", patch: settingsPatch(draft, settings, section) }, expectedRevision)
-                }
+                save={(draft, expectedRevision, meta) => {
+                    const { patch, expectedBase } = settingsPatch(draft, section, meta)
+                    return queue({ type: "settings", patch }, expectedRevision, undefined, expectedBase)
+                }}
                 fields={(draft, edit, disabled) => (
                     <>
                         <label>
@@ -350,13 +399,28 @@ export function RoleSettings(props: Props) {
                                           ? `Published in ${props.catalog?.channels.find((channel) => channel.id === panel.published!.channelId)?.name ?? `channel ${panel.published.channelId}`}. ${postedInPlace(panel) ? "Changes apply to this message, and reactions whose role is unchanged stay" : "A change waits for a new panel message"}${panel.published.pendingClear?.length ? `. Reactions to update: ${panel.published.pendingClear.join(" ")}` : ""}`
                                           : "Configured but not yet published. Choose a channel and request publication to make this panel available"
                                 }
-                                snapshot={{ revision, values: panelValues(panel) }}
+                                snapshot={{
+                                    revision,
+                                    values: panelValues(panel),
+                                    context: {
+                                        panelRevision: panel.revision,
+                                        withdrawing: panel.withdrawing,
+                                        published: panel.published
+                                            ? {
+                                                  revision: panel.published.revision,
+                                                  channelId: panel.published.channelId,
+                                                  messageId: panel.published.messageId,
+                                              }
+                                            : null,
+                                    },
+                                }}
                                 connected={connected && !panel.withdrawing && !missingNames.has(panel.name)}
+                                fresh={fresh}
                                 jobs={jobs}
                                 resetAfterApplied
                                 submitLabel="Request panel change"
-                                save={(draft, expectedRevision) => {
-                                    const patch = panelPatch(draft, panel, section),
+                                save={(draft, expectedRevision, meta) => {
+                                    const { patch, expectedBase } = panelPatch(draft, panel, section, meta),
                                         posted = postedInPlace(panel),
                                         choice = posted ? String(draft.message) : "new"
                                     if (posted && choice !== "new" && patch.exclusive === true && !panel.exclusive)
@@ -379,6 +443,7 @@ export function RoleSettings(props: Props) {
                                             : publication(
                                                   posted && choice === "new" ? { ...draft, publish: true } : draft,
                                               ),
+                                        expectedBase,
                                     )
                                 }}
                                 fields={(draft, edit, disabled) => (
@@ -404,6 +469,7 @@ export function RoleSettings(props: Props) {
                             description="Configure the role mapping and optionally publish it to a channel. Publication waits for the running bot's fresh native checks"
                             snapshot={{ revision, values: panelValues() }}
                             connected={connected}
+                            fresh={fresh}
                             jobs={jobs}
                             resetAfterApplied
                             submitLabel="Create panel"

@@ -25,11 +25,13 @@ type LogSettingsQueue = (
     operation: DashboardMetadataOperation,
     expectedConfigRevision: number,
     requestId: string,
+    expectedBase?: Record<string, unknown>,
 ) => Promise<DashboardMetadataQueueResult>
 export interface LogSettingsProps {
     remote: DashboardMetadataSnapshot
     queue: LogSettingsQueue
     connected: boolean
+    fresh?: boolean | undefined
     catalog?: DashboardCatalog | undefined
     catalogLoading?: boolean | undefined
     catalogError?: boolean | undefined
@@ -173,16 +175,20 @@ function DestinationFields({
             <label>
                 {label} owner ID
                 <input
-                    required
+                    required={!props.defaultOwnerId}
                     inputMode="numeric"
                     pattern="[1-9][0-9]{0,18}"
                     maxLength={19}
+                    placeholder={props.defaultOwnerId}
                     value={String(values.ownerId)}
                     disabled={disabled}
                     onChange={(event) => edit("ownerId", event.target.value)}
                 />
             </label>
             <p className="field-help">
+                {props.defaultOwnerId && !values.ownerId
+                    ? `Leave blank to use server owner ${props.defaultOwnerId}, or enter another Administrator's ID. `
+                    : ""}
                 Use the ID of a current server Owner or Administrator with access to this destination. The running bot
                 checks the owner and its own permissions before applying the route
             </p>
@@ -207,7 +213,11 @@ export function LogsSection({
     catalogLoading,
     catalogError,
 }: SectionProps) {
-    const { data: remote, error } = useLiveQuery(client, dashboardApi.metadataSnapshot, { sessionToken, serverId })
+    const {
+        data: remote,
+        error,
+        fresh,
+    } = useLiveQuery(client, dashboardApi.metadataSnapshot, { sessionToken, serverId })
     return (
         <>
             {error && (
@@ -224,17 +234,19 @@ export function LogsSection({
                 <LogSettings
                     remote={remote}
                     connected={connected && !error}
+                    fresh={fresh}
                     catalog={catalog}
                     catalogLoading={catalogLoading}
                     catalogError={catalogError}
                     defaultOwnerId={catalog?.ownerId}
-                    queue={(operation, expectedConfigRevision, requestId) =>
+                    queue={(operation, expectedConfigRevision, requestId, expectedBase) =>
                         client.action(dashboardApi.queueMetadata, {
                             sessionToken,
                             serverId,
                             requestId,
                             expectedConfigRevision,
                             operation,
+                            ...(expectedBase ? { expectedBase } : {}),
                         })
                     }
                 />
@@ -245,7 +257,7 @@ export function LogsSection({
 export function LogSettings(props: LogSettingsProps) {
     const { settings, jobs } = props.remote
     const { configRevision: revision } = settings
-    const common = { connected: props.connected, jobs, queue: props.queue }
+    const common = { connected: props.connected, fresh: props.fresh ?? true, jobs, queue: props.queue }
     const picker = {
         options: messageChannels(props.catalog),
         loading: props.catalogLoading,
@@ -265,6 +277,7 @@ export function LogSettings(props: LogSettingsProps) {
                     expectedRevision: settings.revision,
                     enabled: Boolean(values.enabled),
                 })}
+                expectedBase={(meta) => ({ enabled: Boolean(meta.baseValues.enabled) })}
                 fields={(values, edit, disabled) => (
                     <>
                         <label>
@@ -294,6 +307,7 @@ export function LogSettings(props: LogSettingsProps) {
                     expectedRevision: settings.revision,
                     enabled: Boolean(values.webhookPosts),
                 })}
+                expectedBase={(meta) => ({ webhookPosts: Boolean(meta.baseValues.webhookPosts) })}
                 fields={(values, edit, disabled) => (
                     <>
                         <label>
@@ -335,6 +349,11 @@ export function LogSettings(props: LogSettingsProps) {
                             ? []
                             : idsValue(values.messageChannelIds, METADATA_CHANNEL_LIMIT, "channels"),
                     excludedChannelIds: idsValue(values.excludedChannelIds, METADATA_CHANNEL_LIMIT, "channels"),
+                })}
+                expectedBase={(meta) => ({
+                    allChannels: meta.baseValues.scope === "all",
+                    messageChannelIds: JSON.parse(String(meta.baseValues.messageChannelIds)) as string[],
+                    excludedChannelIds: JSON.parse(String(meta.baseValues.excludedChannelIds)) as string[],
                 })}
                 fields={(values, edit, disabled) => (
                     <>
@@ -384,7 +403,7 @@ export function LogSettings(props: LogSettingsProps) {
                 const values: FormValues = {
                     mode: route?.enabled ? "channel" : "disabled",
                     channelId: route?.channelId ?? "",
-                    ownerId: route?.ownerId ?? props.defaultOwnerId ?? "",
+                    ownerId: route?.ownerId ?? "",
                 }
                 return (
                     <div className="role-section" key={category}>
@@ -403,9 +422,17 @@ export function LogSettings(props: LogSettingsProps) {
                                           expectedRevision: route?.revision ?? 1,
                                           enabled: true,
                                           channelId: idValue(values.channelId, "destination channel"),
-                                          ownerId: idValue(values.ownerId, "owner ID"),
+                                          ownerId: idValue(
+                                              String(values.ownerId).trim() || props.defaultOwnerId || "",
+                                              "owner ID",
+                                          ),
                                       }
                             }
+                            expectedBase={(meta) => ({
+                                enabled: meta.baseValues.mode === "channel",
+                                channelId: meta.baseValues.channelId ? String(meta.baseValues.channelId) : null,
+                                ownerId: meta.baseValues.ownerId ? String(meta.baseValues.ownerId) : null,
+                            })}
                             fields={(values, edit, disabled) => (
                                 <>
                                     <p className="field-help">
@@ -471,7 +498,7 @@ export function LogSettings(props: LogSettingsProps) {
                                         const values: FormValues = {
                                             mode: !override ? "inherit" : override.enabled ? "channel" : "disabled",
                                             channelId: override?.channelId ?? "",
-                                            ownerId: override?.ownerId ?? props.defaultOwnerId ?? "",
+                                            ownerId: override?.ownerId ?? "",
                                         }
                                         const auditAction = eventType.startsWith("audit-entry:")
                                         return (
@@ -505,9 +532,23 @@ export function LogSettings(props: LogSettingsProps) {
                                                                     values.channelId,
                                                                     "destination channel",
                                                                 ),
-                                                                ownerId: idValue(values.ownerId, "owner ID"),
+                                                                ownerId: idValue(
+                                                                    String(values.ownerId).trim() ||
+                                                                        props.defaultOwnerId ||
+                                                                        "",
+                                                                    "owner ID",
+                                                                ),
                                                             }
                                                 }
+                                                expectedBase={(meta) => ({
+                                                    mode: String(meta.baseValues.mode),
+                                                    channelId: meta.baseValues.channelId
+                                                        ? String(meta.baseValues.channelId)
+                                                        : null,
+                                                    ownerId: meta.baseValues.ownerId
+                                                        ? String(meta.baseValues.ownerId)
+                                                        : null,
+                                                })}
                                                 fields={(values, edit, disabled) => (
                                                     <>
                                                         <p className="field-help">

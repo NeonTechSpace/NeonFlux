@@ -188,7 +188,8 @@ test("a website nickname change reaches the bot, which applies it natively and r
         revision: 2,
         result: { state: "failed", nickname: null, at: f.now(), error: missingNicknamePermission },
     })
-    // A chat change made before the website change cannot overwrite it
-    await f.reject(f.store.setNickname("20", "Older", f.now() - 1), BackendRequestError, 409)
+    // A chat change based on a stale revision cannot overwrite a newer website change, while a fresh revision succeeds regardless of wall-clock skew
+    await f.reject(f.store.setNickname("20", "Older", f.now() - 1, 1), BackendRequestError, 409)
+    assert.deepEqual(await f.run(f.store.setNickname("20", "Newer", f.now() - 1, 2)), { revision: 3 })
     assert.deepEqual(await botPass(f), [])
 })

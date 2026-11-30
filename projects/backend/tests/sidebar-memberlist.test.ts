@@ -206,8 +206,21 @@ test("A dashboard link change is claimed before native work and names the channe
     const claim = await f.post("/dashboard-configuration/claim", request(current))
     assert.equal(claim.job.state, "queued")
     assert.equal(claim.channelId, "50")
-    // A change made in chat after the request was queued turns the request into a conflict before anything is deleted
-    await f.chat("/sidebar/manage", { type: "set", name: "Settings" })
+    assert.equal(typeof claim.claimToken, "string")
+    // While the job is active and claimed, an overlapping chat change is rejected and a second claim gets no token
+    await f.chat("/sidebar/manage", { type: "set", name: "Settings" }, 409)
+    const duplicateClaim = await f.post("/dashboard-configuration/claim", request(current))
+    assert.equal(duplicateClaim.job.state, "queued")
+    assert.equal("claimToken" in duplicateClaim, false)
+    assert.equal("channelId" in duplicateClaim, false)
+    // A revision bump after queueing turns the request into a conflict before anything is deleted
+    await f.t.run(async (ctx) => {
+        const rev = await ctx.db
+            .query("serverConfigurationRevisions")
+            .withIndex("by_family", (q) => q.eq("serverId", "10").eq("family", "sidebar"))
+            .unique()
+        if (rev) await ctx.db.patch(rev._id, { revision: rev.revision + 1 })
+    })
     const outdated = await f.post("/dashboard-configuration/claim", request(current))
     assert.equal(outdated.job.state, "conflict")
     assert.equal("channelId" in outdated, false)
@@ -231,10 +244,8 @@ test("A request that DEFCON 1 forbids is refused at its claim, before any native
         expectedConfigRevision: await f.revision("sidebar"),
         requestId: "00000000-0000-4000-8000-000000000778",
     } as never)
-    assert.equal(
-        (await f.post("/dashboard-configuration/claim", { serverId: "10", jobId: queued.jobId })).job.state,
-        "queued",
-    )
+    const claimed = await f.post("/dashboard-configuration/claim", { serverId: "10", jobId: queued.jobId })
+    assert.equal(claimed.job.state, "queued")
     await f.t.run(async (ctx) => {
         await ctx.db.insert("moderationSettings", {
             serverId: "10",
@@ -251,6 +262,7 @@ test("A request that DEFCON 1 forbids is refused at its claim, before any native
             serverId: "10",
             originServerId: "10",
             jobId: queued.jobId,
+            claimToken: claimed.claimToken,
             actorId: "20",
             managerAuthorized: true,
             observedAt: clock,

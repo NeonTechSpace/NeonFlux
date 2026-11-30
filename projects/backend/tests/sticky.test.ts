@@ -184,6 +184,7 @@ test("Dashboard sticky changes store the same settings as chat commands", async 
             expectedConfigRevision: (await snapshot()).configRevision,
             requestId: `00000000-0000-4000-8000-${String(++request).padStart(12, "0")}`,
         })
+        if (job.applied) return { job: { state: "applied" as const } }
         return f.post("/dashboard-configuration/execute", {
             serverId: "10",
             originServerId: "10",

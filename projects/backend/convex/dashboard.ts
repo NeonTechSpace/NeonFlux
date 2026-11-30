@@ -25,7 +25,6 @@ import { memberFeatures, privateDataRole, rolePickerEnabled } from "./memberAcce
 import { writeGeneral } from "./generalSettings.ts"
 import { fail, failedWith } from "./validation.ts"
 import { constantTimeEqual } from "./serviceKey.ts"
-import { ringWork } from "./workSignal.ts"
 
 const ADMISSION_MS = 300000
 // Every dashboard query reads its session row, so each write to it reruns all of that session's live queries.
@@ -654,6 +653,7 @@ const saveArgs = {
     expectedRevision: v.number(),
     prefix: v.string(),
     replyStyle: v.optional(v.union(v.literal("embed"), v.literal("text"))),
+    expectedBase: v.optional(v.any()),
 }
 export const apply = internalMutation({
     args: { ...saveArgs, identity: renewalIdentity },
@@ -668,6 +668,7 @@ export const apply = internalMutation({
             { userId: stored.userId, name: stored.userName, source: "website" },
             { prefix: args.prefix, replyStyle: args.replyStyle },
             args.expectedRevision,
+            args.expectedBase,
         )
         if (result.saved && result.revision !== args.expectedRevision) {
             await admitMetadata(
@@ -688,8 +689,7 @@ export const apply = internalMutation({
                     true,
                 ),
             )
-            // The settings log record waits for the bot
-            await ringWork(ctx)
+            // writeGeneral already marks serverRuntimeReloads and rings the work signal for both cache reload and settings log delivery
         }
         return result
     },

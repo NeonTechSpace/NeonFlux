@@ -506,7 +506,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     nickname,
                     (await configurationRevision(ctx, serverId, "nickname")) + 1,
                 )
-                await bumpConfigurationRevision(ctx, serverId, "nickname", { kind: "dashboard", createdAt: now })
+                await bumpConfigurationRevision(ctx, serverId, "nickname")
             }
             break
         }
@@ -673,7 +673,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             break
     }
     const family = item.family === "access" ? item.value.feature : (feature[item.family] ?? undefined)
-    if (family) await bumpConfigurationRevision(ctx, serverId, family, { kind: "dashboard", createdAt: now })
+    if (family) await bumpConfigurationRevision(ctx, serverId, family)
     // A restore confirmed by the owner records each written item in the audit log
     await recordAudit(
         ctx,

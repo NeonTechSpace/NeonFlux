@@ -141,6 +141,7 @@ async function fixture() {
     ) => {
         const job = await queue(family, operation)
         assert(job.jobId)
+        if (job.applied) return { job: { id: job.jobId, state: "applied" as const } }
         const result = await execute(job.jobId, extra)
         assert.equal(result.job.state, "applied")
         return result
@@ -364,17 +365,34 @@ test("Immutable UUID retries, chat and backup drift, session revocation and nati
             expectedConfigRevision: 0,
             requestId: "00000000-0000-4000-8000-111111111111",
         }
-    const queued = await f.t.action(api.dashboardConfiguration.queue, input)
-    assert(queued.jobId)
-    await f.execute(queued.jobId)
-    assert.equal((await f.t.action(api.dashboardConfiguration.queue, input)).jobId, queued.jobId)
+    // Pure-DB leveling settings commit directly and still preserve UUID idempotency
+    const committed = await f.t.action(api.dashboardConfiguration.queue, input)
+    assert.equal(committed.applied, true)
+    assert(committed.jobId)
+    assert.equal((await f.t.action(api.dashboardConfiguration.queue, input)).jobId, committed.jobId)
     await assert.rejects(
         f.t.action(api.dashboardConfiguration.queue, {
             ...input,
             operation: { ...operation, patch: { xpPerMessage: 26 } },
         }),
     )
-    const pending = await f.queue("responses", { kind: "custom", operation: { type: "module", enabled: false } })
+    // Bot-routed response job (names a channel) queues and detects chat and backup drift on execute
+    const pending = await f.queue("responses", {
+        kind: "custom",
+        operation: {
+            type: "definition-create",
+            definition: {
+                name: "web",
+                reply: { type: "text", text: "Web" },
+                channelIds: ["50"],
+                roleIds: [],
+                cooldownSeconds: 0,
+                priority: 0,
+                enabled: true,
+            },
+        },
+    })
+    assert.equal(pending.queued, true)
     await f.t.mutation(internal.responses.manage, {
         request: {
             serverId: "10",
@@ -386,8 +404,23 @@ test("Immutable UUID retries, chat and backup drift, session revocation and nati
             operation: { type: "create", name: "chat", reply: { type: "text", text: "Chat" } },
         },
     })
-    assert.equal((await f.execute(pending.jobId!)).job.state, "conflict")
-    const backupPending = await f.queue("responses", { kind: "auto", operation: { type: "module", enabled: false } })
+    assert.equal((await f.execute(pending.jobId!, { references: f.references(["50"]) })).job.state, "conflict")
+    const backupPending = await f.queue("responses", {
+        kind: "custom",
+        operation: {
+            type: "definition-create",
+            definition: {
+                name: "web2",
+                reply: { type: "text", text: "Web2" },
+                channelIds: ["50"],
+                roleIds: [],
+                cooldownSeconds: 0,
+                priority: 0,
+                enabled: true,
+            },
+        },
+    })
+    assert.equal(backupPending.queued, true)
     await f.t.run((ctx) =>
         backupWriteConfig(
             { ctx, serverId: "10", ownerId: "99", key: "backup:synthetic:1", roles: [], now },
@@ -407,7 +440,7 @@ test("Immutable UUID retries, chat and backup drift, session revocation and nati
             },
         ),
     )
-    assert.equal((await f.execute(backupPending.jobId!)).job.state, "conflict")
+    assert.equal((await f.execute(backupPending.jobId!, { references: f.references(["50"]) })).job.state, "conflict")
     const own = await f.queue("events", {
         type: "create",
         name: "owner",

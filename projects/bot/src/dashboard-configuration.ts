@@ -278,7 +278,7 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                           ),
                       )
                     : undefined
-                if (claim && claim.job.state !== "queued") return
+                if (claim && (claim.job.state !== "queued" || !claim.claimToken)) return
                 const voice = yield* prepareVoiceDashboardJob(client, serverId, job)
                 const sidebar = yield* prepareSidebarDashboardJob(client, config, job, claim?.channelId)
                 // The member-list order lives only in Fluxer, so it is applied before the backend records the change
@@ -294,17 +294,19 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                 )
                 const jail = yield* prepareJailDashboardJob(client, serverId, job)
                 const native = voice ?? sidebar ?? alerts ?? lockdown ?? antiNuke ?? jail
-                const result = yield* request(
-                    "/dashboard-configuration/execute",
-                    native?.context ? { ...input, context: native.context } : input,
-                ).pipe(
+                const executePayload = {
+                    ...input,
+                    ...(claim?.claimToken ? { claimToken: claim.claimToken } : {}),
+                    ...(native?.context ? { context: native.context } : {}),
+                }
+                const result = yield* request("/dashboard-configuration/execute", executePayload).pipe(
                     Effect.flatMap(
                         Schema.decodeUnknownEffect(DashboardConfigurationExecuteResult, { onExcessProperty: "error" }),
                     ),
                     Effect.tapError(() => native?.undo ?? Effect.void),
                 )
                 if (voice) yield* finishVoiceDashboardJob(serverId, result.job.state, voice)
-                if (sidebar && result.job.state !== "applied") yield* sidebar.undo
+                else if (native && result.job.state !== "applied") yield* native.undo
                 // Features that keep settings in memory pick up an applied change at once. Alerts reload only for the changes
                 // they read, not for an invite revocation
                 if (

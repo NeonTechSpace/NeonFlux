@@ -39,7 +39,11 @@ export function claimed(
     state: "queued" | "conflict" = "queued",
 ) {
     const { native: _native, ...stored } = job
-    return { job: { ...stored, state }, ...(channelId ? { channelId } : {}) }
+    return {
+        job: { ...stored, state },
+        ...(state === "queued" ? { claimToken: "synthetic-claim-token" } : {}),
+        ...(channelId ? { channelId } : {}),
+    }
 }
 
 const dueMark = Symbol("due")

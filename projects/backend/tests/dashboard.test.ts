@@ -135,32 +135,20 @@ test("Logging dashboard jobs share reactive configuration revisions and emit one
         expectedConfigRevision: 0,
         operation: { type: "module", expectedRevision: 1, enabled: true },
     }
-    const queued = await t.action(api.dashboardMetadata.queue, input)
-    assert(queued.queued)
-    assert.equal((await t.action(api.dashboardMetadata.queue, input)).jobId, queued.jobId)
+    const committed = await t.action(api.dashboardMetadata.queue, input)
+    assert.equal(committed.applied, true)
+    assert(committed.jobId)
+    assert.equal((await t.action(api.dashboardMetadata.queue, input)).jobId, committed.jobId)
     await assert.rejects(
         t.action(api.dashboardMetadata.queue, { ...input, operation: { ...input.operation, enabled: false } }),
     )
-    const request = {
-        serverId: "10",
-        originServerId: "10",
-        jobId: queued.jobId,
-        actorId: "20",
-        managerAuthorized: true,
-        observedAt: Date.now(),
-    }
-    const applied = await t.mutation(internal.dashboardMetadata.execute, { request })
-    assert.equal(applied.job.state, "applied")
-    assert.equal(applied.settings!.configRevision, 1)
     const records = await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
     assert.equal(records.length, 1)
-    assert.deepEqual(records[0]!.event.source, { kind: "dashboard", jobId: queued.jobId, scope: "metadata" })
+    assert.deepEqual(records[0]!.event.source, { kind: "dashboard", jobId: committed.jobId, scope: "metadata" })
     assert.deepEqual(records[0]!.event.actor, { kind: "configuration", userId: "20" })
     assert.deepEqual(records[0]!.event.changedFields, ["enabled"])
     assert.match(records[0]!.presentation!.embed.title, /Settings changed/)
-    assert(!JSON.stringify(applied).includes("synthetic-provider-token"))
-    await t.mutation(internal.dashboardMetadata.execute, { request })
-    assert.equal((await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())).length, 1)
+    assert(!JSON.stringify(committed).includes("synthetic-provider-token"))
     assert.equal((await t.query(api.dashboardMetadata.snapshot, args)).settings.configRevision, 1)
     assert.deepEqual(
         await t.action(api.dashboardMetadata.queue, { ...input, requestId: "00000000-0000-4000-8000-000000000002" }),
@@ -220,11 +208,8 @@ test("Manage community logging configuration keeps route-owner native authority 
         expectedConfigRevision: 1,
         operation: { type: "event-route", eventType: "member-add", expectedRevision: 1, enabled: false },
     })
-    const result = await t.mutation(internal.dashboardMetadata.execute, {
-        request: { ...request, jobId: disabled.jobId },
-    })
-    assert.equal(result.job.state, "applied")
-    assert.equal(result.settings!.eventRoutes[0]!.enabled, false)
+    assert.equal(disabled.applied, true)
+    assert.equal((await t.query(api.dashboardMetadata.snapshot, args)).settings.eventRoutes[0]!.enabled, false)
 })
 
 test("Logging jobs reject chat drift, revoked sessions, foreign scopes and stale native manager proof", async () => {
@@ -235,8 +220,16 @@ test("Logging jobs reject chat drift, revoked sessions, foreign scopes and stale
         ...args,
         requestId: "00000000-0000-4000-8000-000000000005",
         expectedConfigRevision: 0,
-        operation: { type: "module", expectedRevision: 1, enabled: true },
+        operation: {
+            type: "route",
+            category: "membership",
+            expectedRevision: 1,
+            enabled: true,
+            channelId: "50",
+            ownerId: "99",
+        },
     })
+    assert.equal(queued.queued, true)
     const request = {
         serverId: "10",
         originServerId: "10",
@@ -244,6 +237,7 @@ test("Logging jobs reject chat drift, revoked sessions, foreign scopes and stale
         actorId: "20",
         managerAuthorized: true,
         observedAt: Date.now(),
+        recipientOwner: metadataRecipient(),
     }
     await assert.rejects(
         t.mutation(internal.dashboardMetadata.execute, { request: { ...request, observedAt: Date.now() - 60001 } }),
@@ -262,8 +256,16 @@ test("Logging jobs reject chat drift, revoked sessions, foreign scopes and stale
         ...args,
         requestId: "00000000-0000-4000-8000-000000000006",
         expectedConfigRevision: 1,
-        operation: { type: "module", expectedRevision: 2, enabled: true },
+        operation: {
+            type: "route",
+            category: "membership",
+            expectedRevision: 1,
+            enabled: true,
+            channelId: "50",
+            ownerId: "99",
+        },
     })
+    assert.equal(next.queued, true)
     await t.mutation(api.dashboard.logout, { sessionToken: admitted.sessionToken })
     assert.equal(
         (await t.mutation(internal.dashboardMetadata.execute, { request: { ...request, jobId: next.jobId } })).job

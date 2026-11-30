@@ -22,6 +22,7 @@ type ServerIndex<T extends TableNames> = {
 // An index starting with serverId for every table that holds one server's rows. Typechecking fails until a new such table is listed
 export const PURGE_INDEXES = {
     serverConfigurationRevisions: "by_family",
+    serverRuntimeReloads: "by_server",
     dashboardConfigurationJobs: "by_work",
     verificationLinks: "by_member",
     dashboardMessageJobs: "by_work",

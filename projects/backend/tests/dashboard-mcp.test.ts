@@ -244,14 +244,16 @@ test("executes MCP queued configuration jobs through liveGrant and invalidates i
         serverId: "10",
         jobId: queued.jobId,
     })
-    const claimed = (await claimRes.json()) as { job: { state: string } }
+    const claimed = (await claimRes.json()) as { job: { state: string }; claimToken?: string }
     assert.equal(claimRes.status, 200)
     assert.equal(claimed.job.state, "queued")
+    assert.equal(typeof claimed.claimToken, "string")
 
     const execRes = await botCall(backend, "/dashboard-configuration/execute", {
         serverId: "10",
         originServerId: "10",
         jobId: queued.jobId,
+        claimToken: claimed.claimToken,
         actorId: "20",
         actor: manager,
         managerAuthorized: true,

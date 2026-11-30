@@ -88,13 +88,27 @@ test("Website writes that create bot work ring the signal, which shows only a co
     assert.deepEqual(await signal(t), { version: 1 })
     assert.deepEqual(await save(0, "$"), { saved: false, conflict: true, revision: 1 })
     assert.deepEqual(await signal(t), { version: 1 })
-    // A queued dashboard job rings once. Repeating the same request queues nothing new
+    // A queued bot-routed dashboard job rings once. Repeating the same request queues nothing new
     const queue = () =>
         t.mutation(makeFunctionReference<"mutation">("dashboardConfiguration:enqueue"), {
             sessionToken,
             serverId: "10",
             family: "responses",
-            operation: { kind: "custom", operation: { type: "module", enabled: true } },
+            operation: {
+                kind: "custom",
+                operation: {
+                    type: "definition-create",
+                    definition: {
+                        name: "hello",
+                        reply: { type: "text", text: "Hi" },
+                        channelIds: ["50"],
+                        roleIds: [],
+                        cooldownSeconds: 0,
+                        priority: 0,
+                        enabled: true,
+                    },
+                },
+            },
             expectedConfigRevision: 0,
             requestId: "00000000-0000-4000-8000-000000000001",
             identity,

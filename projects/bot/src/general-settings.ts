@@ -46,7 +46,7 @@ export function createGeneralSettingsStore(backend: BackendConfig, serverId: str
                 Effect.flatMap(Schema.decodeUnknownEffect(nickname)),
                 Effect.map((value): GeneralNickname => value.nickname),
             ),
-        setNickname: (actorId: string, value: string | null, createdAt: number) =>
+        setNickname: (actorId: string, value: string | null, createdAt: number, expectedRevision?: number) =>
             request("/general/nickname", {
                 serverId,
                 originServerId: serverId,
@@ -54,6 +54,7 @@ export function createGeneralSettingsStore(backend: BackendConfig, serverId: str
                 managerAuthorized: true,
                 createdAt,
                 nickname: value,
+                ...(expectedRevision !== undefined ? { expectedRevision } : {}),
             } satisfies GeneralNicknameRequest).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(GeneralNicknameSetResult)),
             ),
@@ -364,8 +365,9 @@ export function handleNicknameCommand(
             return
         }
         const value = verb === "set" ? name! : null
+        const current = yield* store.nickname()
         const saved = yield* store
-            .setNickname(context.message.author.id, value, yield* sourceTimestamp(context.message))
+            .setNickname(context.message.author.id, value, yield* sourceTimestamp(context.message), current.revision)
             .pipe(
                 Effect.map((saved) => saved.revision),
                 Effect.catchIf(

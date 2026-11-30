@@ -1,7 +1,10 @@
 import type { BackupConfigFamily } from "@neonflux/contracts/backup"
 import type { DashboardConfigurationFamily } from "@neonflux/contracts/dashboard"
+import { RuntimeReloadAckResult, RuntimeReloadPendingResult } from "@neonflux/contracts/service"
 import type { Client } from "@neontechspace/fluxerly/effect"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
+import { createBackendRequest } from "./backend-http.ts"
+import type { BotConfig } from "./config.ts"
 import { alertRuntimes } from "./alerts-worker.ts"
 import { analyticsRuntimes } from "./analytics-worker.ts"
 import { antiNukeRuntimes } from "./antinuke-worker.ts"
@@ -76,6 +79,7 @@ export function reloadServerRuntime(
             return Effect.sync(() => {
                 moderationRechecks.get(serverId)?.()
                 responsesRechecks.get(serverId)?.()
+                forgetEventCards(client, serverId)
             }).pipe(Effect.andThen(levelingRechecks.get(serverId)?.() ?? Effect.void))
         // The newcomer checklist is kept in memory too, so it is read again
         case "onboarding":
@@ -102,4 +106,26 @@ export function reloadServerRuntime(
         default:
             return Effect.void
     }
+}
+
+/**
+ * The dashboard worker's unified runtime reload pass: reads pending families invalidated by direct Convex writes,
+ * reloads each in-memory bot cache, then acknowledges the sequence token so concurrent writes are never lost
+ */
+export function processRuntimeReloadPass(config: BotConfig, client: Client) {
+    return Effect.gen(function* () {
+        if (!config.backend) return
+        const request = createBackendRequest(config.backend),
+            serverId = config.serverId
+        const pending = yield* request("/runtime-reload/pending", { serverId }).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(RuntimeReloadPendingResult, { onExcessProperty: "error" })),
+        )
+        if (!pending.families.length) return
+        for (const family of pending.families) {
+            yield* reloadServerRuntime(client, serverId, family as DashboardConfigurationFamily | BackupConfigFamily)
+        }
+        yield* request("/runtime-reload/ack", { serverId, seq: pending.seq }).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(RuntimeReloadAckResult, { onExcessProperty: "error" })),
+        )
+    })
 }

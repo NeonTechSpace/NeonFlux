@@ -11,6 +11,7 @@ import type {
     AnalyticsSummary,
 } from "@neonflux/contracts/analytics"
 import { adapterFixture } from "./adapter-fixture.ts"
+import { botCall } from "./bot-service.ts"
 import { createAnalyticsStore, AnalyticsStoreError } from "../../bot/src/analytics-store.ts"
 import type { MutationCtx } from "../convex/_generated/server.js"
 import { writeAnalyticsEnabled } from "../convex/analytics.ts"
@@ -19,7 +20,10 @@ import { dueWork } from "../convex/workDispatch.ts"
 const test = (name: string, body: (t: TestContext) => Promise<void>) => void nodeTest(name, { timeout: 30000 }, body)
 const HOUR = 3600000,
     DAY = 86400000
-const modules = { "../convex/analytics.ts": () => import("../convex/analytics.ts") }
+const modules = {
+    "../convex/analytics.ts": () => import("../convex/analytics.ts"),
+    "../convex/configurationReload.ts": () => import("../convex/configurationReload.ts"),
+}
 const session = "synthetic-session-1"
 const hoursWith = (...entries: Array<[number, number]>) => {
     const hours = Array.from({ length: 24 }, () => 0)
@@ -183,7 +187,7 @@ test("a batch resent after its reply was lost is counted once, and each session 
 test("analytics off stores nothing and keeps existing rows, and on resumes recording", async (t) => {
     const f = await fixture(t)
     await f.record([{ channelId: "30", hour: f.hour, count: 1 }])
-    assert.deepEqual(await f.run(f.store.settings({ serverId: "1" })), { enabled: true })
+    assert.deepEqual(await f.run(f.store.settings({ serverId: "1" })), { enabled: true, revision: 0 })
     assert.deepEqual(
         await f.run(
             f.store.manage({
@@ -192,9 +196,10 @@ test("analytics off stores nothing and keeps existing rows, and on resumes recor
                 actorId: "10",
                 managerAuthorized: true,
                 enabled: false,
+                expectedRevision: 0,
             }),
         ),
-        { enabled: false },
+        { saved: true, enabled: false, revision: 1 },
     )
     assert.deepEqual(
         await f.record([{ channelId: "30", hour: f.hour, count: 4 }], [{ day: f.day, joins: 1, leaves: 0 }]),
@@ -316,20 +321,49 @@ test("retention prunes channel and message days after 35 days, server days after
     )
 })
 
-test("a switch the website changed wakes the bot's analytics pass, which reads it and clears the wake", async (t) => {
+test("a switch the website changed wakes the bot's unified reload pass, which acks by sequence and never loses concurrent writes", async (t) => {
     const f = await fixture(t)
     const due = () => f.backend.run((ctx) => dueWork(ctx, f.now(), null))
     const signal = () => f.backend.run(async (ctx) => (await ctx.db.query("workSignal").first())?.version ?? 0)
-    // A chat change reaches the running bot as the bot makes it, so it wakes nothing
-    await f.run(f.store.manage({ serverId: "1", actorId: "20", managerAuthorized: true, enabled: false }))
+    // A chat change reaches the running bot as the bot makes it, so it wakes nothing, and enforces expectedRevision
+    const off = await f.run(
+        f.store.manage({
+            serverId: "1",
+            originServerId: "1",
+            actorId: "20",
+            managerAuthorized: true,
+            enabled: false,
+            expectedRevision: 0,
+        }),
+    )
+    assert.deepEqual(off, { saved: true, enabled: false, revision: 1 })
     assert.deepEqual([(await due()).kinds.dashboard, await signal()], [[], 0])
+    // Stale chat toggle conflicts cleanly without overwriting
+    const stale = await f.run(
+        f.store.manage({
+            serverId: "1",
+            originServerId: "1",
+            actorId: "20",
+            managerAuthorized: true,
+            enabled: true,
+            expectedRevision: 0,
+        }),
+    )
+    assert.deepEqual(stale, { saved: false, conflict: true, enabled: false, revision: 1 })
     await f.backend.run((ctx) =>
         writeAnalyticsEnabled(ctx as unknown as MutationCtx, "1", { userId: "20", source: "website" }, true),
     )
     const woken = await due()
-    assert.deepEqual([woken.kinds.dashboard, woken.dashboard, await signal()], [["1"], { "1": ["analytics"] }, 1])
-    // The pass reads the new switch once, and the next dispatch lists nothing
-    assert.deepEqual(await f.run(f.store.reloaded({ serverId: "1" })), { enabled: true })
+    assert.deepEqual([woken.kinds.dashboard, woken.dashboard, await signal()], [["1"], { "1": ["reload"] }, 1])
+    // Pending lists analytics with seq 1; a stale seq ack clears nothing, and a concurrent write before ack keeps due true
+    const pendingRes = await botCall(f.backend, "/runtime-reload/pending", { serverId: "1" }, { serverId: "1" })
+    assert.deepEqual(await pendingRes.json(), { seq: 1, families: ["analytics"] })
+    const wrongAck = await botCall(f.backend, "/runtime-reload/ack", { serverId: "1", seq: 0 }, { serverId: "1" })
+    assert.deepEqual(await wrongAck.json(), { cleared: false })
+    assert.deepEqual((await due()).dashboard, { "1": ["reload"] })
+    const goodAck = await botCall(f.backend, "/runtime-reload/ack", { serverId: "1", seq: 1 }, { serverId: "1" })
+    assert.deepEqual(await goodAck.json(), { cleared: true })
     assert.deepEqual([(await due()).kinds.dashboard, (await due()).dashboard], [[], undefined])
-    assert.deepEqual(await f.run(f.store.reloaded({ serverId: "1" })), { enabled: true })
+    const afterAck = await botCall(f.backend, "/runtime-reload/pending", { serverId: "1" }, { serverId: "1" })
+    assert.deepEqual(await afterAck.json(), { seq: 1, families: [] })
 })

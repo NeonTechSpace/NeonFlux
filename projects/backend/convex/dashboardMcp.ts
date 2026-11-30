@@ -49,6 +49,7 @@ import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
 import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationRevision } from "./configurationRevision.ts"
+import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
 import { configurationOperation } from "./configurationDomain.ts"
 import { publicConfigurationJob } from "./dashboardConfiguration.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
@@ -603,7 +604,7 @@ export const updateGeneral = mutation({
                     true,
                 ),
             )
-            await ringWork(ctx)
+            // writeGeneral already marks serverRuntimeReloads and rings the work signal
         }
         return result
     },
@@ -650,8 +651,9 @@ export const queueConfig = mutation({
             .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
             .take(MCP_MAX_RETAINED_JOBS + 1)
         if (retained.length >= MCP_MAX_RETAINED_JOBS) fail(429, "Dashboard configuration capacity reached")
-        if (retained.some((row) => row.state === "queued" && row.expiresAt > now))
-            fail(409, "A configuration change is already pending for this family")
+        const scopeKeys = configurationScopes(family, operation)
+        if (await hasOverlappingActiveDashboardJob(ctx, token.serverId, family, scopeKeys, now))
+            fail(409, "A configuration change is already pending for this setting")
         const expiresAt = Math.min(now + MCP_JOB_EXPIRY_MS, token.expiresAt)
         const id = await ctx.db.insert("dashboardConfigurationJobs", {
             serverId: token.serverId,
@@ -661,6 +663,7 @@ export const queueConfig = mutation({
             requestId,
             expectedConfigRevision: revision,
             operation,
+            scopeKeys,
             state: "queued",
             createdAt: now,
             expiresAt,

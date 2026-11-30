@@ -143,7 +143,8 @@ import {
 } from "./dashboard-roles.ts"
 import { createPanelIndex } from "./role-panel-index.ts"
 import type { AnalyticsStore } from "./analytics-store.ts"
-import { processAnalyticsReloadPass, startAnalyticsWorker } from "./analytics-worker.ts"
+import { startAnalyticsWorker } from "./analytics-worker.ts"
+import { processRuntimeReloadPass } from "./runtime-reload.ts"
 import { handleStatsCommand } from "./analytics-management.ts"
 import { createWorkNotices, startWorkDispatcher } from "./work-dispatcher.ts"
 import type { VoiceStore } from "./voice-store.ts"
@@ -1469,7 +1470,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         stores.profiles ? processProfilePass(stores.profiles, config.serverId, client) : undefined,
                         stores.structure ? processStructurePass(stores.structure, config.serverId, client) : undefined,
                         syncPanel(client),
-                        stores.analytics ? processAnalyticsReloadPass(stores.analytics, config.serverId) : undefined,
+                        processRuntimeReloadPass(config, client),
                         voice && voiceRooms
                             ? processVoiceMemberPass(voice, voiceRooms, config.serverId, client)
                             : undefined,

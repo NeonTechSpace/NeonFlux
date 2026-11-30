@@ -237,6 +237,7 @@ test("The reply style saves with the prefix at the shared general revision", asy
             expectedRevision: 3,
             prefix: "?",
             replyStyle: "text",
+            expectedBase: { replyStyle: "embed" },
         },
     ])
     assert.ok(ui.getByText("Settings saved"))

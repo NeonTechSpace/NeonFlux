@@ -65,7 +65,7 @@ export function processDashboardMetadataPass(config: BotConfig, client: Client) 
                     !isDeepStrictEqual(result.job.operation, job.operation) ||
                     result.job.state === "queued" ||
                     (result.job.state === "applied" &&
-                        (!result.settings || result.settings.configRevision !== job.expectedConfigRevision + 1))
+                        (!result.settings || result.settings.configRevision <= job.expectedConfigRevision))
                 )
                     return yield* Effect.fail(new DashboardMetadataError({ stage: "result" }))
                 // Gateway admission pauses while logs are off, so an applied change rechecks it

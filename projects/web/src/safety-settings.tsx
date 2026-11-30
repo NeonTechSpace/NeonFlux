@@ -25,8 +25,12 @@ const ruleTypes: Record<AutomodRule["type"], string> = {
     invites: "Invites",
     "deceptive-links": "Deceptive links",
 }
-/** Only the settings that differ from the saved ones, so switching one protection off stays a disable-only request that DEFCON 1 allows */
-function changedSettings(patch: Partial<ModerationSettings>, current: ModerationSettings): Partial<ModerationSettings> {
+/** Only the settings the user edited relative to base, so untouched remote changes are never reverted or falsely sent as staff changes */
+function changedSettings(
+    patch: Partial<ModerationSettings>,
+    base: Partial<ModerationSettings>,
+    allowedKeys?: ReadonlySet<string>,
+): Partial<ModerationSettings> {
     // Stored settings may list the staff scopes in another order, which is not a change
     const canonical = (value: unknown) =>
         JSON.stringify(value, (_, nested) =>
@@ -36,11 +40,68 @@ function changedSettings(patch: Partial<ModerationSettings>, current: Moderation
         )
     const changed = Object.fromEntries(
         Object.entries(patch).filter(
-            ([key, value]) => canonical(value) !== canonical(current[key as keyof ModerationSettings]),
+            ([key, value]) =>
+                (!allowedKeys || allowedKeys.has(key)) &&
+                canonical(value) !== canonical(base[key as keyof ModerationSettings]),
         ),
     )
     if (!Object.keys(changed).length) throw new FormInputError("These values match the current settings")
     return changed
+}
+function parseModerationStaff(values: FormValues): Partial<ModerationSettings> {
+    return {
+        manualModerationEnabled: Boolean(values.manualModerationEnabled),
+        appealsEnabled: Boolean(values.appealsEnabled),
+        logChannelId: values.logChannelId ? idValue(values.logChannelId, "moderation log channel") : null,
+        staffRoleIds: Object.fromEntries(
+            staffScopes.map((scope) => [
+                scope,
+                idsValue(values[`staff:${scope}`], SERVER_ROLES, `${scope} staff roles`),
+            ]),
+        ) as ModerationSettings["staffRoleIds"],
+        caseRetentionDays:
+            values.keepCases === "days" ? numberValue(values.caseRetentionDays, 1, 3650, "days to keep cases") : null,
+    }
+}
+function parseWarningLimit(values: FormValues): Partial<ModerationSettings> {
+    return {
+        warningPenaltyEnabled: Boolean(values.enabled),
+        warningPenaltyCount: numberValue(values.count, 2, 20, "warnings before a timeout"),
+        warningPenaltyDays: numberValue(values.days, 1, 365, "days warnings count"),
+        warningPenaltySeconds: numberValue(values.seconds, 1, 31536000, "timeout seconds"),
+    }
+}
+function parseAutomodPolicy(values: FormValues): Partial<ModerationSettings> {
+    return {
+        automodEnabled: Boolean(values.enabled),
+        automodMode: values.mode as "dry-run" | "enforce",
+        automodBotMessagesEnabled: Boolean(values.bots),
+    }
+}
+function parseSecurityPolicy(values: FormValues): Partial<ModerationSettings> {
+    return {
+        securityEnabled: Boolean(values.enabled),
+        securityMode: values.mode as "dry-run" | "enforce",
+        joinEnabled: Boolean(values.joinEnabled),
+        joinThreshold: numberValue(values.joinThreshold, 2, 100, "join threshold"),
+        joinWindowSeconds: numberValue(values.joinWindowSeconds, 1, 300, "join window"),
+        joinDefcon2: Boolean(values.joinDefcon2),
+        honeypotEnabled: Boolean(values.honeypotEnabled),
+        honeypotChannelIds: idsValue(values.honeypotChannelIds, STRUCTURE_CHANNELS, "honeypot channels"),
+        watchlistEnabled: Boolean(values.watchlistEnabled),
+    }
+}
+function pickBase(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(Object.keys(patch).map((key) => [key, base[key]]))
+}
+function dirtyPatchKeys(dirtyKeys: ReadonlySet<string>, map: Record<string, string>): Set<string> {
+    const allowed = new Set<string>()
+    for (const key of dirtyKeys) {
+        if (key.startsWith("staff:")) allowed.add("staffRoleIds")
+        else if (map[key]) allowed.add(map[key]!)
+        else allowed.add(key)
+    }
+    return allowed
 }
 function ruleValues(rule?: AutomodRule): FormValues {
     return {
@@ -104,30 +165,22 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 title="Moderation and staff"
                 description="Configure moderation, appeals, staff roles and the existing moderation log destination"
                 snapshot={{ revision, values: settingValues }}
-                operation={(values) => ({
+                operation={(values, meta) => ({
                     type: "settings",
                     patch: changedSettings(
-                        {
-                            manualModerationEnabled: Boolean(values.manualModerationEnabled),
-                            appealsEnabled: Boolean(values.appealsEnabled),
-                            logChannelId: values.logChannelId
-                                ? idValue(values.logChannelId, "moderation log channel")
-                                : null,
-                            staffRoleIds: Object.fromEntries(
-                                staffScopes.map((scope) => [
-                                    scope,
-                                    idsValue(values[`staff:${scope}`], SERVER_ROLES, `${scope} staff roles`),
-                                ]),
-                            ) as ModerationSettings["staffRoleIds"],
-                            caseRetentionDays:
-                                values.keepCases === "days"
-                                    ? numberValue(values.caseRetentionDays, 1, 3650, "days to keep cases")
-                                    : null,
-                        },
-                        // Settings saved before the choice existed keep cases until erased, the same as null
-                        { ...settings, caseRetentionDays: settings.caseRetentionDays ?? null },
+                        parseModerationStaff(values),
+                        parseModerationStaff(meta.baseValues),
+                        dirtyPatchKeys(meta.dirtyKeys, {
+                            keepCases: "caseRetentionDays",
+                            caseRetentionDays: "caseRetentionDays",
+                        }),
                     ),
                 })}
+                expectedBase={(meta, op) =>
+                    op.type === "settings"
+                        ? pickBase(parseModerationStaff(meta.baseValues) as Record<string, unknown>, op.patch)
+                        : undefined
+                }
                 fields={(values, edit, disabled) => (
                     <>
                         {flags.map((key) => (
@@ -198,19 +251,24 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         seconds: String(limit.warningPenaltySeconds),
                     },
                 }}
-                operation={(values) => ({
+                operation={(values, meta) => ({
                     type: "settings",
                     patch: changedSettings(
-                        {
-                            warningPenaltyEnabled: Boolean(values.enabled),
-                            warningPenaltyCount: numberValue(values.count, 2, 20, "warnings before a timeout"),
-                            warningPenaltyDays: numberValue(values.days, 1, 365, "days warnings count"),
-                            warningPenaltySeconds: numberValue(values.seconds, 1, 31536000, "timeout seconds"),
-                        },
-                        // Settings saved before the limit existed have it off
-                        { ...settings, ...limit },
+                        parseWarningLimit(values),
+                        parseWarningLimit(meta.baseValues),
+                        dirtyPatchKeys(meta.dirtyKeys, {
+                            enabled: "warningPenaltyEnabled",
+                            count: "warningPenaltyCount",
+                            days: "warningPenaltyDays",
+                            seconds: "warningPenaltySeconds",
+                        }),
                     ),
                 })}
+                expectedBase={(meta, op) =>
+                    op.type === "settings"
+                        ? pickBase(parseWarningLimit(meta.baseValues) as Record<string, unknown>, op.patch)
+                        : undefined
+                }
                 fields={(values, edit, disabled) => (
                     <>
                         <label>
@@ -287,17 +345,23 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         bots: settings.automodBotMessagesEnabled,
                     },
                 }}
-                operation={(values) => ({
+                operation={(values, meta) => ({
                     type: "settings",
                     patch: changedSettings(
-                        {
-                            automodEnabled: Boolean(values.enabled),
-                            automodMode: values.mode as "dry-run" | "enforce",
-                            automodBotMessagesEnabled: Boolean(values.bots),
-                        },
-                        settings,
+                        parseAutomodPolicy(values),
+                        parseAutomodPolicy(meta.baseValues),
+                        dirtyPatchKeys(meta.dirtyKeys, {
+                            enabled: "automodEnabled",
+                            mode: "automodMode",
+                            bots: "automodBotMessagesEnabled",
+                        }),
                     ),
                 })}
+                expectedBase={(meta, op) =>
+                    op.type === "settings"
+                        ? pickBase(parseAutomodPolicy(meta.baseValues) as Record<string, unknown>, op.patch)
+                        : undefined
+                }
                 fields={(values, edit, disabled) => (
                     <>
                         <label>
@@ -353,27 +417,22 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         watchlistEnabled: settings.watchlistEnabled,
                     },
                 }}
-                operation={(values) => ({
+                operation={(values, meta) => ({
                     type: "settings",
                     patch: changedSettings(
-                        {
-                            securityEnabled: Boolean(values.enabled),
-                            securityMode: values.mode as "dry-run" | "enforce",
-                            joinEnabled: Boolean(values.joinEnabled),
-                            joinThreshold: numberValue(values.joinThreshold, 2, 100, "join threshold"),
-                            joinWindowSeconds: numberValue(values.joinWindowSeconds, 1, 300, "join window"),
-                            joinDefcon2: Boolean(values.joinDefcon2),
-                            honeypotEnabled: Boolean(values.honeypotEnabled),
-                            honeypotChannelIds: idsValue(
-                                values.honeypotChannelIds,
-                                STRUCTURE_CHANNELS,
-                                "honeypot channels",
-                            ),
-                            watchlistEnabled: Boolean(values.watchlistEnabled),
-                        },
-                        settings,
+                        parseSecurityPolicy(values),
+                        parseSecurityPolicy(meta.baseValues),
+                        dirtyPatchKeys(meta.dirtyKeys, {
+                            enabled: "securityEnabled",
+                            mode: "securityMode",
+                        }),
                     ),
                 })}
+                expectedBase={(meta, op) =>
+                    op.type === "settings"
+                        ? pickBase(parseSecurityPolicy(meta.baseValues) as Record<string, unknown>, op.patch)
+                        : undefined
+                }
                 fields={(values, edit, disabled) => (
                     <>
                         {[
@@ -477,9 +536,19 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                 title={`Rule: ${rule.name}`}
                                 description="Edit the rule's limits, patterns, action and exemptions"
                                 snapshot={{ revision, values: ruleValues(rule) }}
-                                operation={(values) => {
-                                    const { name, type, ...patch } = ruleValue(values)
+                                operation={(values, meta) => {
+                                    const { name, type, ...all } = ruleValue(values)
+                                    const patch = meta.dirtyKeys.size
+                                        ? Object.fromEntries(
+                                              Object.entries(all).filter(([key]) => meta.dirtyKeys.has(key)),
+                                          )
+                                        : all
                                     return { type: "rule-update", name, patch }
+                                }}
+                                expectedBase={(meta, op) => {
+                                    if (op.type !== "rule-update") return undefined
+                                    const { name: _name, type: _type, ...baseRule } = ruleValue(meta.baseValues)
+                                    return pickBase(baseRule as Record<string, unknown>, op.patch)
                                 }}
                                 fields={(values, edit, disabled) => (
                                     <RuleFields

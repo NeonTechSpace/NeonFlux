@@ -224,7 +224,14 @@ export interface DashboardAuditPage {
     entries: DashboardAuditEntry[]
     nextCursor: string | null
 }
-export type DashboardSaveResult = { saved: true; revision: number } | { saved: false; conflict: true; revision: number }
+export interface FieldConflictDetail {
+    key: string
+    currentValue: unknown
+    aba?: boolean
+}
+export type DashboardSaveResult =
+    | { saved: true; revision: number; mergedFromRevision?: number }
+    | { saved: false; conflict: true; revision: number; conflicts?: FieldConflictDetail[] }
 export interface DashboardCatalog {
     serverId: string
     ownerId?: string
@@ -239,9 +246,12 @@ export interface DashboardMetadataSnapshot {
 }
 export interface DashboardMetadataQueueResult {
     queued: boolean
+    applied?: boolean
     conflict: boolean
     revision: number
     jobId?: string
+    mergedFromRevision?: number
+    conflicts?: FieldConflictDetail[]
 }
 import type { Infer } from "convex/values"
 import type { api } from "./convex/_generated/api.js"
@@ -407,12 +417,16 @@ export type DashboardConfigurationRequest = DashboardConfigurationOperation & {
     serverId: string
     requestId: string
     expectedConfigRevision: number
+    expectedBase?: Record<string, unknown>
 }
 export interface DashboardConfigurationQueueResult {
     queued: boolean
+    applied?: boolean
     conflict: boolean
     revision: number
     jobId?: string
+    mergedFromRevision?: number
+    conflicts?: FieldConflictDetail[]
 }
 export type DashboardConfigurationSnapshot = {
     [K in DashboardConfigurationFamily]: {

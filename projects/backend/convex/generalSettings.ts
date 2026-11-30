@@ -14,11 +14,14 @@ import {
     type GeneralNicknameRecordResult,
     type GeneralNicknameSetResult,
 } from "@neonflux/contracts/general"
+import type { DashboardSaveResult, FieldConflictDetail } from "../dashboard-contracts.js"
 import { readCommandRules } from "./commandRules.ts"
 import { configurationRevision } from "./configurationRevision.ts"
 import { changeConfiguration } from "./configurationChange.ts"
+import { validExpectedBase } from "./configurationMerge.ts"
+import { markRuntimeReload } from "./configurationReload.ts"
 import { auditChanges, describeChange, recordAudit } from "./auditLog.ts"
-import { decode, fail, fresh, type AuditActor } from "./validation.ts"
+import { canonicalJson, decode, fail, fresh, type AuditActor } from "./validation.ts"
 
 export const readGeneral = (ctx: QueryCtx | MutationCtx, serverId: string) =>
     ctx.db
@@ -40,27 +43,51 @@ export async function writeGeneral(
     actor: AuditActor,
     change: { prefix?: unknown; replyStyle?: unknown },
     expectedRevision: number,
-) {
+    rawExpectedBase?: unknown,
+): Promise<DashboardSaveResult> {
     if (change.prefix !== undefined && !validPrefix(change.prefix))
         fail(400, "Use one to five punctuation characters for the prefix")
     if (change.replyStyle !== undefined && !validReplyStyle(change.replyStyle))
         fail(400, "Use embed or text for the reply style")
     const old = await readGeneral(ctx, serverId),
-        revision = old?.revision ?? 0
-    if (revision !== expectedRevision) return { saved: false as const, conflict: true as const, revision }
-    if (revision >= Number.MAX_SAFE_INTEGER) fail(429, "Settings revision exhausted")
-    const before = generalView(old),
-        after = {
-            prefix: (change.prefix ?? before.prefix) as string,
-            replyStyle: (change.replyStyle ?? before.replyStyle) as "embed" | "text",
+        revision = old?.revision ?? 0,
+        before = generalView(old)
+    let effective = change
+    let mergedFromRevision: number | undefined
+    if (revision !== expectedRevision) {
+        const expectedBase = validExpectedBase(rawExpectedBase)
+        const baseKeys = expectedBase
+            ? (Object.keys(expectedBase).filter((key) => key === "prefix" || key === "replyStyle") as Array<
+                  "prefix" | "replyStyle"
+              >)
+            : []
+        if (!expectedBase || !baseKeys.length) return { saved: false, conflict: true, revision }
+        const conflicts: FieldConflictDetail[] = []
+        for (const key of baseKeys) {
+            if (canonicalJson(before[key]) !== canonicalJson(expectedBase[key])) {
+                conflicts.push({ key, currentValue: before[key] })
+            }
         }
-    const supplied = (["prefix", "replyStyle"] as const).filter((key) => change[key] !== undefined),
+        if (conflicts.length) return { saved: false, conflict: true, revision, conflicts }
+        // Only apply the keys the client explicitly touched relative to expectedBase so untouched remote fields stay intact
+        effective = Object.fromEntries(baseKeys.map((key) => [key, change[key]]))
+        mergedFromRevision = expectedRevision
+    }
+    if (revision >= Number.MAX_SAFE_INTEGER) fail(429, "Settings revision exhausted")
+    const after = {
+        prefix: (effective.prefix ?? before.prefix) as string,
+        replyStyle: (effective.replyStyle ?? before.replyStyle) as "embed" | "text",
+    }
+    const supplied = (["prefix", "replyStyle"] as const).filter((key) => effective[key] !== undefined),
         changed = supplied.filter((key) => before[key] !== after[key])
     // Saving identical values writes neither the row nor an audit entry
-    if (!changed.length) return { saved: true as const, revision }
+    if (!changed.length)
+        return { saved: true, revision, ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}) }
     const next = { ...after, revision: revision + 1, updatedAt: Date.now(), updatedBy: actor.userId }
     if (old) await ctx.db.patch(old._id, next)
     else await ctx.db.insert("generalSettings", { serverId, ...next })
+    // A website or MCP change wakes the bot's reload pass so prefix and reply style caches refresh immediately
+    if (actor.source === "website") await markRuntimeReload(ctx, serverId, "general")
     // The reply style is summarized as style
     for (const key of changed) {
         const label = key === "prefix" ? key : "style",
@@ -74,7 +101,11 @@ export async function writeGeneral(
             changes: auditChanges(was, now),
         })
     }
-    return { saved: true as const, revision: next.revision }
+    return {
+        saved: true,
+        revision: next.revision,
+        ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
+    }
 }
 
 export function publicNickname(row: Doc<"generalSettings"> | null, revision: number): GeneralNickname {
@@ -134,13 +165,16 @@ export const manage = serviceMutation({
     handler: async (ctx, { request }): Promise<GeneralManageResult> => {
         const input = decode(GeneralManageRequest, request)
         if (!input.managerAuthorized) fail(403, "Manage community permission required")
-        return writeGeneral(
+        const saved = await writeGeneral(
             ctx,
             input.serverId,
             { userId: input.actorId, source: "command" },
             "prefix" in input ? { prefix: input.prefix } : { replyStyle: input.replyStyle },
             input.expectedRevision,
         )
+        return saved.saved
+            ? { saved: true, revision: saved.revision }
+            : { saved: false, conflict: true, revision: saved.revision }
     },
 })
 export const nickname = serviceMutation({
@@ -152,6 +186,7 @@ export const nickname = serviceMutation({
             managerAuthorized,
             createdAt,
             nickname: value,
+            expectedRevision,
         } = decode(GeneralNicknameRequest, request)
         if (!managerAuthorized) fail(403, "Manage community permission required")
         fresh(createdAt, Date.now())
@@ -167,7 +202,10 @@ export const nickname = serviceMutation({
                 operation: { type: value === null ? "reset" : "set" },
             },
             async () => {
-                const next = (await configurationRevision(ctx, serverId, "nickname")) + 1
+                const current = await configurationRevision(ctx, serverId, "nickname")
+                if (expectedRevision !== undefined && expectedRevision !== current)
+                    fail(409, "Nickname changed before this command ran")
+                const next = current + 1
                 await writeNickname(ctx, serverId, actorId, value, next)
                 return next
             },

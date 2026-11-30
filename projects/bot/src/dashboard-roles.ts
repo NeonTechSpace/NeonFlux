@@ -231,7 +231,7 @@ export function startDashboardRolesWorker(
     profileRequests?: Effect.Effect<void, unknown>,
     structureJobs?: Effect.Effect<void, unknown>,
     syncPanel?: DashboardPanelSync,
-    analyticsReloads?: Effect.Effect<void, unknown>,
+    runtimeReloads?: Effect.Effect<void, unknown>,
     voiceRequests?: Effect.Effect<void, unknown>,
     mcpReads?: Effect.Effect<void, unknown>,
 ) {
@@ -326,12 +326,12 @@ export function startDashboardRolesWorker(
                                 : warnFailure("Server structure requests paused", cause),
                         ),
                     )
-                if (analyticsReloads && has("analytics"))
-                    yield* analyticsReloads.pipe(
+                if (runtimeReloads && has("reload"))
+                    yield* runtimeReloads.pipe(
                         Effect.catchCause((cause) =>
                             Cause.hasInterrupts(cause)
                                 ? Effect.failCause(cause)
-                                : warnFailure("Analytics switch reload paused", cause),
+                                : warnFailure("Runtime cache reload paused", cause),
                         ),
                     )
                 if (mcpReads && has("mcp"))

@@ -454,6 +454,33 @@ test("Moderation rule and watchlist pagination use independent collection cursor
         ["watchlist", "synthetic-watchlist"],
     ])
 })
+test("Bug 1: SafetySettings diffs against baseValues/dirtyKeys so remote staffRoleIds changes are never clobbered", async () => {
+    const { ui, props, calls } = setup(SafetySettings, "moderation", moderation)
+    const form = section(ui, "Moderation and staff")
+    fireEvent.click(form.getByLabelText("Appeals enabled"))
+    // Remote adds a staff role at revision + 1 while user only toggled Appeals
+    ui.rerender(
+        createElement(SafetySettings, {
+            ...props,
+            remote: {
+                ...props.remote,
+                configRevision: props.remote.configRevision + 1,
+                data: {
+                    ...moderation,
+                    settings: {
+                        ...moderation.settings,
+                        staffRoleIds: { ...moderation.settings.staffRoleIds, moderation: ["55"] },
+                    },
+                },
+            },
+        }),
+    )
+    assert.equal(form.queryByText("Changed elsewhere"), null)
+    await submit(form)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0]?.operation, { type: "settings", patch: { appealsEnabled: false } })
+    assert.equal(calls[0]?.revision, props.remote.configRevision + 1)
+})
 
 test("Autoresponder creation saves the complete supported reply, trigger, restrictions and default cooldown atomically", async () => {
     const { ui, calls } = setup(ResponseSettings, "responses", {

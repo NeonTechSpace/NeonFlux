@@ -451,9 +451,7 @@ test("Menus keep their limits, reject unsafe roles and share one revision betwee
         allowUserIds: [],
         blockUserIds: ["21"],
     })
-    // Chat sees the dashboard change and adds to the same lists. A chat message older than the dashboard change is refused
-    assert.equal((await f.manageRequest({ type: "access-add", list: "allow", kind: "role", ids: ["73"] })).status, 409)
-    now += 1
+    // Chat sees the dashboard change and adds to the same lists without wall-clock rejection
     await f.manage(
         { type: "access-add", list: "allow", kind: "role", ids: ["73"] },
         "10",

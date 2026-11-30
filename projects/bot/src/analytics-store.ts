@@ -1,4 +1,5 @@
 import {
+    AnalyticsManageResult,
     AnalyticsRecordResult,
     AnalyticsSettings,
     AnalyticsSummary,
@@ -17,11 +18,9 @@ export class AnalyticsStoreError extends Data.TaggedError("AnalyticsStoreError")
 }> {}
 export interface AnalyticsStore {
     settings(input: AnalyticsSettingsRequest): Effect.Effect<AnalyticsSettings, AnalyticsStoreError>
-    manage(input: AnalyticsManageRequest): Effect.Effect<AnalyticsSettings, AnalyticsStoreError>
+    manage(input: AnalyticsManageRequest): Effect.Effect<AnalyticsManageResult, AnalyticsStoreError>
     record(input: AnalyticsRecordRequest): Effect.Effect<AnalyticsRecordResult, AnalyticsStoreError>
     summary(input: AnalyticsSummaryRequest): Effect.Effect<AnalyticsSummary, AnalyticsStoreError>
-    /** Reads the switch the website changed and marks it read */
-    reloaded(input: AnalyticsSettingsRequest): Effect.Effect<AnalyticsSettings, AnalyticsStoreError>
 }
 export function createAnalyticsStore(config: BackendConfig): AnalyticsStore {
     const request = createBackendRequest(config)
@@ -38,9 +37,8 @@ export function createAnalyticsStore(config: BackendConfig): AnalyticsStore {
         )
     return {
         settings: (input) => call("settings", input, AnalyticsSettings),
-        manage: (input) => call("manage", input, AnalyticsSettings),
+        manage: (input) => call("manage", input, AnalyticsManageResult),
         record: (input) => call("record", input, AnalyticsRecordResult),
         summary: (input) => call("summary", input, AnalyticsSummary),
-        reloaded: (input) => call("reloaded", input, AnalyticsSettings),
     }
 }

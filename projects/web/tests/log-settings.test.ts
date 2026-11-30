@@ -363,3 +363,28 @@ test("A destination needs an exact owner ID before its native configuration requ
     assert.ok(event.getByRole("alert").textContent?.includes("Enter a valid owner ID"))
     assert.equal(calls.length, 0)
 })
+test("Bug 6: async catalog ownerId arriving while a route form is dirty never triggers a false same-revision conflict", async () => {
+    const { ui, calls, props } = setup()
+    const form = section(ui, "Member joined")
+    fireEvent.change(form.getByLabelText("Member joined routing"), { target: { value: "channel" } })
+    selectChannel(form, "Member joined destination", "evt")
+    // Catalog resolves asynchronously with defaultOwnerId at the exact same configRevision
+    ui.rerender(
+        createElement(LogSettings, {
+            ...props,
+            defaultOwnerId: "777",
+            catalog: { ...props.catalog!, ownerId: "777" },
+        }),
+    )
+    assert.equal(form.queryByText("Changed elsewhere"), null)
+    await submit(form)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0]?.operation, {
+        type: "event-route",
+        eventType: "member-add",
+        expectedRevision: 8,
+        enabled: true,
+        channelId: "456",
+        ownerId: "777",
+    })
+})

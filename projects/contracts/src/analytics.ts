@@ -44,7 +44,7 @@ export const AnalyticsRecordResult = Schema.Struct({ enabled: Schema.Boolean, re
 export type AnalyticsRecordResult = typeof AnalyticsRecordResult.Type
 export const AnalyticsSettingsRequest = Schema.Struct({ serverId: Id })
 export type AnalyticsSettingsRequest = typeof AnalyticsSettingsRequest.Type
-export const AnalyticsSettings = Schema.Struct({ enabled: Schema.Boolean })
+export const AnalyticsSettings = Schema.Struct({ enabled: Schema.Boolean, revision: Int() })
 export type AnalyticsSettings = typeof AnalyticsSettings.Type
 export const AnalyticsManageRequest = Schema.Struct({
     ...origin,
@@ -52,8 +52,19 @@ export const AnalyticsManageRequest = Schema.Struct({
     actorId: Id,
     managerAuthorized: Schema.Literal(true),
     enabled: Schema.Boolean,
+    expectedRevision: Schema.optionalKey(Int()),
 })
 export type AnalyticsManageRequest = typeof AnalyticsManageRequest.Type
+export const AnalyticsManageResult = Schema.Union([
+    Schema.Struct({ saved: Schema.Literal(true), enabled: Schema.Boolean, revision: Int() }),
+    Schema.Struct({
+        saved: Schema.Literal(false),
+        conflict: Schema.Literal(true),
+        enabled: Schema.Boolean,
+        revision: Int(),
+    }),
+])
+export type AnalyticsManageResult = typeof AnalyticsManageResult.Type
 export const AnalyticsSummaryRequest = Schema.Struct({ serverId: Id })
 export type AnalyticsSummaryRequest = typeof AnalyticsSummaryRequest.Type
 /** Totals for the last seven UTC days including today. Busiest hours are at most three UTC hours of the day, 0 to 23, busiest first, ties by hour. onboarded counts members who finished the newcomer checklist */

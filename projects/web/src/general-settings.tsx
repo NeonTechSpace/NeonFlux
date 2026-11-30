@@ -16,7 +16,7 @@ import { FormInputError, SettingsForm } from "./settings-form"
 
 /** The General section: The command prefix, the reply style and the bot nickname */
 export function GeneralSection({ client, sessionToken, serverId, connected }: SectionProps) {
-    const { data: remote, error } = useLiveQuery(client, dashboardApi.general, { sessionToken, serverId })
+    const { data: remote, error, fresh } = useLiveQuery(client, dashboardApi.general, { sessionToken, serverId })
     return (
         <>
             {error && (
@@ -37,17 +37,24 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                         revision: remote.revision,
                         values: { prefix: remote.prefix, replyStyle: remote.replyStyle },
                     }}
+                    fieldLabels={{ prefix: "Command prefix", replyStyle: "Reply style" }}
                     connected={connected && !error}
-                    save={(values, expectedRevision) =>
-                        client.action(dashboardApi.save, {
+                    fresh={fresh}
+                    save={(values, expectedRevision, meta) => {
+                        const expectedBase: Record<string, unknown> = {}
+                        if (meta.dirtyKeys.has("prefix")) expectedBase.prefix = String(meta.baseValues.prefix)
+                        if (meta.dirtyKeys.has("replyStyle"))
+                            expectedBase.replyStyle = meta.baseValues.replyStyle === "text" ? "text" : "embed"
+                        return client.action(dashboardApi.save, {
                             sessionToken,
                             serverId,
                             section: "general",
                             expectedRevision,
                             prefix: String(values.prefix),
                             replyStyle: values.replyStyle === "text" ? "text" : "embed",
+                            ...(Object.keys(expectedBase).length ? { expectedBase } : {}),
                         })
-                    }
+                    }}
                     fields={(values, edit, disabled) => (
                         <>
                             <label>

@@ -1,8 +1,9 @@
 import type { MutationCtx } from "./_generated/server.js"
 import type { DashboardConfigurationFamily } from "@neonflux/contracts/dashboard"
 import { auditedChange } from "./auditLog.ts"
-import type { AuditActor } from "./validation.ts"
+import { fail, type AuditActor } from "./validation.ts"
 import { bumpConfigurationRevision } from "./configurationRevision.ts"
+import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
 import { configurationData, type AuditFocus } from "./configurationSnapshot.ts"
 import { eventSettings } from "./eventsStore.ts"
 import { giveawaySettingsRow } from "./giveawaysStore.ts"
@@ -73,6 +74,11 @@ export async function changeConfiguration<T>(
     change: ConfigurationChange,
     apply: () => Promise<T>,
 ): Promise<T> {
+    if (
+        change.kind === "chat" &&
+        (await hasOverlappingActiveDashboardJob(ctx, serverId, family, configurationScopes(family, change.operation)))
+    )
+        fail(409, "A dashboard change to this setting is currently applying")
     const focus = await auditFocus(ctx, serverId, family, change.operation)
     return auditedChange(
         ctx,
@@ -89,7 +95,7 @@ export async function changeConfiguration<T>(
         },
         async () => {
             const result = await apply()
-            await bumpConfigurationRevision(ctx, serverId, family, change)
+            await bumpConfigurationRevision(ctx, serverId, family)
             return result
         },
     )

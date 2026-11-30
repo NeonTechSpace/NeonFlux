@@ -34,14 +34,8 @@ export interface AnalyticsRecorder {
     /** Read the setting again now, after the backend changed it outside chat, as a restored backup does */
     reload(): Effect.Effect<void>
 }
-/** The running recorder of each server, which a restore reloads */
+/** The running recorder of each server, which a restore or runtime reload updates */
 export const analyticsRuntimes = new Map<string, AnalyticsRecorder>()
-
-/** The dashboard pass for an analytics switch the website changed: reads it, which marks it read, and applies it to the running recorder */
-export const processAnalyticsReloadPass = (store: AnalyticsStore, serverId: string) =>
-    store
-        .reloaded({ serverId })
-        .pipe(Effect.flatMap(({ enabled }) => analyticsRuntimes.get(serverId)?.setEnabled(enabled) ?? Effect.void))
 
 type Batch = { readonly createdAt: number; readonly request: AnalyticsRecordRequest }
 

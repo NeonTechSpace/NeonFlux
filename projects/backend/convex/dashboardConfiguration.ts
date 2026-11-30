@@ -12,6 +12,7 @@ import {
     DashboardReadyRequest,
     type DashboardConfigurationClaim,
     type DashboardConfigurationExecuteResult,
+    type DashboardConfigurationFamily,
     type DashboardConfigurationJob,
     type DashboardConfigurationOperationMap,
     type DashboardConfigurationReadyResult,
@@ -33,6 +34,9 @@ import {
 } from "./configurationRevision.ts"
 import { changeConfiguration } from "./configurationChange.ts"
 import { configurationOperation, configurationCritical } from "./configurationDomain.ts"
+import { evaluateConfigurationMerge, isDirectCommitEligible, validExpectedBase } from "./configurationMerge.ts"
+import { markRuntimeReload } from "./configurationReload.ts"
+import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationNativeTarget, configurationNativeOperation } from "./configurationNative.ts"
 import { applyResponseConfiguration } from "./configurationResponses.ts"
@@ -80,6 +84,17 @@ import { canonicalJson, decode, fail, object, integer } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 import type { CleanupContext } from "@neonflux/contracts/cleanup"
 
+const CLAIM_LEASE_MS = 45000
+const NORMAL_JOB_EXPIRY_MS = 60000
+const LONG_JOB_EXPIRY_MS = 120000
+const LONG_TTL_FAMILIES = new Set<string>(["jail", "lockdown", "antinuke"])
+
+function randomClaimToken(): string {
+    const bytes = new Uint8Array(16)
+    crypto.getRandomValues(bytes)
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
 // Website member requests share the table and have their own workers, see rolePicker.ts and memberContent.ts
 const memberFamily = (family: string): family is "member" | "member-showcase" | "member-profile" | "member-voice" =>
     family === "member" || family === "member-showcase" || family === "member-profile" || family === "member-voice"
@@ -94,6 +109,7 @@ export function publicConfigurationJob(row: Doc<"dashboardConfigurationJobs">): 
         createdAt: row.createdAt,
         expiresAt: row.expiresAt,
         ...(row.error ? { error: row.error } : {}),
+        ...(row.conflictKeys?.length ? { conflictKeys: row.conflictKeys } : {}),
     } as DashboardConfigurationJob
 }
 const args = {
@@ -103,6 +119,7 @@ const args = {
     requestId: v.string(),
     expectedConfigRevision: v.number(),
     operation: v.any(),
+    expectedBase: v.optional(v.any()),
 }
 export const snapshot = query({
     args: {
@@ -169,26 +186,108 @@ export const enqueue = internalMutation({
                 canonicalJson(existing.operation) !== canonicalJson(operation)
             )
                 fail(409, "Configuration request already used")
+            if (existing.state === "applied" && existing.expiresAt === existing.createdAt)
+                return { queued: false, applied: true, conflict: false, revision, jobId: existing._id }
             return { queued: true, conflict: false, revision, jobId: existing._id }
         }
-        if (revision !== input.expectedConfigRevision) return { queued: false, conflict: true, revision }
+        const expectedBase = validExpectedBase(input.expectedBase)
+        let resolvedOperation: unknown = operation
+        let mergedFromRevision: number | undefined
+        if (revision !== input.expectedConfigRevision) {
+            const merge = await evaluateConfigurationMerge(ctx, input.serverId, family, operation, expectedBase)
+            if (!merge.mergeable)
+                return {
+                    queued: false,
+                    conflict: true,
+                    revision,
+                    ...(merge.conflicts.length ? { conflicts: merge.conflicts } : {}),
+                }
+            resolvedOperation = merge.operation
+            mergedFromRevision = input.expectedConfigRevision
+        }
         const retained = await ctx.db
                 .query("dashboardConfigurationJobs")
                 .withIndex("by_family", (q) => q.eq("serverId", input.serverId).eq("family", family))
                 .take(201),
             createdAt = Date.now(),
-            expiresAt = Math.min(createdAt + 120000, session.expiresAt, session.lifetimeAt)
+            scopeKeys = configurationScopes(family, resolvedOperation)
         if (retained.length >= 200) fail(429, "Dashboard configuration capacity reached")
-        if (retained.some((row) => row.state === "queued" && row.expiresAt > createdAt))
+        if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, family, scopeKeys, createdAt))
             fail(409, "A configuration change is still pending")
+        // Pure-DB operations from a live OAuth verifiedManager commit directly in Convex without bot mediation
+        if (await isDirectCommitEligible(ctx, input.serverId, family, resolvedOperation)) {
+            await refuseUnderDefcon(ctx, input.serverId, family, resolvedOperation)
+            const id = await ctx.db.insert("dashboardConfigurationJobs", {
+                serverId: input.serverId,
+                family,
+                actorId: session.userId,
+                sessionId: session._id,
+                requestId: input.requestId,
+                expectedConfigRevision: input.expectedConfigRevision,
+                operation,
+                scopeKeys,
+                ...(expectedBase ? { expectedBase } : {}),
+                state: "applied",
+                createdAt,
+                expiresAt: createdAt,
+                cleanupAt: createdAt + 86400000,
+            })
+            const change = {
+                kind: "dashboard" as const,
+                createdAt,
+                actor: { userId: session.userId, name: session.userName, source: "website" as const },
+            }
+            const jobIdentity = {
+                serverId: input.serverId,
+                actorId: session.userId,
+                createdAt,
+                source: { kind: "job" as const, jobId: id },
+            }
+            await changeConfiguration(ctx, input.serverId, family, { ...change, operation: resolvedOperation }, () =>
+                applyOperation(ctx, input.serverId, family, resolvedOperation, jobIdentity, change, undefined, []),
+            )
+            await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardConfiguration.cleanup, { id })
+            await admitMetadata(
+                ctx,
+                input.serverId,
+                metadataEvent(
+                    {
+                        category: "settings",
+                        type: "settings-change",
+                        source: { kind: "dashboard", jobId: id, scope: family },
+                        observedAt: createdAt,
+                        actor: { kind: "configuration", userId: session.userId },
+                        resourceIds: [],
+                        changedFields: ["configuration"],
+                        count: 1,
+                        outcome: "accepted",
+                    },
+                    true,
+                ),
+            )
+            await markRuntimeReload(ctx, input.serverId, family)
+            const nextRevision = await configurationRevision(ctx, input.serverId, family)
+            return {
+                queued: false,
+                applied: true,
+                conflict: false,
+                revision: nextRevision,
+                jobId: id,
+                ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
+            }
+        }
+        const ttlMs = LONG_TTL_FAMILIES.has(family) ? LONG_JOB_EXPIRY_MS : NORMAL_JOB_EXPIRY_MS
+        const expiresAt = Math.min(createdAt + ttlMs, session.expiresAt, session.lifetimeAt)
         const id = await ctx.db.insert("dashboardConfigurationJobs", {
             serverId: input.serverId,
             family,
             actorId: session.userId,
             sessionId: session._id,
             requestId: input.requestId,
-            expectedConfigRevision: revision,
+            expectedConfigRevision: input.expectedConfigRevision,
             operation,
+            scopeKeys,
+            ...(expectedBase ? { expectedBase } : {}),
             state: "queued",
             createdAt,
             expiresAt,
@@ -197,18 +296,33 @@ export const enqueue = internalMutation({
         await ctx.scheduler.runAt(expiresAt, internal.dashboardConfiguration.expire, { id })
         await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardConfiguration.cleanup, { id })
         await ringWork(ctx)
-        return { queued: true, conflict: false, revision, jobId: id }
+        return {
+            queued: true,
+            conflict: false,
+            revision,
+            jobId: id,
+            ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
+        }
     },
 })
 export const expire = internalMutation({
     args: { id: v.id("dashboardConfigurationJobs") },
     handler: async (ctx, { id }) => {
-        const row = await ctx.db.get(id)
-        if (row?.state === "queued" && row.expiresAt <= Date.now())
-            await ctx.db.patch(id, {
-                state: "failed",
-                error: "Bot did not complete this change before its permission grant expired",
-            })
+        const row = await ctx.db.get(id),
+            now = Date.now()
+        if (row?.state !== "queued") return
+        const deadline = Math.max(row.expiresAt, row.leaseExpiresAt ?? 0)
+        if (deadline > now) {
+            if (row.expiresAt <= now)
+                await ctx.scheduler.runAt(deadline, internal.dashboardConfiguration.expire, { id })
+            return
+        }
+        await ctx.db.patch(id, {
+            state: "failed",
+            error: "Bot did not complete this change before its permission grant expired",
+            leaseExpiresAt: undefined,
+            claimToken: undefined,
+        })
     },
 })
 export const cleanup = internalMutation({
@@ -221,7 +335,8 @@ export const cleanup = internalMutation({
 export const ready = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<DashboardConfigurationReadyResult> => {
-        const input = decode(DashboardReadyRequest, request)
+        const input = decode(DashboardReadyRequest, request),
+            now = Date.now()
         // Member requests have their own bounded queue and worker route, see rolePicker.ts
         const rows = await ctx.db
             .query("dashboardConfigurationJobs")
@@ -239,7 +354,7 @@ export const ready = serviceQuery({
             jobs: (
                 await Promise.all(
                     rows.map(async (row) =>
-                        memberFamily(row.family) || row.expiresAt <= Date.now()
+                        memberFamily(row.family) || row.expiresAt <= now || (row.leaseExpiresAt ?? 0) > now
                             ? null
                             : {
                                   ...publicConfigurationJob(row),
@@ -251,46 +366,42 @@ export const ready = serviceQuery({
         }
     },
 })
-async function apply(
+async function applyOperation(
     ctx: MutationCtx,
-    job: Doc<"dashboardConfigurationJobs">,
-    input: DashboardConfigurationExecuteInput,
+    serverId: string,
+    family: DashboardConfigurationFamily,
+    operation: unknown,
+    identity: {
+        serverId: string
+        actorId: string
+        createdAt: number
+        source: { kind: "job"; jobId: Doc<"dashboardConfigurationJobs">["_id"] }
+    },
     change: Omit<ConfigurationChange, "operation">,
+    context: unknown,
+    actorRoleIds: readonly string[],
+    expectedConfigRevision?: number,
 ) {
-    if (memberFamily(job.family)) fail(403, "Configuration grant mismatch")
-    const { operation, context } = await configurationNativeOperation(
-            ctx,
-            job.serverId,
-            job.family,
-            job.operation,
-            input,
-        ),
-        op = object(operation),
-        now = Date.now(),
-        identity = {
-            serverId: job.serverId,
-            actorId: job.actorId,
-            createdAt: job.createdAt,
-            source: { kind: "job" as const, jobId: job._id },
-        }
-    switch (job.family) {
+    const op = object(operation),
+        now = Date.now()
+    switch (family) {
         case "responses":
             return applyResponseConfiguration(
                 ctx,
-                job.serverId,
+                serverId,
                 operation as Parameters<typeof applyResponseConfiguration>[2],
                 now,
             )
         case "moderation":
-            return applyModerationConfiguration(ctx, job.serverId, op, now)
+            return applyModerationConfiguration(ctx, serverId, op, now)
         case "publishing":
-            return applyPublishingConfiguration(ctx, job.serverId, op, now)
+            return applyPublishingConfiguration(ctx, serverId, op, now)
         case "greetings":
-            return applyGreetingConfiguration(ctx, job.serverId, op, now)
+            return applyGreetingConfiguration(ctx, serverId, op, now)
         case "tickets":
-            return applyTicketConfiguration(ctx, job.serverId, op)
+            return applyTicketConfiguration(ctx, serverId, op)
         case "leveling":
-            return applyLevelingConfiguration(ctx, job.serverId, op, now)
+            return applyLevelingConfiguration(ctx, serverId, op, now)
         case "milestones":
             return applyMilestonesManagement(ctx, identity, context as EventsContext | undefined, op, now)
         case "suggestions":
@@ -304,13 +415,19 @@ async function apply(
         // Execute bumps the family revision once after this, and the bot reports its native result for that revision
         case "nickname": {
             const nickname = op.type === "set" ? String(op.nickname) : null
-            await writeNickname(ctx, job.serverId, job.actorId, nickname, job.expectedConfigRevision + 1)
+            await writeNickname(
+                ctx,
+                serverId,
+                identity.actorId,
+                nickname,
+                (expectedConfigRevision ?? (await configurationRevision(ctx, serverId, "nickname"))) + 1,
+            )
             return { nickname }
         }
         case "voice":
             return applyVoiceManagement(ctx, identity, op)
         case "rolepicker":
-            return applyRolePickerConfiguration(ctx, job.serverId, op)
+            return applyRolePickerConfiguration(ctx, serverId, op)
         case "sticky":
             return applyStickyManagement(ctx, identity, operation as DashboardConfigurationOperationMap["sticky"])
         case "sidebar":
@@ -328,19 +445,19 @@ async function apply(
         case "memberlist":
             return {}
         case "temproles":
-            return applyTemporaryRoleConfiguration(ctx, job.serverId, op)
+            return applyTemporaryRoleConfiguration(ctx, serverId, op)
         // Invite jobs carry the list the bot read after it revoked or refreshed, see configurationNative.ts
         case "alerts":
             return applyAlertsManagement(
                 ctx,
-                job.serverId,
-                job.actorId,
+                serverId,
+                identity.actorId,
                 operation as Parameters<typeof applyAlertsManagement>[3],
             )
         case "helpdesk":
             return applyHelpDeskManagement(ctx, identity, operation as DashboardConfigurationOperationMap["helpdesk"])
         case "onboarding":
-            return applyOnboardingConfiguration(ctx, job.serverId, op)
+            return applyOnboardingConfiguration(ctx, serverId, op)
         case "presets":
             await applyPreset(ctx, identity, op.name, op.token, change)
             return {}
@@ -348,22 +465,18 @@ async function apply(
             return {
                 settings: await applyLfgSettings(
                     ctx,
-                    job.serverId,
+                    serverId,
                     (operation as DashboardConfigurationOperationMap["lfg"]).patch,
                 ),
             }
         case "showcase":
             return applyShowcaseConfiguration(
                 ctx,
-                job.serverId,
+                serverId,
                 operation as DashboardConfigurationOperationMap["showcase"],
             )
         case "profile":
-            return applyProfileConfiguration(
-                ctx,
-                job.serverId,
-                operation as DashboardConfigurationOperationMap["profile"],
-            )
+            return applyProfileConfiguration(ctx, serverId, operation as DashboardConfigurationOperationMap["profile"])
         case "youtube":
             return applyYoutubeManagement(ctx, identity, operation as DashboardConfigurationOperationMap["youtube"])
         case "twitch":
@@ -372,30 +485,30 @@ async function apply(
         case "lockdown":
             return applyLockdownManagement(
                 ctx,
-                job.serverId,
-                job.actorId,
+                serverId,
+                identity.actorId,
                 operation as Parameters<typeof applyLockdownManagement>[3],
                 "dashboard",
             )
         case "jail":
             return applyJailManagement(
                 ctx,
-                job.serverId,
-                job.actorId,
+                serverId,
+                identity.actorId,
                 operation as Parameters<typeof applyJailManagement>[3],
             )
         case "rights":
             return applyRightsManagement(
                 ctx,
-                job.serverId,
-                job.actorId,
+                serverId,
+                identity.actorId,
                 operation as Parameters<typeof applyRightsManagement>[3],
             )
         case "antinuke":
             return applyAntiNukeManagement(
                 ctx,
-                job.serverId,
-                job.actorId,
+                serverId,
+                identity.actorId,
                 operation as Parameters<typeof applyAntiNukeManagement>[3],
             )
         case "feeds":
@@ -404,7 +517,7 @@ async function apply(
             return {
                 settings: await applyReminderSettings(
                     ctx,
-                    job.serverId,
+                    serverId,
                     (operation as DashboardConfigurationOperationMap["reminders"]).patch,
                 ),
             }
@@ -414,15 +527,48 @@ async function apply(
                 ctx,
                 identity,
                 operation as DashboardConfigurationOperationMap["giveaways"],
-                input.actor.roleIds,
+                actorRoleIds,
             )
         case "counters":
             return applyCounterManagement(ctx, identity, operation as DashboardConfigurationOperationMap["counters"])
         case "boards":
             return applyBoardManagement(ctx, identity, operation as DashboardConfigurationOperationMap["boards"])
         case "commandrules":
-            return applyCommandRule(ctx, job.serverId, operation, now)
+            return applyCommandRule(ctx, serverId, operation, now)
     }
+}
+async function apply(
+    ctx: MutationCtx,
+    job: Doc<"dashboardConfigurationJobs">,
+    resolvedOperation: unknown,
+    input: DashboardConfigurationExecuteInput,
+    change: Omit<ConfigurationChange, "operation">,
+) {
+    if (memberFamily(job.family)) fail(403, "Configuration grant mismatch")
+    const { operation, context } = await configurationNativeOperation(
+            ctx,
+            job.serverId,
+            job.family,
+            resolvedOperation,
+            input,
+        ),
+        identity = {
+            serverId: job.serverId,
+            actorId: job.actorId,
+            createdAt: job.createdAt,
+            source: { kind: "job" as const, jobId: job._id },
+        }
+    return applyOperation(
+        ctx,
+        job.serverId,
+        job.family,
+        operation,
+        identity,
+        change,
+        context,
+        input.actor.roleIds,
+        job.expectedConfigRevision,
+    )
 }
 /** A queued job's session while its permission grant holds. Otherwise the job fails and there is none */
 async function holdGrant(ctx: MutationCtx, job: Doc<"dashboardConfigurationJobs">, managerAuthorized: boolean) {
@@ -431,28 +577,47 @@ async function holdGrant(ctx: MutationCtx, job: Doc<"dashboardConfigurationJobs"
         await ctx.db.patch(job._id, {
             state: "failed",
             error: "Manage community permission grant expired or was revoked",
+            leaseExpiresAt: undefined,
+            claimToken: undefined,
         })
     return session
 }
-/** Whether the family changed after the job was queued, which turns the job into a conflict */
-async function outdated(ctx: MutationCtx, job: Doc<"dashboardConfigurationJobs">) {
-    const revision = await configurationRevision(ctx, job.serverId, configurationFamily(job.family))
-    if (revision === job.expectedConfigRevision) return false
-    await ctx.db.patch(job._id, { state: "conflict", error: "Configuration changed after this request was queued" })
-    return true
+/** Whether the family changed incompatibly after the job was queued, which turns the job into a conflict */
+async function resolveJobOperation(
+    ctx: MutationCtx,
+    job: Doc<"dashboardConfigurationJobs">,
+): Promise<{ conflict: true } | { conflict: false; operation: unknown }> {
+    const family = configurationFamily(job.family),
+        revision = await configurationRevision(ctx, job.serverId, family)
+    if (revision === job.expectedConfigRevision) return { conflict: false, operation: job.operation }
+    const merge = await evaluateConfigurationMerge(ctx, job.serverId, family, job.operation, job.expectedBase)
+    if (merge.mergeable) return { conflict: false, operation: merge.operation }
+    const conflictKeys = merge.conflicts.map((item) => item.key)
+    await ctx.db.patch(job._id, {
+        state: "conflict",
+        error: "Configuration changed after this request was queued",
+        ...(conflictKeys.length ? { conflictKeys } : {}),
+        leaseExpiresAt: undefined,
+        claimToken: undefined,
+    })
+    return { conflict: true }
 }
-/** DEFCON 1 allows only the critical operations, and the claim and the execution both refuse the rest */
-async function refuseUnderDefcon(ctx: MutationCtx, job: Doc<"dashboardConfigurationJobs">) {
+/** DEFCON 1 allows only the critical operations, and direct commit, claim and execution all refuse the rest */
+async function refuseUnderDefcon(
+    ctx: MutationCtx,
+    serverId: string,
+    family: DashboardConfigurationFamily,
+    operation: unknown,
+) {
     const moderation = await ctx.db
         .query("moderationSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", job.serverId))
+        .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
-    if (moderation?.config.defcon === 1 && !configurationCritical(configurationFamily(job.family), job.operation))
-        fail(403, "DEFCON restriction")
+    if (moderation?.config.defcon === 1 && !configurationCritical(family, operation)) fail(403, "DEFCON restriction")
 }
 /**
- * The bot claims a queued job before its native work, so a job that is outdated, revoked or forbidden by DEFCON
- * changes nothing in Fluxer. A dashboard link change also gets the channel its link is recorded as
+ * The bot claims a queued job before its native work, acquiring a lease and claim token so a retried pass cannot double-run
+ * native side effects and a job that is outdated, revoked or forbidden by DEFCON changes nothing in Fluxer
  */
 export const claim = serviceMutation({
     args: { request: v.any() },
@@ -462,11 +627,24 @@ export const claim = serviceMutation({
             job = id ? await ctx.db.get(id) : null
         if (!job || job.serverId !== input.serverId || memberFamily(job.family))
             fail(403, "Configuration grant mismatch")
-        const holds = job.state === "queued" && !!(await holdGrant(ctx, job, true)) && !(await outdated(ctx, job))
-        if (holds) await refuseUnderDefcon(ctx, job)
-        const link = holds && job.family === "sidebar" ? await readSidebarLink(ctx, job.serverId) : null
+        const now = Date.now()
+        if (job.state !== "queued") return { job: publicConfigurationJob(job) }
+        const session = await holdGrant(ctx, job, true)
+        if (!session) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
+        const resolved = await resolveJobOperation(ctx, job)
+        if (resolved.conflict) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
+        await refuseUnderDefcon(ctx, job.serverId, configurationFamily(job.family), resolved.operation)
+        if (job.leaseExpiresAt !== undefined && job.leaseExpiresAt > now) return { job: publicConfigurationJob(job) }
+        const claimToken = randomClaimToken()
+        await ctx.db.patch(job._id, {
+            claimedAt: now,
+            leaseExpiresAt: now + CLAIM_LEASE_MS,
+            claimToken,
+        })
+        const link = job.family === "sidebar" ? await readSidebarLink(ctx, job.serverId) : null
         return {
             job: publicConfigurationJob((await ctx.db.get(job._id))!),
+            claimToken,
             ...(link ? { channelId: link.channelId } : {}),
         }
     },
@@ -480,12 +658,16 @@ export const execute = serviceMutation({
         if (!job || job.serverId !== input.serverId || job.actorId !== input.actorId || memberFamily(job.family))
             fail(403, "Configuration grant mismatch")
         if (job.state !== "queued") return { job: publicConfigurationJob(job) }
+        if (job.claimToken !== undefined && input.claimToken !== job.claimToken)
+            fail(409, "Configuration job claim mismatch")
         const session = await holdGrant(ctx, job, input.managerAuthorized === true),
             now = Date.now()
         if (!session) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
         integer(input.observedAt, Math.max(0, now - 60000), now + 60000)
-        if (await outdated(ctx, job)) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
-        await refuseUnderDefcon(ctx, job)
+        const resolved = await resolveJobOperation(ctx, job)
+        if (resolved.conflict) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
+        const family = configurationFamily(job.family)
+        await refuseUnderDefcon(ctx, job.serverId, family, resolved.operation)
         const change = {
             kind: "dashboard" as const,
             createdAt: job.createdAt,
@@ -493,19 +675,19 @@ export const execute = serviceMutation({
         }
         // A preset records each family it changes on its own, so only its own revision moves here
         const result =
-            job.family === "presets"
-                ? await apply(ctx, job, input, change).then(async (value) => {
-                      await bumpConfigurationRevision(ctx, job.serverId, "presets", change)
+            family === "presets"
+                ? await apply(ctx, job, resolved.operation, input, change).then(async (value) => {
+                      await bumpConfigurationRevision(ctx, job.serverId, "presets")
                       return value
                   })
                 : await changeConfiguration(
                       ctx,
                       job.serverId,
-                      job.family,
-                      { ...change, operation: job.operation },
-                      () => apply(ctx, job, input, change),
+                      family,
+                      { ...change, operation: resolved.operation },
+                      () => apply(ctx, job, resolved.operation, input, change),
                   )
-        await ctx.db.patch(job._id, { state: "applied" })
+        await ctx.db.patch(job._id, { state: "applied", leaseExpiresAt: undefined, claimToken: undefined })
         await admitMetadata(
             ctx,
             job.serverId,
@@ -513,7 +695,7 @@ export const execute = serviceMutation({
                 {
                     category: "settings",
                     type: "settings-change",
-                    source: { kind: "dashboard", jobId: job._id, scope: job.family },
+                    source: { kind: "dashboard", jobId: job._id, scope: family },
                     observedAt: now,
                     actor: { kind: "configuration", userId: job.actorId },
                     resourceIds: [],
@@ -528,7 +710,7 @@ export const execute = serviceMutation({
         return {
             job: publicConfigurationJob((await ctx.db.get(job._id))!),
             ...("grant" in result && result.grant ? { grant: result.grant as EventsDeliveryGrant } : {}),
-            ...(job.family === "tickets" && "panel" in result && result.panel
+            ...(family === "tickets" && "panel" in result && result.panel
                 ? { ticketPanel: result.panel as TicketPanel }
                 : {}),
         }
@@ -548,6 +730,8 @@ export const failJob = serviceMutation({
                 error:
                     input.reason ??
                     "The bot could not apply this change. Check the bot is online, its permissions and the selected channels and roles, then save again",
+                leaseExpiresAt: undefined,
+                claimToken: undefined,
             })
         return null
     },

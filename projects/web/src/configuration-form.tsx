@@ -10,7 +10,7 @@ import type {
     DashboardTemplatesView,
 } from "@neonflux/backend/dashboard-contracts"
 import { SettingsForm } from "./settings-form"
-import type { FormSaveResult, FormValues, SettingsFormProps } from "./settings-form"
+import type { FormSaveMeta, FormSaveResult, FormValues, SettingsFormProps } from "./settings-form"
 
 /** A saved draft or template as template pickers list it */
 export type TemplateOption = DashboardTemplatesView["templates"][number]
@@ -18,6 +18,7 @@ export type ConfigurationQueue<F extends DashboardConfigurationFamily> = (
     operation: DashboardConfigurationOperationMap[F],
     expectedConfigRevision: number,
     requestId: string,
+    expectedBase?: Record<string, unknown>,
 ) => Promise<DashboardConfigurationQueueResult>
 export interface ConfigSectionProps<F extends DashboardConfigurationFamily> {
     remote: Extract<DashboardConfigurationSnapshot, { family: F }>
@@ -50,20 +51,30 @@ type QueuedFormProps<O> = Omit<SettingsFormProps, "save"> & {
         operation: O,
         expectedConfigRevision: number,
         requestId: string,
+        expectedBase?: Record<string, unknown>,
     ) => Promise<DashboardConfigurationQueueResult>
-    operation: (values: FormValues) => O
+    operation: (values: FormValues, meta: FormSaveMeta) => O
+    expectedBase?: (meta: FormSaveMeta, operation: O) => Record<string, unknown> | undefined
 }
 type ConfigFormProps<F extends DashboardConfigurationFamily> = QueuedFormProps<DashboardConfigurationOperationMap[F]>
-/** A settings form that queues one operation for the bot to apply, retrying with the same request ID until its input changes */
-export function QueuedForm<O>({ queue, operation, ...props }: QueuedFormProps<O>) {
+/** A settings form that queues or directly commits one operation, retrying with the same request ID until its input changes */
+export function QueuedForm<O>({ queue, operation, expectedBase, ...props }: QueuedFormProps<O>) {
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
-    async function save(values: FormValues, expectedRevision: number): Promise<FormSaveResult> {
-        const next = operation(values),
+    async function save(values: FormValues, expectedRevision: number, meta: FormSaveMeta): Promise<FormSaveResult> {
+        const next = operation(values, meta),
+            base = expectedBase?.(meta, next),
             key = JSON.stringify({ next, expectedRevision })
         if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() }
-        const result = await queue(next, expectedRevision, request.current.id)
+        const result = await queue(next, expectedRevision, request.current.id, base)
         request.current = undefined
-        if (result.conflict) return { saved: false, conflict: true, revision: result.revision }
+        if (result.conflict)
+            return {
+                saved: false,
+                conflict: true,
+                revision: result.revision,
+                ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+            }
+        if (result.applied) return { saved: true, revision: result.revision }
         if (!result.queued || !result.jobId) throw new Error("Change was not queued")
         return { queued: true, jobId: result.jobId, revision: result.revision }
     }

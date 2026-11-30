@@ -221,6 +221,14 @@ test("Analytics off says the bot is not counting and the toggle saves with the c
     await act(async () => {
         fireEvent.submit(toggle.closest("form")!)
     })
-    assert.deepEqual(saves, [{ sessionToken: "synthetic-session", serverId: "2", expectedRevision: 4, enabled: true }])
+    assert.deepEqual(saves, [
+        {
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            expectedRevision: 4,
+            enabled: true,
+            expectedBase: { enabled: false },
+        },
+    ])
     assert.ok(ui.getByText("Settings saved"))
 })

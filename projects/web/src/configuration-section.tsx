@@ -373,7 +373,12 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
         removedDefinitions: retention?.missing,
     }
     function queue<F extends DashboardConfigurationFamily>(family: F): ConfigurationQueue<F> {
-        return (operation: DashboardConfigurationOperationMap[F], expectedConfigRevision: number, requestId: string) =>
+        return (
+            operation: DashboardConfigurationOperationMap[F],
+            expectedConfigRevision: number,
+            requestId: string,
+            expectedBase?: Record<string, unknown>,
+        ) =>
             client.action(dashboardApi.queueConfiguration, {
                 sessionToken,
                 serverId,
@@ -381,6 +386,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 operation,
                 expectedConfigRevision,
                 requestId,
+                ...(expectedBase ? { expectedBase } : {}),
             } as DashboardConfigurationRequest)
     }
     const remote = retention?.view,

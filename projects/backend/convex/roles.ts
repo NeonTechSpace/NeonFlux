@@ -46,6 +46,7 @@ import {
 import { requireAdministrator } from "./moderationStore.ts"
 import { decode, fail, integer, name, requireReadMember, source, type AuditActor } from "./validation.ts"
 import { auditedChange } from "./auditLog.ts"
+import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
 
 async function configReferences(
     ctx: MutationCtx,
@@ -168,6 +169,10 @@ async function withdrawBatch(ctx: MutationCtx, job: Doc<"roleWithdrawals">, now:
                     if (retained) fail(409, "Other panel revisions retained")
                     await ctx.db.delete(panel._id)
                 } else await ctx.db.patch(panel._id, { published: undefined, withdrawing: false })
+                // Bump dashboardRevision only on the terminal completion step that removes or unpublishes the panel
+                const state = await rolesState(ctx, job.serverId)
+                if (state.dashboardRevision >= Number.MAX_SAFE_INTEGER) fail(429, "Settings revision exhausted")
+                await ctx.db.patch(state._id, { dashboardRevision: state.dashboardRevision + 1 })
             }
         }
         await ctx.db.patch(job._id, { status: "complete", expiresAt: now + ROLES_DAY })
@@ -182,6 +187,18 @@ export const manage = serviceMutation({
             identity = source(input, now),
             op = input.operation
         const who = await requireAdministrator(ctx, identity.serverId, input.actor, rolesCritical(op))
+        if (
+            op.type !== "withdraw-next" &&
+            op.type !== "withdraw-departed" &&
+            (await hasOverlappingActiveDashboardJob(
+                ctx,
+                identity.serverId,
+                "roles",
+                configurationScopes("roles", op),
+                now,
+            ))
+        )
+            fail(409, "A dashboard change to this setting is currently applying")
         return changeRoles(ctx, identity, { userId: who.userId, source: "command" }, op, now)
     },
 })
@@ -305,18 +322,7 @@ export async function applyRoleManagement(
     if (!(await rolesReceipt(ctx, identity.serverId, receiptKey, now))) return { duplicate: true }
     const current = await rolesState(ctx, identity.serverId),
         policy = await rolePolicy(ctx, identity.serverId)
-    if (
-        [
-            "settings",
-            "panel-create",
-            "panel-update",
-            "panel-bind",
-            "withdraw",
-            "autorole-withdraw",
-            "withdraw-next",
-            "withdraw-departed",
-        ].includes(op.type)
-    ) {
+    if (["settings", "panel-create", "panel-update", "panel-bind", "withdraw", "autorole-withdraw"].includes(op.type)) {
         const revision = current.dashboardRevision
         if (revision >= Number.MAX_SAFE_INTEGER) fail(429, "Settings revision exhausted")
         await ctx.db.patch(current._id, { dashboardRevision: revision + 1 })

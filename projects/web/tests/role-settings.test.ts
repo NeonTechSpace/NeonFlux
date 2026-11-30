@@ -197,15 +197,21 @@ test("Autorole configuration queues a concrete native request and never claims a
     await act(async () => {
         fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
     })
-    assert.deepEqual(requests, [
+    assert.equal(requests.length, 1)
+    const sent = requests[0] as Record<string, unknown>
+    assert.match(String(sent.requestId), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+    assert.deepEqual(
+        { ...sent, requestId: undefined },
         {
             sessionToken: "synthetic-session",
             serverId: "2",
             section: "autorole",
             expectedRevision: 4,
             operation: { type: "settings", patch: { autoroleEnabled: true, autoroleIds: ["123", "456"] } },
+            expectedBase: { autoroleEnabled: false, autoroleIds: [] },
+            requestId: undefined,
         },
-    ])
+    )
     assert.ok(ui.getByText("Change queued. Waiting for bot confirmation"))
     assert.ok(ui.queryByText("Change applied") === null)
 })
@@ -651,4 +657,83 @@ test("A posted reaction panel keeps, edits or replaces its posted message", asyn
             .some((node) => node.textContent === "Switching to one choice needs a new panel message"),
         true,
     )
+})
+test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects panel publication/revision changes via context", async () => {
+    const seenIds: string[] = []
+    let attempt = 0
+    const client = {
+        action: async (_: unknown, args: { requestId?: string }) => {
+            if (args.requestId) seenIds.push(args.requestId)
+            if (++attempt === 1) throw new Error("Network drop")
+            return { queued: true, conflict: false, revision: 4, jobId: "job-retry" }
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(
+        createElement(RoleSettings, {
+            section: "autorole",
+            remote: snapshot(),
+            sessionToken: "synthetic-session",
+            client,
+            connected: true,
+            catalog: { serverId: "2", channels: [], roles: [{ id: "123", name: "Member", position: 1 }] },
+        }),
+    )
+    fireEvent.click(ui.getByLabelText("Enabled"))
+    await act(async () => {
+        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+    })
+    await act(async () => {
+        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+    })
+    assert.equal(seenIds.length, 2)
+    assert.equal(seenIds[0], seenIds[1])
+
+    // Bug 9: Changing panel.revision / published while panelValues stay identical flags Changed elsewhere via context
+    cleanup()
+    const baseRemote = snapshot()
+    baseRemote.roles.panels.push({
+        name: "colors",
+        kind: "reaction",
+        revision: 3,
+        enabled: true,
+        exclusive: false,
+        withdrawing: false,
+        mappings: [{ emoji: "🔴", roleId: "123", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+    })
+    const ui2 = render(
+        createElement(RoleSettings, {
+            section: "reaction",
+            remote: baseRemote,
+            sessionToken: "synthetic-session",
+            client,
+            connected: true,
+        }),
+    )
+    const panelRegion = within(ui2.getByRole("region", { name: "Panel: colors" }))
+    fireEvent.click(panelRegion.getByLabelText("Panel enabled"))
+    const nextRemote = structuredClone(baseRemote)
+    nextRemote.roles.revision = 5
+    nextRemote.roles.panels[0]!.revision = 4
+    nextRemote.roles.panels[0]!.published = {
+        revision: 4,
+        publishedAt: 1,
+        postNo: 1,
+        postGeneration: 1,
+        channelId: "999",
+        messageId: "555",
+        botId: "1",
+        content: { content: "Pick" },
+        mappings: nextRemote.roles.panels[0]!.mappings,
+        exclusive: false,
+    }
+    ui2.rerender(
+        createElement(RoleSettings, {
+            section: "reaction",
+            remote: nextRemote,
+            sessionToken: "synthetic-session",
+            client,
+            connected: true,
+        }),
+    )
+    assert.ok(panelRegion.getByText("Changed elsewhere"))
 })

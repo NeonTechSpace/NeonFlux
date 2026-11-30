@@ -685,9 +685,7 @@ test("Role defaults set durations and limits from chat and the dashboard", async
         snapshot.data.grants.map((row) => row.roleId),
         ["40"],
     )
-    // A chat change older than the dashboard change is refused, and both nulls remove a role's defaults
-    assert.equal((await role({ defaultSeconds: null, maxSeconds: null })).status, 409)
-    now += 1000
+    // Chat is no longer falsely rejected by wall-clock skew after a finished dashboard change, and both nulls remove a role's defaults
     assert.deepEqual(
         (await (await role({ defaultSeconds: null, maxSeconds: null })).json()).settings.roles.map(
             (row: { roleId: string }) => row.roleId,

@@ -296,6 +296,7 @@ const jobFields = {
     createdAt: Millis,
     expiresAt: Millis,
     error: optional(Str(512)),
+    conflictKeys: optional(List(Str(120), 64)),
 }
 export const DashboardConfigurationJob = perFamily(jobFields)
 export type DashboardConfigurationJob = typeof DashboardConfigurationJob.Type
@@ -329,6 +330,7 @@ const executeFields = {
     managerAuthorized: Schema.Boolean,
     observedAt: Millis,
     actor: ModerationActor,
+    claimToken: optional(Token),
     context: optional(Schema.Union(proofs)),
     roles: optional(List(RolesRoleSnapshot, 1000)),
     /** Role picker saves only. The server's current role names, stored with the menus as a display fallback */
@@ -361,8 +363,12 @@ export const DashboardConfigurationExecuteResult = Schema.Struct({
     ticketPanel: optional(TicketPanel),
 })
 export type DashboardConfigurationExecuteResult = typeof DashboardConfigurationExecuteResult.Type
-/** The job's current state, and for a dashboard link change the channel the link is recorded as now */
-export const DashboardConfigurationClaim = Schema.Struct({ job: DashboardConfigurationJob, channelId: optional(Id) })
+/** The job's current state, a lease token when claimed, and for a dashboard link change the channel the link is recorded as now */
+export const DashboardConfigurationClaim = Schema.Struct({
+    job: DashboardConfigurationJob,
+    claimToken: optional(Token),
+    channelId: optional(Id),
+})
 export type DashboardConfigurationClaim = typeof DashboardConfigurationClaim.Type
 export const DashboardConfigurationReadyResult = Schema.Struct({ jobs: readyJobs(DashboardConfigurationReadyJob) })
 export type DashboardConfigurationReadyResult = typeof DashboardConfigurationReadyResult.Type
@@ -443,6 +449,7 @@ export const DashboardRoleJob = Schema.Struct({
     createdAt: Millis,
     expiresAt: Millis,
     error: optional(Str(512)),
+    conflictKeys: optional(List(Str(120), 64)),
     /** A failed job whose settings were saved before its panel publication failed */
     saved: optional(Schema.Literal(true)),
     publication: optional(publication),
@@ -480,6 +487,7 @@ export const DashboardMetadataJob = Schema.Struct({
     createdAt: Millis,
     expiresAt: Millis,
     error: optional(Str(512)),
+    conflictKeys: optional(List(Str(120), 64)),
 })
 export type DashboardMetadataJob = typeof DashboardMetadataJob.Type
 export const DashboardMetadataReadyResult = Schema.Struct({ jobs: readyJobs(DashboardMetadataJob) })

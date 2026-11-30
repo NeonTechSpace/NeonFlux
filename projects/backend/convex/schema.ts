@@ -157,8 +157,18 @@ export default defineSchema({
         serverId: v.string(),
         family: configurationFamilyValidator,
         revision: v.number(),
+        // Deprecated: kept optional for schema compatibility, never read or written
         lastDashboardAt: v.optional(v.number()),
     }).index("by_family", ["serverId", "family"]),
+    // Unified bot runtime cache invalidation signal, see configurationReload.ts
+    serverRuntimeReloads: defineTable({
+        serverId: v.string(),
+        families: v.array(v.string()),
+        seq: v.number(),
+        due: v.optional(v.literal(true)),
+    })
+        .index("by_server", ["serverId"])
+        .index("by_due", ["due"]),
     // The website audit log, newest first by creation time. Summaries name settings and short values, and auditLogChanges holds
     // the full values, see auditLog.ts
     auditLogEntries: defineTable({
@@ -218,14 +228,19 @@ export default defineSchema({
         requestId: v.string(),
         expectedConfigRevision: v.number(),
         operation: v.any(),
+        scopeKeys: v.optional(v.array(v.string())),
+        expectedBase: v.optional(v.any()),
         state: v.union(v.literal("queued"), v.literal("applied"), v.literal("failed"), v.literal("conflict")),
         createdAt: v.number(),
         expiresAt: v.number(),
         cleanupAt: v.number(),
         error: v.optional(v.string()),
+        conflictKeys: v.optional(v.array(v.string())),
         attemptId: v.optional(v.id("publishingAttempts")),
-        // When the bot claimed a voice room request before acting on it, so a failed report never repeats the change
+        // When the bot claimed a configuration or voice room request before acting on it, so a failed report never repeats the change
         claimedAt: v.optional(v.number()),
+        leaseExpiresAt: v.optional(v.number()),
+        claimToken: v.optional(v.string()),
     })
         .index("by_request", ["sessionId", "serverId", "requestId"])
         .index("by_mcp_request", ["mcpTokenId", "serverId", "requestId"])
@@ -362,9 +377,12 @@ export default defineSchema({
         serverId: v.string(),
         actorId: v.string(),
         sessionId: v.id("dashboardSessions"),
+        requestId: v.optional(v.string()),
         section: v.union(v.literal("reaction"), v.literal("autorole"), v.literal("verification")),
         expectedRevision: v.number(),
         operation: v.any(),
+        scopeKeys: v.optional(v.array(v.string())),
+        expectedBase: v.optional(v.any()),
         state: v.union(
             v.literal("queued"),
             v.literal("configured"),
@@ -376,6 +394,7 @@ export default defineSchema({
         expiresAt: v.number(),
         cleanupAt: v.number(),
         error: v.optional(v.string()),
+        conflictKeys: v.optional(v.array(v.string())),
         result: v.optional(v.any()),
         attemptId: v.optional(v.id("publishingAttempts")),
         postNo: v.optional(v.number()),
@@ -384,6 +403,7 @@ export default defineSchema({
             v.object({ channelId: v.string(), content: publishingContent, edit: v.optional(v.literal(true)) }),
         ),
     })
+        .index("by_request", ["sessionId", "serverId", "requestId"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_server", ["serverId", "createdAt"])
         .index("by_state", ["state", "createdAt"]),
@@ -412,11 +432,7 @@ export default defineSchema({
         revision: v.number(),
         updatedAt: v.number(),
         updatedBy: v.string(),
-        // The website changed the switch and the running bot has not read it yet, see workDispatch.ts
-        reloadDue: v.optional(v.literal(true)),
-    })
-        .index("by_server", ["serverId"])
-        .index("by_reload", ["reloadDue"]),
+    }).index("by_server", ["serverId"]),
     // Member access lists by feature name
     memberAccessLists: defineTable({ serverId: v.string(), feature: v.string(), ...memberAccessFields }).index(
         "by_feature",
@@ -483,11 +499,14 @@ export default defineSchema({
         requestId: v.string(),
         expectedConfigRevision: v.number(),
         operation: v.any(),
+        scopeKeys: v.optional(v.array(v.string())),
+        expectedBase: v.optional(v.any()),
         state: v.union(v.literal("queued"), v.literal("applied"), v.literal("failed"), v.literal("conflict")),
         createdAt: v.number(),
         expiresAt: v.number(),
         cleanupAt: v.number(),
         error: v.optional(v.string()),
+        conflictKeys: v.optional(v.array(v.string())),
     })
         .index("by_request", ["sessionId", "serverId", "requestId"])
         .index("by_work", ["serverId", "state", "createdAt"])

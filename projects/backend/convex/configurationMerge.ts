@@ -1,0 +1,465 @@
+import type { DashboardConfigurationFamily, DashboardRoleOperation } from "@neonflux/contracts/dashboard"
+import type { MetadataConfigurationOperation } from "@neonflux/contracts/metadata-logs"
+import type { FieldConflictDetail } from "../dashboard-contracts.js"
+import type { MutationCtx, QueryCtx } from "./_generated/server.js"
+import { configurationNativeTarget } from "./configurationNative.ts"
+import { config as moderationConfig, readSettings as readModerationSettings } from "./moderationStore.ts"
+import { defaultLevelingSettings } from "./levelingDomain.ts"
+import { defaultRolesSettings } from "./rolesDomain.ts"
+import { readRolesSettings } from "./rolesStore.ts"
+import { publicMetadataSettings, readMetadataSettings } from "./metadataLogsStore.ts"
+import { readReminderSettings } from "./remindersStore.ts"
+import { readGiveawaySettings } from "./giveawaysStore.ts"
+import { readBoardSettings } from "./boardsStore.ts"
+import { canonicalJson, object } from "./validation.ts"
+
+type Read = QueryCtx | MutationCtx
+
+const TIER_3_FAMILIES = new Set<DashboardConfigurationFamily>([
+    "nickname",
+    "voice",
+    "sidebar",
+    "memberlist",
+    "tickets",
+    "rolepicker",
+    "onboarding",
+    "presets",
+    "lockdown",
+    "antinuke",
+    "jail",
+    "rights",
+])
+
+/**
+ * Whether a live OAuth verifiedManager operation is pure-DB and safe to commit directly in Convex without bot mediation.
+ * Never returns true for Tier 3 families, channel/role/hierarchy/owner-admin proofs, native side effects or MCP callers
+ */
+export async function isDirectCommitEligible(
+    ctx: Read,
+    serverId: string,
+    family: DashboardConfigurationFamily,
+    operation: unknown,
+): Promise<boolean> {
+    if (TIER_3_FAMILIES.has(family)) return false
+    const target = await configurationNativeTarget(ctx, serverId, family, operation)
+    if (
+        target.channelIds?.length ||
+        target.roleIds?.length ||
+        target.channelId ||
+        target.ownerId ||
+        target.parentId !== undefined ||
+        target.requiresOwnerAdmin
+    )
+        return false
+    const raw = object(operation),
+        op = family === "responses" ? object(raw.operation) : raw,
+        patch = op.patch === undefined ? {} : object(op.patch),
+        type = String(op.type)
+    if (op.calendar !== undefined) return false
+    switch (family) {
+        case "reminders":
+        case "publishing":
+            return true
+        case "responses":
+        case "commandrules":
+            return true
+        case "moderation":
+            if (type === "private-role") return false
+            if (type === "settings")
+                return (
+                    patch.staffRoleIds === undefined &&
+                    patch.logChannelId === undefined &&
+                    patch.honeypotChannelIds === undefined &&
+                    patch.defcon === undefined
+                )
+            return true
+        case "leveling":
+            if (type !== "settings") return false
+            return (
+                patch.onlyChannelIds === undefined &&
+                patch.excludedChannelIds === undefined &&
+                patch.excludedRoleIds === undefined &&
+                !(patch.levelUp && typeof object(patch.levelUp).channelId === "string")
+            )
+        case "lfg":
+            return type === "settings" && patch.channelId === undefined && patch.generatorChannelId === undefined
+        case "helpdesk":
+            return type === "settings" || type === "answer-set" || type === "answer-remove" || type === "forum-remove"
+        case "sticky":
+            return type === "module" || type === "remove" || type === "clear"
+        case "alerts":
+            return (
+                type === "set" ||
+                type === "expect" ||
+                type === "expected-set" ||
+                (type === "action" && op.enabled === false)
+            )
+        case "temproles":
+            return op.defaultSeconds === null && op.maxSeconds === null
+        case "giveaways":
+            return type === "settings" && typeof patch.requiredRoleId !== "string"
+        case "youtube":
+        case "twitch":
+        case "feeds":
+        case "counters":
+            return type === "module" || type === "remove"
+        case "boards":
+            return type === "module" || type === "remove" || type === "ignore" || type === "settings"
+        case "showcase":
+        case "profile":
+            return type === "settings" || type === "access-set"
+        case "greetings":
+            return (type === "module" && op.enabled === false) || type === "clear"
+        case "events":
+            return type === "settings" || type === "threads" || type === "cancel"
+        case "schedules":
+        case "milestones":
+        case "suggestions":
+            return type === "settings"
+        case "cleanup":
+            return type === "module" || type === "exclude" || type === "exclusions"
+        default:
+            return false
+    }
+}
+
+/** Whether a live OAuth verifiedManager logging operation is pure-DB and needs no native route-owner channel proof */
+export function isDirectCommitMetadataEligible(operation: MetadataConfigurationOperation): boolean {
+    return (
+        operation.type === "module" ||
+        operation.type === "webhook-posts" ||
+        operation.type === "channels" ||
+        operation.type === "clear" ||
+        operation.type === "event-clear" ||
+        (operation.type === "event-route" && operation.enabled === false)
+    )
+}
+
+export function validExpectedBase(value: unknown): Record<string, unknown> | undefined {
+    if (value === undefined) return undefined
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+    const entries = Object.entries(value as Record<string, unknown>)
+    if (!entries.length || entries.length > 64) return undefined
+    return value as Record<string, unknown>
+}
+
+export type MergeEvaluation<Op = unknown> =
+    { mergeable: true; operation: Op } | { mergeable: false; conflicts: FieldConflictDetail[] }
+
+function comparePatchKeys(
+    touchedKeys: readonly string[],
+    current: Record<string, unknown>,
+    expectedBase: Record<string, unknown>,
+): FieldConflictDetail[] {
+    const conflicts: FieldConflictDetail[] = []
+    for (const key of touchedKeys) {
+        if (!Object.hasOwn(expectedBase, key)) {
+            conflicts.push({ key, currentValue: current[key] })
+            continue
+        }
+        const cur = current[key] === undefined ? null : current[key]
+        const exp = expectedBase[key] === undefined ? null : expectedBase[key]
+        if (canonicalJson(cur) !== canonicalJson(exp)) {
+            conflicts.push({ key, currentValue: current[key] })
+        }
+    }
+    return conflicts
+}
+
+/**
+ * Evaluates whether a stale-revision configuration operation can safely 3-way merge onto the latest server state
+ * by checking every touched key against expectedBase. Structural and destructive operations always require exact revision
+ */
+export async function evaluateConfigurationMerge(
+    ctx: Read,
+    serverId: string,
+    family: DashboardConfigurationFamily,
+    operation: unknown,
+    rawExpectedBase: unknown,
+): Promise<MergeEvaluation> {
+    const expectedBase = validExpectedBase(rawExpectedBase)
+    if (!expectedBase) return { mergeable: false, conflicts: [] }
+    const raw = object(operation),
+        op = family === "responses" ? object(raw.operation) : raw,
+        type = String(op.type)
+
+    if (family === "moderation" && type === "settings") {
+        const patch = object(op.patch)
+        const touched = Object.keys(patch)
+        if (!touched.length || patch.defcon !== undefined) return { mergeable: false, conflicts: [] }
+        const row = await readModerationSettings(ctx, serverId)
+        const current = moderationConfig(row) as unknown as Record<string, unknown>
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "moderation" && type === "rule-update" && typeof op.name === "string") {
+        const patch = object(op.patch)
+        const touched = Object.keys(patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("automodRules")
+            .withIndex("by_server_name", (q) => q.eq("serverId", serverId).eq("name", String(op.name)))
+            .unique()
+        if (!row) return { mergeable: false, conflicts: [{ key: "name", currentValue: null }] }
+        const conflicts = comparePatchKeys(touched, row.rule as unknown as Record<string, unknown>, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "publishing" && type === "settings") {
+        const patch = object(op.patch),
+            touched = Object.keys(patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("publishingSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current = { enabled: row?.enabled ?? true }
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "reminders" && type === "settings") {
+        const patch = object(op.patch),
+            touched = Object.keys(patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const current = (await readReminderSettings(ctx, serverId)) as unknown as Record<string, unknown>
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "leveling" && type === "settings") {
+        const patch = object(op.patch),
+            touched = Object.keys(patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("levelingSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current = (row?.config ?? defaultLevelingSettings()) as unknown as Record<string, unknown>
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        if (conflicts.length) return { mergeable: false, conflicts }
+        return {
+            mergeable: true,
+            operation: { ...op, expectedRevision: row?.config.revision ?? 1 },
+        }
+    }
+    if (family === "lfg" && type === "settings") {
+        const patch = object(op.patch),
+            touched = Object.keys(patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("lfgSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current: Record<string, unknown> = row
+            ? {
+                  enabled: row.enabled,
+                  channelId: row.channelId,
+                  generatorChannelId: row.generatorChannelId,
+                  expiryMinutes: row.expiryMinutes,
+                  maxSize: row.maxSize,
+              }
+            : { enabled: false, channelId: null, generatorChannelId: null, expiryMinutes: 60, maxSize: 10 }
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "giveaways" && type === "settings") {
+        const patch = object(op.patch),
+            touched = Object.keys(patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const current = (await readGiveawaySettings(ctx, serverId)) as unknown as Record<string, unknown>
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "responses" && type === "module") {
+        const kind = raw.kind === "auto" ? "auto" : "custom"
+        const field = kind === "auto" ? "autoEnabled" : "customEnabled"
+        const row = await ctx.db
+            .query("responseSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current = { [field]: row ? row[field] : true, enabled: row ? row[field] : true }
+        const key = Object.hasOwn(expectedBase, field) ? field : "enabled"
+        const conflicts = comparePatchKeys([key], current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "boards" && type === "module") {
+        const row = await readBoardSettings(ctx, serverId)
+        const current = { enabled: row?.enabled ?? true }
+        const conflicts = comparePatchKeys(["enabled"], current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "helpdesk" && type === "settings") {
+        const touched = Object.keys(op).filter((key) => key !== "type")
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("helpDeskSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current: Record<string, unknown> = row
+            ? {
+                  greeting: row.greeting,
+                  solvedTag: row.solvedTag,
+                  nudgeHours: row.nudgeHours,
+                  guardChannelId: row.guardChannelId,
+              }
+            : { greeting: null, solvedTag: "Solved", nudgeHours: null, guardChannelId: null }
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "alerts" && type === "set") {
+        const touched = Object.keys(op).filter((key) => key !== "type")
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("alertSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current: Record<string, unknown> = row
+            ? {
+                  invites: row.invites,
+                  bots: row.bots,
+                  webhooks: row.webhooks,
+                  privileges: row.privileges,
+                  impersonation: row.impersonation,
+              }
+            : { invites: false, bots: false, webhooks: false, privileges: false, impersonation: false }
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "showcase" && type === "settings") {
+        const touched = Object.keys(op).filter((key) => key !== "type")
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("showcaseSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current: Record<string, unknown> = row
+            ? {
+                  enabled: row.enabled,
+                  channelId: row.channelId,
+                  maxPerMember: row.maxPerMember,
+                  intervalMinutes: row.intervalMinutes,
+              }
+            : { enabled: false, channelId: null, maxPerMember: null, intervalMinutes: null }
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (family === "profile" && type === "settings") {
+        const touched = Object.keys(op).filter((key) => key !== "type")
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const row = await ctx.db
+            .query("profileSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const current: Record<string, unknown> = row
+            ? { enabled: row.enabled, cooldownSeconds: row.cooldownSeconds }
+            : { enabled: false, cooldownSeconds: null }
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    return { mergeable: false, conflicts: [] }
+}
+
+/** Evaluates whether a stale-revision role operation can safely 3-way merge onto the latest server role settings */
+export async function evaluateRolesMerge(
+    ctx: Read,
+    serverId: string,
+    operation: DashboardRoleOperation,
+    rawExpectedBase: unknown,
+): Promise<MergeEvaluation<DashboardRoleOperation>> {
+    const expectedBase = validExpectedBase(rawExpectedBase)
+    if (!expectedBase) return { mergeable: false, conflicts: [] }
+    if (operation.type === "settings") {
+        const touched = Object.keys(operation.patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const current = ((await readRolesSettings(ctx, serverId))?.config ??
+            defaultRolesSettings()) as unknown as Record<string, unknown>
+        const normalized: Record<string, unknown> = {
+            ...current,
+            reservations: current.reservations ?? [],
+            advancedVerificationEnabled: current.advancedVerificationEnabled ?? false,
+        }
+        const conflicts = comparePatchKeys(touched, normalized, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    if (operation.type === "panel-update") {
+        const panel = await ctx.db
+            .query("rolePanels")
+            .withIndex("by_server_name", (q) => q.eq("serverId", serverId).eq("name", operation.name))
+            .unique()
+        if (!panel || panel.withdrawing || panel.revision !== operation.expectedRevision)
+            return { mergeable: false, conflicts: [{ key: "panel", currentValue: panel?.revision ?? null }] }
+        const touched = Object.keys(operation.patch)
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const current: Record<string, unknown> = {
+            enabled: panel.enabled,
+            exclusive: panel.exclusive,
+            mappings: panel.mappings,
+        }
+        const conflicts = comparePatchKeys(touched, current, expectedBase)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
+    return { mergeable: false, conflicts: [] }
+}
+
+/** Evaluates whether a stale-revision logging operation can safely 3-way merge onto the latest server logging settings */
+export async function evaluateMetadataMerge(
+    ctx: Read,
+    serverId: string,
+    operation: MetadataConfigurationOperation,
+    rawExpectedBase: unknown,
+): Promise<MergeEvaluation<MetadataConfigurationOperation>> {
+    const expectedBase = validExpectedBase(rawExpectedBase)
+    if (!expectedBase) return { mergeable: false, conflicts: [] }
+    const settings = publicMetadataSettings(await readMetadataSettings(ctx, serverId))
+    if (operation.type === "module") {
+        const conflicts = comparePatchKeys(["enabled"], { enabled: settings.enabled }, expectedBase)
+        return conflicts.length
+            ? { mergeable: false, conflicts }
+            : { mergeable: true, operation: { ...operation, expectedRevision: settings.revision } }
+    }
+    if (operation.type === "webhook-posts") {
+        const conflicts = comparePatchKeys(["webhookPosts"], { webhookPosts: settings.webhookPosts }, expectedBase)
+        return conflicts.length
+            ? { mergeable: false, conflicts }
+            : { mergeable: true, operation: { ...operation, expectedRevision: settings.revision } }
+    }
+    if (operation.type === "channels") {
+        const current = {
+            allChannels: settings.allChannels,
+            messageChannelIds: settings.messageChannelIds,
+            excludedChannelIds: settings.excludedChannelIds,
+        }
+        const conflicts = comparePatchKeys(
+            ["allChannels", "messageChannelIds", "excludedChannelIds"],
+            current,
+            expectedBase,
+        )
+        return conflicts.length
+            ? { mergeable: false, conflicts }
+            : { mergeable: true, operation: { ...operation, expectedRevision: settings.revision } }
+    }
+    if (operation.type === "route" || operation.type === "clear") {
+        const route = settings.routes.find((row) => row.category === operation.category)
+        if (!route) return { mergeable: false, conflicts: [] }
+        const current = {
+            enabled: route.enabled,
+            channelId: route.channelId ?? null,
+            ownerId: route.ownerId ?? null,
+        }
+        const conflicts = comparePatchKeys(["enabled", "channelId", "ownerId"], current, expectedBase)
+        return conflicts.length
+            ? { mergeable: false, conflicts }
+            : { mergeable: true, operation: { ...operation, expectedRevision: route.revision } }
+    }
+    if (operation.type === "event-route" || operation.type === "event-clear") {
+        const override = settings.eventRoutes.find((row) => row.eventType === operation.eventType)
+        const current = {
+            mode: !override ? "inherit" : override.enabled ? "channel" : "disabled",
+            channelId: override?.channelId ?? null,
+            ownerId: override?.ownerId ?? null,
+        }
+        const conflicts = comparePatchKeys(["mode", "channelId", "ownerId"], current, expectedBase)
+        return conflicts.length
+            ? { mergeable: false, conflicts }
+            : { mergeable: true, operation: { ...operation, expectedRevision: settings.configRevision } }
+    }
+    return { mergeable: false, conflicts: [] }
+}

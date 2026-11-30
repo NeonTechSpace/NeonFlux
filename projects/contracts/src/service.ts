@@ -108,7 +108,7 @@ export const ServiceWorkRequest = Schema.Struct({
     requestedAt: Schema.optionalKey(Millis),
 })
 export type ServiceWorkRequest = typeof ServiceWorkRequest.Type
-/** The passes of the bot's dashboard worker, one per kind of dashboard job and one for an analytics switch the website changed, so a wake runs only the passes with work */
+/** The passes of the bot's dashboard worker, one per kind of dashboard job and one for direct backend configuration changes whose bot caches must reload, so a wake runs only the passes with work */
 export const ServiceDashboardWork = Schema.Literals([
     "roles",
     "metadata",
@@ -121,11 +121,24 @@ export const ServiceDashboardWork = Schema.Literals([
     "showcase",
     "profile",
     "structure",
-    "analytics",
+    "reload",
     "voice",
     "mcp",
 ])
 export type ServiceDashboardWork = typeof ServiceDashboardWork.Type
+/** Reads the families whose in-memory bot caches need a reload after a direct backend write */
+export const RuntimeReloadPendingRequest = Schema.Struct({ serverId: Id })
+export type RuntimeReloadPendingRequest = typeof RuntimeReloadPendingRequest.Type
+export const RuntimeReloadPendingResult = Schema.Struct({
+    seq: Int(),
+    families: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40))),
+})
+export type RuntimeReloadPendingResult = typeof RuntimeReloadPendingResult.Type
+/** Clears pending runtime reloads only when seq still matches the latest write */
+export const RuntimeReloadAckRequest = Schema.Struct({ serverId: Id, seq: Int() })
+export type RuntimeReloadAckRequest = typeof RuntimeReloadAckRequest.Type
+export const RuntimeReloadAckResult = Schema.Struct({ cleared: Schema.Boolean })
+export type RuntimeReloadAckResult = typeof RuntimeReloadAckResult.Type
 const delay = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))
 /**
  * Servers with due work per worker, oldest due first. The cursor is opaque and goes back with the next request.
@@ -346,7 +359,8 @@ export const BOT_FUNCTIONS = {
     analyticsSummary: "query",
     analyticsManage: "mutation",
     analyticsRecord: "mutation",
-    analyticsReloaded: "mutation",
+    runtimeReloadPending: "query",
+    runtimeReloadAck: "mutation",
     backupSnapshotPage: "query",
     backupQuery: "query",
     backupManage: "mutation",

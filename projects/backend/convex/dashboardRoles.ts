@@ -22,14 +22,20 @@ import {
 } from "@neonflux/contracts/dashboard"
 import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
+import { evaluateRolesMerge, validExpectedBase } from "./configurationMerge.ts"
+import { configurationScopes, hasOverlappingActiveDashboardJob } from "./configurationScope.ts"
 import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
 import { applyRoleManagement, changeRoles } from "./roles.ts"
 import { mappings, rolesCritical } from "./rolesDomain.ts"
 import { publishingContent } from "./publishingDomain.ts"
-import { decode, fail, requireId, name, integer } from "./validation.ts"
+import { canonicalJson, decode, fail, requireId, name, integer } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 import type { MutationCtx } from "./_generated/server.js"
+import type { FieldConflictDetail } from "../dashboard-contracts.js"
 import { publicAttempt, reservePublishing } from "./publishing.ts"
+
+const ROLE_JOB_EXPIRY_MS = 60000
+const ROLE_PUBLICATION_EXPIRY_MS = 120000
 
 export function publicDashboardRoleJob(row: Doc<"dashboardRoleJobs">): DashboardRoleJob {
     return {
@@ -42,6 +48,7 @@ export function publicDashboardRoleJob(row: Doc<"dashboardRoleJobs">): Dashboard
         createdAt: row.createdAt,
         expiresAt: row.expiresAt,
         ...(row.error ? { error: row.error } : {}),
+        ...(row.conflictKeys?.length ? { conflictKeys: row.conflictKeys } : {}),
         ...(row.state === "failed" && row.result !== undefined ? { saved: true as const } : {}),
         ...(row.publication ? { publication: row.publication } : {}),
     }
@@ -69,27 +76,66 @@ const args = {
     sessionToken: v.string(),
     serverId: v.string(),
     section: v.union(v.literal("reaction"), v.literal("autorole"), v.literal("verification")),
+    requestId: v.optional(v.string()),
     expectedRevision: v.number(),
     operation: v.any(),
+    expectedBase: v.optional(v.any()),
     publication: v.optional(v.object({ channelId: v.string(), content: v.any(), edit: v.optional(v.literal(true)) })),
+}
+type DashboardRoleQueueResult = {
+    queued: boolean
+    conflict: boolean
+    revision: number
+    jobId?: string
+    mergedFromRevision?: number
+    conflicts?: FieldConflictDetail[]
 }
 export const enqueue = internalMutation({
     args: { ...args, identity: renewalIdentity },
-    handler: async (
-        ctx,
-        { identity, ...input },
-    ): Promise<{ queued: boolean; conflict: boolean; revision: number; jobId?: string }> => {
+    handler: async (ctx, { identity, ...input }): Promise<DashboardRoleQueueResult> => {
         await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
         const session = await dashboardSession(ctx, input.sessionToken, input.serverId),
             op = operation(input.operation, input.section),
             roles = await readRolesSettings(ctx, input.serverId),
             revision = roles?.dashboardRevision ?? 0
         integer(input.expectedRevision, 0, Number.MAX_SAFE_INTEGER)
-        if (revision !== input.expectedRevision) return { queued: false, conflict: true, revision }
         if (input.publication) {
             requireId(input.publication.channelId)
             if (op.type === "settings") fail(400, "Invalid panel message")
             input.publication.content = publishingContent(input.publication.content, true)
+        }
+        if (input.requestId !== undefined) {
+            if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))
+                fail(400, "Invalid role configuration request")
+            const existing = await ctx.db
+                .query("dashboardRoleJobs")
+                .withIndex("by_request", (q) =>
+                    q.eq("sessionId", session._id).eq("serverId", input.serverId).eq("requestId", input.requestId),
+                )
+                .unique()
+            if (existing) {
+                if (
+                    existing.section !== input.section ||
+                    existing.expectedRevision !== input.expectedRevision ||
+                    canonicalJson(existing.operation) !== canonicalJson(op) ||
+                    canonicalJson(existing.publication ?? null) !== canonicalJson(input.publication ?? null)
+                )
+                    fail(409, "Role configuration request already used")
+                return { queued: true, conflict: false, revision, jobId: existing._id }
+            }
+        }
+        const expectedBase = validExpectedBase(input.expectedBase)
+        let mergedFromRevision: number | undefined
+        if (revision !== input.expectedRevision) {
+            const merge = await evaluateRolesMerge(ctx, input.serverId, op, expectedBase)
+            if (!merge.mergeable)
+                return {
+                    queued: false,
+                    conflict: true,
+                    revision,
+                    ...(merge.conflicts.length ? { conflicts: merge.conflicts } : {}),
+                }
+            mergedFromRevision = input.expectedRevision
         }
         if (op.type === "panel-update") {
             const panel = await ctx.db
@@ -116,25 +162,22 @@ export const enqueue = internalMutation({
                 fail(400, "Invalid panel message")
         }
         if (input.publication?.edit && op.type !== "panel-update") fail(400, "Invalid panel message")
-        // One change at a time, and finished changes are kept a day without a cap
-        for (const state of ["queued", "configured"] as const)
-            if (
-                await ctx.db
-                    .query("dashboardRoleJobs")
-                    .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", state))
-                    .filter((q) => q.gt(q.field("expiresAt"), Date.now()))
-                    .first()
-            )
-                fail(409, "A role configuration change is still pending")
         const now = Date.now(),
-            expiresAt = Math.min(now + 120000, session.expiresAt)
+            scopeKeys = configurationScopes("roles", op)
+        if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "roles", scopeKeys, now))
+            fail(409, "A role configuration change is still pending")
+        const ttlMs = input.publication ? ROLE_PUBLICATION_EXPIRY_MS : ROLE_JOB_EXPIRY_MS,
+            expiresAt = Math.min(now + ttlMs, session.expiresAt)
         const id = await ctx.db.insert("dashboardRoleJobs", {
             serverId: input.serverId,
             actorId: session.userId,
             sessionId: session._id,
+            ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
             section: input.section,
-            expectedRevision: revision,
+            expectedRevision: input.expectedRevision,
             operation: op,
+            scopeKeys,
+            ...(expectedBase ? { expectedBase } : {}),
             state: "queued",
             createdAt: now,
             expiresAt,
@@ -145,12 +188,18 @@ export const enqueue = internalMutation({
         await ctx.scheduler.runAt(expiresAt, internal.dashboardRoles.expire, { id })
         await ctx.scheduler.runAt(now + 86400000, internal.dashboardRoles.cleanup, { id })
         await ringWork(ctx)
-        return { queued: true, conflict: false, revision, jobId: id }
+        return {
+            queued: true,
+            conflict: false,
+            revision,
+            jobId: id,
+            ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
+        }
     },
 })
 export const queue = action({
     args,
-    handler: async (ctx, input): Promise<{ queued: boolean; conflict: boolean; revision: number; jobId?: string }> => {
+    handler: async (ctx, input): Promise<DashboardRoleQueueResult> => {
         const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
         return ctx.runMutation(internal.dashboardRoles.enqueue, {
             ...input,
@@ -216,12 +265,18 @@ export const execute = serviceMutation({
             return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result: null }
         }
         integer(input.observedAt, now - 60000, now + 1000)
+        const jobOp = job.operation as DashboardRoleOperation
         if ((state?.dashboardRevision ?? 0) !== job.expectedRevision) {
-            await ctx.db.patch(job._id, {
-                state: "conflict",
-                error: "Role configuration changed after this request was queued",
-            })
-            return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result: null }
+            const merge = await evaluateRolesMerge(ctx, job.serverId, jobOp, job.expectedBase)
+            if (!merge.mergeable) {
+                const conflictKeys = merge.conflicts.map((item) => item.key)
+                await ctx.db.patch(job._id, {
+                    state: "conflict",
+                    error: "Role configuration changed after this request was queued",
+                    ...(conflictKeys.length ? { conflictKeys } : {}),
+                })
+                return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result: null }
+            }
         }
         const moderation = await ctx.db
             .query("moderationSettings")

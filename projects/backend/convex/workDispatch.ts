@@ -202,15 +202,15 @@ const WORK_SOURCES: readonly Source[] = [
         undated: true,
         pass: () => "preview",
     }),
-    // An analytics switch the website changed, which the running bot reads at once
+    // Direct backend writes whose running bot caches must reload at once
     source({
         kind: "dashboard",
-        key: "analyticsSettings.reload",
-        table: "analyticsSettings",
-        index: "by_reload",
-        prefix: [["reloadDue", true]],
+        key: "serverRuntimeReloads.due",
+        table: "serverRuntimeReloads",
+        index: "by_due",
+        prefix: [["due", true]],
         undated: true,
-        pass: () => "analytics",
+        pass: () => "reload",
     }),
     ...(["solved", "redeemed"] as const).map((status) =>
         source({

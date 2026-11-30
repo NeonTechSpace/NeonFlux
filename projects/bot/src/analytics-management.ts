@@ -75,14 +75,22 @@ export function handleStatsCommand(
             return
         }
         if (command.type === "toggle") {
+            const current = yield* store.settings({ serverId })
             const saved = yield* store.manage({
                 serverId,
                 originServerId: serverId,
                 actorId: context.message.author.id,
                 managerAuthorized: true,
                 enabled: command.enabled,
+                expectedRevision: current.revision,
             })
             if (recorder) yield* recorder.setEnabled(saved.enabled)
+            if (!saved.saved) {
+                yield* respond(
+                    "Analytics settings changed while this command ran. Check the current status and try again",
+                )
+                return
+            }
             yield* respond(
                 saved.enabled
                     ? "Analytics is on. NeonFlux counts joins, leaves and messages for this server"

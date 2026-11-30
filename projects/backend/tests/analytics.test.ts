@@ -216,6 +216,7 @@ test("the website toggle saves with a revision, rejects stale drafts and recheck
         saved: false,
         conflict: true,
         revision: 1,
+        conflicts: [{ key: "enabled", currentValue: false }],
     })
     assert.deepEqual(await t.action(api.analytics.save, { ...args, expectedRevision: 1, enabled: true }), {
         saved: true,

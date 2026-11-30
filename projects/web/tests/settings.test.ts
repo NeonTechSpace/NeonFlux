@@ -251,3 +251,112 @@ test("Destructive confirmation forms style their submit button as danger-button 
     const apply = render(createElement(SettingsForm, confirmForm("Apply preset")))
     assert.equal(apply.getByRole("button", { name: "Apply preset" }).classList.contains("danger-button"), false)
 })
+test("Bug 1: disjoint remote edits auto-merge, same-field collisions offer per-field resolution, and Keep my draft after review preserves untouched remote fields", async () => {
+    const saves: Array<{ values: unknown; revision: number; dirtyKeys: string[]; baseValues: unknown }> = []
+    const multi = (snapshot: SettingsFormProps["snapshot"]): SettingsFormProps => ({
+        title: "General",
+        description: "Prefix and style",
+        connected: true,
+        fieldLabels: { prefix: "Command prefix", replyStyle: "Reply style" },
+        snapshot,
+        save: async (values, revision, meta) => {
+            saves.push({
+                values,
+                revision,
+                dirtyKeys: [...meta.dirtyKeys],
+                baseValues: meta.baseValues,
+            })
+            return { saved: true, revision: revision + 1 }
+        },
+        fields: (values, edit, disabled) =>
+            createElement(
+                "div",
+                {},
+                createElement(
+                    "label",
+                    {},
+                    "Prefix",
+                    createElement("input", {
+                        value: String(values.prefix),
+                        disabled,
+                        onChange: (event: { target: { value: string } }) => edit("prefix", event.target.value),
+                    }),
+                ),
+                createElement(
+                    "label",
+                    {},
+                    "Reply style",
+                    createElement("input", {
+                        value: String(values.replyStyle),
+                        disabled,
+                        onChange: (event: { target: { value: string } }) => edit("replyStyle", event.target.value),
+                    }),
+                ),
+            ),
+    })
+
+    // Part A: Disjoint remote edit auto-merges with status notice and keeps Save enabled
+    const ui = render(createElement(SettingsForm, multi({ revision: 1, values: { prefix: "!", replyStyle: "embed" } })))
+    fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "$" } })
+    ui.rerender(createElement(SettingsForm, multi({ revision: 2, values: { prefix: "!", replyStyle: "text" } })))
+    assert.equal(ui.queryByText("Changed elsewhere"), null)
+    assert.ok(ui.getByText(/Updated reply style from another change while keeping your draft/i))
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "$")
+    assert.equal((ui.getByLabelText("Reply style") as HTMLInputElement).value, "text")
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, false)
+    await act(async () => {
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
+    })
+    assert.deepEqual(saves, [
+        {
+            values: { prefix: "$", replyStyle: "text" },
+            revision: 2,
+            dirtyKeys: ["prefix"],
+            baseValues: { prefix: "!", replyStyle: "text" },
+        },
+    ])
+
+    // Part B: Same-field collision alongside disjoint remote change: Keep my draft after review preserves untouched remote field!
+    cleanup()
+    saves.length = 0
+    const ui2 = render(
+        createElement(SettingsForm, multi({ revision: 1, values: { prefix: "!", replyStyle: "embed" } })),
+    )
+    fireEvent.change(ui2.getByLabelText("Prefix"), { target: { value: "$" } })
+    ui2.rerender(createElement(SettingsForm, multi({ revision: 2, values: { prefix: "?", replyStyle: "text" } })))
+    assert.ok(ui2.getByText("Changed elsewhere"))
+    assert.ok(ui2.getByRole("button", { name: /^Keep mine/ }))
+    assert.ok(ui2.getByRole("button", { name: /^Use current/ }))
+    fireEvent.click(ui2.getByRole("button", { name: "Keep my draft after review" }))
+    assert.equal((ui2.getByLabelText("Prefix") as HTMLInputElement).value, "$")
+    assert.equal((ui2.getByLabelText("Reply style") as HTMLInputElement).value, "text")
+    await act(async () => {
+        fireEvent.submit(ui2.getByRole("button", { name: "Save changes" }).closest("form")!)
+    })
+    assert.deepEqual(saves[0]?.values, { prefix: "$", replyStyle: "text" })
+
+    // Part C: Resolving per-field collision with "Use current" clears conflict cleanly
+    cleanup()
+    const ui3 = render(
+        createElement(SettingsForm, multi({ revision: 1, values: { prefix: "!", replyStyle: "embed" } })),
+    )
+    fireEvent.change(ui3.getByLabelText("Prefix"), { target: { value: "$" } })
+    ui3.rerender(createElement(SettingsForm, multi({ revision: 2, values: { prefix: "?", replyStyle: "embed" } })))
+    fireEvent.click(ui3.getByRole("button", { name: /^Use current/ }))
+    assert.equal(ui3.queryByText("Changed elsewhere"), null)
+    assert.equal((ui3.getByLabelText("Prefix") as HTMLInputElement).value, "?")
+})
+test("Bug 7: fresh=false renders cached values read-only without corrupting drafts and hydrates cleanly on first fresh=true", () => {
+    const initial = props({ fresh: false, snapshot: { revision: 1, values: { prefix: "!" } } })
+    const ui = render(createElement(SettingsForm, initial))
+    assert.ok(ui.getByText("Syncing latest settings…"))
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, true)
+    ui.rerender(
+        createElement(SettingsForm, { ...initial, fresh: true, snapshot: { revision: 4, values: { prefix: "?" } } }),
+    )
+    assert.equal(ui.queryByText("Syncing latest settings…"), null)
+    assert.equal(ui.queryByText("Changed elsewhere"), null)
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, false)
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "?")
+})

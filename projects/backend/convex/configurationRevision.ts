@@ -30,7 +30,6 @@ export async function bumpConfigurationRevision(
     ctx: MutationCtx,
     serverId: string,
     family: DashboardConfigurationFamily,
-    source?: { kind: "chat" | "dashboard"; createdAt: number },
 ) {
     const row = await ctx.db
             .query("serverConfigurationRevisions")
@@ -38,10 +37,7 @@ export async function bumpConfigurationRevision(
             .unique(),
         revision = (row?.revision ?? 0) + 1
     if (!Number.isSafeInteger(revision)) fail(429, "Configuration revision exhausted")
-    if (source?.kind === "chat" && row?.lastDashboardAt !== undefined && source.createdAt <= row.lastDashboardAt)
-        fail(409, "Chat configuration predates a dashboard change")
-    const fields = { revision, ...(source?.kind === "dashboard" ? { lastDashboardAt: Date.now() } : {}) }
-    if (row) await ctx.db.patch(row._id, fields)
-    else await ctx.db.insert("serverConfigurationRevisions", { serverId, family, ...fields })
+    if (row) await ctx.db.patch(row._id, { revision })
+    else await ctx.db.insert("serverConfigurationRevisions", { serverId, family, revision })
     return revision
 }

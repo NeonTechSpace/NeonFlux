@@ -9,6 +9,9 @@ import { createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
+import { createPrefixReader, forgetPrefix } from "../src/general-settings.ts"
+import { handleEventCardReaction, rememberEventCard } from "../src/event-reactions.ts"
+import { processRuntimeReloadPass, reloadServerRuntime } from "../src/runtime-reload.ts"
 import { mockBackend } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
@@ -611,4 +614,173 @@ test("Dashboard event publication binds the job and freshly checks manager indep
                 ).pipe(Effect.provide(TestClock.layer())),
             )
         })
+})
+
+test("Bug 2: jail dashboard setup forwards claimToken and undoes created role and channel on HTTP 200 conflict or failed", async (t) => {
+    for (const terminal of ["conflict", "failed"] as const)
+        await t.test(terminal, async (st) => {
+            await Effect.runPromise(
+                Effect.scoped(
+                    Effect.gen(function* () {
+                        yield* TestClock.setTime(now)
+                        const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                            f = bot.fixtures
+                        const p = platform(bot, {
+                            actorOwner: true,
+                            botPermissions: Permissions.ManageRoles | Permissions.ManageChannels,
+                        })
+                        bot.rest.respond(`GET /users/${f.ids.user}`, {
+                            body: f.user({ id: f.ids.user, bot: undefined, system: undefined }),
+                        })
+                        const createdRoleId = "8801",
+                            createdChannelId = "8802"
+                        const madeRole = f.role({ id: createdRoleId, name: "Jailed", permissions: "0", position: 1 })
+                        bot.rest.respond("POST /guilds/:id/roles", () => {
+                            p.roles.push(madeRole)
+                            return { body: madeRole }
+                        })
+                        bot.rest.respond("GET /guilds/:id/channels", { body: [] })
+                        bot.rest.respond("POST /guilds/:id/channels", {
+                            body: f.channel({ id: createdChannelId, name: "jail", type: 0 }),
+                        })
+                        const deleteRole = bot.rest.respond(`DELETE /guilds/:id/roles/${createdRoleId}`, {
+                            status: 204,
+                        })
+                        const deleteChannel = bot.rest.respond(`DELETE /channels/${createdChannelId}`, {
+                            status: 204,
+                        })
+                        const job: D.DashboardConfigurationReadyJob = {
+                            family: "jail",
+                            operation: { type: "setup" },
+                            native: {},
+                            id: `synthetic_jail_${terminal}`,
+                            actorId: f.ids.user,
+                            expectedConfigRevision: 0,
+                            state: "queued",
+                            createdAt: now,
+                            expiresAt: now + 120000,
+                        }
+                        const executedTokens: Array<string | undefined> = []
+                        const fails: unknown[] = []
+                        mockBackend(st, (call) => {
+                            if (call.path === "/dashboard-configuration/ready") return { jobs: [job] }
+                            if (call.path === "/dashboard-configuration/claim") {
+                                const { native: _n, ...stored } = job
+                                return { job: stored, claimToken: `claim-token-${terminal}` }
+                            }
+                            if (call.path === "/dashboard-configuration/fail") {
+                                fails.push(call.body)
+                                return null
+                            }
+                            assert.equal(call.path, "/dashboard-configuration/execute")
+                            const body = call.body as { claimToken?: string }
+                            executedTokens.push(body.claimToken)
+                            const { native: _n, ...stored } = job
+                            return { job: { ...stored, state: terminal } }
+                        })
+                        yield* processDashboardConfigurationPass(
+                            {
+                                token,
+                                serverId: f.ids.guild,
+                                backend: { url: "https://synthetic.invalid", secret: Redacted.make("synthetic") },
+                            },
+                            bot.client,
+                        )
+                        assert.deepEqual(fails, [])
+                        assert.deepEqual(executedTokens, [`claim-token-${terminal}`])
+                        assert.equal(deleteRole.requests().length, 1)
+                        assert.equal(deleteChannel.requests().length, 1)
+                    }),
+                ).pipe(Effect.provide(TestClock.layer())),
+            )
+        })
+})
+
+test("Bug 4 & Bug 9: processRuntimeReloadPass invalidates prefix cache immediately on general reload and presets reload forgets cached event cards", async (t) => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    serverId = bot.fixtures.ids.guild
+                let remotePrefix = "!"
+                let reads = 0
+                const readPrefix = createPrefixReader(
+                    {
+                        get: () =>
+                            Effect.sync(() => {
+                                reads++
+                                return {
+                                    prefix: remotePrefix,
+                                    replyStyle: "embed" as const,
+                                    revision: reads,
+                                    nickname: { nickname: null, revision: 0, result: null },
+                                }
+                            }),
+                    } as never,
+                    serverId,
+                )
+                assert.equal(yield* readPrefix, "!")
+                assert.equal(reads, 1)
+                // Cached within 30s TTL: does not re-read yet
+                remotePrefix = "?"
+                assert.equal(yield* readPrefix, "!")
+                assert.equal(reads, 1)
+
+                const acks: Array<{ serverId: string; seq: number }> = []
+                mockBackend(t, (call) => {
+                    if (call.path === "/runtime-reload/pending") return { families: ["general"], seq: 7 }
+                    if (call.path === "/runtime-reload/ack") {
+                        acks.push(call.body as { serverId: string; seq: number })
+                        return { cleared: true }
+                    }
+                    throw new Error(`Unexpected path: ${call.path}`)
+                })
+                yield* processRuntimeReloadPass(
+                    {
+                        token,
+                        serverId,
+                        backend: { url: "https://synthetic.invalid", secret: Redacted.make("synthetic") },
+                    },
+                    bot.client,
+                )
+                assert.deepEqual(acks, [{ serverId, seq: 7 }])
+                // Immediately re-reads new prefix with 0ms elapsed
+                assert.equal(yield* readPrefix, "?")
+                assert.equal(reads, 2)
+                forgetPrefix(serverId)
+
+                // Bug 9: reloadServerRuntime("presets") forgets remembered event cards so next RSVP queries card-index
+                bot.rest.respond("GET /users/@me", { body: bot.fixtures.botUser() })
+                rememberEventCard(bot.client, serverId, {
+                    eventNo: 1,
+                    revision: 1,
+                    cardChannelId: bot.fixtures.ids.channel,
+                    messageId: "9901",
+                } as never)
+                yield* reloadServerRuntime(bot.client, serverId, "presets")
+                let cardIndexCalls = 0
+                yield* handleEventCardReaction(
+                    {
+                        work: () =>
+                            Effect.sync(() => {
+                                cardIndexCalls++
+                                return { type: "card-index", cards: [] }
+                            }),
+                    } as never,
+                    serverId,
+                    bot.client,
+                    {
+                        guildId: serverId,
+                        channelId: bot.fixtures.ids.channel,
+                        id: "9901",
+                        userId: bot.fixtures.ids.user,
+                        emoji: { name: "✅" },
+                    },
+                    true,
+                )
+                assert.equal(cardIndexCalls, 1)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
 })

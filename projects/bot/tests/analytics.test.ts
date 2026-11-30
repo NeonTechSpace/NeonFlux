@@ -11,10 +11,11 @@ import {
     analyticsRecheckMs,
     analyticsResendMs,
     analyticsWindowMs,
-    processAnalyticsReloadPass,
     startAnalyticsWorker,
 } from "../src/analytics-worker.ts"
+import { processRuntimeReloadPass } from "../src/runtime-reload.ts"
 import { startDashboardRolesWorker } from "../src/dashboard-roles.ts"
+import { mockBackend } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 
 // A hang guard only. Every wait inside is a controlled clock step, an awaited flush or a gate the test opens
@@ -36,27 +37,35 @@ function analyticsBoundary(
 ) {
     const state = {
         enabled: options.enabled ?? true,
+        revision: 0,
         settingsReads: 0,
-        reloads: 0,
         manages: [] as AnalyticsManageRequest[],
         records: [] as AnalyticsRecordRequest[],
         calls: [] as string[],
     }
     const flushed = Effect.runSync(Queue.unbounded<AnalyticsRecordRequest>()),
-        reads = Effect.runSync(Queue.unbounded<void>()),
-        reloads = Effect.runSync(Queue.unbounded<void>())
+        reads = Effect.runSync(Queue.unbounded<void>())
     const store: AnalyticsStore = {
         settings: () =>
             Effect.sync(() => {
                 state.settingsReads++
                 Queue.offerUnsafe(reads, undefined)
-                return { enabled: state.enabled }
+                return { enabled: state.enabled, revision: state.revision }
             }),
         manage: (input) =>
             Effect.sync(() => {
                 state.manages.push(input)
+                if (input.expectedRevision !== undefined && input.expectedRevision !== state.revision) {
+                    return {
+                        saved: false as const,
+                        conflict: true as const,
+                        enabled: state.enabled,
+                        revision: state.revision,
+                    }
+                }
+                if (state.enabled !== input.enabled) state.revision++
                 state.enabled = input.enabled
-                return { enabled: input.enabled }
+                return { saved: true as const, enabled: state.enabled, revision: state.revision }
             }),
         record: (input) =>
             Effect.suspend(() => {
@@ -71,12 +80,6 @@ function analyticsBoundary(
                             : Effect.fail(new AnalyticsStoreError({ operation: "record", status })),
                     ),
                 )
-            }),
-        reloaded: () =>
-            Effect.sync(() => {
-                state.reloads++
-                Queue.offerUnsafe(reloads, undefined)
-                return { enabled: state.enabled }
             }),
         summary: () =>
             Effect.sync(() => {
@@ -99,7 +102,7 @@ function analyticsBoundary(
                 }
             }),
     }
-    return { state, store, next: Queue.take(flushed), read: Queue.take(reads), reloaded: Queue.take(reloads) }
+    return { state, store, next: Queue.take(flushed), read: Queue.take(reads) }
 }
 
 const scenario = <A>(body: Effect.Effect<A, unknown, import("effect").Scope.Scope>, at = start) =>
@@ -238,50 +241,65 @@ test("analytics off stops counting, activity rereads the setting at most every r
     )
 })
 
-test("a dashboard change of the switch reaches the running bot at once through its dashboard pass", async () => {
-    const b = analyticsBoundary({ enabled: false })
-    await scenario(
-        Effect.gen(function* () {
-            const recorder = yield* startAnalyticsWorker(b.store, serverId)
-            // The bot learned that analytics is off, so without the pass it would reread the switch only after ten minutes
-            yield* recorder.setEnabled(false)
-            yield* recorder.message("500")
-            const config = {
-                token,
-                serverId,
-                backend: { url: "https://synthetic-analytics.convex.cloud", secret: Redacted.make("synthetic-secret") },
-            }
-            const worker = yield* startDashboardRolesWorker(
-                config,
-                undefined as never,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                processAnalyticsReloadPass(b.store, serverId),
-            )
-            b.state.enabled = true
-            // The worker runs one pass at a time, so the second pass's read shows that the first one finished
-            yield* worker.notify(["analytics"])
-            yield* b.reloaded
-            yield* worker.notify(["analytics"])
-            yield* b.reloaded
-            yield* recorder.message("500")
-            yield* TestClock.adjust(analyticsWindowMs)
-            assert.deepEqual(
-                (yield* b.next).hours.map((hour) => [hour.channelId, hour.count]),
-                [["500", 1]],
-            )
-            assert.deepEqual([b.state.settingsReads, b.state.reloads], [0, 2])
-        }),
-    )
-})
+nodeTest(
+    "a dashboard change of the switch reaches the running bot at once through its unified reload pass",
+    { timeout: 30000 },
+    async (t) => {
+        const b = analyticsBoundary({ enabled: false })
+        const acked = Effect.runSync(Queue.unbounded<number>())
+        let seq = 1,
+            pendingFamilies = ["analytics"]
+        mockBackend(t, (call) => {
+            if (call.path === "/runtime-reload/pending") return { seq, families: pendingFamilies }
+            assert.equal(call.path, "/runtime-reload/ack")
+            const body = call.body as { seq: number }
+            Queue.offerUnsafe(acked, body.seq)
+            if (body.seq === seq) pendingFamilies = []
+            return { cleared: body.seq === seq }
+        })
+        await scenario(
+            Effect.gen(function* () {
+                const recorder = yield* startAnalyticsWorker(b.store, serverId)
+                // The bot learned that analytics is off, so without the pass it would reread the switch only after ten minutes
+                yield* recorder.setEnabled(false)
+                yield* recorder.message("500")
+                const config = {
+                    token,
+                    serverId,
+                    backend: {
+                        url: "https://synthetic-analytics.convex.cloud",
+                        secret: Redacted.make("synthetic-secret"),
+                    },
+                }
+                const worker = yield* startDashboardRolesWorker(
+                    config,
+                    undefined as never,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    processRuntimeReloadPass(config, undefined as never),
+                )
+                b.state.enabled = true
+                yield* worker.notify(["reload"])
+                assert.equal(yield* Queue.take(acked), 1)
+                yield* recorder.message("500")
+                yield* TestClock.adjust(analyticsWindowMs)
+                assert.deepEqual(
+                    (yield* b.next).hours.map((hour) => [hour.channelId, hour.count]),
+                    [["500", 1]],
+                )
+                assert.equal(b.state.settingsReads, 1)
+            }),
+        )
+    },
+)
 
 test("counts that fill one request leave before the window ends, and counts added meanwhile leave in requests of at most 500 buckets", async () => {
     // The first request waits on this gate, so the test adds counts while it is in flight
@@ -591,6 +609,35 @@ test("stats sends the counts in memory, then replies with a counts-only summary 
                 },
             ])
             assert.equal(bodies[1]!.content, "Use !stats, !stats on or !stats off")
+            assert.equal(runtime.failures().length, 0)
+        }),
+    )
+})
+
+test("Bug 5: chat !stats on/off passes expectedRevision and reports conflict instead of overwriting concurrent edits", async () => {
+    const b = analyticsBoundary({ enabled: true })
+    b.state.revision = 5
+    const seenRevs: Array<number | undefined> = []
+    const conflictStore: AnalyticsStore = {
+        ...b.store,
+        manage: (input) =>
+            Effect.sync(() => {
+                seenRevs.push(input.expectedRevision)
+                return { saved: false as const, conflict: true as const, enabled: false, revision: 6 }
+            }),
+    }
+    await scenario(
+        Effect.gen(function* () {
+            const runtime = yield* createTestBot(createBotOptions({ token, serverId }, { analytics: conflictStore }))
+            const p = platform(runtime)
+            channelReads(runtime)
+            yield* runtime.ready()
+            yield* runtime
+                .emit("MESSAGE_CREATE", runtime.fixtures.message({ content: "!stats off" }))
+                .pipe(Effect.andThen(runtime.idle()))
+            assert.deepEqual(seenRevs, [5])
+            const reply = (p.replies.requests().at(-1)!.body as { content: string }).content
+            assert.match(reply, /changed while|run `!stats off` again/i)
             assert.equal(runtime.failures().length, 0)
         }),
     )

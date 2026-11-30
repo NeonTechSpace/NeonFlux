@@ -63,6 +63,7 @@ export const GeneralNicknameRequest = Schema.Struct({
     managerAuthorized: Schema.Boolean,
     createdAt: Millis,
     nickname,
+    expectedRevision: Schema.optionalKey(Int()),
 })
 export type GeneralNicknameRequest = typeof GeneralNicknameRequest.Type
 /** The nickname revision the change took. The bot reports the native result for it */

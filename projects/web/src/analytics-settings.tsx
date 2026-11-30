@@ -407,7 +407,11 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
     const [range, setRange] = useState<7 | 30>(7),
         [channelId, setChannelId] = useState<string>()
     // A range or channel change keeps the shown data until the new snapshot arrives
-    const { data: remote, error } = useLiveQuery(client, dashboardApi.analytics, {
+    const {
+        data: remote,
+        error,
+        fresh,
+    } = useLiveQuery(client, dashboardApi.analytics, {
         sessionToken,
         serverId,
         range,
@@ -445,13 +449,16 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
                         title="Analytics"
                         description="Counts of member joins, member leaves and messages per channel for this server. Counts only, never per-member data. Days are UTC"
                         snapshot={{ revision: remote.revision, values: { enabled: remote.enabled } }}
+                        fieldLabels={{ enabled: "Count server activity" }}
                         connected={connected && !error}
-                        save={(values, expectedRevision) =>
+                        fresh={fresh}
+                        save={(values, expectedRevision, meta) =>
                             client.action(dashboardApi.saveAnalytics, {
                                 sessionToken,
                                 serverId,
                                 expectedRevision,
                                 enabled: Boolean(values.enabled),
+                                expectedBase: { enabled: Boolean(meta.baseValues.enabled) },
                             })
                         }
                         fields={(values, edit, disabled) => (
