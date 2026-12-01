@@ -374,6 +374,8 @@ textarea {
     padding: 9px 12px;
     background: var(--field);
     color: var(--text);
+    box-sizing: border-box;
+    min-width: 0;
     max-width: 100%;
     font-weight: 400;
     box-shadow: inset 0 1px 2px rgb(4 6 18 / 38%);
@@ -385,6 +387,7 @@ textarea {
 }
 select {
     cursor: pointer;
+    text-overflow: ellipsis;
 }
 @media (hover: hover) {
     input:not([type="checkbox"]):hover:not(:disabled),
@@ -564,6 +567,8 @@ p {
 }
 label {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 5px;
     margin: 12px 0;
     font-weight: 600;
@@ -1480,6 +1485,8 @@ nav a[aria-current="page"] .icon {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    min-width: 0;
+    max-width: 100%;
     gap: 10px 14px;
 }
 
@@ -3612,30 +3619,39 @@ summary:active {
     padding: 3px 8px;
     font-size: 13px;
 }
-/* A phone shows each changed setting as a short block of labelled lines instead of four cramped columns */
+/* A phone shows each changed setting or audit entry as a short block of labelled lines instead of cramped columns */
 @media (max-width: 760px) {
     .restore-diff,
     .restore-diff tbody,
     .restore-diff tr,
-    .restore-diff td {
+    .restore-diff td,
+    .audit-table,
+    .audit-table tbody,
+    .audit-table tr,
+    .audit-table td {
         display: block;
     }
-    .restore-diff thead {
+    .restore-diff thead,
+    .audit-table thead {
         position: absolute;
         width: 1px;
         height: 1px;
         overflow: hidden;
         clip-path: inset(50%);
     }
-    .restore-diff tr {
-        padding: 6px 0;
+    .restore-diff tr,
+    .audit-table tr {
+        padding: 8px 0;
         border-bottom: 1px solid var(--border);
     }
-    .restore-diff td {
-        padding: 1px 0;
+    .restore-diff td,
+    .audit-table td {
+        padding: 2px 0;
         border: 0;
+        overflow-wrap: anywhere;
     }
-    .restore-diff td::before {
+    .restore-diff td[data-label]::before,
+    .audit-table td[data-label]::before {
         content: attr(data-label) ": ";
         color: var(--muted);
     }
@@ -3664,8 +3680,16 @@ summary:active {
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+    max-width: 100%;
     margin: 0;
     font-weight: 500;
+}
+.inline-field select,
+.inline-field input {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 auto;
 }
 .top-channels {
     list-style: none;
@@ -4078,6 +4102,30 @@ button.secondary.copy-button.is-failed {
         font-size: 21px;
     }
     .verification-brand-actions > span {
+        display: none;
+    }
+    .audit-controls {
+        width: 100%;
+    }
+    .audit-controls .inline-field {
+        flex: 1 1 100%;
+    }
+    .audit-controls .inline-field select,
+    .audit-controls .inline-field input {
+        flex: 1 1 0;
+        width: 0;
+    }
+    .top-channels li {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 12px;
+    }
+    .top-channels .top-channel-meter {
+        grid-column: 1 / -1;
+        order: 3;
+    }
+}
+@media (max-width: 380px) {
+    .account-pill {
         display: none;
     }
 }

@@ -565,17 +565,17 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                                 const unmasked = unmaskedCases[String(entry.caseNo)]
                                 return (
                                     <tr key={entry.id}>
-                                        <td>{localTime(entry.createdAt)}</td>
-                                        <td>{entry.actorId ?? "Automatic"}</td>
-                                        <td>{entry.origin === "manual" ? "Chat" : "System"}</td>
-                                        <td>Moderation and safety</td>
-                                        <td>
+                                        <td data-label="When">{localTime(entry.createdAt)}</td>
+                                        <td data-label="Who">{entry.actorId ?? "Automatic"}</td>
+                                        <td data-label="From">{entry.origin === "manual" ? "Chat" : "System"}</td>
+                                        <td data-label="Feature">Moderation and safety</td>
+                                        <td data-label="Action">
                                             <strong>
                                                 Case #{entry.caseNo} ({entry.action}
                                                 {entry.voided ? ", voided" : ""})
                                             </strong>
                                         </td>
-                                        <td>
+                                        <td data-label="Change">
                                             {unmasked ? (
                                                 <>
                                                     {unmasked.targetId ? `Member ${unmasked.targetId}: ` : ""}
@@ -603,20 +603,20 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                             return (
                                 <Fragment key={entry.id}>
                                     <tr>
-                                        <td>{localTime(entry.createdAt)}</td>
-                                        <td>
+                                        <td data-label="When">{localTime(entry.createdAt)}</td>
+                                        <td data-label="Who">
                                             {entry.actorName ? `${entry.actorName} (${entry.actorId})` : entry.actorId}
                                         </td>
-                                        <td>{auditSourceLabels[entry.source] ?? entry.source}</td>
-                                        <td>{auditFeatures[entry.feature]}</td>
-                                        <td>
+                                        <td data-label="From">{auditSourceLabels[entry.source] ?? entry.source}</td>
+                                        <td data-label="Feature">{auditFeatures[entry.feature]}</td>
+                                        <td data-label="Action">
                                             {entry.kind === "setting" ? (
                                                 entry.setting
                                             ) : (
                                                 <strong>{kinds[entry.kind]}</strong>
                                             )}
                                         </td>
-                                        <td>
+                                        <td data-label="Change">
                                             {entry.kind === "private-data-viewed"
                                                 ? `${entry.setting}. ${entry.summary}`
                                                 : entry.summary}

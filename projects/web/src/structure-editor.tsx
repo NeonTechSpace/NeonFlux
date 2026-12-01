@@ -572,8 +572,8 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                         <tbody>
                             {results.results.map((result) => (
                                 <tr key={result.itemNo}>
-                                    <td>{changeText(result.change)}</td>
-                                    <td>
+                                    <td data-label="Change">{changeText(result.change)}</td>
+                                    <td data-label="Outcome">
                                         {outcomes[result.outcome]}
                                         {result.reason ? `: ${reason(result.reason)}` : ""}
                                     </td>

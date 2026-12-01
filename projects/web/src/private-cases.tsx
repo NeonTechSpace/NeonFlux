@@ -192,7 +192,7 @@ export function PrivateCasesSection({
             <tbody>
                 {cases.map((row) => (
                     <tr key={row.caseNo}>
-                        <td>
+                        <td data-label="Case">
                             <button
                                 type="button"
                                 className="secondary"
@@ -201,12 +201,12 @@ export function PrivateCasesSection({
                                 Case {row.caseNo}
                             </button>
                         </td>
-                        <td>{localTime(row.createdAt)}</td>
-                        <td>
+                        <td data-label="When">{localTime(row.createdAt)}</td>
+                        <td data-label="Action">
                             {row.action}
                             {row.voided ? ", voided" : ""}
                         </td>
-                        <td>
+                        <td data-label="Member">
                             {row.targetId ? (
                                 <button
                                     type="button"
@@ -220,9 +220,9 @@ export function PrivateCasesSection({
                                 "None"
                             )}
                         </td>
-                        <td>{row.actorId ?? row.origin}</td>
-                        <td>{row.outcome}</td>
-                        <td>{reasonOf(row)}</td>
+                        <td data-label="Moderator">{row.actorId ?? row.origin}</td>
+                        <td data-label="Outcome">{row.outcome}</td>
+                        <td data-label="Reason">{reasonOf(row)}</td>
                     </tr>
                 ))}
             </tbody>

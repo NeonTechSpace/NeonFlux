@@ -32,10 +32,10 @@ export function SchedulePreview({ schedule }: { schedule: SchedulesDefinition })
                             <tbody>
                                 {dates.map((date) => (
                                     <tr key={date.dueAt}>
-                                        <td>
+                                        <td data-label="Schedule time">
                                             {date.localMinute.replace("T", " ")} ({offsetName(date.offsetMinutes)})
                                         </td>
-                                        <td>{localTime(date.dueAt)}</td>
+                                        <td data-label="Your time">{localTime(date.dueAt)}</td>
                                     </tr>
                                 ))}
                             </tbody>
