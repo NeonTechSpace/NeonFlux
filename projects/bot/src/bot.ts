@@ -1,6 +1,7 @@
 import {
     ChannelType,
     commands,
+    MessageBuilder,
     MessageType,
     type BotOptions,
     type BotEventContext,
@@ -8,6 +9,7 @@ import {
     type EventName,
     type Message,
     type Observation,
+    type ReplyInput,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Context, Deferred, Effect, Exit, Redacted, Scope, Semaphore, Stream } from "effect"
 import type { AfkStore } from "./afk-store.ts"
@@ -611,13 +613,20 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                     // A private reply in multi mode names its server. Fluxerly sends no mention notifications unless the input names them
                     const reply: typeof original.reply = (input, settings) =>
                         Effect.gen(function* () {
-                            const body = typeof input === "string" ? { content: input } : input
-                            return yield* original.reply(
-                                multi && !guildId
-                                    ? serverReply(body, yield* serverLabel(original.client, serverId))
-                                    : body,
-                                settings,
-                            )
+                            if (multi && !guildId) {
+                                const built =
+                                    typeof input === "string"
+                                        ? ({ content: input } satisfies ReplyInput)
+                                        : input instanceof MessageBuilder
+                                          ? input.build()
+                                          : input
+                                const { messageReference: _ignored, ...body } = built
+                                return yield* original.reply(
+                                    serverReply(body as ReplyInput, yield* serverLabel(original.client, serverId)),
+                                    settings,
+                                )
+                            }
+                            return yield* original.reply(input, settings)
                         })
                     routed = { ...routed, event: message, message, reply } as typeof routed
                 }

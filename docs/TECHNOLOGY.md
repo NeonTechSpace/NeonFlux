@@ -8,7 +8,7 @@ Feature behavior and its limits are documented in [the bot guide](BOT.md), [the 
 
 | Area | Selection |
 | --- | --- |
-| Bot SDK | [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js) as `@neontechspace/fluxerly` 1004.0.0-nightly.20261130.123, through its `@neontechspace/fluxerly/effect` entry point |
+| Bot SDK | [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js) as `@neontechspace/fluxerly` 1004.0.0, through its `@neontechspace/fluxerly/effect` entry point |
 | Runtime composition | Effect 4 |
 | Language and modules | TypeScript 7 with ECMAScript modules in the bot, backend, contracts and dashboard packages, and JavaScript modules in the public site |
 | Runtime | Node.js 26 |

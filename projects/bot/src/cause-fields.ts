@@ -26,6 +26,7 @@ type SdkError =
     | F.EventOverflowError
     | F.EventReadBusyError
     | F.EventWaitError
+    | F.GatewayOperationError
     | F.GatewaySendError
     | F.GuildOperationError
     | F.HelperError
@@ -42,6 +43,7 @@ type SdkError =
     | F.SupervisorChildError
     | F.SupervisorError
     | F.UserOperationError
+    | F.VoiceError
     | F.WebhookOperationError
 type SdkField<K extends string> = SdkError extends infer E
     ? E extends { readonly [key in K]: infer V }
@@ -68,6 +70,7 @@ const sdkTags: Record<SdkField<"_tag">, true> = {
     EventOverflowError: true,
     EventReadBusyError: true,
     EventWaitError: true,
+    GatewayOperationError: true,
     GatewaySendError: true,
     GuildOperationError: true,
     HelperError: true,
@@ -84,6 +87,7 @@ const sdkTags: Record<SdkField<"_tag">, true> = {
     SupervisorChildError: true,
     SupervisorError: true,
     UserOperationError: true,
+    VoiceError: true,
     WebhookOperationError: true,
 }
 const sdkReasons: Record<SdkField<"reason">, true> = {

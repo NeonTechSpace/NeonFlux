@@ -238,8 +238,8 @@ importers:
         specifier: workspace:*
         version: link:../contracts
       '@neontechspace/fluxerly':
-        specifier: 1004.0.0-nightly.20261130.123
-        version: 1004.0.0-nightly.20261130.123(effect@4.1.5)
+        specifier: 1004.0.0
+        version: 1004.0.0(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.46.0(react@19.3.1)
@@ -1180,8 +1180,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2
 
-  '@neontechspace/fluxerly@1004.0.0-nightly.20261130.123':
-    resolution: {integrity: sha512-BzQU+GsKh/cRq89ISiSeZYyH9Sp19lRpN/FhkqKydfjRsGN/RjFP6GCHoCONomgSZxzV++l7NT5LNTDG4Z8u6A==}
+  '@neontechspace/fluxerly@1004.0.0':
+    resolution: {integrity: sha512-TXzhGfV/Il02KIXo7yrcifr14MjkebP13xJOlx/Rmb+zMj9wF4YRqpZeSJSp75NdRXhRiOqURcgkFWpJIlZtZA==}
     engines: {node: '>=26.13.0'}
     hasBin: true
     peerDependencies:
@@ -4270,7 +4270,7 @@ snapshots:
       '@tybys/wasm-util': 0.10.4
     optional: true
 
-  '@neontechspace/fluxerly@1004.0.0-nightly.20261130.123(effect@4.1.5)':
+  '@neontechspace/fluxerly@1004.0.0(effect@4.1.5)':
     dependencies:
       effect: 4.1.5
       neverthrow: 8.2.0
