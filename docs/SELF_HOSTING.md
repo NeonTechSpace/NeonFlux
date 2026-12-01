@@ -16,7 +16,7 @@ The public marketing and docs site (`@neonflux/site`) is static HTML and is not 
 
 ## Prerequisites
 
-- Node.js `26.13.1` (exact version in [the Node version file](../projects/.node-version)) and pnpm 12 installed without Corepack
+- Node.js `26.14.0` (exact development version in [the Node version file](../projects/.node-version), with `>=26.13.0 <27` supported in `package.json`) and pnpm 12 installed without Corepack
 - A Fluxer application with a bot account and, when running the dashboard, OAuth credentials
 - A Convex account and deployment (or a self-hosted Convex instance)
 - For a public dashboard: An HTTPS origin (Cloudflare Workers or a reverse proxy) and optionally a Cloudflare Turnstile widget for advanced verification
