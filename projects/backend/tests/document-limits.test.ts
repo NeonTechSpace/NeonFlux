@@ -74,3 +74,15 @@ test("Every backend test builds its backend through convexBackend", () => {
         )
     assert.deepEqual(direct, [])
 })
+
+test("Cached schema exports still enforce schema validation and withIdentity writes stay checked", async () => {
+    const t = convexBackend(modules)
+    await assert.rejects(
+        t.run((ctx) => ctx.db.insert("responseReceipts", { serverId: 10 as never, messageId: "1", expiresAt: 1 })),
+    )
+    const id = await t
+        .withIdentity({ subject: "1" })
+        .run((ctx) => ctx.db.insert("responseReceipts", receipt("x".repeat(DOCUMENT_BYTES))))
+    await assert.rejects(checkDocuments(t), new RegExp(`responseReceipts ${id} is \\d+ bytes`))
+    await t.run((ctx) => ctx.db.delete(id))
+})

@@ -19,8 +19,48 @@ type Limits = boolean | Partial<Record<"bytesRead" | "bytesWritten" | "documents
 type Row = { _id: string; _creationTime: number } & Record<string, Value>
 
 const tables = Object.keys(schema.tables) as TableNames[]
-let built: Backend[] = []
+// Exporting all 178 table validators on every convexBackend() call is pure work; cache the immutable exported table specs once per process
+const cachedSchema = {
+    schemaValidation: schema.schemaValidation,
+    tables: Object.fromEntries(
+        Object.entries(schema.tables).map(([name, tableSchema]) => {
+            const exported = (tableSchema as unknown as { export(): unknown }).export()
+            return [name, { export: () => exported }]
+        }),
+    ),
+} as unknown as typeof schema
+let built: Array<{ backend: Backend; dirty: boolean }> = []
 let seededSessionKey = false
+
+const mutatingMethods = new Set<PropertyKey>([
+    "run",
+    "mutation",
+    "action",
+    "fetch",
+    "finishInProgressScheduledFunctions",
+    "finishAllScheduledFunctions",
+])
+const accessorMethods = new Set<PropertyKey>(["withIdentity", "withRequestMetadata"])
+
+function trackWrites<T extends object>(target: T, markDirty: () => void): T {
+    return new Proxy(target, {
+        get(obj, prop, receiver) {
+            const value: unknown = Reflect.get(obj, prop, receiver)
+            if (typeof value !== "function") return value
+            if (accessorMethods.has(prop)) {
+                return (...args: unknown[]) =>
+                    trackWrites((value as (...input: unknown[]) => object).apply(obj, args), markDirty)
+            }
+            if (mutatingMethods.has(prop)) {
+                return (...args: unknown[]) => {
+                    markDirty()
+                    return (value as (...input: unknown[]) => unknown).apply(obj, args)
+                }
+            }
+            return (value as (...input: unknown[]) => unknown).bind(obj)
+        },
+    })
+}
 
 /** A convex-test backend with the schema and Convex's transaction limits, checked against the document limits after the test */
 export function convexBackend(modules: Record<string, () => Promise<unknown>>, transactionLimits: Limits = true) {
@@ -28,9 +68,12 @@ export function convexBackend(modules: Record<string, () => Promise<unknown>>, t
         process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = TEST_SESSION_ENCRYPTION_KEY
         seededSessionKey = true
     }
-    const backend: Backend = convexTest({ schema, modules, transactionLimits })
-    built.push(backend)
-    return backend
+    const raw: Backend = convexTest({ schema: cachedSchema, modules, transactionLimits })
+    const entry = { backend: raw, dirty: false }
+    built.push(entry)
+    return trackWrites(raw, () => {
+        entry.dirty = true
+    })
 }
 
 afterEach(async () => {
@@ -40,7 +83,7 @@ afterEach(async () => {
     }
     const backends = built
     built = []
-    for (const backend of backends) await checkDocuments(backend)
+    for (const entry of backends) if (entry.dirty) await checkDocuments(entry.backend)
 })
 
 // The path of the first array in the value that holds more values than Convex allows

@@ -19,6 +19,16 @@ export interface BotCallOptions {
     readonly raw?: boolean
 }
 
+const derivedKeys = new Map<string, Promise<string>>()
+function cachedServiceKey(secret: string): Promise<string> {
+    let pending = derivedKeys.get(secret)
+    if (!pending) {
+        pending = deriveServiceKey(secret)
+        derivedKeys.set(secret, pending)
+    }
+    return pending
+}
+
 // Calls a bot entry point the way the bot's transport does: the public function for the path with the derived key, the
 // bound server and the request as JSON values. Results and backend errors come back as a status and a JSON body. A
 // mutation's value is unwrapped, and its dueIn, when its writes created work, is the X-Due-In header
@@ -32,7 +42,7 @@ export async function botCall(
     const secret = options.secret === undefined ? (process.env.NEONFLUX_BOT_API_SECRET ?? "") : options.secret
     // An empty secret cannot key an HMAC. The backend answers 503 before it reads a key for any secret under 32 characters
     const key =
-        "key" in options ? options.key : secret === null ? undefined : secret ? await deriveServiceKey(secret) : ""
+        "key" in options ? options.key : secret === null ? undefined : secret ? await cachedServiceKey(secret) : ""
     const request: unknown = body === undefined || options.raw ? body : JSON.parse(JSON.stringify(body))
     const args = Object.fromEntries(
         Object.entries({ key, serverId: options.serverId, request }).filter(([, value]) => value !== undefined),

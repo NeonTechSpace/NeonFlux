@@ -1,8 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { checkLanes, laneEnv, lintThreads, testWorkers, tscThreads } from "./workers.mjs"
+import { checkLanes, hostBudget, laneEnv, lintThreads, testWorkers, tscThreads } from "./workers.mjs"
 
 test("concurrency budgets stay gentle on small hosts and scale cleanly on multi-core hosts", () => {
+    assert.equal(hostBudget({}, 2), 2)
+    assert.equal(hostBudget({}, 8), 5)
+    assert.equal(hostBudget({}, 20), 13)
+    assert.equal(hostBudget({ CI: "true" }, 8), 8)
     assert.equal(testWorkers({}, 4), 1)
     assert.equal(lintThreads({}, 4), 2)
     assert.equal(tscThreads({}, 4), 1)

@@ -58,17 +58,27 @@ const pagesIn = (folder) =>
 test("Every link inside the built docs reaches a page, and every section link reaches a heading", () => {
     const docs = pagesIn(join(dist, "docs"))
     assert.ok(docs.length > 1)
+    const htmlCache = new Map()
+    const readCached = (file) => {
+        let html = htmlCache.get(file)
+        if (html === undefined) {
+            html = existsSync(file) ? readFileSync(file, "utf8") : null
+            htmlCache.set(file, html)
+        }
+        return html
+    }
     const broken = []
     for (const file of [...docs, join(dist, "index.html")]) {
-        const html = readFileSync(file, "utf8")
+        const html = readCached(file) ?? ""
         const here = `/${file.slice(dist.length).replace(/index\.html$/, "")}`
         for (const [, href] of html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)) {
             if (/^(?:[a-z]+:|\/\/)/.test(href) || href.startsWith("#")) continue
             const [path, anchor] = href.split("#")
             const target = posix.resolve(here, path)
             const page = join(dist, target, "index.html")
-            if (!existsSync(page)) broken.push(`${here}: ${href}`)
-            else if (anchor && !readFileSync(page, "utf8").includes(`id="${anchor}"`)) broken.push(`${here}: ${href}`)
+            const targetHtml = readCached(page)
+            if (targetHtml === null) broken.push(`${here}: ${href}`)
+            else if (anchor && !targetHtml.includes(`id="${anchor}"`)) broken.push(`${here}: ${href}`)
         }
     }
     assert.deepEqual(broken, [])

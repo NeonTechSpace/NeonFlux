@@ -216,12 +216,14 @@ export default function searchFiles() {
             },
             "astro:build:done": async ({ dir, pages }) => {
                 if (!site) throw new Error("The search files integration needs `site` in astro.config.mjs")
-                const listedPathnames = []
-                for (const { pathname } of pages) {
-                    const file = new URL(`${pathname.replace(/^\//, "")}index.html`, dir)
-                    const html = await readFile(file, "utf8").catch(() => "")
-                    if (html && !/<meta name="robots" content="noindex"/.test(html)) listedPathnames.push(pathname)
-                }
+                const pageChecks = await Promise.all(
+                    pages.map(async ({ pathname }) => {
+                        const file = new URL(`${pathname.replace(/^\//, "")}index.html`, dir)
+                        const html = await readFile(file, "utf8").catch(() => "")
+                        return html && !/<meta name="robots" content="noindex"/.test(html) ? pathname : null
+                    }),
+                )
+                const listedPathnames = pageChecks.filter((pathname) => pathname !== null)
                 const forcedDate = isValidIsoDate(process.env.SITE_BUILD_DATE) ? process.env.SITE_BUILD_DATE : undefined
                 const fallback = forcedDate ?? new Date().toISOString().slice(0, 10)
                 const fileDates = forcedDate ? null : readGitFileDates()

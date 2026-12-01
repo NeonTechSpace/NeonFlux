@@ -7,7 +7,7 @@
         "./*": "./src/*.ts"
     },
     "scripts": {
-        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.json",
+        "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.json --incremental --tsBuildInfoFile node_modules/.cache/tsc/contracts.tsbuildinfo",
         "check": "pnpm run typecheck"
     },
     "dependencies": {

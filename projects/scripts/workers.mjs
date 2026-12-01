@@ -28,9 +28,14 @@ export function checkLanes(env = process.env, cpus = availableParallelism()) {
     )
 }
 
+/** Total polite host CPU budget for parallel workspace checks (full runner on CI, 65% locally) */
+export function hostBudget(env = process.env, cpus = availableParallelism()) {
+    return env.CI ? Math.max(1, cpus) : Math.max(2, Math.floor(cpus * 0.65))
+}
+
 /** Per-lane worker overrides so concurrent package checks stay within a polite total host CPU budget */
 export function laneEnv(lanes, env = process.env, cpus = availableParallelism()) {
-    const total = env.CI ? cpus : Math.max(2, Math.floor(cpus * 0.65))
+    const total = hostBudget(env, cpus)
     const perLane = Math.max(1, Math.floor(total / Math.max(1, lanes)))
     const next = { ...env }
     if (!positiveInt(env.NEONFLUX_TEST_CONCURRENCY)) next.NEONFLUX_TEST_CONCURRENCY = String(Math.min(perLane, 6))
