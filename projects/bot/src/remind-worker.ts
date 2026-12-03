@@ -20,8 +20,7 @@ function sendResult(send: Effect.Effect<unknown, unknown>) {
         const result = yield* Effect.exit(send)
         if (Exit.isSuccess(result)) return "sent" as const
         if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
-        const failure = Cause.squash(result.cause) as { readonly status?: unknown } | undefined,
-            status = typeof failure?.status === "number" ? failure.status : undefined
+        const status = errors.status(result.cause)
         // A refusal of the step that opens the DM counts too, although the message itself was then never dispatched
         if (status !== undefined && status >= 400 && status < 500 && status !== 429) return "refused" as const
         return status === 429 || errors.outcome(result.cause) === "notDispatched" || errors.isRetryable(result.cause)

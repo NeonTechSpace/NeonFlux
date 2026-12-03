@@ -38,7 +38,8 @@ The SDK's automatic sharding counts the bot's servers at connect and uses one sh
 Server runtimes start four at a time, at startup and on later joins alike, so a restart or a burst of joins does not
 start every server against the backend at once.
 A starting server's events wait in the SDK's per-server queue through the `partitionReady` hook of the
-guild-partitioned handlers. Each routed event name holds up to 2,000 waiting events instead of the SDK's default 256, and
+guild-partitioned handlers. Each routed event name holds up to 2,000 waiting events instead of the SDK's default 256,
+warns when a handler runs past 30 seconds without completing, and
 the two events that a server availability frame carries have a 1 GiB byte limit instead of 4 MiB, because the SDK
 counts each at the size of the whole frame
 

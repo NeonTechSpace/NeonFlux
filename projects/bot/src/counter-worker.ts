@@ -34,10 +34,12 @@ export const counterProblemText = (problem: CounterProblem, channelId: string) =
 /** The reason on a counter's rename, which tells its audit entry from NeonFlux's other renames */
 export const COUNTER_AUDIT_REASON = "NeonFlux counter channel"
 /** Whether a member search failed for a reason that lasts, which a later try does not fix by itself */
-const countProblemOf = (failure: unknown): CounterCountProblem | undefined => {
-    const { status, apiError } = (failure ?? {}) as { status?: unknown; apiError?: { code?: unknown } | null }
-    return apiError?.code === "twoFactorRequired" ? "twoFactor" : status === 403 ? "permission" : undefined
-}
+const countProblemOf = (failure: unknown): CounterCountProblem | undefined =>
+    errors.apiCode(failure) === "twoFactorRequired"
+        ? "twoFactor"
+        : errors.status(failure) === 403
+          ? "permission"
+          : undefined
 type CountRead = { readonly count?: number; readonly problem?: CounterCountProblem }
 /**
  * One role's member count from Fluxer's member search. While Fluxer builds its member index the count says nothing, so count is absent.
@@ -115,10 +117,9 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
             return read.count
         })
     const readChannel = (client: Client, channelId: string) =>
-        Effect.gen(function* () {
-            const cached = unsure.has(channelId) ? undefined : yield* client.channels.get(channelId)
-            return cached ?? (yield* client.channels.fetch(channelId, { timeoutMs: 5000 }))
-        })
+        unsure.has(channelId)
+            ? client.channels.fetch(channelId, { timeoutMs: 5000 })
+            : client.channels.getOrFetch(channelId, { timeoutMs: 5000 })
     const rename = (client: Client, counter: Counter, name: string) =>
         Effect.gen(function* () {
             sent.set(counter.channelId, new Set([name]))
@@ -136,8 +137,7 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
                 if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
                 const failure = Cause.squash(cause)
                 if (errors.isNotFound(failure)) return Effect.succeed<Outcome>({ problem: "channel" })
-                if ((failure as { status?: unknown }).status === 403)
-                    return Effect.succeed<Outcome>({ problem: "permission" })
+                if (errors.status(failure) === 403) return Effect.succeed<Outcome>({ problem: "permission" })
                 if (errors.outcome(cause) === "unknown") {
                     unsure.add(counter.channelId)
                     return Effect.succeed<Outcome>({ uncertain: true })

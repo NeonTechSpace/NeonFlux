@@ -10,7 +10,7 @@ import type {
 } from "@neonflux/contracts/moderation"
 import type { ModerationActor, ModerationSource } from "@neonflux/contracts/shared"
 import { createClient, snowflakes } from "@neontechspace/fluxerly/effect"
-import { Cause, Data, Effect, Exit, Redacted } from "effect"
+import { Cause, Data, Effect, Exit } from "effect"
 import { readFileSync } from "node:fs"
 import { actionPermission } from "../src/action-executor.ts"
 import { readConfig } from "../src/config.ts"
@@ -75,7 +75,7 @@ const program = Effect.scoped(
             channelId: channelId as string,
         }
         const client = yield* createClient({
-            token: Redacted.value(bot.token),
+            token: bot.token,
             rest: { concurrency: 1, defaultTimeoutMs: 5000 },
             logging: { level: "silent" },
         })

@@ -339,12 +339,9 @@ export function createAntiNuke(store: AntiNukeStore, serverId: string, notify: (
         Effect.gen(function* () {
             const now = at ?? (yield* Clock.currentTimeMillis)
             // The owner and trusted accounts only alert, so they are nobody's partner and never make another account act at once
-            ownerId ??= (
-                (yield* client.guilds.get(serverId)) ??
-                (yield* client.guilds
-                    .fetch(serverId, { timeoutMs: 5000 })
-                    .pipe(Effect.catch(() => Effect.succeed(undefined))))
-            )?.ownerId
+            ownerId ??= (yield* client.guilds
+                .getOrFetch(serverId, { timeoutMs: 5000 })
+                .pipe(Effect.catch(() => Effect.succeed(undefined))))?.ownerId
             const alertOnly = ownerId === actorId || settings.trustedIds.includes(actorId)
             const fired = state.observe(actorId, action, now, { bot: yield* isBot(client, actorId), alertOnly })
             for (const each of fired) {
@@ -398,9 +395,7 @@ export function createAntiNuke(store: AntiNukeStore, serverId: string, notify: (
                 if (entry.userId === (yield* readAuthenticatedBotId(client))) return
                 let roles: readonly GuildRole[] | undefined
                 if ((entry.actionType === 24 || entry.actionType === 25) && auditRoleChange(entry.changes).found)
-                    roles =
-                        (yield* client.roles.getAll(serverId)) ??
-                        (yield* client.roles.fetchAll(serverId, { timeoutMs: 5000 }))
+                    roles = yield* client.roles.getAllOrFetch(serverId, { timeoutMs: 5000 })
                 const action = auditAction(entry, (ids) =>
                     roles?.some((role) => ids.includes(role.id) && (role.permissions & dangerousMask) !== 0n),
                 )

@@ -501,9 +501,7 @@ function changeRoom(
             const applied = yield* client.channels.edit(roomId, { rtcRegion: command.region }).pipe(
                 Effect.as(true),
                 // Fluxer knows the regions it offers and answers 400 for any other ID
-                Effect.catch((error) =>
-                    (error as { status?: unknown }).status === 400 ? Effect.succeed(false) : Effect.fail(error),
-                ),
+                Effect.catch((error) => (errors.status(error) === 400 ? Effect.succeed(false) : Effect.fail(error))),
             )
             if (!applied) return refused("Fluxer does not offer that region. Check the region ID, or use auto")
             yield* record({ region: command.region })

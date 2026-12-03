@@ -20,6 +20,10 @@ interface CostTotals {
     readonly eventsMalformed: number
     /** Messages whose optional work was refused for a full autoresponder bucket or a full XP queue. A paused bill guard is logged on its own */
     readonly optionalSkipped: number
+    /** Events currently waiting across open SDK event sources */
+    readonly queuedEvents: number
+    /** Accounted bytes currently waiting across open SDK event sources */
+    readonly queuedBytes: number
     /** Requests per Fluxer route template, such as "GET /guilds/:id/members/:id" */
     readonly fluxerRoutes: Readonly<Record<string, number>>
     /** Requests per backend path */
@@ -70,13 +74,16 @@ export function countOptionalSkip() {
     totals.optionalSkipped++
 }
 
-/** Current totals. With a client, dropped and malformed events come from its diagnostics counters */
+/** Current totals. With a client, dropped events and live queue depth come from its diagnostics */
 export function readCosts(client?: Pick<Client, "diagnostics">): CostTotals {
-    const dropped = client?.diagnostics().counters.eventsDropped
+    const diagnostics = client?.diagnostics()
+    const dropped = diagnostics?.counters.eventsDropped
     return {
         ...totals,
         eventsDropped: dropped?.overflow ?? 0,
         eventsMalformed: dropped?.malformed ?? 0,
+        queuedEvents: diagnostics?.events?.queuedEvents ?? 0,
+        queuedBytes: diagnostics?.events?.queuedBytes ?? 0,
         fluxerRoutes: Object.fromEntries(fluxerRoutes),
         backendPaths: Object.fromEntries(backendPaths),
     }
@@ -115,13 +122,15 @@ export function startCostSummary(client: Pick<Client, "diagnostics">, intervalMs
                 (typeof numbers)[number],
                 number
             >
-            if (numbers.some((key) => change[key] !== 0))
+            if (numbers.some((key) => change[key] !== 0) || current.queuedEvents > 0 || current.queuedBytes > 0)
                 yield* Effect.logInfo(
                     `Costs in the last ${intervalMs / 60000} minutes: ${change.fluxerRequests} Fluxer requests, ${change.backendRequests} backend requests, ${change.events} events` +
                         `, ${change.rateLimitWaits} rate-limit waits, ${change.eventsDropped} dropped events and ${change.optionalSkipped} skipped optional jobs`,
                 ).pipe(
                     Effect.annotateLogs({
                         ...change,
+                        queuedEvents: current.queuedEvents,
+                        queuedBytes: current.queuedBytes,
                         busiestRoutes: busiest(current.fluxerRoutes, previous.fluxerRoutes),
                         busiestBackendPaths: busiest(current.backendPaths, previous.backendPaths),
                     }),

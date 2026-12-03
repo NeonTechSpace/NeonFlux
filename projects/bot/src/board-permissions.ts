@@ -51,15 +51,7 @@ export function readBoardVisibility(
     cached: boolean,
 ) {
     const channel = (id: string) =>
-        cached
-            ? client.channels
-                  .get(id)
-                  .pipe(
-                      Effect.flatMap((found) =>
-                          found ? Effect.succeed(found) : client.channels.fetch(id, { timeoutMs: 5000 }),
-                      ),
-                  )
-            : client.channels.fetch(id, { timeoutMs: 5000 })
+        cached ? client.channels.getOrFetch(id, { timeoutMs: 5000 }) : client.channels.fetch(id, { timeoutMs: 5000 })
     return Effect.gen(function* () {
         const source = yield* channel(sourceChannelId),
             board = yield* channel(boardChannelId).pipe(
@@ -71,9 +63,9 @@ export function readBoardVisibility(
         const judged = isThreadChannel(source) ? yield* channel(source.parentId) : source
         if (!judged.permissionOverwrites) return undefined
         const botId = yield* readAuthenticatedBotId(client)
-        const roles =
-            (cached ? yield* client.roles.getAll(serverId) : undefined) ??
-            (yield* client.roles.fetchAll(serverId, { timeoutMs: 5000 }))
+        const roles = yield* cached
+            ? client.roles.getAllOrFetch(serverId, { timeoutMs: 5000 })
+            : client.roles.fetchAll(serverId, { timeoutMs: 5000 })
         return boardMayRepost(
             roles.map((role) => boardRole(role, serverId)),
             boardChannel(judged, serverId, botId),

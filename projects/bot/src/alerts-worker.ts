@@ -306,11 +306,8 @@ export function createSecurityAlerts(
             if (staff && now - staff.at < STAFF_TTL_MS) return staff.list
             staff = { at: now, list: staff?.list ?? [] }
             if (!scan) {
-                const roles: readonly GuildRole[] =
-                    (yield* client.roles.getAll(serverId)) ??
-                    (yield* client.roles.fetchAll(serverId, { timeoutMs: 5000 }))
-                const guild =
-                    (yield* client.guilds.get(serverId)) ?? (yield* client.guilds.fetch(serverId, { timeoutMs: 5000 }))
+                const roles: readonly GuildRole[] = yield* client.roles.getAllOrFetch(serverId, { timeoutMs: 5000 })
+                const guild = yield* client.guilds.getOrFetch(serverId, { timeoutMs: 5000 })
                 const owner = yield* client.members.fetch(
                     { guildId: serverId, userId: guild.ownerId },
                     { timeoutMs: 5000 },
@@ -488,9 +485,7 @@ export function createSecurityAlerts(
                 } else if (entry.actionType === 24 || entry.actionType === 25) {
                     const added = auditRoleChange(entry.changes).added
                     if (!added.length) return
-                    const roles =
-                        (yield* client.roles.getAll(serverId)) ??
-                        (yield* client.roles.fetchAll(serverId, { timeoutMs: 5000 }))
+                    const roles = yield* client.roles.getAllOrFetch(serverId, { timeoutMs: 5000 })
                     const granted = roles.filter(
                         (role) => added.includes(role.id) && (role.permissions & dangerousMask) !== 0n,
                     )

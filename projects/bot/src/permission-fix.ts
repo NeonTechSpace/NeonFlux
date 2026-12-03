@@ -1,4 +1,4 @@
-import { format, permissionBits, Permissions, type PermissionName } from "@neontechspace/fluxerly/effect"
+import { errors, format, permissionBits, Permissions, type PermissionName } from "@neontechspace/fluxerly/effect"
 import type { Cause } from "effect"
 import { clip } from "./reply-style.ts"
 
@@ -39,10 +39,8 @@ export function fixSentence({
 
 /** The fix for an SDK operation error that Fluxer refused for a missing permission, from the permissions the SDK names for it */
 export function nativeFix(error: unknown, channelId?: string) {
-    const required = (error as { details?: { requiredPermissions?: unknown } } | null)?.details?.requiredPermissions
-    return Array.isArray(required) &&
-        required.length &&
-        required.every((key) => typeof key === "string" && Object.hasOwn(Permissions, key))
+    const required = errors.requiredPermissions(error)
+    return required && required.every((key) => Object.hasOwn(Permissions, key))
         ? fixSentence({ permissions: required, channelId })
         : undefined
 }

@@ -11,7 +11,7 @@ import {
     type Observation,
     type ReplyInput,
 } from "@neontechspace/fluxerly/effect"
-import { Cause, Context, Deferred, Effect, Exit, Redacted, Scope, Semaphore, Stream } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Scope, Semaphore, Stream } from "effect"
 import type { AfkStore } from "./afk-store.ts"
 import { handleAfk } from "./afk.ts"
 import type { BotConfig, BotRootConfig } from "./config.ts"
@@ -368,6 +368,8 @@ const MULTI_EVENT_QUEUE = 2000
 // default 4 MiB would drop them at a restart, and 1 GiB of frames still bounds hostile input
 const GUILD_FRAME_BYTES = 1073741824
 const MULTI_REST = { concurrency: 6, mediaConcurrency: 2, maxQueued: 256, queuedJsonMaxBytes: 4194304 } as const
+// Warn when an event handler runs past thirty seconds without completing, matching Fluxerly's default request deadline
+const HUNG_HANDLER_MS = 30000
 const RUNTIME_START_CONCURRENCY = 4
 const GUILD_LIST_LIMIT = 100000
 // The servers Fluxer lists for the bot. A list that reached the limit is truncated and cannot prove absence beyond its
@@ -435,7 +437,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
               : undefined
     const memberData = stores.memberData ?? (config.backend ? createMemberDataStore(config.backend) : undefined)
     const events: NonNullable<BotOptions<unknown>["events"]> = {}
-    const serverEvent = { concurrency: multi ? MULTI_EVENT_CONCURRENCY : 1 }
+    const serverEvent = { concurrency: multi ? MULTI_EVENT_CONCURRENCY : 1, hungHandlerMs: HUNG_HANDLER_MS }
     for (const name of routedEvents) {
         const handler = (context: BotEventContext<EventName>) => {
             const work = Effect.gen(function* () {
@@ -732,7 +734,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
     // dispatch types, such as typing and presence updates
     // Bot-authored messages reach the router, which passes on only those a server's automod checks
     return {
-        token: Redacted.value(config.token),
+        token: config.token,
         processSignals: true,
         ignoreBots: false,
         ...(multi ? { sharding: "auto" as const, rest: MULTI_REST } : {}),

@@ -20,7 +20,7 @@ import {
     type TicketSource,
     type TicketState,
 } from "@neonflux/contracts/tickets"
-import { format, Permissions, type BotEventContext, type Client } from "@neontechspace/fluxerly/effect"
+import { errors, format, Permissions, type BotEventContext, type Client } from "@neontechspace/fluxerly/effect"
 import { Effect, type Types } from "effect"
 import type { BotConfig } from "./config.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
@@ -822,9 +822,7 @@ export function handleTicketCommand(
                 .pipe(
                     // A definite refusal posted nothing, while any other failure may have posted the panel
                     Effect.catch((error) =>
-                        Effect.succeed(
-                            (error as { status?: unknown }).status === 403 ? ("refused" as const) : undefined,
-                        ),
+                        Effect.succeed(errors.status(error) === 403 ? ("refused" as const) : undefined),
                     ),
                 )
             if (!posted || posted === "refused") {

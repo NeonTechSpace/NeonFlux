@@ -244,9 +244,7 @@ function budgetPass(
                     .edit(thread.id, { autoArchiveMinutes: defaults.get(thread.parentId)! }, { timeoutMs: 5000 })
                     .pipe(
                         Effect.as(undefined),
-                        Effect.catch((error) =>
-                            Effect.succeed((error as { status?: unknown }).status === 403 ? { error } : undefined),
-                        ),
+                        Effect.catch((error) => Effect.succeed(errors.status(error) === 403 ? { error } : undefined)),
                     )
                 // A refusal repeats for every edit, so the edits stop, and the count and the cap warning still follow. Only a missing
                 // permission is cured by Manage threads, and another refusal, such as a bot that is timed out, must not be answered

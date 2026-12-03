@@ -9,19 +9,9 @@ export class ChannelParentError extends Data.TaggedError("ChannelParentError")<{
 export function readKnownChannel(client: Client, channelId: string) {
     return Effect.suspend(() => {
         const forgets = threadForgets(client)
-        return client.channels.get(channelId).pipe(
-            Effect.flatMap((known) =>
-                known
-                    ? Effect.succeed(known)
-                    : client.channels
-                          .fetch(channelId, { timeoutMs: 5000 })
-                          .pipe(
-                              Effect.flatMap((channel) =>
-                                  channel.id === channelId
-                                      ? Effect.succeed(channel)
-                                      : Effect.fail(new ChannelParentError()),
-                              ),
-                          ),
+        return client.channels.getOrFetch(channelId, { timeoutMs: 5000 }).pipe(
+            Effect.flatMap((channel) =>
+                channel.id === channelId ? Effect.succeed(channel) : Effect.fail(new ChannelParentError()),
             ),
             Effect.tap((channel) => Effect.sync(() => noticeThread(client, channel, forgets))),
         )

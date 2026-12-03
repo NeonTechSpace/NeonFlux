@@ -47,14 +47,7 @@ export class SafetyPermissionError extends Data.TaggedError("SafetyPermissionErr
 }> {}
 
 function permissionReadError(error: unknown, operation: PermissionReadOperation) {
-    const native = error !== null && typeof error === "object" ? (error as Record<string, unknown>) : {}
-    const status =
-        typeof native.status === "number" &&
-        Number.isInteger(native.status) &&
-        native.status >= 100 &&
-        native.status <= 599
-            ? native.status
-            : undefined
+    const status = errors.status(error)
     const retryAfterMs = errors.retryAfterMs(error)
     return new SafetyPermissionError({
         stage: "permissions",
@@ -177,19 +170,20 @@ export function readSafetyAuthority(
             Effect.timeout("30 seconds"),
             Effect.mapError((error) => permissionReadError(error, name)),
         )
-    const cachedOr = <A, E, R>(cached: Effect.Effect<A | undefined>, fresh: Effect.Effect<A, E, R>) =>
-        options.cached
-            ? cached.pipe(Effect.flatMap((value) => (value === undefined ? fresh : Effect.succeed(value))))
-            : fresh
     const evaluate = Effect.gen(function* () {
         const botId = yield* read(readAuthenticatedBotId(client), "self")
-        const guild = yield* read(cachedOr(client.guilds.get(serverId), client.guilds.fetch(serverId)), "guild")
-        let roles = yield* read(cachedOr(client.roles.getAll(serverId), client.roles.fetchAll(serverId)), "roles")
+        const guild = yield* read(
+            options.cached ? client.guilds.getOrFetch(serverId) : client.guilds.fetch(serverId),
+            "guild",
+        )
+        let roles = yield* read(
+            options.cached ? client.roles.getAllOrFetch(serverId) : client.roles.fetchAll(serverId),
+            "roles",
+        )
         const actor = yield* read(
-            cachedOr(
-                client.members.get({ guildId: serverId, userId: actorId }),
-                client.members.fetch({ guildId: serverId, userId: actorId }),
-            ),
+            options.cached
+                ? client.members.getOrFetch({ guildId: serverId, userId: actorId })
+                : client.members.fetch({ guildId: serverId, userId: actorId }),
             "actor",
         )
         // Protections act as the bot itself, so its member is read once
@@ -197,10 +191,9 @@ export function readSafetyAuthority(
             actorId === botId
                 ? actor
                 : yield* read(
-                      cachedOr(
-                          client.members.getSelf(serverId),
-                          client.members.fetch({ guildId: serverId, userId: botId }),
-                      ),
+                      options.cached
+                          ? client.members.getOrFetch({ guildId: serverId, userId: botId })
+                          : client.members.fetch({ guildId: serverId, userId: botId }),
                       "bot",
                   )
         if (
@@ -217,7 +210,7 @@ export function readSafetyAuthority(
         const readChannel = (id: string) => {
             const forgets = threadForgets(client)
             return read(
-                cachedOr(client.channels.get(id), client.channels.fetch(id)).pipe(
+                (options.cached ? client.channels.getOrFetch(id) : client.channels.fetch(id)).pipe(
                     Effect.tap((found) =>
                         Effect.sync(() => {
                             if (found.id === id && found.guildId === serverId) noticeThread(client, found, forgets)

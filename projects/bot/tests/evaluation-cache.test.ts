@@ -61,3 +61,25 @@ test("evaluation reads each input once and then cached copies, rereads roles a m
         }),
     )
 })
+
+test("concurrent cold-cache evaluations coalesce each missing resource read into one Fluxer request", async () => {
+    await run((bot, p) =>
+        Effect.gen(function* () {
+            const f = bot.fixtures,
+                serverId = f.ids.guild
+            const reads = () =>
+                [p.guildRoute, p.rolesRoute, p.actor, p.ownMember, p.channel].map((route) => route.requests().length)
+            const evaluate = readSafetyAuthority(bot.client, serverId, f.ids.user, {
+                channelId: f.ids.channel,
+                cached: true,
+            })
+            const results = yield* Effect.all([evaluate, evaluate, evaluate, evaluate], { concurrency: "unbounded" })
+            assert.equal(results.length, 4)
+            assert.equal(
+                results.every((authority) => authority.isOwner),
+                true,
+            )
+            assert.deepEqual(reads(), [1, 1, 1, 1, 1])
+        }),
+    )
+})

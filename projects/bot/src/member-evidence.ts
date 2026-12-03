@@ -13,20 +13,16 @@ export function readNativeMember(
 ) {
     // Capture the exact read target before dispatch
     const target = Object.freeze({ guildId: serverId, userId })
-    const fresh = client.members
-        .fetch(target, { timeoutMs: options.timeoutMs ?? 5000 })
-        .pipe(
-            Effect.catch((error) =>
-                options.allowAbsent !== false && errors.isNotFound(error, "member")
-                    ? Effect.succeed(undefined)
-                    : Effect.fail(error),
-            ),
-        )
-    return (
-        options.cached
-            ? client.members.get(target).pipe(Effect.flatMap((member) => (member ? Effect.succeed(member) : fresh)))
-            : fresh
-    ).pipe(
+    const fetchOptions = { timeoutMs: options.timeoutMs ?? 5000 }
+    const read = options.cached
+        ? client.members.getOrFetch(target, fetchOptions)
+        : client.members.fetch(target, fetchOptions)
+    return read.pipe(
+        Effect.catch((error) =>
+            options.allowAbsent !== false && errors.isNotFound(error, "member")
+                ? Effect.succeed(undefined)
+                : Effect.fail(error),
+        ),
         Effect.flatMap((member) =>
             member && (member.guildId !== target.guildId || member.userId !== target.userId)
                 ? Effect.fail(new MemberEvidenceError({ stage: "identity" }))

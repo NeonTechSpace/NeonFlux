@@ -91,12 +91,9 @@ export function ensureSuggestionTags(client: Client, forum: Forum, names: readon
 
 /** The destination as a forum, from the bot's copy or one channel read, or undefined for any other channel */
 export function readSuggestionForum(client: Client, channelId: string) {
-    return client.channels.get(channelId).pipe(
-        Effect.flatMap((known) =>
-            known ? Effect.succeed(known) : client.channels.fetch(channelId, { timeoutMs: 5000 }),
-        ),
-        Effect.map((channel) => (isForum(channel) ? channel : undefined)),
-    )
+    return client.channels
+        .getOrFetch(channelId, { timeoutMs: 5000 })
+        .pipe(Effect.map((channel) => (isForum(channel) ? channel : undefined)))
 }
 
 /**

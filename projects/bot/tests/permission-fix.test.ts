@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { Permissions } from "@neontechspace/fluxerly/effect"
+import { ChannelOperationError, Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Cause, Effect, Redacted } from "effect"
 import { createBotOptions } from "../src/bot.ts"
@@ -29,17 +29,38 @@ test("the fix sentence names the permissions to grant, the channel they must rea
     )
     assert.equal(fixSentence({ roles: ["21", "22"] }), "Move the NeonFlux role above <@&21> and <@&22>")
     // A Fluxer refusal names the permissions the SDK knows the operation needs
+    const missingChannelPerms = new ChannelOperationError({
+        operation: "channels.edit",
+        reason: "rejected",
+        outcome: "rejected",
+        status: 403,
+        apiError: {
+            code: "missingPermissions",
+            providerCode: "MISSING_PERMISSIONS",
+            explanation: "The bot lacks the required permission",
+        },
+    })
     assert.equal(
-        nativeFix({ details: { requiredPermissions: ["ViewChannel", "ManageChannels"] } }, "31"),
+        nativeFix(missingChannelPerms, "31"),
         "Grant View channel and Manage channels to the NeonFlux role and allow them in <#31>",
     )
     assert.equal(nativeFix({ details: {} }), undefined)
 })
 
 test("a failed dashboard job names the fix of the first failure that has one, as chat does", () => {
-    const refused = { details: { requiredPermissions: ["SendMessages"] } }
+    const refused = new ChannelOperationError({
+        operation: "channels.create",
+        reason: "rejected",
+        outcome: "rejected",
+        status: 403,
+        apiError: {
+            code: "missingPermissions",
+            providerCode: "MISSING_PERMISSIONS",
+            explanation: "The bot lacks the required permission",
+        },
+    })
     assert.deepEqual(causeFix(Cause.fail(refused), "31"), {
-        reason: "Grant Send messages to the NeonFlux role and allow it in <#31>",
+        reason: "Grant Manage channels to the NeonFlux role and allow it in <#31>",
     })
     const role = new RolePermissionError({ stage: "role", roleId: "41", reason: "privileged" })
     assert.deepEqual(

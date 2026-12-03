@@ -386,7 +386,7 @@ export function createBoardRuntime(
             if (Exit.isFailure(done) && Cause.hasInterrupts(done.cause)) return yield* Effect.failCause(done.cause)
             const failure = Exit.isFailure(done) ? Cause.squash(done.cause) : undefined,
                 outcome = failure === undefined ? undefined : errors.outcome(failure),
-                rateLimited = (failure as { readonly status?: unknown } | undefined)?.status === 429
+                rateLimited = errors.status(failure) === 429
             if (outcome === "unknown" && !rateLimited) return
             yield* store.work({
                 serverId,

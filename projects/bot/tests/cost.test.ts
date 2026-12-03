@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect, Exit, Layer, Logger, Redacted } from "effect"
+import { Effect, Exit, Layer, Logger, Redacted, References } from "effect"
 import { TestClock } from "effect/testing"
 import { defaultAntiNukeSettings } from "@neonflux/contracts/anti-nuke"
 import { defaultJailSettings } from "@neonflux/contracts/jail"
@@ -901,10 +901,12 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
 
 test("the summary logs each ten-minute change in totals and stays quiet without activity", async () => {
     const messages: unknown[] = []
+    const annotations: Array<Record<string, unknown>> = []
     const dropped = { overflow: 0, malformed: 0, collector: 0, closed: 0 }
-    const client = { diagnostics: () => ({ counters: { eventsDropped: dropped } }) } as unknown as Parameters<
-        typeof startCostSummary
-    >[0]
+    const events = { queuedEvents: 0, queuedBytes: 0 }
+    const client = {
+        diagnostics: () => ({ counters: { eventsDropped: dropped }, events }),
+    } as unknown as Parameters<typeof startCostSummary>[0]
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
@@ -946,19 +948,33 @@ test("the summary logs each ten-minute change in totals and stays quiet without 
                 yield* createBackendRequest(backend)("/service/scope", {})
                 dropped.overflow++
                 countOptionalSkip()
+                events.queuedEvents = 3
+                events.queuedBytes = 4096
+                assert.deepEqual(
+                    { queuedEvents: readCosts(client).queuedEvents, queuedBytes: readCosts(client).queuedBytes },
+                    { queuedEvents: 3, queuedBytes: 4096 },
+                )
                 yield* TestClock.adjust("10 minutes")
                 assert.deepEqual(messages, [
                     "Costs in the last 10 minutes: 2 Fluxer requests, 1 backend requests, 1 events, 1 rate-limit waits, 1 dropped events and 1 skipped optional jobs",
                 ])
+                assert.equal(annotations[0]?.queuedEvents, 3)
+                assert.equal(annotations[0]?.queuedBytes, 4096)
+                // A stalled queue still surfaces in the summary even when no requests or handlers finished
                 yield* TestClock.adjust("10 minutes")
-                assert.equal(messages.length, 1)
+                assert.equal(messages.length, 2)
+                events.queuedEvents = 0
+                events.queuedBytes = 0
+                yield* TestClock.adjust("10 minutes")
+                assert.equal(messages.length, 2)
             }),
         ).pipe(
             Effect.provide(
                 Layer.mergeAll(
                     Logger.layer([
-                        Logger.make(({ message }) => {
+                        Logger.make(({ message, fiber }) => {
                             messages.push(Array.isArray(message) ? message[0] : message)
+                            annotations.push({ ...fiber.getRef(References.CurrentLogAnnotations) })
                         }),
                     ]),
                     TestClock.layer(),

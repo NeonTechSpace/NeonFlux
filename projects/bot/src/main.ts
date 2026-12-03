@@ -13,7 +13,14 @@ const program = readConfig(process.env).pipe(
                 console.error(error.message)
                 process.exitCode = 1
             }),
-        onSuccess: (config) => runBot(createBotOptions(config)),
+        onSuccess: (config) => {
+            const options = createBotOptions(config)
+            return runBot({
+                ...options,
+                // Enable streaming zstd at the real entrypoint until Fluxerly's TestGatewayTransport supports compressed frames
+                gateway: { ...options.gateway, compress: "zstd-stream" as const },
+            })
+        },
     }),
 )
 

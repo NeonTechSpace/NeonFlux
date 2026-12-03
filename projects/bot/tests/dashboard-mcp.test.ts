@@ -14,21 +14,26 @@ function fakeClient(options: {
     botBitsByChannel: Record<string, bigint>
     messages?: Message[]
 }): Client {
+    const guild = { id: "10", ownerId: "99", name: "NeonSpace" }
+    const roles = [{ id: "10", guildId: "10", name: "@everyone", position: 0, permissions: 0n }]
+    const member = ({ userId }: { userId: string }) =>
+        Effect.succeed({ guildId: "10", userId, roleIds: [], user: { id: userId, bot: userId === "999" } })
     return {
         guilds: {
             get: () => Effect.succeed(undefined),
-            fetch: () => Effect.succeed({ id: "10", ownerId: "99", name: "NeonSpace" }),
+            fetch: () => Effect.succeed(guild),
+            getOrFetch: () => Effect.succeed(guild),
         },
         roles: {
             getAll: () => Effect.succeed(undefined),
-            fetchAll: () =>
-                Effect.succeed([{ id: "10", guildId: "10", name: "@everyone", position: 0, permissions: 0n }]),
+            fetchAll: () => Effect.succeed(roles),
+            getAllOrFetch: () => Effect.succeed(roles),
         },
         members: {
             get: () => Effect.succeed(undefined),
             getSelf: () => Effect.succeed(undefined),
-            fetch: ({ userId }: { userId: string }) =>
-                Effect.succeed({ guildId: "10", userId, roleIds: [], user: { id: userId, bot: userId === "999" } }),
+            fetch: member,
+            getOrFetch: member,
         },
         users: {
             getSelf: () => Effect.succeed({ id: "999", username: "NeonFlux", bot: true }),
@@ -37,6 +42,7 @@ function fakeClient(options: {
         channels: {
             fetchAll: () => Effect.succeed(options.channels),
             fetch: () => Effect.fail("not found"),
+            getOrFetch: () => Effect.fail("not found"),
         },
         threads: {
             fetchActive: () =>
