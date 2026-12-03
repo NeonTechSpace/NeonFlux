@@ -8,6 +8,7 @@ import type {
     Client,
     GuildAuditLogEntryCreate,
     Message,
+    StageInstance,
     VoiceState,
     VoiceStateSnapshot,
 } from "@neontechspace/fluxerly/effect"
@@ -46,6 +47,7 @@ export interface GatewayRoutingManifest {
 }
 
 const VOICE_EVENT_TYPES: readonly MetadataLogsEventType[] = ["voice-join", "voice-leave", "voice-move", "voice-state"]
+const STAGE_EVENT_TYPES: readonly MetadataLogsEventType[] = ["stage-create", "stage-update", "stage-delete"]
 
 /** Pure routing predicate used by Layer 2 gateway gating to drop unrouted events in RAM before projection or REST/Convex calls */
 export function isGatewayEventRouted(
@@ -76,6 +78,10 @@ export function isVoiceRouted(routing: GatewayRoutingManifest): boolean {
     )
 }
 
+function isStageRouted(routing: GatewayRoutingManifest): boolean {
+    return routing.enabled && STAGE_EVENT_TYPES.some((type) => isGatewayEventRouted(routing, "resources", type))
+}
+
 const GATEWAY_EVENT_HINTS: Record<
     string,
     { readonly category: MetadataLogsCategory; readonly types: readonly MetadataLogsEventType[] }
@@ -93,6 +99,9 @@ const GATEWAY_EVENT_HINTS: Record<
     threadCreate: { category: "resources", types: ["thread-create"] },
     threadUpdate: { category: "resources", types: ["thread-update"] },
     threadDelete: { category: "resources", types: ["thread-delete"] },
+    stageInstanceCreate: { category: "resources", types: ["stage-create"] },
+    stageInstanceUpdate: { category: "resources", types: ["stage-update"] },
+    stageInstanceDelete: { category: "resources", types: ["stage-delete"] },
     guildUpdate: { category: "resources", types: ["server-update"] },
     messageCreate: { category: "messages", types: ["webhook-message-create"] },
     messageUpdate: { category: "messages", types: ["message-update", "webhook-message-update"] },
@@ -162,6 +171,30 @@ export function createMetadataGatewayAdmission(
         voiceReceipts.delete(userId)
         voiceReceipts.set(userId, receipt)
     }
+    const stageInstances = new Map<string, { readonly stage: StageInstance; readonly receipt: number }>()
+    // Latest receipt observed per stage instance so separate event queues never overwrite newer stage state
+    const stageReceipts = new Map<string, number>()
+    let stageResetReceipt = 0
+    const pruneStagesBefore = (receipt: number) => {
+        for (const [stageId, entry] of stageInstances) if (entry.receipt <= receipt) stageInstances.delete(stageId)
+        for (const [stageId, seen] of stageReceipts) if (seen <= receipt) stageReceipts.delete(stageId)
+    }
+    const rememberStageReceipt = (stageId: string, receipt: number) => {
+        if (stageReceipts.size >= 1000 && !stageReceipts.has(stageId)) {
+            const oldest = stageReceipts.keys().next().value
+            if (oldest !== undefined) stageReceipts.delete(oldest)
+        }
+        stageReceipts.delete(stageId)
+        stageReceipts.set(stageId, receipt)
+    }
+    const rememberStageInstance = (stage: StageInstance, receipt: number) => {
+        if (stageInstances.size >= 1000 && !stageInstances.has(stage.id)) {
+            const oldest = stageInstances.keys().next().value
+            if (oldest !== undefined) stageInstances.delete(oldest)
+        }
+        stageInstances.delete(stage.id)
+        stageInstances.set(stage.id, { stage, receipt })
+    }
     // A recheck starts a new generation, so a disabled answer to an admission sent before it cannot pause admission again
     let lastFailureAt = -Infinity,
         failures = 0,
@@ -205,6 +238,10 @@ export function createMetadataGatewayAdmission(
                         voiceStates.clear()
                         voiceReceipts.clear()
                     }
+                    if (!isStageRouted(routing)) {
+                        stageInstances.clear()
+                        stageReceipts.clear()
+                    }
                 }
             } else if (failed === "forget") messageRevisionsOf(client).keepText(serverId, false)
         })
@@ -219,7 +256,13 @@ export function createMetadataGatewayAdmission(
     }
 
     // previous is what the bot last knew of a changed or deleted resource or message, so a record can name what changed
-    const admit = (name: string, payload: unknown, client: Client, previous?: MetadataPrevious) =>
+    const admit = (
+        name: string,
+        payload: unknown,
+        client: Client,
+        previous?: MetadataPrevious,
+        receipt = Number.POSITIVE_INFINITY,
+    ) =>
         Effect.gen(function* () {
             known = client
             const now = yield* Clock.currentTimeMillis
@@ -246,10 +289,34 @@ export function createMetadataGatewayAdmission(
                 audit?.targetId && audit.actionType >= 50 && audit.actionType <= 52
                     ? yield* webhookNames.ofAudit(client, audit.targetId, audit)
                     : undefined
-            const projected = projectMetadataEvent(name, payload, { ...scope, ...(botId ? { botId } : {}) }, previous, {
-                ...(tags ? { tags } : {}),
-                webhook,
-            })
+            const isStageEvent =
+                name === "stageInstanceCreate" || name === "stageInstanceUpdate" || name === "stageInstanceDelete"
+            const stagePayload =
+                isStageEvent &&
+                payload !== null &&
+                typeof payload === "object" &&
+                !Array.isArray(payload) &&
+                (payload as Partial<StageInstance>).guildId === serverId &&
+                typeof (payload as Partial<StageInstance>).id === "string"
+                    ? (payload as StageInstance)
+                    : undefined
+            const stageFresh =
+                stagePayload !== undefined &&
+                receipt >= stageResetReceipt &&
+                (!Number.isFinite(receipt) || receipt > (stageReceipts.get(stagePayload.id) ?? 0))
+            const effectivePrevious =
+                previous ??
+                (name === "stageInstanceUpdate" && stageFresh ? stageInstances.get(stagePayload.id)?.stage : undefined)
+            const projected = projectMetadataEvent(
+                name,
+                payload,
+                { ...scope, ...(botId ? { botId } : {}) },
+                effectivePrevious,
+                {
+                    ...(tags ? { tags } : {}),
+                    webhook,
+                },
+            )
             if (
                 !projected ||
                 (routing &&
@@ -259,6 +326,11 @@ export function createMetadataGatewayAdmission(
                         (projected.type.startsWith("webhook-message-") && messagesLogged === false)))
             )
                 return
+            if (stagePayload && stageFresh) {
+                if (Number.isFinite(receipt)) rememberStageReceipt(stagePayload.id, receipt)
+                if (name === "stageInstanceDelete") stageInstances.delete(stagePayload.id)
+                else rememberStageInstance(stagePayload, receipt)
+            }
             const webhookKey = projected.type.startsWith("webhook-message-")
                 ? `${projected.type}:${projected.channelId}`
                 : undefined
@@ -302,6 +374,8 @@ export function createMetadataGatewayAdmission(
                     offUntil = now + METADATA_OFF_RECHECK_MS
                     if (routing) routing = { ...routing, enabled: false }
                     voiceStates.clear()
+                    stageInstances.clear()
+                    stageReceipts.clear()
                 } else messagesOffUntil = now + METADATA_OFF_RECHECK_MS
             }
         }).pipe(
@@ -400,6 +474,8 @@ export function createMetadataGatewayAdmission(
                 routing = { ...routing, enabled: false }
                 voiceStates.clear()
                 voiceReceipts.clear()
+                stageInstances.clear()
+                stageReceipts.clear()
             }
         }).pipe(Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)))
 
@@ -416,6 +492,12 @@ export function createMetadataGatewayAdmission(
                 if (receipt < voiceResetReceipt) return
                 if (Number.isFinite(receipt)) voiceResetReceipt = receipt
                 pruneVoiceBefore(receipt)
+            }),
+        stageClear: (receipt = Number.POSITIVE_INFINITY) =>
+            Effect.sync(() => {
+                if (receipt < stageResetReceipt) return
+                if (Number.isFinite(receipt)) stageResetReceipt = receipt
+                pruneStagesBefore(receipt)
             }),
         // At a server's start the first edit already shows its earlier text where message events are logged and caches the routing manifest.
         // A failed read keeps nothing, and the first admitted message event starts keeping it

@@ -54,6 +54,9 @@ export const metadataTypes = {
         "thread-create",
         "thread-update",
         "thread-delete",
+        "stage-create",
+        "stage-update",
+        "stage-delete",
         "server-update",
     ],
     messages: [
@@ -96,6 +99,7 @@ export const metadataChangedFields = {
         "parent",
         "type",
         "topic",
+        "privacyLevel",
         "slowmode",
         "icon",
         "owner",
@@ -212,6 +216,9 @@ const eventLabels: Record<(typeof metadataEventTypes)[number], string> = {
     "thread-create": "Thread created",
     "thread-update": "Thread changed",
     "thread-delete": "Thread deleted",
+    "stage-create": "Stage instance created",
+    "stage-update": "Stage instance changed",
+    "stage-delete": "Stage instance deleted",
     "server-update": "Server changed",
     "message-update": "Message edited",
     "message-delete": "Message deleted",
@@ -525,7 +532,7 @@ export const MetadataLogsEvent = Schema.Struct({
     Schema.makeFilter((v) => {
         const prefixes: Record<MetadataLogsCategory, readonly string[]> = {
             membership: ["member-"],
-            resources: ["role-", "channel-", "thread-", "server-"],
+            resources: ["role-", "channel-", "thread-", "stage-", "server-"],
             messages: ["message-", "webhook-message-"],
             audit: ["audit-entry"],
             settings: ["settings-change"],
@@ -590,6 +597,12 @@ export const MetadataLogsEvent = Schema.Struct({
                 ? v.parentChannelId !== undefined && !v.resourceIds.includes(v.parentChannelId)
                 : v.parentChannelId === undefined ||
                   (v.category === "messages" && v.parentChannelId !== v.channelId)) &&
+            (v.type.startsWith("stage-")
+                ? v.channelId !== undefined &&
+                  v.resourceIds.length === 1 &&
+                  !v.resourceIds.includes(v.channelId) &&
+                  v.count === 1
+                : true) &&
             (v.type === "message-bulk-delete" ||
                 v.category === "resources" ||
                 v.category === "operations" ||
@@ -1131,6 +1144,7 @@ const changeLabels: Record<string, string> = {
     contentFilter: "Content filter",
     mfaLevel: "MFA level",
     nsfw: "NSFW",
+    privacyLevel: "Privacy level",
     systemChannel: "System channel",
     userLimit: "User limit",
     verificationLevel: "Verification level",
@@ -1158,6 +1172,7 @@ const earlierOf: Partial<Record<(typeof metadataEventTypes)[number], string>> = 
     "role-update": "role",
     "channel-update": "channel",
     "thread-update": "thread",
+    "stage-update": "stage instance",
     "server-update": "server",
 }
 const sizeOf = (bytes: number) =>
@@ -1250,7 +1265,7 @@ export function metadataLogContent(
                     ? `Webhook: ${d.webhookName ? `${d.webhookName} (${ids.join(", ")})` : ids.join(", ")}`
                     : action >= 60 && action <= 62
                       ? `Emoji: ${ids.join(", ")}`
-                      : action >= 83 && action <= 85
+                      : type.startsWith("stage-") || (action >= 83 && action <= 85)
                         ? `Stage instance: ${ids.join(", ")}`
                         : action >= 90 && action <= 92
                           ? `Sticker: ${ids.join(", ")}`

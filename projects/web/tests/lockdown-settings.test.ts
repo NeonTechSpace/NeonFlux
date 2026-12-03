@@ -135,6 +135,22 @@ test("An ended lockdown that owes channels offers to repeat them, and one being 
     assert.ok(done.ui.getByRole("button", { name: "Start lockdown", hidden: true }))
 })
 
+test("The live stages toggle defaults off and queues the stages operation when saved", async () => {
+    const off = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: null })
+    const box = off.ui.getByLabelText("End live stages when locking stage channels") as HTMLInputElement
+    assert.equal(box.checked, false)
+    fireEvent.click(box)
+    await save(off.ui, "Save live stages")
+    assert.deepEqual(off.calls, [{ type: "stages", enabled: true }])
+    cleanup()
+    const on = setupLockdown({ settings: { exemptChannelIds: [], endLiveStages: true }, lockdown: null })
+    const enabledBox = on.ui.getByLabelText("End live stages when locking stage channels") as HTMLInputElement
+    assert.equal(enabledBox.checked, true)
+    fireEvent.click(enabledBox)
+    await save(on.ui, "Save live stages")
+    assert.deepEqual(on.calls, [{ type: "stages", enabled: false }])
+})
+
 test("Anti-nuke's settings save with the same operations as chat, and the section shows only how many incidents there are", async () => {
     const { ui, calls } = setupAntiNuke({
         settings: defaultAntiNukeSettings(),

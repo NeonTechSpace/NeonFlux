@@ -549,3 +549,134 @@ test("Stage system messages with a human author stay out of message update and d
         assert.ok(projectMetadataEvent("messageDelete", { ...base, type }, scope), String(type))
     }
 })
+
+test("stage instance lifecycle events project, escape topics, diff against previous state and render cleanly", () => {
+    const stageId = f.nextId(),
+        channelId = f.ids.channel
+    const stage = {
+        id: stageId,
+        guildId: f.ids.guild,
+        channelId,
+        topic: "Town hall\n**@everyone**",
+        privacyLevel: 2,
+        discoverableDisabled: true,
+        guildScheduledEventId: null,
+        secretField: "synthetic-secret",
+    }
+    const created = projectMetadataEvent("stageInstanceCreate", stage, scope)!
+    assert.ok(created)
+    decode(created)
+    assert.equal(created.category, "resources")
+    assert.equal(created.type, "stage-create")
+    assert.deepEqual(created.actor, { kind: "unknown" })
+    assert.deepEqual(created.resourceIds, [stageId])
+    assert.equal(created.channelId, channelId)
+    assert.deepEqual(created.changedFields, ["topic", "privacyLevel"])
+    assert.deepEqual(created.details, {
+        changes: [
+            { field: "topic", after: "Town hall \\*\\*\\@everyone\\*\\*" },
+            { field: "privacyLevel", after: "Guild only" },
+        ],
+    })
+    assert.ok(!JSON.stringify(created).includes("synthetic-secret"))
+    assert.equal(metadataEventLabel("stage-create"), "Stage instance created")
+    assert.equal(metadataEventLabel("stage-update"), "Stage instance changed")
+    assert.equal(metadataEventLabel("stage-delete"), "Stage instance deleted")
+    const createdLines = metadataLogContent(1, created, f.ids.guild).split("\n")
+    assert.ok(createdLines.includes(`Stage instance: ${stageId}`), createdLines.join("\n"))
+    assert.ok(!createdLines.includes(`About: <#${stageId}>`), createdLines.join("\n"))
+    assert.ok(createdLines.includes(`Channel: <#${channelId}>`), createdLines.join("\n"))
+    assert.ok(createdLines.includes("**Topic**: Town hall \\*\\*\\@everyone\\*\\*"), createdLines.join("\n"))
+    assert.ok(createdLines.includes("**Privacy level**: Guild only"), createdLines.join("\n"))
+
+    // An update with previous diffs topic and privacyLevel
+    const updated = projectMetadataEvent(
+        "stageInstanceUpdate",
+        { ...stage, topic: "Community Q&A", privacyLevel: 1 },
+        scope,
+        stage as never,
+    )!
+    decode(updated)
+    assert.equal(updated.type, "stage-update")
+    assert.deepEqual(updated.changedFields, ["topic", "privacyLevel"])
+    assert.deepEqual(updated.details, {
+        changes: [
+            { field: "topic", before: "Town hall \\*\\*\\@everyone\\*\\*", after: "Community Q&A" },
+            { field: "privacyLevel", before: "Guild only", after: "Public" },
+        ],
+    })
+    const updatedLines = metadataLogContent(2, updated, f.ids.guild).split("\n")
+    assert.ok(
+        updatedLines.includes("**Topic**: Town hall \\*\\*\\@everyone\\*\\* → Community Q&A"),
+        updatedLines.join("\n"),
+    )
+    assert.ok(updatedLines.includes("**Privacy level**: Guild only → Public"), updatedLines.join("\n"))
+
+    // An update with an unrecognized future privacy level retains its integer string
+    const futurePrivacy = projectMetadataEvent(
+        "stageInstanceUpdate",
+        { ...stage, privacyLevel: 3 },
+        scope,
+        stage as never,
+    )!
+    decode(futurePrivacy)
+    assert.deepEqual(futurePrivacy.details, {
+        changes: [{ field: "privacyLevel", before: "Guild only", after: "3" }],
+    })
+
+    // An update that changed neither topic nor privacyLevel records no claim
+    const unchanged = projectMetadataEvent("stageInstanceUpdate", stage, scope, stage as never)!
+    decode(unchanged)
+    assert.deepEqual(unchanged.changedFields, [])
+    assert.equal(unchanged.details, undefined)
+
+    // An update without previous (or with an unrelated stage ID) records earlierUnknown and shows current topic
+    for (const prior of [undefined, { ...stage, id: f.nextId(), topic: "Unrelated" }]) {
+        const unknown = projectMetadataEvent(
+            "stageInstanceUpdate",
+            { ...stage, topic: "Community Q&A" },
+            scope,
+            prior as never,
+        )!
+        decode(unknown)
+        assert.deepEqual(unknown.changedFields, ["topic"])
+        assert.deepEqual(unknown.details, {
+            changes: [{ field: "topic", after: "Community Q&A" }],
+            earlierUnknown: true,
+        })
+        const unknownLines = metadataLogContent(3, unknown, f.ids.guild).split("\n")
+        assert.ok(
+            unknownLines.includes(
+                "Earlier values: Unavailable, NeonFlux had not seen this stage instance since it started",
+            ),
+            unknownLines.join("\n"),
+        )
+        assert.ok(unknownLines.includes("**Topic**: Community Q&A"), unknownLines.join("\n"))
+    }
+
+    // Deletion records the stage instance ID, channel reference and topic
+    const deleted = projectMetadataEvent("stageInstanceDelete", { ...stage, topic: "Community Q&A" }, scope)!
+    decode(deleted)
+    assert.equal(deleted.type, "stage-delete")
+    assert.deepEqual(deleted.resourceIds, [stageId])
+    assert.equal(deleted.channelId, channelId)
+    assert.deepEqual(deleted.changedFields, ["topic"])
+    assert.deepEqual(deleted.details, { changes: [{ field: "topic", after: "Community Q&A" }] })
+    const deletedLines = metadataLogContent(4, deleted, f.ids.guild).split("\n")
+    assert.ok(deletedLines.includes(`Stage instance: ${stageId}`), deletedLines.join("\n"))
+    assert.ok(deletedLines.includes(`Channel: <#${channelId}>`), deletedLines.join("\n"))
+    assert.ok(deletedLines.includes("**Topic**: Community Q&A"), deletedLines.join("\n"))
+
+    // Malformed payloads are ignored
+    for (const bad of [
+        { ...stage, guildId: f.nextId() },
+        { ...stage, id: "0" },
+        { ...stage, channelId: "0" },
+        { ...stage, channelId: stageId },
+        { ...stage, channelId: undefined },
+    ]) {
+        assert.equal(projectMetadataEvent("stageInstanceCreate", bad, scope), undefined)
+        assert.equal(projectMetadataEvent("stageInstanceUpdate", bad, scope), undefined)
+        assert.equal(projectMetadataEvent("stageInstanceDelete", bad, scope), undefined)
+    }
+})

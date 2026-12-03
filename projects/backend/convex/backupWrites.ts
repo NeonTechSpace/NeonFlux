@@ -51,6 +51,7 @@ import { applyCommandRule } from "./commandRules.ts"
 import { applyAlertsManagement, publicAlerts, readAlerts, restoreExpectedAlerts } from "./alerts.ts"
 import { restoreAntiNuke } from "./antiNuke.ts"
 import { applyLockdownManagement } from "./lockdown.ts"
+import { publicLockdownSettings, readLockdownSettings } from "./lockdownStore.ts"
 import { applyHelpDeskManagement, publicHelpDesk, readHelpDesk } from "./helpDesk.ts"
 import { applyShowcaseConfiguration } from "./showcases.ts"
 import { applyProfileConfiguration } from "./profiles.ts"
@@ -634,7 +635,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                 await restoreExpectedAlerts(ctx, serverId, ownerId, { expectedBotIds, expectedWebhookIds })
             break
         }
-        case "lockdown":
+        case "lockdown": {
             await applyLockdownManagement(
                 ctx,
                 serverId,
@@ -642,7 +643,18 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                 { type: "exempt-set", channelIds: item.value.exemptChannelIds },
                 "dashboard",
             )
+            const current = publicLockdownSettings(await readLockdownSettings(ctx, serverId)),
+                endLiveStages = item.value.endLiveStages ?? false
+            if ((current.endLiveStages ?? false) !== endLiveStages)
+                await applyLockdownManagement(
+                    ctx,
+                    serverId,
+                    ownerId,
+                    { type: "stages", enabled: endLiveStages },
+                    "dashboard",
+                )
             break
+        }
         case "antinuke":
             await restoreAntiNuke(ctx, serverId, ownerId, item.value)
             break

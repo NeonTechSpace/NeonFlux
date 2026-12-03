@@ -112,9 +112,12 @@ test("The website starts and lifts a lockdown with the plan the bot read, and sa
     const list = await d.queue({ type: "exempt-set", channelIds: ["31", "32", "31"] })
     assert.equal((await d.execute(list)).job.state, "applied")
     assert.deepEqual(
-        ((await d.snapshot()).data as { settings: { exemptChannelIds: string[] } }).settings.exemptChannelIds,
-        ["31", "32"],
+        ((await d.snapshot()).data as { settings: { exemptChannelIds: string[]; endLiveStages: boolean } }).settings,
+        { exemptChannelIds: ["31", "32"], endLiveStages: false },
     )
+    const stages = await d.queue({ type: "stages", enabled: true })
+    assert.equal((await d.execute(stages)).job.state, "applied")
+    assert.equal(((await d.snapshot()).data as { settings: { endLiveStages: boolean } }).settings.endLiveStages, true)
     const off = await d.queue({ type: "off" })
     assert.equal((await d.execute(off)).job.state, "applied")
     assert.equal(((await d.snapshot()).data as { lockdown: { state: string } }).lockdown.state, "ended")
@@ -125,6 +128,7 @@ test("The website starts and lifts a lockdown with the plan the bot read, and sa
             [
                 ["lockdown", "on"],
                 ["lockdown", "exempt-set"],
+                ["lockdown", "stages"],
                 ["lockdown", "off"],
             ],
         )

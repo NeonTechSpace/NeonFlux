@@ -1560,9 +1560,9 @@ async function samples(): Promise<Record<Family, Sample>> {
         lockdown: pair(
             "lockdown",
             "lockdown",
-            { exemptChannelIds: ["30"] },
-            { exemptChannelIds: ["31"] },
-            ["exemptChannelIds"],
+            { exemptChannelIds: ["30"], endLiveStages: false },
+            { exemptChannelIds: ["31"], endLiveStages: true },
+            ["endLiveStages", "exemptChannelIds"],
             false,
         ),
         antinuke: pair(

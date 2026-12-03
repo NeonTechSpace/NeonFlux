@@ -222,6 +222,11 @@ export async function applyLockdownManagement(
         const fields = { exemptChannelIds: list, updatedAt: Date.now(), updatedBy: actorId }
         if (row) await ctx.db.patch(row._id, fields)
         else await ctx.db.insert("lockdownSettings", { serverId, ...fields })
+    } else if (op.type === "stages") {
+        const row = await readLockdownSettings(ctx, serverId)
+        const fields = { endLiveStages: op.enabled, updatedAt: Date.now(), updatedBy: actorId }
+        if (row) await ctx.db.patch(row._id, fields)
+        else await ctx.db.insert("lockdownSettings", { serverId, exemptChannelIds: [], ...fields })
     }
     // A website job has no reply to carry a refusal, so the job fails with the sentence
     if (origin === "dashboard" && outcome.refused) fail(409, refusals[outcome.refused], "REFUSED")
@@ -393,6 +398,15 @@ export const work = serviceMutation({
         }
         if (counts !== lockdown.counts) await ctx.db.patch(lockdown._id, { counts })
         const { admitted } = await settled(ctx, { ...lockdown, counts })
-        return { rows, notes: await takeNotes(ctx, serverId), ...(admitted ? { admitted } : {}) }
+        const endLiveStages =
+            input.type === "claim" &&
+            rows.some((row) => row.phase === "lock") &&
+            (await readLockdownSettings(ctx, serverId))?.endLiveStages === true
+        return {
+            rows,
+            notes: await takeNotes(ctx, serverId),
+            ...(admitted ? { admitted } : {}),
+            ...(endLiveStages ? { endLiveStages: true } : {}),
+        }
     },
 })

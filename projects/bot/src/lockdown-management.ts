@@ -51,14 +51,20 @@ const stateText: Record<LockdownView["state"], string> = {
 /** The status card: The state first, then counts and at most 10 problem channels */
 export function lockdownCard(status: LockdownStatus, prefix: string): Card {
     const row = status.lockdown,
-        exempt = status.settings.exemptChannelIds.length
-    if (!row)
+        exempt = status.settings.exemptChannelIds.length,
+        endLiveStages = Boolean(status.settings.endLiveStages)
+    if (!row) {
+        const fields = [
+            ...(exempt ? [["Exempt", String(exempt)] as const] : []),
+            ...(endLiveStages ? [["Live stages", "End when locked"] as const] : []),
+        ]
         return {
             title: "Lockdown",
             description: "Off. No lockdown has run in this server",
-            ...(exempt ? { fields: [["Exempt", String(exempt)] as const] } : {}),
+            ...(fields.length ? { fields } : {}),
             note: `Start one with ${code(`${prefix}lockdown on [reason]`)}`,
         }
+    }
     const c = row.counts,
         busy = c.queued + c.writing
     const problems = row.problems
@@ -193,6 +199,15 @@ export function handleLockdownCommand(
             yield* manage({ type: "exempt", channelId: command.channelId, exempt: command.exempt })
             yield* reply(
                 `${format.channelMention(command.channelId)} ${command.exempt ? "stays out of the next lockdown" : "is no longer exempt"}. A lockdown already on is not changed`,
+            )
+            return
+        }
+        if (command.type === "stages") {
+            yield* manage({ type: "stages", enabled: command.enabled })
+            yield* reply(
+                command.enabled
+                    ? "A lockdown now ends live stages in stage channels it locks and disconnects everyone in them. NeonFlux needs Manage channels, Mute members and Move members on those channels"
+                    : "A lockdown no longer ends live stages in stage channels it locks",
             )
             return
         }

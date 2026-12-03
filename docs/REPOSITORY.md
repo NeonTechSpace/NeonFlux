@@ -47,7 +47,7 @@ The [Node version file](../projects/.node-version) owns the exact development ru
   [private-data.ts](../projects/bot/src/private-data.ts) answers the website's access checks for private cases with the
   bot's own reads
 - `tests/` holds the bot tests, which use the SDK's in-memory transport and the in-memory backend in [backend-fake.ts](../projects/bot/tests/backend-fake.ts). [cost.test.ts](../projects/bot/tests/cost.test.ts) records how many Fluxer and backend requests one ordinary event costs with every feature configured, on a server's first message and on a warm server
-- `scripts/` holds the opt-in [live smoke script](../projects/bot/scripts/smoke-live.ts). The test compiler checks it and Node runs it directly. [smoke-live.example.json](../projects/bot/smoke-live.example.json) shows its configuration, and the private local copy stays ignored
+- `scripts/` holds the offline [simulator harness](../projects/bot/scripts/simulate-bot.ts) for `fluxerly simulate` and the opt-in [live smoke script](../projects/bot/scripts/smoke-live.ts). The test compiler checks both and Node runs them directly. [smoke-live.example.json](../projects/bot/smoke-live.example.json) shows the live smoke configuration, and the private local copy stays ignored
 - [tsconfig.json](../projects/bot/tsconfig.json) compiles `src/` into `dist/`, and [tsconfig.test.json](../projects/bot/tsconfig.test.json) checks source, tests and scripts without emitting
 
 ## Backend package
@@ -110,7 +110,7 @@ The requests and answers between them live in the feature's module of the [contr
 
 | Feature | Bot `src/` prefix | Backend `convex/` prefix | Contracts `src/` module |
 | --- | --- | --- | --- |
-| Bot foundation, AFK and responses | `bot`, `main`, `config`, `reply-style`, `backend-http`, `backend-routes`, `convex-client`, `costs`, `message-revisions`, `protections`, `member-evidence`, `channel-parents`, `thread-memory`, `audit-changes`, `afk`, `response`, `responses` | `schema`, `botService`, `serviceKey`, `crons`, `retention`, `validation`, `protection`, `afk`, `response`, `responses` | `common`, `shared`, `afk`, `responses` |
+| Bot foundation, AFK and responses | `bot`, `main`, `config`, `cache-snapshots`, `reply-style`, `backend-http`, `backend-routes`, `convex-client`, `costs`, `message-revisions`, `protections`, `member-evidence`, `channel-parents`, `thread-memory`, `audit-changes`, `afk`, `response`, `responses` | `schema`, `botService`, `serviceKey`, `crons`, `retention`, `validation`, `protection`, `afk`, `response`, `responses` | `common`, `shared`, `afk`, `responses` |
 | Moderation, automod, security and appeals | `moderation`, `safety-permissions`, `action-executor` | `moderation`, `appeals` | `moderation`, `appeal` |
 | Private cases on the website | `private-data` | `privateData` | `private-data` |
 | Publishing and scheduled publishing | `publishing`, `schedule`, `civil-calendar` | `publishing`, `schedules`, `civilDomain` | `publishing-base`, `publishing`, `schedules`, `civil` |

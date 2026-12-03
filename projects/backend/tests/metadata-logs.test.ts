@@ -2959,3 +2959,118 @@ test("metadataTone maps mod-appeal accepted/approved to positive tone and reject
     assert.equal(metadataTone(appeal("denied")), 3)
     assert.equal(metadataTone(appeal("submitted")), 1)
 })
+
+test("Stage instance events route under resources, render stage details with semantic tones and reject invalid shapes", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.route("resources", "30")
+    const { metadataPalette } = await import("../convex/metadataLogsDomain.ts")
+    const stage = (type: "stage-create" | "stage-update" | "stage-delete", extra: Partial<MetadataLogsEvent> = {}) =>
+        f.event({
+            category: "resources",
+            type,
+            resourceIds: ["801"],
+            channelId: "501",
+            changedFields: ["topic"],
+            details: { changes: [{ field: "topic", after: "Town hall" }] },
+            ...extra,
+        })
+    const created = await f.admitted(
+        stage("stage-create", {
+            changedFields: ["topic", "privacyLevel"],
+            details: {
+                changes: [
+                    { field: "topic", after: "Town hall" },
+                    { field: "privacyLevel", after: "Guild only" },
+                ],
+            },
+        }),
+    )
+    assert.match(created.presentation!.embed.title, /: Stage instance created$/)
+    assert.equal(created.presentation!.embed.color, metadataPalette.resources[0])
+    assert.match(created.presentation!.embed.description, /Stage instance: 801/)
+    assert.doesNotMatch(created.presentation!.embed.description, /About: <#801>/)
+    assert.match(created.presentation!.embed.description, /Channel: <#501>/)
+    assert.match(created.presentation!.embed.description, /\*\*Topic\*\*: Town hall/)
+    assert.match(created.presentation!.embed.description, /\*\*Privacy level\*\*: Guild only/)
+
+    const updated = await f.admitted(
+        stage("stage-update", {
+            changedFields: ["topic", "privacyLevel"],
+            details: {
+                changes: [
+                    { field: "topic", before: "Town hall", after: "Community Q&A" },
+                    { field: "privacyLevel", before: "Guild only", after: "Public" },
+                ],
+            },
+        }),
+    )
+    assert.match(updated.presentation!.embed.title, /: Stage instance changed$/)
+    assert.equal(updated.presentation!.embed.color, metadataPalette.resources[2])
+    assert.match(updated.presentation!.embed.description, /\*\*Topic\*\*: Town hall → Community Q&A/)
+    assert.match(updated.presentation!.embed.description, /\*\*Privacy level\*\*: Guild only → Public/)
+
+    const updatedUnknown = await f.admitted(
+        stage("stage-update", {
+            changedFields: ["topic"],
+            details: {
+                changes: [{ field: "topic", after: "Community Q&A" }],
+                earlierUnknown: true,
+            },
+        }),
+    )
+    assert.match(
+        updatedUnknown.presentation!.embed.description,
+        /Earlier values: Unavailable, NeonFlux had not seen this stage instance since it started/,
+    )
+    assert.match(updatedUnknown.presentation!.embed.description, /\*\*Topic\*\*: Community Q&A/)
+
+    const deleted = await f.admitted(stage("stage-delete"))
+    assert.match(deleted.presentation!.embed.title, /: Stage instance deleted$/)
+    assert.equal(deleted.presentation!.embed.color, metadataPalette.resources[3])
+    assert.match(deleted.presentation!.embed.description, /Stage instance: 801/)
+    assert.match(deleted.presentation!.embed.description, /Channel: <#501>/)
+
+    // Per-event overrides route and disable stage events independently of the resources group
+    await f.read(
+        await f.manage({
+            type: "event-route",
+            eventType: "stage-create",
+            expectedRevision: (await f.settings()).configRevision,
+            enabled: true,
+            channelId: "34",
+            ownerId: "10",
+            recipientOwner: f.context("10", "34"),
+        }),
+    )
+    await f.read(
+        await f.manage({
+            type: "event-route",
+            eventType: "stage-delete",
+            expectedRevision: (await f.settings()).configRevision,
+            enabled: false,
+        }),
+    )
+    const overridden = await f.admitted(stage("stage-create"))
+    assert.equal(overridden.delivery!.channelId, "34")
+    assert.equal(overridden.delivery!.routeEventType, "stage-create")
+    assert.deepEqual(await f.read(await f.admit(stage("stage-delete"))), {
+        admitted: false,
+        duplicate: false,
+        reason: "unrouted",
+    })
+
+    // Invalid stage event shapes fail contract validation
+    const { channelId: _omitted, ...missingChannel } = stage("stage-create")
+    for (const invalid of [
+        missingChannel,
+        stage("stage-create", { channelId: "801" }),
+        stage("stage-create", { channelId: "x" }),
+        stage("stage-create", { resourceIds: [] }),
+        stage("stage-create", { resourceIds: ["801", "802"] }),
+        stage("stage-create", { count: 2 }),
+        stage("stage-create", { parentChannelId: "31" }),
+        stage("stage-create", { category: "voice" }),
+    ])
+        await status(await f.admit(invalid), 400)
+})

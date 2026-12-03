@@ -47,7 +47,9 @@ The bot owns its Fluxer token and every provider operation.
 It decodes every backend answer with the [shared contracts](#shared-contracts) and takes its types from them, so no backend implementation code enters the bot's executable.
 The bot calls the backend's public functions with the `convex` package, the same exact version as the backend and website. Requests use its HTTP client, one per request, so each keeps its own abort signal and five-second timeout, and mutations skip that client's queue so concurrent requests still run in parallel. The WebSocket client would run every mutation of the process one after another, so the bot uses it only for its one work signal subscription. Node 26 provides the global `WebSocket` it uses. The package also brings its own command-line dependencies, such as `esbuild` and `prettier`, into the bot's install, which matters for the planned container image
 
-Selective backup encryption uses Node's built-in `node:crypto` with AES-256-GCM, without a compression or archive dependency
+Selective backup encryption uses Node's built-in `node:crypto` with AES-256-GCM, without a compression or archive dependency. Backup archive downloads validate attachment URLs against the instance's media endpoint, and also against `apiPublic` when the resolved Fluxer instance sets `proxyAttachmentsThroughApi`
+
+When `NEONFLUX_CACHE_SNAPSHOT_DIR` is set, [cache-snapshots.ts](../projects/bot/src/cache-snapshots.ts) wraps Fluxerly's `createFileCacheSnapshotStore` through `cache.snapshotStore` to hydrate and persist only structural guild, channel and role caches across restarts while stripping members, users, messages, direct messages and voice states before reading or writing disk
 
 ### Background work dispatch
 

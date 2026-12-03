@@ -89,13 +89,25 @@ export function startLockdownWorker(
     notifyMetadata: () => Effect.Effect<void>,
 ) {
     return Effect.gen(function* () {
-        const writeOne = (row: LockdownWorkRow, facts: Effect.Success<ReturnType<typeof readLockdownFacts>>) =>
+        const writeOne = (
+            row: LockdownWorkRow,
+            facts: Effect.Success<ReturnType<typeof readLockdownFacts>>,
+            endLiveStages: boolean,
+        ) =>
             Effect.gen(function* () {
                 const channel = facts.channels.find((item) => item.id === row.channelId)
                 if (!channel) return "gone" as const
                 if (!facts.canWrite) return "failed" as const
                 return yield* row.phase === "lock"
-                    ? lockChannel(client, serverId, facts.botId, facts.botServerPermissions, row, channel)
+                    ? lockChannel(
+                          client,
+                          serverId,
+                          facts.botId,
+                          facts.botServerPermissions,
+                          row,
+                          channel,
+                          endLiveStages,
+                      )
                     : restoreChannel(client, serverId, facts.botId, row, channel)
             })
         const pass = Effect.gen(function* () {
@@ -108,11 +120,12 @@ export function startLockdownWorker(
                 const facts = yield* readLockdownFacts(client, serverId).pipe(
                     Effect.catch(() => Effect.succeed(undefined)),
                 )
+                const endLiveStages = Boolean(claim.endLiveStages)
                 const report: { channelId: string; outcome: LockdownWorkOutcome }[] = []
                 for (const row of claim.rows)
                     report.push({
                         channelId: row.channelId,
-                        outcome: facts ? yield* writeOne(row, facts) : "retry",
+                        outcome: facts ? yield* writeOne(row, facts, endLiveStages) : "retry",
                     })
                 const reported = yield* store.work({ serverId, type: "report", rows: report })
                 if (reported.admitted) yield* notifyMetadata()

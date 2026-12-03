@@ -31,10 +31,10 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                 <h2>Server-wide lockdown</h2>
                 <p>{row ? stateText[row.state] : "Off. No lockdown has run in this server"}</p>
                 <p className="muted">
-                    A lockdown stops posting in every text, announcement, forum and voice channel the everyone role can
-                    see, and gives each channel back only what the lockdown changed. Other role or member grants may
-                    still let members post. A channel created during a lockdown is not touched. The chat command
-                    !lockdown does the same
+                    A lockdown stops posting in every text, announcement, forum, media, voice and stage channel the
+                    everyone role can see, and gives each channel back only what the lockdown changed. Other role or
+                    member grants may still let members post. A channel created during a lockdown is not touched. The
+                    chat command !lockdown does the same
                 </p>
                 {row && (
                     <ul>
@@ -129,6 +129,26 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     fields={() => null}
                 />
             )}
+            <ConfigForm<"lockdown">
+                {...common}
+                draftKey="stages"
+                title="Live stages"
+                description="When on, locking a stage channel also ends any live stage in it and disconnects everyone in the channel. Needs Manage channels, Mute members and Move members on those channels"
+                submitLabel="Save live stages"
+                snapshot={{ revision, values: { enabled: Boolean(data.settings.endLiveStages) } }}
+                operation={(values) => ({ type: "stages", enabled: Boolean(values.enabled) })}
+                fields={(values, edit, disabled) => (
+                    <label>
+                        <input
+                            type="checkbox"
+                            checked={Boolean(values.enabled)}
+                            disabled={disabled}
+                            onChange={(event) => edit("enabled", event.target.checked)}
+                        />
+                        End live stages when locking stage channels
+                    </label>
+                )}
+            />
             <ConfigForm<"lockdown">
                 {...common}
                 draftKey="exempt"

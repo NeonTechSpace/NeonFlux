@@ -24,7 +24,7 @@ import {
 } from "@neonflux/contracts/backup"
 import { STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
 import { readConfig } from "../src/config.ts"
-import { uploadBackupAttachments } from "../src/backup-attachments.ts"
+import { BackupAttachmentError, downloadBackupAttachments, uploadBackupAttachments } from "../src/backup-attachments.ts"
 import { parseServerScope } from "@neonflux/contracts/service"
 import { parseBackupCommand } from "../src/backup-command.ts"
 import {
@@ -58,7 +58,7 @@ import { readBackupEvidence, readBackupNativeProof, snapshotBackupChannel } from
 import { readNativeMembers } from "../src/member-evidence.ts"
 import { alertRuntimes, type SecurityAlerts } from "../src/alerts-worker.ts"
 import { allowBotPosting, postingPermissions } from "../src/safety-permissions.ts"
-import { ChannelType, Permissions, permissionBits } from "@neontechspace/fluxerly/effect"
+import { ChannelType, createClient, Permissions, permissionBits, type Message } from "@neontechspace/fluxerly/effect"
 import { permissionKeyTitles, permissionNames, permissionTitles } from "@neonflux/contracts/permission-names"
 import { answerMemberRequests, memberChunk, waitingClock } from "./member-chunks-fixture.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -3353,4 +3353,269 @@ test("a website reconcile job checks unconfirmed channels and reports previewRec
         ),
     )
     assert.deepEqual(reconciled, [9001])
+})
+
+/** Minimal in-memory custom Fluxer instance for testing downloadBackupAttachments origin and proxy rules */
+function customAttachmentInstance(options: {
+    readonly proxyAttachmentsThroughApi: boolean
+    readonly attachmentUrl: string
+    readonly payload?: Uint8Array
+    readonly channelId?: string
+    readonly attachmentId?: string
+    readonly filename?: string
+}) {
+    const guildId = f.ids.guild
+    const ownerId = f.ids.user
+    const botId = f.ids.bot
+    const dmId = options.channelId ?? f.nextId()
+    const messageId = f.nextId()
+    const attachmentId = options.attachmentId ?? f.nextId()
+    const filename = options.filename ?? "neonflux-backup-proxied.nfb"
+    const payload = options.payload ?? new Uint8Array([2, 1, 2, 3, 4, 5])
+    const downloads: { readonly url: string; readonly authorization: string | null }[] = []
+
+    const discovery = {
+        api_code_version: 1,
+        endpoints: {
+            api_public: "https://chat.example/api",
+            gateway: "wss://gateway.chat.example",
+            media: "https://media.chat.example",
+            static_cdn: "https://static.chat.example",
+            webapp: "https://chat.example",
+            invite: "https://invite.chat.example",
+        },
+        features: {
+            presigned_attachment_uploads: false,
+            proxy_attachments_through_api: options.proxyAttachmentsThroughApi,
+        },
+    }
+
+    const dmMessageWire: Record<string, unknown> = {
+        ...f.message({
+            id: messageId,
+            channel_id: dmId,
+            author: f.user({ id: ownerId }),
+            content: "!backup preview",
+        }),
+        attachments: [
+            {
+                id: attachmentId,
+                filename,
+                size: payload.length,
+                flags: 0,
+                content_type: "application/octet-stream",
+                url: options.attachmentUrl,
+            },
+        ],
+    }
+    delete dmMessageWire.guild_id
+
+    const customFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        const headers = new Headers(init?.headers)
+        if (url === "https://chat.example/.well-known/fluxer") return Response.json(discovery)
+        if (url === `https://chat.example/api/v1/guilds/${guildId}`)
+            return Response.json(f.guild({ id: guildId, owner_id: ownerId }))
+        if (url === `https://chat.example/api/v1/guilds/${guildId}/roles`)
+            return Response.json([f.role({ id: guildId, name: "@everyone", position: 0, permissions: "0" })])
+        if (url === `https://chat.example/api/v1/guilds/${guildId}/members/${ownerId}`)
+            return Response.json(
+                f.member({
+                    user: f.user({ id: ownerId, bot: false }),
+                    roles: [],
+                    communication_disabled_until: null,
+                }),
+            )
+        if (url === `https://chat.example/api/v1/guilds/${guildId}/members/${botId}`)
+            return Response.json(
+                f.member({
+                    user: f.user({ id: botId, bot: true }),
+                    roles: [],
+                    communication_disabled_until: null,
+                }),
+            )
+        if (url === "https://chat.example/api/v1/users/@me") return Response.json(f.user({ id: botId, bot: true }))
+        if (url === `https://chat.example/api/v1/channels/${dmId}`)
+            return Response.json({ id: dmId, type: 1, recipients: [f.user({ id: ownerId })], last_message_id: null })
+        if (url === `https://chat.example/api/v1/channels/${dmId}/messages/${messageId}`)
+            return Response.json(dmMessageWire)
+        downloads.push({ url, authorization: headers.get("authorization") })
+        return new Response(payload)
+    }
+
+    const invocationMessage = {
+        id: messageId,
+        channelId: dmId,
+        guildId: undefined,
+        author: { id: ownerId, isBot: false, isSystem: false },
+        attachments: [
+            {
+                id: attachmentId,
+                filename,
+                size: payload.length,
+                contentType: "application/octet-stream",
+                url: options.attachmentUrl,
+                expired: false,
+            },
+        ],
+    } as unknown as Message
+
+    return { guildId, dmId, attachmentId, filename, payload, downloads, customFetch, invocationMessage }
+}
+
+test("downloadBackupAttachments accepts API-proxied attachment URLs with and without /v1 when proxyAttachmentsThroughApi is true", async () => {
+    const dmId = f.nextId()
+    const attachmentId = f.nextId()
+    const filename = "neonflux-backup-proxied.nfb"
+    const payload = new Uint8Array([2, 9, 8, 7, 6])
+
+    for (const [label, attachmentUrl, expectAuth] of [
+        [
+            "apiPublic with /v1",
+            `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/${filename}?ex=123`,
+            `Bot ${Redacted.value(token)}`,
+        ],
+        [
+            "apiPublic without /v1",
+            `https://chat.example/api/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+            `Bot ${Redacted.value(token)}`,
+        ],
+        ["standard media endpoint", `https://media.chat.example/attachments/${dmId}/${attachmentId}/${filename}`, null],
+    ] as const) {
+        const fixture = customAttachmentInstance({
+            proxyAttachmentsThroughApi: true,
+            attachmentUrl,
+            payload,
+            channelId: dmId,
+            attachmentId,
+            filename,
+        })
+        const parts = await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const client = yield* createClient({
+                        token,
+                        instance: { url: "https://chat.example" },
+                        transport: { fetch: fixture.customFetch },
+                        logging: { level: "silent" },
+                    })
+                    return yield* downloadBackupAttachments(client, {
+                        serverId: fixture.guildId,
+                        message: fixture.invocationMessage,
+                    })
+                }),
+            ),
+        )
+        assert.equal(parts.length, 1, label)
+        assert.deepEqual(parts[0], payload, label)
+        assert.equal(fixture.downloads.length, 1, label)
+        assert.equal(fixture.downloads[0]?.authorization, expectAuth, label)
+    }
+})
+
+test("downloadBackupAttachments rejects API-proxied attachment URLs when proxyAttachmentsThroughApi is false", async () => {
+    const dmId = f.nextId()
+    const attachmentId = f.nextId()
+    const filename = "neonflux-backup-proxied.nfb"
+
+    for (const attachmentUrl of [
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+        `https://chat.example/api/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+    ]) {
+        const fixture = customAttachmentInstance({
+            proxyAttachmentsThroughApi: false,
+            attachmentUrl,
+            channelId: dmId,
+            attachmentId,
+            filename,
+        })
+        const result = await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const client = yield* createClient({
+                        token,
+                        instance: { url: "https://chat.example" },
+                        transport: { fetch: fixture.customFetch },
+                        logging: { level: "silent" },
+                    })
+                    return yield* Effect.result(
+                        downloadBackupAttachments(client, {
+                            serverId: fixture.guildId,
+                            message: fixture.invocationMessage,
+                        }),
+                    )
+                }),
+            ),
+        )
+        assert.equal(result._tag, "Failure", attachmentUrl)
+        assert.ok(result.failure instanceof BackupAttachmentError, attachmentUrl)
+        assert.equal(result.failure.reason, "origin", attachmentUrl)
+        assert.equal(fixture.downloads.length, 0, attachmentUrl)
+    }
+})
+
+test("downloadBackupAttachments rejects mismatched IDs, wrong origins, traversal and unsafe encodings on proxied instances", async () => {
+    const dmId = f.nextId()
+    const otherDmId = f.nextId()
+    const attachmentId = f.nextId()
+    const otherAttachmentId = f.nextId()
+    const filename = "neonflux-backup-proxied.nfb"
+
+    const rejectedUrls = [
+        // Wrong channel, attachment or filename
+        `https://chat.example/api/v1/channels/${otherDmId}/attachments/${attachmentId}/${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${otherAttachmentId}/${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/neonflux-backup-other.nfb`,
+        // Wrong origin, scheme, base prefix, version nesting, credentials or hash
+        `https://evil.example/api/v1/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+        `http://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+        `https://chat.example/api-evil/v1/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+        `https://chat.example/api/v1/v1/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+        `https://user:pass@chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/${filename}#fragment`,
+        // Path traversal, encoded separators, backslashes and malformed percent-encoding
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/sub/../${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/../${attachmentId}/${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/neonflux-backup-proxied%2enfb`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/%2e%2e/${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/a%2f${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/a%5c${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}\\${filename}`,
+        `https://chat.example/api/v1/channels/${dmId}/attachments/${attachmentId}/%ZZ${filename}`,
+        // Standard media URL with encoded dot or traversal must also be rejected
+        `https://media.chat.example/attachments/${dmId}/${attachmentId}/neonflux-backup-proxied%2enfb`,
+        `https://media.chat.example/attachments/${dmId}/${attachmentId}/sub/../${filename}`,
+    ]
+
+    for (const attachmentUrl of rejectedUrls) {
+        const fixture = customAttachmentInstance({
+            proxyAttachmentsThroughApi: true,
+            attachmentUrl,
+            channelId: dmId,
+            attachmentId,
+            filename,
+        })
+        const result = await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const client = yield* createClient({
+                        token,
+                        instance: { url: "https://chat.example" },
+                        transport: { fetch: fixture.customFetch },
+                        logging: { level: "silent" },
+                    })
+                    return yield* Effect.result(
+                        downloadBackupAttachments(client, {
+                            serverId: fixture.guildId,
+                            message: fixture.invocationMessage,
+                        }),
+                    )
+                }),
+            ),
+        )
+        assert.equal(result._tag, "Failure", attachmentUrl)
+        assert.ok(result.failure instanceof BackupAttachmentError, attachmentUrl)
+        assert.equal(result.failure.reason, "origin", attachmentUrl)
+        assert.equal(fixture.downloads.length, 0, attachmentUrl)
+    }
 })

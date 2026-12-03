@@ -275,11 +275,29 @@ test("Events use the names chat commands take and show their code", () => {
         "Voice channel joined",
         "Audit: Member unbanned",
         "Audit: Channel permission added",
+        "Stage instance created",
+        "Stage instance changed",
+        "Stage instance deleted",
         "Audit: Stage instance created",
         "Audit: Stage instance changed",
         "Audit: Stage instance deleted",
     ])
         assert.ok(ui.getByRole("region", { name, hidden: true }))
+    assert.ok(
+        section(ui, "Stage instance created").getByText(
+            "An override here wins over the Server group. Chat commands take this name or the code stage-create",
+        ),
+    )
+    assert.ok(
+        section(ui, "Stage instance changed").getByText(
+            "An override here wins over the Server group. Chat commands take this name or the code stage-update",
+        ),
+    )
+    assert.ok(
+        section(ui, "Stage instance deleted").getByText(
+            "An override here wins over the Server group. Chat commands take this name or the code stage-delete",
+        ),
+    )
     assert.ok(
         section(ui, "Audit: Member kicked").getByText(
             "An override here wins over Audit log entry and the Moderation group. Chat commands take this name or the code audit-entry:20",
@@ -435,5 +453,22 @@ test("Bug 6: async catalog ownerId arriving while a route form is dirty never tr
         enabled: true,
         channelId: "456",
         ownerId: "777",
+    })
+})
+
+test("Stage instance event overrides queue exact stage-create selectors under Server", async () => {
+    const { ui, calls } = setup()
+    const stage = section(ui, "Stage instance created")
+    fireEvent.change(stage.getByLabelText("Stage instance created routing"), { target: { value: "channel" } })
+    selectChannel(stage, "Stage instance created destination", "evt")
+    fireEvent.change(stage.getByLabelText("Stage instance created owner ID (optional)"), { target: { value: "999" } })
+    await submit(stage)
+    assert.deepEqual(calls[0]?.operation, {
+        type: "event-route",
+        eventType: "stage-create",
+        expectedRevision: 8,
+        enabled: true,
+        channelId: "456",
+        ownerId: "999",
     })
 })

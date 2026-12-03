@@ -204,3 +204,52 @@ test("a backend secret with surrounding space is refused, because the backend de
         )
     }
 })
+
+test("optional cache snapshot directory trims normal paths, treats blanks as unset and refuses control characters", async () => {
+    const trimmed = await Effect.runPromise(
+        readConfig({
+            FLUXER_BOT_TOKEN: token,
+            NEONFLUX_SERVER_ID: serverId,
+            NEONFLUX_CACHE_SNAPSHOT_DIR: "  /var/cache/neonflux-snapshots  ",
+        }),
+    )
+    assert.equal(trimmed.cacheSnapshotDir, "/var/cache/neonflux-snapshots")
+
+    for (const blank of [undefined, "", "   "]) {
+        const config = await Effect.runPromise(
+            readConfig({
+                FLUXER_BOT_TOKEN: token,
+                NEONFLUX_SERVER_ID: serverId,
+                NEONFLUX_CACHE_SNAPSHOT_DIR: blank,
+            }),
+        )
+        assert.equal(config.cacheSnapshotDir, undefined)
+        assert.equal("cacheSnapshotDir" in config, false)
+    }
+
+    for (const bad of [
+        "/tmp/private\0dir",
+        "/tmp/private\ndir",
+        "/tmp/private\rdir",
+        "/tmp/private\tdir",
+        "/tmp/private\x1fdir",
+        "/tmp/private\x7fdir",
+        "/tmp/private\u202edir",
+        "\n",
+    ]) {
+        await assert.rejects(
+            Effect.runPromise(
+                readConfig({
+                    FLUXER_BOT_TOKEN: token,
+                    NEONFLUX_SERVER_ID: serverId,
+                    NEONFLUX_CACHE_SNAPSHOT_DIR: bad,
+                }),
+            ),
+            (error: unknown) => {
+                assert.match(String(error), /NEONFLUX_CACHE_SNAPSHOT_DIR/)
+                assert.equal(String(error).includes("private"), false)
+                return true
+            },
+        )
+    }
+})

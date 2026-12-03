@@ -216,7 +216,13 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
             return { ...item, value: { ...item.value, replyStyle: item.value.replyStyle ?? "embed" } }
         // These lists are sets, so the same IDs in another order are no change
         case "lockdown":
-            return { ...item, value: { exemptChannelIds: [...item.value.exemptChannelIds].sort() } }
+            return {
+                ...item,
+                value: {
+                    exemptChannelIds: [...item.value.exemptChannelIds].sort(),
+                    endLiveStages: item.value.endLiveStages ?? false,
+                },
+            }
         case "antinuke":
             return { ...item, value: { ...item.value, trustedIds: [...item.value.trustedIds].sort() } }
         // Expected bots and webhooks are sets, so the same IDs in another order are no change

@@ -10,6 +10,7 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Data, Effect, Exit } from "effect"
 import { overwriteSnapshot } from "./action-executor.ts"
+import { contained } from "./contained.ts"
 import {
     allowBotPosting,
     postingPermissions,
@@ -167,6 +168,19 @@ export function readLockdownPlan(client: Client, serverId: string) {
     )
 }
 
+/** Ends a live stage in a locked stage channel, disconnecting everyone. A 404 (no live stage) is a no-op, and any other failure only logs a warning */
+export function endLockdownStage(client: Client, channelId: string) {
+    return contained(
+        client.stages.delete(channelId, { ...options, disconnectAll: true }).pipe(
+            Effect.catchIf(
+                (error) => errors.isNotFound(error),
+                () => Effect.void,
+            ),
+        ),
+        "A live stage could not be ended during the lockdown",
+    )
+}
+
 /** Locks one channel from its fresh read. Unrelated bits the channel holds now stay as they are */
 export function lockChannel(
     client: Client,
@@ -175,33 +189,39 @@ export function lockChannel(
     botServerPermissions: bigint,
     row: LockdownWorkRow,
     channel: GuildChannel,
+    endLiveStages = false,
 ) {
     const bits = BigInt(row.bits),
         current = roleOverwrite(channel, serverId)
-    return writeOutcome(
-        allowBotPosting(
-            client,
-            channel.id,
-            botId,
-            botServerPermissions,
-            bits,
-            memberOverwrite(channel, botId),
-            options,
-        ).pipe(
-            Effect.andThen(
-                client.channels.setPermissionOverwrite(
-                    channel.id,
-                    {
-                        id: serverId,
-                        type: "role",
-                        allow: (current?.allow ?? 0n) & ~bits,
-                        deny: (current?.deny ?? 0n) | bits,
-                    },
-                    options,
+    return Effect.gen(function* () {
+        const outcome = yield* writeOutcome(
+            allowBotPosting(
+                client,
+                channel.id,
+                botId,
+                botServerPermissions,
+                bits,
+                memberOverwrite(channel, botId),
+                options,
+            ).pipe(
+                Effect.andThen(
+                    client.channels.setPermissionOverwrite(
+                        channel.id,
+                        {
+                            id: serverId,
+                            type: "role",
+                            allow: (current?.allow ?? 0n) & ~bits,
+                            deny: (current?.deny ?? 0n) | bits,
+                        },
+                        options,
+                    ),
                 ),
             ),
-        ),
-    )
+        )
+        if (outcome === "done" && endLiveStages && channel.type === ChannelType.Stage)
+            yield* endLockdownStage(client, channel.id)
+        return outcome
+    })
 }
 /**
  * Gives one channel back only what this lockdown changed, from its fresh read. A bit no longer denied was changed by someone since and

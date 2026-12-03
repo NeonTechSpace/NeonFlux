@@ -14,6 +14,93 @@ export interface BackupAttachmentInvocation {
 }
 /** How long one part may take to download, which fetches a 4 MiB part over a slow link */
 const PART_DOWNLOAD_MS = 30000
+const apiVersionPrefix = /^\/v[0-9]+(?=\/)/u
+const apiAttachmentPath = /^\/channels\/([0-9]{1,20})\/attachments\/([0-9]{1,20})\/([^/]+)$/u
+const encodedSeparator = /%(?:2e|2f|5c)/iu
+
+function hasUnsafeRawPath(rawUrl: string): boolean {
+    const schemeSep = rawUrl.indexOf("://")
+    if (schemeSep < 0) return true
+    const afterScheme = rawUrl.slice(schemeSep + 3).split(/[?#]/, 1)[0]!
+    if (afterScheme.includes("\\")) return true
+    const slash = afterScheme.indexOf("/")
+    if (slash < 0) return true
+    const rawPath = afterScheme.slice(slash)
+    return /(?:^|\/)\.\.?(?:\/|$)/.test(rawPath) || encodedSeparator.test(rawPath)
+}
+
+function sameTrustedHttpsOrigin(url: URL, base: URL): boolean {
+    return (
+        base.protocol === "https:" &&
+        base.username === "" &&
+        base.password === "" &&
+        url.protocol === "https:" &&
+        url.origin === base.origin &&
+        url.username === "" &&
+        url.password === "" &&
+        url.hash === ""
+    )
+}
+
+function safeAttachmentFilename(raw: string, expected: string): boolean {
+    if (encodedSeparator.test(raw)) return false
+    try {
+        const decoded = decodeURIComponent(raw)
+        return (
+            decoded === expected &&
+            decoded.length > 0 &&
+            decoded !== "." &&
+            decoded !== ".." &&
+            !decoded.includes("/") &&
+            !decoded.includes("\\") &&
+            !decoded.includes("\0")
+        )
+    } catch {
+        return false
+    }
+}
+
+function matchesMediaAttachmentUrl(
+    url: URL,
+    mediaEndpoint: string,
+    channelId: string,
+    attachmentId: string,
+    filename: string,
+): boolean {
+    const base = new URL(mediaEndpoint)
+    if (!sameTrustedHttpsOrigin(url, base)) return false
+    const basePath = base.pathname === "/" ? "" : base.pathname.replace(/\/$/, "")
+    const prefix = `${basePath}/attachments/`
+    if (!url.pathname.startsWith(prefix)) return false
+    const tail = url.pathname.slice(prefix.length).split("/")
+    return (
+        tail.length === 3 &&
+        tail[0] === channelId &&
+        tail[1] === attachmentId &&
+        safeAttachmentFilename(tail[2]!, filename)
+    )
+}
+
+function matchesProxiedApiAttachmentUrl(
+    url: URL,
+    apiPublicEndpoint: string,
+    channelId: string,
+    attachmentId: string,
+    filename: string,
+): boolean {
+    const base = new URL(apiPublicEndpoint)
+    if (!sameTrustedHttpsOrigin(url, base)) return false
+    const basePath = base.pathname === "/" ? "" : base.pathname.replace(/\/$/, "")
+    if (!url.pathname.startsWith(`${basePath}/`)) return false
+    const remainder = url.pathname.slice(basePath.length).replace(apiVersionPrefix, "")
+    const match = apiAttachmentPath.exec(remainder)
+    return (
+        match !== null &&
+        match[1] === channelId &&
+        match[2] === attachmentId &&
+        safeAttachmentFilename(match[3]!, filename)
+    )
+}
 /**
  * Every part of an archive, attached to one DM message the owner sent: at most 10 files, each named and typed as NeonFlux sends a part. The
  * message is read again, and its attachments must be the ones it had. The parts come back in the message's order, and the archive puts them
@@ -65,23 +152,26 @@ export function downloadBackupAttachments(client: Client, invocation: BackupAtta
                 return yield* Effect.fail(new BackupAttachmentError({ reason: "metadata" }))
             yield* Effect.try({
                 try: () => {
-                    const base = new URL(instance.endpoints.media),
-                        url = new URL(attachment.url ?? "")
-                    const prefix = `${base.pathname.replace(/\/$/, "")}/attachments/`
-                    const tail = url.pathname.slice(prefix.length).split("/")
-                    if (
-                        url.protocol !== "https:" ||
-                        url.origin !== base.origin ||
-                        url.username ||
-                        url.password ||
-                        url.hash ||
-                        !url.pathname.startsWith(prefix) ||
-                        tail.length !== 3 ||
-                        tail[0] !== message.channelId ||
-                        tail[1] !== attachment.id ||
-                        decodeURIComponent(tail[2]!) !== attachment.filename
-                    )
-                        throw new Error()
+                    const rawUrl = attachment.url ?? ""
+                    if (hasUnsafeRawPath(rawUrl)) throw new Error()
+                    const url = new URL(rawUrl)
+                    const allowed =
+                        matchesMediaAttachmentUrl(
+                            url,
+                            instance.endpoints.media,
+                            message.channelId,
+                            attachment.id,
+                            attachment.filename,
+                        ) ||
+                        (instance.proxyAttachmentsThroughApi &&
+                            matchesProxiedApiAttachmentUrl(
+                                url,
+                                instance.endpoints.apiPublic,
+                                message.channelId,
+                                attachment.id,
+                                attachment.filename,
+                            ))
+                    if (!allowed) throw new Error()
                 },
                 catch: () => new BackupAttachmentError({ reason: "origin" }),
             })

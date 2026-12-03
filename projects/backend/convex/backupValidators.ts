@@ -166,7 +166,7 @@ export const backupConfigValues = {
     }),
     sticky: v.object({ channelId: v.string(), content: v.string(), intervalSeconds: v.number() }),
     commandRule: v.object({ command: v.string(), channelIds: v.array(v.string()), roleIds: v.array(v.string()) }),
-    lockdown: v.object({ exemptChannelIds: v.array(v.string()) }),
+    lockdown: v.object({ exemptChannelIds: v.array(v.string()), endLiveStages: v.optional(v.boolean()) }),
     antinuke: v.object({
         enabled: v.boolean(),
         mode: v.union(v.literal("dry-run"), v.literal("enforce")),

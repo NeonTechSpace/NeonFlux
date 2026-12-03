@@ -151,6 +151,7 @@ export function metadataTone(event: MetadataLogsEvent): 0 | 1 | 2 | 3 {
             "role-create",
             "channel-create",
             "thread-create",
+            "stage-create",
             "invite-create",
             "webhook-message-create",
         ].includes(event.type)
@@ -161,6 +162,7 @@ export function metadataTone(event: MetadataLogsEvent): 0 | 1 | 2 | 3 {
             "role-delete",
             "channel-delete",
             "thread-delete",
+            "stage-delete",
             "message-delete",
             "message-bulk-delete",
             "webhook-message-delete",

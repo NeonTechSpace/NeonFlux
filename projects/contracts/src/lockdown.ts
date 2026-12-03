@@ -13,7 +13,10 @@ export const LOCKDOWN_WORK_BATCH = 20
 export const LOCKDOWN_PROBLEM_LIMIT = 10
 const Bits = PermissionOverwriteSnapshot.fields.allow
 
-export const LockdownSettings = Schema.Struct({ exemptChannelIds: Ids(LOCKDOWN_CHANNEL_LIMIT) })
+export const LockdownSettings = Schema.Struct({
+    exemptChannelIds: Ids(LOCKDOWN_CHANNEL_LIMIT),
+    endLiveStages: Schema.optionalKey(Schema.Boolean),
+})
 export type LockdownSettings = typeof LockdownSettings.Type
 
 /** queued waits for the worker, writing was claimed, and uncertain may or may not have happened, which status settles by reading */
@@ -94,7 +97,13 @@ export type LockdownStatus = typeof LockdownStatus.Type
 const on = Schema.Struct({ type: Schema.Literal("on"), reason: Schema.optionalKey(Text(512)) })
 const off = Schema.Struct({ type: Schema.Literal("off"), reason: Schema.optionalKey(Text(512)) })
 const exempt = Schema.Struct({ type: Schema.Literal("exempt"), channelId: Id, exempt: Schema.Boolean })
-export const LockdownOperation = Schema.Union([Schema.Struct({ ...on.fields, plan: LockdownPlan }), off, exempt])
+const stages = Schema.Struct({ type: Schema.Literal("stages"), enabled: Schema.Boolean })
+export const LockdownOperation = Schema.Union([
+    Schema.Struct({ ...on.fields, plan: LockdownPlan }),
+    off,
+    exempt,
+    stages,
+])
 export type LockdownOperation = typeof LockdownOperation.Type
 /**
  * The website asks and the bot adds the plan it read to a job's context. It replaces the whole exempt list, and settle reads the
@@ -104,6 +113,7 @@ export const LockdownDashboardOperation = Schema.Union([
     on,
     off,
     exempt,
+    stages,
     Schema.Struct({ type: Schema.Literal("exempt-set"), channelIds: Ids(LOCKDOWN_CHANNEL_LIMIT) }),
     Schema.Struct({ type: Schema.Literal("settle") }),
 ])
@@ -190,5 +200,6 @@ export const LockdownWorkResult = Schema.Struct({
     rows: List(LockdownWorkRow, LOCKDOWN_WORK_BATCH + 2 * LOCKDOWN_PROBLEM_LIMIT),
     notes: List(LockdownNote, 2),
     admitted: Schema.optionalKey(Schema.Boolean),
+    endLiveStages: Schema.optionalKey(Schema.Boolean),
 })
 export type LockdownWorkResult = typeof LockdownWorkResult.Type

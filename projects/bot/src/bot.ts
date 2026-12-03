@@ -15,6 +15,7 @@ import { Cause, Context, Deferred, Effect, Exit, Scope, Semaphore, Stream } from
 import type { AfkStore } from "./afk-store.ts"
 import { handleAfk } from "./afk.ts"
 import type { BotConfig, BotRootConfig } from "./config.ts"
+import { createCacheSnapshotSync } from "./cache-snapshots.ts"
 import { parseManagement } from "./response-command.ts"
 import type { ResponseStore } from "./responses-store.ts"
 import { handleManagement, handleResponse, responsesRechecks } from "./responses.ts"
@@ -348,6 +349,9 @@ const routedEvents = [
     "threadUpdate",
     "threadDelete",
     "threadListSync",
+    "stageInstanceCreate",
+    "stageInstanceUpdate",
+    "stageInstanceDelete",
     "inviteCreate",
     "inviteDelete",
 ] as const satisfies readonly EventName[]
@@ -745,6 +749,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
         },
     })
     let connected: Client | undefined
+    const snapshotStore = createCacheSnapshotSync(config.cacheSnapshotDir)
     // Every handler is registered before the gateway connects, so automatic filtering asks Fluxer not to send the other
     // dispatch types, such as typing and presence updates
     // Bot-authored messages reach the router, which passes on only those a server's automod checks
@@ -754,7 +759,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
         ignoreBots: false,
         ...(multi ? { sharding: "auto" as const, rest: MULTI_REST } : {}),
         events,
-        cache: CACHE,
+        cache: snapshotStore ? { ...CACHE, snapshotStore } : CACHE,
         observe: (observation: Observation) => {
             observeCosts(observation)
             // A lost connection can miss events that a new session does not replay
@@ -3139,6 +3144,18 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         for (const thread of event.threads) rememberThread(client, thread)
                     }),
             },
+            stageInstanceCreate: {
+                handler: ({ event, client, context }) =>
+                    admitMetadata?.("stageInstanceCreate", event, client, undefined, context.receipt) ?? Effect.void,
+            },
+            stageInstanceUpdate: {
+                handler: ({ event, client, context }) =>
+                    admitMetadata?.("stageInstanceUpdate", event, client, undefined, context.receipt) ?? Effect.void,
+            },
+            stageInstanceDelete: {
+                handler: ({ event, client, context }) =>
+                    admitMetadata?.("stageInstanceDelete", event, client, undefined, context.receipt) ?? Effect.void,
+            },
             voiceStateUpdate: {
                 handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
@@ -3157,8 +3174,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                 handler: ({ event, context }) =>
                     Effect.gen(function* () {
                         if (voiceRooms && event.id === config.serverId) yield* voiceRooms.unavailable(context.receipt)
-                        if (admitMetadata && event.id === config.serverId)
+                        if (admitMetadata && event.id === config.serverId) {
                             yield* admitMetadata.voiceClear(context.receipt)
+                            yield* admitMetadata.stageClear(context.receipt)
+                        }
                     }),
             },
             guildChannelUpdateBulk: {

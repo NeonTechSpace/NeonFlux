@@ -31,6 +31,15 @@ test("The lockdown adapter round trips a lockdown through the real HTTP boundary
             botSet: { allow: "2048", deny: "0" },
         },
     ]
+    const stages = await run(
+        store.manage({
+            ...f.source(),
+            originServerId: "1",
+            actor,
+            operation: { type: "stages", enabled: true },
+        } as never),
+    )
+    assert.equal(stages.settings.endLiveStages, true)
     const started = await run(
         store.manage({
             ...f.source(),
@@ -42,10 +51,12 @@ test("The lockdown adapter round trips a lockdown through the real HTTP boundary
     assert.equal(started.started, true)
     const claim = await run(store.work({ serverId: "1", type: "claim" }))
     assert.deepEqual(claim.rows, [{ channelId: "50", phase: "lock", ...plan[0] }])
+    assert.equal(claim.endLiveStages, true)
     await run(store.work({ serverId: "1", type: "report", rows: [{ channelId: "50", outcome: "done" }] }))
     const status = await run(store.get({ serverId: "1", actor }))
     assert.equal(status.lockdown.state, "active")
     assert.equal(status.lockdown.counts.locked, 1)
+    assert.equal(status.settings.endLiveStages, true)
 })
 
 test("The anti-nuke adapter round trips settings and an incident through the real HTTP boundary", async (t) => {

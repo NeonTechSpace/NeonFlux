@@ -15,12 +15,14 @@ import { randomBytes } from "node:crypto"
 import { Schema } from "effect"
 import {
     MessageType,
+    StagePrivacyLevel,
     snowflakes,
     type Guild,
     type GuildChannel,
     type GuildMember,
     type GuildRole,
     type GuildThreadChannel,
+    type StageInstance,
 } from "@neontechspace/fluxerly/effect"
 import { auditBits, auditNames, auditRoleChange } from "./audit-changes.ts"
 import type { RememberedMessage } from "./message-revisions.ts"
@@ -228,6 +230,27 @@ export function threadChanges(
     if (old && next) list(changes, "tags", old, next, (tag) => metadataPlain(tagNames?.get(tag) ?? `tag ${tag}`, 100))
     return changes
 }
+const stagePrivacyLevel = (level: number) =>
+    level === StagePrivacyLevel.GuildOnly ? "Guild only" : level === StagePrivacyLevel.Public ? "Public" : String(level)
+/** The changed values of a stage instance against the stage instance the bot knew before */
+export function stageChanges(before: StageInstance, after: StageInstance) {
+    const changes: Change[] = []
+    value(
+        changes,
+        "topic",
+        typeof before.topic === "string" ? before.topic : undefined,
+        typeof after.topic === "string" ? after.topic : undefined,
+        plain,
+    )
+    value(
+        changes,
+        "privacyLevel",
+        Number.isSafeInteger(before.privacyLevel) ? before.privacyLevel : undefined,
+        Number.isSafeInteger(after.privacyLevel) ? after.privacyLevel : undefined,
+        stagePrivacyLevel,
+    )
+    return changes
+}
 // Permission names written as SDK names or API constants, shown as Fluxer's titles
 const permissionTitle = (name: string) => {
     const squashed = name.replace(/_/g, "").toLowerCase()
@@ -358,6 +381,7 @@ export type MetadataPrevious =
     | GuildChannel
     | Guild
     | GuildMember
+    | StageInstance
     | RememberedMessage
     | readonly (RememberedMessage | undefined)[]
 /** Names the projection needs that the event does not carry, such as a forum's tag names */
@@ -512,6 +536,44 @@ export function projectMetadataEvent(
             return
         const event = base("resources", "thread-delete", ids.slice(0, 20))
         return event ? { ...event, parentChannelId: value.id, count: ids.length } : undefined
+    }
+    const stages: Record<string, MetadataLogsEventType> = {
+        stageInstanceCreate: "stage-create",
+        stageInstanceUpdate: "stage-update",
+        stageInstanceDelete: "stage-delete",
+    }
+    if (stages[name]) {
+        if (!id(value.channelId) || value.channelId === value.id) return
+        const currentTopic = typeof value.topic === "string" ? plain(value.topic) : ""
+        const currentPrivacy =
+            typeof value.privacyLevel === "number" && Number.isSafeInteger(value.privacyLevel)
+                ? stagePrivacyLevel(value.privacyLevel)
+                : ""
+        let details: Details | undefined
+        if (name === "stageInstanceCreate") {
+            const changes: Change[] = [
+                ...(currentTopic ? [{ field: "topic", after: currentTopic }] : []),
+                ...(currentPrivacy ? [{ field: "privacyLevel", after: currentPrivacy }] : []),
+            ]
+            details = withChanges(changes)
+        } else if (name === "stageInstanceUpdate") {
+            const prior =
+                previous &&
+                ((previous as Partial<StageInstance>).id === undefined ||
+                    (previous as Partial<StageInstance>).id === value.id)
+                    ? (previous as StageInstance)
+                    : undefined
+            details = prior
+                ? withChanges(stageChanges(prior, value as unknown as StageInstance))
+                : {
+                      ...(currentTopic ? { changes: [{ field: "topic", after: currentTopic }] } : {}),
+                      earlierUnknown: true as const,
+                  }
+        } else {
+            details = currentTopic ? { changes: [{ field: "topic", after: currentTopic }] } : undefined
+        }
+        const event = base("resources", stages[name]!, [value.id], details)
+        return event ? { ...event, channelId: value.channelId } : undefined
     }
     const resources: Record<string, MetadataLogsEventType> = {
         guildRoleCreate: "role-create",

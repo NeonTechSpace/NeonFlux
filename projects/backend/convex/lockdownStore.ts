@@ -20,6 +20,7 @@ export const readLockdownSettings = (ctx: Read, serverId: string) =>
         .unique()
 export const publicLockdownSettings = (row: Doc<"lockdownSettings"> | null): LockdownSettings => ({
     exemptChannelIds: row?.exemptChannelIds ?? [],
+    endLiveStages: row?.endLiveStages ?? false,
 })
 export const readLockdown = (ctx: Read, serverId: string) =>
     ctx.db

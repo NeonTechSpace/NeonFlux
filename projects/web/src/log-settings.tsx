@@ -97,7 +97,7 @@ const groups: Record<MetadataLogsGroupCategory, GroupMeta> = {
     resources: {
         title: "Server",
         tier: "activity",
-        summary: "Channel, role, thread, emoji, sticker and server configuration changes",
+        summary: "Channel, role, thread, stage, emoji, sticker and server configuration changes",
         colors: ["#60a5fa", "#3b82f6", "#2563eb", "#1d4ed8"],
     },
     voice: {
@@ -162,6 +162,9 @@ const events = {
     "thread-create": { category: "resources" },
     "thread-update": { category: "resources" },
     "thread-delete": { category: "resources" },
+    "stage-create": { category: "resources" },
+    "stage-update": { category: "resources" },
+    "stage-delete": { category: "resources" },
     "server-update": { category: "resources" },
     "audit-entry": { category: "resources" },
     "voice-join": { category: "voice" },

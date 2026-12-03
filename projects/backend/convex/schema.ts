@@ -981,10 +981,11 @@ export default defineSchema({
         .index("by_server_key", ["serverId", "key"])
         .index("by_server_outcome", ["serverId", "outcome"])
         .index("by_expiry", ["expiresAt"]),
-    // The channels a server-wide lockdown leaves alone
+    // The channels a server-wide lockdown leaves alone and whether it ends live stages
     lockdownSettings: defineTable({
         serverId: v.string(),
         exemptChannelIds: v.array(v.string()),
+        endLiveStages: v.optional(v.boolean()),
         updatedAt: v.number(),
         updatedBy: v.string(),
     }).index("by_server", ["serverId"]),

@@ -93,7 +93,7 @@ const report = (f: ReturnType<typeof fixture>, outcome: string, ...ids: string[]
 
 test("A lockdown runs through its channels, stays one per server and records its start and end", async () => {
     const f = fixture()
-    assert.deepEqual(await f.get(), { settings: { exemptChannelIds: [] }, lockdown: null })
+    assert.deepEqual(await f.get(), { settings: { exemptChannelIds: [], endLiveStages: false }, lockdown: null })
     await f.manage({ type: "exempt", channelId: "33", exempt: true })
     const started = await f.manage({
         type: "on",
@@ -441,4 +441,48 @@ test("Lockdown suppresses legacy moderation logChannelId notes when Security rou
     const workWhileUnrouted = await claim(f)
     assert.equal(workWhileUnrouted.notes.length, 1)
     assert.equal(workWhileUnrouted.notes[0]!.logChannelId, "70")
+})
+
+test("Ending live stages defaults off for legacy rows, toggles cleanly, and reaches only lock claims", async () => {
+    const f = fixture()
+    // A row written before endLiveStages existed reads as false
+    await f.t.run((ctx) =>
+        ctx.db.insert("lockdownSettings", {
+            serverId: "10",
+            exemptChannelIds: ["33"],
+            updatedAt: clock,
+            updatedBy: "20",
+        }),
+    )
+    assert.deepEqual((await f.get()).settings, { exemptChannelIds: ["33"], endLiveStages: false })
+    await f.manage({ type: "on", plan: [row("31")] })
+    const offClaim = await claim(f)
+    assert.equal(offClaim.endLiveStages, undefined)
+    await report(f, "done", "31")
+    await f.manage({ type: "off" })
+    await claim(f)
+    await report(f, "done", "31")
+
+    // Enabling preserves exempt channels and propagates to lock claims, not restore claims
+    assert.deepEqual((await f.manage({ type: "stages", enabled: true })).settings, {
+        exemptChannelIds: ["33"],
+        endLiveStages: true,
+    })
+    assert.deepEqual((await f.manage({ type: "exempt", channelId: "34", exempt: true })).settings, {
+        exemptChannelIds: ["33", "34"],
+        endLiveStages: true,
+    })
+    await f.manage({ type: "on", plan: [row("31")] })
+    const onClaim = await claim(f)
+    assert.equal(onClaim.endLiveStages, true)
+    await report(f, "done", "31")
+    await f.manage({ type: "off" })
+    const restoreClaim = await claim(f)
+    assert.equal(restoreClaim.endLiveStages, undefined)
+    await report(f, "done", "31")
+
+    assert.deepEqual((await f.manage({ type: "stages", enabled: false })).settings, {
+        exemptChannelIds: ["33", "34"],
+        endLiveStages: false,
+    })
 })

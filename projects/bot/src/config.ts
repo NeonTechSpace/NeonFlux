@@ -16,6 +16,7 @@ export interface BotRootConfig {
     readonly customStatus?: string
     readonly backupKey?: BackupKey
     readonly websiteUrl?: string
+    readonly cacheSnapshotDir?: string
 }
 
 /** Configuration of one server runtime */
@@ -143,6 +144,18 @@ export function readConfig(environment: Readonly<NodeJS.ProcessEnv>) {
                     message: "Set NEONFLUX_BACKUP_KEY to an independent canonical base64 32-byte recovery key",
                 }),
         })
+        const rawCacheSnapshotDir = environment.NEONFLUX_CACHE_SNAPSHOT_DIR
+        if (
+            rawCacheSnapshotDir !== undefined &&
+            /[\u0000-\u001f\u007f\u0085\u2028\u2029\u202e]/.test(rawCacheSnapshotDir)
+        ) {
+            return yield* Effect.fail(
+                new BotConfigError({
+                    message: "Set NEONFLUX_CACHE_SNAPSHOT_DIR to a directory path without control characters",
+                }),
+            )
+        }
+        const cacheSnapshotDir = rawCacheSnapshotDir?.trim()
         return {
             token: Redacted.make(token),
             ...(scope?.mode === "single" ? { serverId: scope.serverIds[0]! } : {}),
@@ -150,6 +163,7 @@ export function readConfig(environment: Readonly<NodeJS.ProcessEnv>) {
             ...(backend ? { backend } : {}),
             ...(customStatus ? { customStatus } : {}),
             ...(backupKey ? { backupKey } : {}),
+            ...(cacheSnapshotDir ? { cacheSnapshotDir } : {}),
         } satisfies BotRootConfig
     })
 }

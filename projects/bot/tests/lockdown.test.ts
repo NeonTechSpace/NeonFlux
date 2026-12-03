@@ -3,7 +3,7 @@ import test from "node:test"
 import type { LockdownWorkRequest, LockdownWorkResult, LockdownWorkRow } from "@neonflux/contracts/lockdown"
 import { ChannelType, Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect, Redacted, type Scope } from "effect"
+import { Effect, Layer, Logger, Redacted, type Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
@@ -42,12 +42,17 @@ test("The grammar reads each form, and only lifting and status are critical", ()
         exempt: true,
     })
     assert.deepEqual(parseLockdownCommand(["exempt", "list", "next"]), { type: "exempt-list", next: true })
+    assert.deepEqual(parseLockdownCommand(["stages", "on"]), { type: "stages", enabled: true })
+    assert.deepEqual(parseLockdownCommand(["stages", "off"]), { type: "stages", enabled: false })
     assert.ok("error" in parseLockdownCommand(["exempt", "add"]))
+    assert.ok("error" in parseLockdownCommand(["stages"]))
+    assert.ok("error" in parseLockdownCommand(["stages", "maybe"]))
     assert.ok("error" in parseLockdownCommand(["on", "x".repeat(513)]))
     assert.equal(lockdownCritical(parseLockdownCommand(["off"])), true)
     assert.equal(lockdownCritical(parseLockdownCommand(["status"])), true)
     assert.equal(lockdownCritical(parseLockdownCommand(["on"])), false)
     assert.equal(lockdownCritical(parseLockdownCommand(["exempt", "list"])), false)
+    assert.equal(lockdownCritical(parseLockdownCommand(["stages", "on"])), false)
 })
 
 test("A plan covers chat channels the everyone role can see and owns only the bits it adds", () => {
@@ -201,23 +206,35 @@ test("The status card shows the state first, counts and at most 10 problem chann
         lockdownCard({ settings: { exemptChannelIds: ["1"] }, lockdown: null }, "!").description,
         "Off. No lockdown has run in this server",
     )
+    const stageCard = lockdownCard({ settings: { exemptChannelIds: [], endLiveStages: true }, lockdown: null }, "!")
+    assert.deepEqual(stageCard.fields, [["Live stages", "End when locked"]])
+    assert.equal(
+        lockdownCard({ settings: { exemptChannelIds: [], endLiveStages: false }, lockdown: null }, "!").fields,
+        undefined,
+    )
 })
 
 // A backend that hands out what the tests queue, with what the worker reported
-function fakeStore(queue: LockdownWorkRow[][], exemptChannelIds: readonly string[] = []) {
+function fakeStore(queue: LockdownWorkRow[][], exemptChannelIds: readonly string[] = [], endLiveStages?: boolean) {
     const reports: unknown[] = [],
         managed: unknown[] = []
     let result: LockdownWorkResult = { rows: [], notes: [] }
     const store: LockdownStore = {
         get: () =>
             Effect.succeed({
-                settings: { exemptChannelIds: [...exemptChannelIds] },
+                settings: {
+                    exemptChannelIds: [...exemptChannelIds],
+                    ...(endLiveStages !== undefined ? { endLiveStages } : {}),
+                },
                 lockdown: null,
             }),
         manage: (input) => {
             managed.push(input.operation)
             return Effect.succeed({
-                settings: { exemptChannelIds: [] },
+                settings: {
+                    exemptChannelIds: [],
+                    ...(endLiveStages !== undefined ? { endLiveStages } : {}),
+                },
                 lockdown: {
                     state: "locking" as const,
                     origin: "command" as const,
@@ -236,7 +253,12 @@ function fakeStore(queue: LockdownWorkRow[][], exemptChannelIds: readonly string
                 return Effect.succeed({ rows: [], notes: [] })
             }
             if (input.type === "problems") return Effect.succeed({ rows: queue.shift() ?? [], notes: [] })
-            result = { rows: queue.shift() ?? [], notes: [] }
+            const rows = queue.shift() ?? []
+            result = {
+                rows,
+                notes: [],
+                ...(endLiveStages && rows.some((row) => row.phase === "lock") ? { endLiveStages: true } : {}),
+            }
             return Effect.succeed(result)
         },
     }
@@ -728,5 +750,190 @@ test("A website lockdown needs Manage roles of the member who asked, as chat doe
     assert.equal(
         seen.some((call) => call.path === "/dashboard-configuration/execute"),
         true,
+    )
+})
+
+test("The chat command toggles ending live stages on and off", async () => {
+    const f = createFixtures(),
+        { store, managed } = fakeStore([])
+    await controlled(
+        Effect.gen(function* () {
+            yield* TestClock.adjust(`${now} millis`)
+            const bot = yield* createTestBot(
+                createBotOptions(
+                    { token: Redacted.make("synthetic-lockdown-token"), serverId: f.ids.guild },
+                    { lockdown: store },
+                ),
+            )
+            const p = platform(bot, { actorOwner: false, actorPermissions: Permissions.ManageRoles })
+            yield* bot.ready()
+            yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown stages on" }))
+            yield* bot.idle()
+            yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown stages off" }))
+            yield* bot.idle()
+            assert.deepEqual(managed, [
+                { type: "stages", enabled: true },
+                { type: "stages", enabled: false },
+            ])
+            const texts = p.replies.requests().map((request) => String((request.body as { content: string }).content))
+            assert.match(texts[0]!, /ends live stages in stage channels it locks/)
+            assert.match(texts[1]!, /no longer ends live stages/)
+        }),
+    )
+})
+
+test("Stage channels leave live stages alone by default when endLiveStages is off", async () => {
+    const f = createFixtures(),
+        { store, reports } = fakeStore([[lockRow("9001")], []], [], false)
+    await controlled(
+        Effect.gen(function* () {
+            yield* TestClock.adjust(`${now} millis`)
+            const bot = yield* createTestBot(
+                createBotOptions(
+                    { token: Redacted.make("synthetic-lockdown-token"), serverId: f.ids.guild },
+                    { lockdown: store },
+                ),
+            )
+            platform(bot, { actorOwner: false, botPermissions: Permissions.ManageRoles | Permissions.Administrator })
+            bot.rest.respond("GET /guilds/:id/channels", {
+                body: [bot.fixtures.channel({ id: "9001", type: ChannelType.Stage, permission_overwrites: [] })],
+            })
+            const writes = bot.rest.respond("PUT /channels/:id/permissions/:id", { status: 204 })
+            const stages = bot.rest.respond("DELETE /stage-instances/:id", { status: 204 })
+            yield* bot.ready()
+            yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown on" }))
+            yield* bot.idle()
+            assert.equal(writes.requests().length, 1)
+            assert.equal(stages.requests().length, 0)
+            assert.deepEqual(reports, [[{ channelId: "9001", outcome: "done" }]])
+        }),
+    )
+})
+
+test("When endLiveStages is on, locking a stage channel ends its live stage with disconnect_all=true and skips other channel types and restores", async () => {
+    const f = createFixtures(),
+        { store, reports } = fakeStore(
+            [
+                [
+                    lockRow("9101"),
+                    lockRow("9102"),
+                    lockRow("9103"),
+                    lockRow("9104"),
+                    lockRow("9105", { phase: "restore" }),
+                ],
+                [],
+            ],
+            [],
+            true,
+        )
+    await controlled(
+        Effect.gen(function* () {
+            yield* TestClock.adjust(`${now} millis`)
+            const bot = yield* createTestBot(
+                createBotOptions(
+                    { token: Redacted.make("synthetic-lockdown-token"), serverId: f.ids.guild },
+                    { lockdown: store },
+                ),
+            )
+            platform(bot, { actorOwner: false, botPermissions: Permissions.ManageRoles | Permissions.Administrator })
+            bot.rest.respond("GET /guilds/:id/channels", {
+                body: [
+                    bot.fixtures.channel({ id: "9101", type: ChannelType.Stage, permission_overwrites: [] }),
+                    bot.fixtures.channel({ id: "9102", type: ChannelType.Text, permission_overwrites: [] }),
+                    bot.fixtures.channel({ id: "9103", type: ChannelType.Voice, permission_overwrites: [] }),
+                    bot.fixtures.channel({ id: "9104", type: ChannelType.Stage, permission_overwrites: [] }),
+                    bot.fixtures.channel({
+                        id: "9105",
+                        type: ChannelType.Stage,
+                        permission_overwrites: [{ id: f.ids.guild, type: 0, allow: "0", deny: BITS.toString() }],
+                    }),
+                ],
+            })
+            const order: string[] = []
+            bot.rest.respond("PUT /channels/:id/permissions/:id", (request) => {
+                const channelId = request.path.split("/")[2]!
+                order.push(`put:${channelId}`)
+                return channelId === "9104" ? { status: 403 } : { status: 204 }
+            })
+            bot.rest.respond("DELETE /channels/:id/permissions/:id", { status: 204 })
+            const stages = bot.rest.respond("DELETE /stage-instances/:id", (request) => {
+                order.push(`stage:${request.path.split("/")[2]!}`)
+                return { status: 204 }
+            })
+            yield* bot.ready()
+            yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown on" }))
+            yield* bot.idle()
+            assert.equal(stages.requests().length, 1)
+            const [call] = stages.requests()
+            assert.equal(call!.path, "/stage-instances/9101")
+            assert.equal(call!.query.disconnect_all, "true")
+            assert.equal(decodeURIComponent(call!.headers["x-audit-log-reason"] ?? ""), "NeonFlux lockdown")
+            assert.ok(order.indexOf("put:9101") < order.indexOf("stage:9101"))
+            assert.deepEqual(reports, [
+                [
+                    { channelId: "9101", outcome: "done" },
+                    { channelId: "9102", outcome: "done" },
+                    { channelId: "9103", outcome: "done" },
+                    { channelId: "9104", outcome: "failed" },
+                    { channelId: "9105", outcome: "done" },
+                ],
+            ])
+        }),
+    )
+})
+
+test("Ending a live stage treats 404 unknownStageInstance as a silent no-op and logs a warning on 403 without failing the channel lock", async () => {
+    const f = createFixtures(),
+        { store, reports } = fakeStore([[lockRow("9201"), lockRow("9202")], []], [], true)
+    const warnings: string[] = []
+    const capture = Logger.layer([
+        Logger.make(({ message, logLevel }) => {
+            if (logLevel === "Warn") warnings.push(String(message))
+        }),
+    ])
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.adjust(`${now} millis`)
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token: Redacted.make("synthetic-lockdown-token"), serverId: f.ids.guild },
+                        { lockdown: store },
+                    ),
+                )
+                platform(bot, {
+                    actorOwner: false,
+                    botPermissions: Permissions.ManageRoles | Permissions.Administrator,
+                })
+                bot.rest.respond("GET /guilds/:id/channels", {
+                    body: [
+                        bot.fixtures.channel({ id: "9201", type: ChannelType.Stage, permission_overwrites: [] }),
+                        bot.fixtures.channel({ id: "9202", type: ChannelType.Stage, permission_overwrites: [] }),
+                    ],
+                })
+                const writes = bot.rest.respond("PUT /channels/:id/permissions/:id", { status: 204 })
+                const removes = bot.rest.respond("DELETE /channels/:id/permissions/:id", { status: 204 })
+                const stages = bot.rest.respond("DELETE /stage-instances/:id", (request) =>
+                    request.path === "/stage-instances/9201"
+                        ? { status: 404, body: { code: "UNKNOWN_STAGE_INSTANCE", message: "Unknown Stage Instance" } }
+                        : { status: 403, body: { code: "MISSING_PERMISSIONS", message: "Missing Permissions" } },
+                )
+                yield* bot.ready()
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown on" }))
+                yield* bot.idle()
+                assert.equal(writes.requests().length, 2)
+                assert.equal(removes.requests().length, 0)
+                assert.equal(stages.requests().length, 2)
+                assert.deepEqual(reports, [
+                    [
+                        { channelId: "9201", outcome: "done" },
+                        { channelId: "9202", outcome: "done" },
+                    ],
+                ])
+                const stageWarnings = warnings.filter((line) => line.includes("live stage"))
+                assert.equal(stageWarnings.length, 1)
+                assert.match(stageWarnings[0]!, /A live stage could not be ended during the lockdown/)
+            }),
+        ).pipe(Effect.provide(Layer.mergeAll(capture, TestClock.layer()))),
     )
 })

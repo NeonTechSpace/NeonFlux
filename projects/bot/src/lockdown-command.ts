@@ -8,18 +8,21 @@ export type LockdownCommand =
     | { type: "on" | "off"; reason?: string }
     | { type: "exempt"; channelId: string; exempt: boolean }
     | { type: "exempt-list"; next?: true }
+    | { type: "stages"; enabled: boolean }
 
 export const lockdownHelp = [
-    "!lockdown on [reason]: Stop posting in every text, announcement, forum and voice channel the everyone role can see",
+    "!lockdown on [reason]: Stop posting in every text, announcement, forum, media, voice and stage channel the everyone role can see",
     "!lockdown off [reason]: Give every channel back what it had, except what changed since",
     "!lockdown status: How many channels are locked, failed or uncertain, and names up to 10 problem channels",
     "!lockdown exempt add|remove #channel: Leave a channel out of the next lockdown",
     "!lockdown exempt list [next]: The channels a lockdown leaves out",
+    "!lockdown stages on|off: Also end live stages in stage channels a lockdown locks, disconnecting everyone in them. It starts off",
     "A channel locked with !security lock stays locked after !lockdown off. A channel created during a lockdown is not touched",
     "Before a raid, exempt staff channels that a role without staff permissions can see, since a lockdown counts those as public",
 ].join("\n")
 
 const syntax = { error: "Check the lockdown command syntax. Use !lockdown help" }
+const onOff = (word: string | undefined) => (word === "on" ? true : word === "off" ? false : undefined)
 export function parseLockdownCommand(args: readonly string[]): LockdownCommand | { error: string } {
     const verb = args[0]?.toLowerCase()
     if (!verb || (verb === "status" && args.length === 1)) return { type: "status" }
@@ -37,6 +40,10 @@ export function parseLockdownCommand(args: readonly string[]): LockdownCommand |
             const channelId = commands.parseArgument(args[2], argument.channel)
             return channelId ? { type: "exempt", channelId, exempt: action === "add" } : syntax
         }
+    }
+    if (verb === "stages" && args.length === 2) {
+        const enabled = onOff(args[1]?.toLowerCase())
+        return enabled === undefined ? syntax : { type: "stages", enabled }
     }
     return syntax
 }

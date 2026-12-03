@@ -3659,3 +3659,233 @@ test("metadata voice tracking ignores stale snapshots, clears and updates arrivi
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("metadata stage gateway admission tracks stage diffs in receipt order and drops unrouted stage events in RAM", async () => {
+    const r = state(),
+        admissions: MetadataLogsAdmitRequest[] = []
+    let routingReply: {
+        activeCategories: ("resources" | "membership")[]
+        enabledEvents: "stage-update"[]
+        disabledEvents: "stage-delete"[]
+    } = {
+        activeCategories: ["resources"],
+        enabledEvents: [],
+        disabledEvents: [],
+    }
+    r.store.work = (input) =>
+        Effect.succeed(
+            input.operation.type === "messages"
+                ? ({
+                      type: "messages",
+                      logged: false,
+                      webhookPosts: false,
+                      enabled: true,
+                      configRevision: 1,
+                      ...routingReply,
+                  } as const)
+                : ({ type: "work", records: [] } as const),
+        )
+    r.store.admit = (input) =>
+        Effect.sync(() => {
+            admissions.push(input)
+            return { admitted: false, duplicate: false, reason: "excluded" } as const
+        })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: "synthetic-stage-admission-token" })
+                bot.rest.respond("GET /users/@me", { body: bot.fixtures.botUser() })
+                yield* bot.ready()
+                const admit = createMetadataGatewayAdmission(r.store, f.ids.guild, () => Effect.void)
+                yield* admit.start(bot.client)
+                const stageId = f.nextId(),
+                    stageChannelId = f.nextId(),
+                    otherStageId = f.nextId()
+                const stage = (topic: string, privacyLevel = 2, id = stageId) => ({
+                    id,
+                    guildId: f.ids.guild,
+                    channelId: stageChannelId,
+                    topic,
+                    privacyLevel,
+                    discoverableDisabled: true,
+                    guildScheduledEventId: null,
+                })
+                // Create -> Update -> Delete diffs topic and privacyLevel automatically via tracked state
+                yield* admit("stageInstanceCreate", stage("Town hall", 2), bot.client, undefined, 10)
+                yield* admit("stageInstanceUpdate", stage("Community Q&A", 1), bot.client, undefined, 11)
+                // Stale create arriving out of receipt order does not clobber receipt 11's snapshot
+                yield* admit("stageInstanceCreate", stage("Stale", 2), bot.client, undefined, 9)
+                yield* admit("stageInstanceUpdate", stage("Final Q&A", 1), bot.client, undefined, 12)
+                yield* admit("stageInstanceDelete", stage("Final Q&A", 1), bot.client, undefined, 13)
+                // Clearing on outage drops earlier snapshots so a later update marks earlierUnknown
+                yield* admit("stageInstanceCreate", stage("Before outage", 2, otherStageId), bot.client, undefined, 14)
+                yield* admit.stageClear(15)
+                yield* admit("stageInstanceUpdate", stage("After outage", 2, otherStageId), bot.client, undefined, 16)
+                assert.deepEqual(
+                    admissions.map((entry) => [entry.event.type, entry.event.details]),
+                    [
+                        [
+                            "stage-create",
+                            {
+                                changes: [
+                                    { field: "topic", after: "Town hall" },
+                                    { field: "privacyLevel", after: "Guild only" },
+                                ],
+                            },
+                        ],
+                        [
+                            "stage-update",
+                            {
+                                changes: [
+                                    { field: "topic", before: "Town hall", after: "Community Q&A" },
+                                    { field: "privacyLevel", before: "Guild only", after: "Public" },
+                                ],
+                            },
+                        ],
+                        [
+                            "stage-create",
+                            {
+                                changes: [
+                                    { field: "topic", after: "Stale" },
+                                    { field: "privacyLevel", after: "Guild only" },
+                                ],
+                            },
+                        ],
+                        [
+                            "stage-update",
+                            {
+                                changes: [{ field: "topic", before: "Community Q&A", after: "Final Q&A" }],
+                            },
+                        ],
+                        [
+                            "stage-delete",
+                            {
+                                changes: [{ field: "topic", after: "Final Q&A" }],
+                            },
+                        ],
+                        [
+                            "stage-create",
+                            {
+                                changes: [
+                                    { field: "topic", after: "Before outage" },
+                                    { field: "privacyLevel", after: "Guild only" },
+                                ],
+                            },
+                        ],
+                        [
+                            "stage-update",
+                            {
+                                changes: [{ field: "topic", after: "After outage" }],
+                                earlierUnknown: true,
+                            },
+                        ],
+                    ],
+                )
+                // Layer 2 RAM gating drops stage events when resources is unrouted, and allows only enabled overrides
+                admissions.length = 0
+                routingReply = { activeCategories: ["membership"], enabledEvents: ["stage-update"], disabledEvents: [] }
+                yield* admit.recheck()
+                yield* admit("stageInstanceCreate", stage("Skipped create"), bot.client, undefined, 20)
+                yield* admit("stageInstanceUpdate", stage("Allowed update"), bot.client, undefined, 21)
+                yield* admit("stageInstanceDelete", stage("Skipped delete"), bot.client, undefined, 22)
+                assert.deepEqual(
+                    admissions.map((entry) => entry.event.type),
+                    ["stage-update"],
+                )
+                // Disabling stage-delete while resources is active drops only stage-delete
+                admissions.length = 0
+                routingReply = { activeCategories: ["resources"], enabledEvents: [], disabledEvents: ["stage-delete"] }
+                yield* admit.recheck()
+                yield* admit("stageInstanceCreate", stage("Allowed create"), bot.client, undefined, 23)
+                yield* admit("stageInstanceDelete", stage("Disabled delete"), bot.client, undefined, 24)
+                assert.deepEqual(
+                    admissions.map((entry) => entry.event.type),
+                    ["stage-create"],
+                )
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("bot.ts routes wire STAGE_INSTANCE_CREATE, UPDATE and DELETE dispatches into metadata logs", async () => {
+    const r = state(),
+        admissions: { event: MetadataLogsEvent }[] = []
+    r.store.work = (input) =>
+        Effect.succeed(
+            input.operation.type === "messages"
+                ? ({
+                      type: "messages",
+                      logged: false,
+                      webhookPosts: false,
+                      enabled: true,
+                      configRevision: 1,
+                      activeCategories: ["resources"],
+                      enabledEvents: [],
+                      disabledEvents: [],
+                  } as const)
+                : ({ type: "work", records: [] } as const),
+        )
+    r.store.admit = (input) =>
+        Effect.sync(() => {
+            admissions.push({ event: input.event })
+            return { admitted: false, duplicate: false, reason: "excluded" } as const
+        })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { metadata: r.store }),
+                )
+                yield* bot.ready()
+                yield* bot.idle()
+                const stageId = f.nextId(),
+                    stageChannelId = f.nextId()
+                const wireStage = (topic: string) => ({
+                    id: stageId,
+                    guild_id: f.ids.guild,
+                    channel_id: stageChannelId,
+                    topic,
+                    privacy_level: 2,
+                    discoverable_disabled: true,
+                    guild_scheduled_event_id: null,
+                })
+                yield* bot.emit("STAGE_INSTANCE_CREATE", wireStage("Opening keynote"))
+                yield* bot.emit("STAGE_INSTANCE_UPDATE", wireStage("Live Q&A"))
+                yield* bot.emit("STAGE_INSTANCE_DELETE", wireStage("Live Q&A"))
+                yield* bot.idle()
+                assert.deepEqual(
+                    admissions.map((entry) => [entry.event.type, entry.event.channelId, entry.event.details]),
+                    [
+                        [
+                            "stage-create",
+                            stageChannelId,
+                            {
+                                changes: [
+                                    { field: "topic", after: "Opening keynote" },
+                                    { field: "privacyLevel", after: "Guild only" },
+                                ],
+                            },
+                        ],
+                        [
+                            "stage-update",
+                            stageChannelId,
+                            {
+                                changes: [{ field: "topic", before: "Opening keynote", after: "Live Q&A" }],
+                            },
+                        ],
+                        [
+                            "stage-delete",
+                            stageChannelId,
+                            {
+                                changes: [{ field: "topic", after: "Live Q&A" }],
+                            },
+                        ],
+                    ],
+                )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
