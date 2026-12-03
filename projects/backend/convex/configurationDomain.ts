@@ -157,7 +157,7 @@ export function configurationCritical(family: DashboardConfigurationFamily, valu
         patch.every(
             ([key, value]) =>
                 ((key === "enabled" || key.endsWith("Enabled")) && value === false) ||
-                (family === "moderation" && key === "defcon"),
+                (family === "moderation" && (key === "defcon" || (key === "joinPauseInvites" && value === false))),
         )
     )
         return true

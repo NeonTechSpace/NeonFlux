@@ -1,4 +1,9 @@
-import type { LockdownNote, LockdownWorkOutcome, LockdownWorkRow } from "@neonflux/contracts/lockdown"
+import type {
+    LockdownNote,
+    LockdownWorkOutcome,
+    LockdownWorkResult,
+    LockdownWorkRow,
+} from "@neonflux/contracts/lockdown"
 import { LOCKDOWN_CHANNEL_LIMIT, LOCKDOWN_WORK_BATCH } from "@neonflux/contracts/lockdown"
 import { errors, format, type Client } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
@@ -6,6 +11,7 @@ import { contained } from "./contained.ts"
 import { NO_MENTIONS, renderCard, type Card } from "./reply-style.ts"
 import { serverReplyStyle } from "./general-settings.ts"
 import {
+    applyLockdownToggles,
     lockChannel,
     lockdownSettled,
     readLockdownFacts,
@@ -110,11 +116,24 @@ export function startLockdownWorker(
                       )
                     : restoreChannel(client, serverId, facts.botId, row, channel)
             })
+        const runToggleAction = (action: NonNullable<LockdownWorkResult["toggleAction"]>) =>
+            Effect.gen(function* () {
+                const applied = yield* applyLockdownToggles(client, serverId, action.phase, action.toggles)
+                const done = yield* store.work({
+                    serverId,
+                    type: "toggles",
+                    phase: action.phase,
+                    applied,
+                })
+                if (done.admitted) yield* notifyMetadata()
+                yield* sendNotes(client, serverId, done.notes)
+            })
         const pass = Effect.gen(function* () {
             for (let page = 0; page < PAGES_PER_PASS; page++) {
                 const claim = yield* store.work({ serverId, type: "claim" })
                 if (claim.admitted) yield* notifyMetadata()
                 yield* sendNotes(client, serverId, claim.notes)
+                if (claim.toggleAction) yield* runToggleAction(claim.toggleAction)
                 if (!claim.rows.length) return
                 // A failed read before any write gives the claim back, since nothing was sent
                 const facts = yield* readLockdownFacts(client, serverId).pipe(
@@ -130,6 +149,7 @@ export function startLockdownWorker(
                 const reported = yield* store.work({ serverId, type: "report", rows: report })
                 if (reported.admitted) yield* notifyMetadata()
                 yield* sendNotes(client, serverId, reported.notes)
+                if (reported.toggleAction) yield* runToggleAction(reported.toggleAction)
                 if (!facts) return
             }
         })

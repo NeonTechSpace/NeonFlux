@@ -1,8 +1,10 @@
 import { SERVER_ROLES, STRUCTURE_CHANNELS, hasText, isName } from "@neonflux/contracts/common"
 import { AutomodRuleType } from "@neonflux/contracts/moderation"
 import { rightsCritical } from "@neonflux/contracts/rights"
+import { isValidAttachmentExtension, normalizeAttachmentExtension } from "@neonflux/contracts/security-guards"
 import type { AppealMemberRequest, AppealStaffRequest } from "@neonflux/contracts/appeal"
 import type {
+    AltGuardAction,
     AutomodAction,
     AutomodRulePatch,
     ModerationActionInput,
@@ -10,6 +12,7 @@ import type {
     ModerationManageOperation,
     ModerationQueryOperation,
     ModerationSettings,
+    ProbationAction,
 } from "@neonflux/contracts/moderation"
 import { commands } from "@neontechspace/fluxerly/effect"
 import type { Types } from "effect"
@@ -88,7 +91,11 @@ function ruleDefaults(type: AutomodRuleType) {
             ? { threshold: 10, windowSeconds: 30 }
             : type === "link-rate"
               ? { threshold: 6, windowSeconds: 30 }
-              : { threshold: 1, windowSeconds: 10 }
+              : type === "channel-burst"
+                ? { threshold: 4, windowSeconds: 15 }
+                : type === "raid-wave"
+                  ? { threshold: 4, windowSeconds: 20 }
+                  : { threshold: 1, windowSeconds: 10 }
 }
 
 export function safetyHelp(name: SafetyName) {
@@ -114,7 +121,7 @@ export function safetyHelp(name: SafetyName) {
         ],
         automod: [
             '!automod create <name> <type> log|delete|warn|timeout ["pattern"...]: Add a rule',
-            "Types: spam, repeat, mentions, mention-rate, link-rate, words, domains, invites, deceptive-links",
+            "Types: spam, repeat, mentions, mention-rate, link-rate, words, domains, invites, deceptive-links, channel-burst, attachments, raid-wave",
             "!automod list [next]: The rules",
             "!automod show <name>: One rule",
             "!automod enable|disable|delete <name>: Turn a rule on or off, or delete it",
@@ -182,6 +189,9 @@ export const safetyHelpAll = {
     security: [
         "!security joins module on|off: Turn raid detection on or off",
         "!security joins raid-mode off|defcon2: Raise the lockdown level to 2 during a raid",
+        "!security joins pause-invites on|off: Also pause server invites during an enforced join burst",
+        "!security alt module on|off | age <0-8760> | avatar|spammer|evaders|names on|off | action log|quarantine|jail | duration <length>: Screen new joins for alt signals",
+        "!security probation module on|off | window <1-10080> | links|invites|attachments|forwards on|off | action log|delete|timeout | duration <length> | exempt-roles @role...|none: Limit risky posts right after join",
         "!security watchlist update @user <reason> | show|remove @user | list [next]: Manage the watchlist",
         "!security watchlist module on|off: Turn the watchlist on or off",
         "!security honeypot add|remove #channel | list: Trap channels that catch anyone who posts there",
@@ -291,8 +301,10 @@ export function parseSafetyCommand(name: SafetyName, args: readonly string[]): S
             ["log", "delete", "warn", "timeout"].includes(args[3]!)
         ) {
             const type = args[2] as AutomodRuleType
-            const patterns = args.slice(4)
-            if (patterns.some((value) => !narrative(value, 200))) return error
+            const rawPatterns = args.slice(4)
+            if (rawPatterns.some((value) => !narrative(value, 200))) return error
+            if (type === "attachments" && rawPatterns.some((value) => !isValidAttachmentExtension(value))) return error
+            const patterns = type === "attachments" ? rawPatterns.map(normalizeAttachmentExtension) : rawPatterns
             return {
                 kind: "manage",
                 operation: {
@@ -383,6 +395,58 @@ export function parseSafetyCommand(name: SafetyName, args: readonly string[]): S
                 )
             if (args[1] === "raid-mode" && args.length === 3 && ["off", "defcon2"].includes(args[2]!))
                 return settings({ joinDefcon2: args[2] === "defcon2" })
+            if (args[1] === "pause-invites" && args.length === 3 && bool(args[2]) !== undefined)
+                return settings({ joinPauseInvites: bool(args[2])! })
+        }
+        if (verb === "alt") {
+            const sub = args[1]?.toLowerCase()
+            const val = args[2]?.toLowerCase()
+            if (args.length === 3) {
+                if (sub === "module" && bool(val) !== undefined) return settings({ altGuardEnabled: bool(val)! })
+                if (sub === "age") {
+                    const hours = wholeNumber(args[2], 0, 8760)
+                    if (hours !== undefined) return settings({ altMinAccountAgeHours: hours })
+                }
+                if (sub === "avatar" && bool(val) !== undefined) return settings({ altRequireAvatar: bool(val)! })
+                if (sub === "spammer" && bool(val) !== undefined) return settings({ altFlagSpammer: bool(val)! })
+                if (sub === "evaders" && bool(val) !== undefined) return settings({ altBanEvaderNames: bool(val)! })
+                if (sub === "names" && bool(val) !== undefined) return settings({ altSuspiciousNames: bool(val)! })
+                if (sub === "action" && ["log", "quarantine", "jail"].includes(val!))
+                    return settings({ altAction: val as AltGuardAction })
+                if (sub === "duration") {
+                    const seconds = durationSeconds(args[2], 60, 604800)
+                    if (seconds !== undefined) return settings({ altQuarantineSeconds: seconds })
+                }
+            }
+            return error
+        }
+        if (verb === "probation") {
+            const sub = args[1]?.toLowerCase()
+            const val = args[2]?.toLowerCase()
+            if (sub === "exempt-roles" && args.length >= 3) {
+                const ids = idList(args.slice(2), argument.role)
+                return ids ? settings({ probationExemptRoleIds: ids }) : error
+            }
+            if (args.length === 3) {
+                if (sub === "module" && bool(val) !== undefined) return settings({ probationEnabled: bool(val)! })
+                if (sub === "window") {
+                    const minutes = wholeNumber(args[2], 1, 10080)
+                    if (minutes !== undefined) return settings({ probationMinutes: minutes })
+                }
+                if (sub === "links" && bool(val) !== undefined) return settings({ probationBlockLinks: bool(val)! })
+                if (sub === "invites" && bool(val) !== undefined) return settings({ probationBlockInvites: bool(val)! })
+                if (sub === "attachments" && bool(val) !== undefined)
+                    return settings({ probationBlockAttachments: bool(val)! })
+                if (sub === "forwards" && bool(val) !== undefined)
+                    return settings({ probationBlockForwards: bool(val)! })
+                if (sub === "action" && ["log", "delete", "timeout"].includes(val!))
+                    return settings({ probationAction: val as ProbationAction })
+                if (sub === "duration") {
+                    const seconds = durationSeconds(args[2], 60, 86400)
+                    if (seconds !== undefined) return settings({ probationDurationSeconds: seconds })
+                }
+            }
+            return error
         }
         if (verb === "honeypot" || verb === "watchlist") {
             if (args[1] === "module" && args.length === 3 && bool(args[2]) !== undefined)

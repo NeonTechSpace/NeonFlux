@@ -7,13 +7,13 @@ Security alerts report changes that often come before a raid or a takeover. Ever
 
 ## How it works
 
-| Alert           | What it reports                                                                                                                  |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `invites`       | Each invite created or deleted, with its code, channel and creator. Invites that never expire or have unlimited uses are flagged |
-| `bots`          | A bot that joins and is not marked expected                                                                                      |
-| `webhooks`      | A webhook that is created or changed and is not marked expected, with who did it                                                 |
-| `privileges`    | A role created or changed to hold a dangerous permission, or a member given such a role, with who made the change                |
-| `impersonation` | A member whose name looks like the owner's name or a staff member's name                                                         |
+| Alert           | What it reports                                                                                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invites`       | Each invite created or deleted, with its code, channel and creator, plus staff-only invite-use attribution (automatically paused during join bursts). Invites that never expire or have unlimited uses are flagged |
+| `bots`          | A bot that joins and is not marked expected                                                                                                                                                                        |
+| `webhooks`      | A webhook that is created or changed and is not marked expected, with who did it                                                                                                                                   |
+| `privileges`    | A role created or changed to hold a dangerous permission, or a member given such a role, with who made the change                                                                                                  |
+| `impersonation` | A member whose username, global display name or nickname looks like the owner's or a staff member's name                                                                                                           |
 
 The dangerous permissions are Administrator, Manage community, Manage roles, Manage channels, Manage webhooks, Ban members, Kick members and Time out members
 

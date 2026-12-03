@@ -15,7 +15,7 @@ for (const [name, value] of Object.entries({
 // The query library decides once at load whether it runs in a browser, so it loads after the window exists
 const { render, cleanup, act } = await import("@testing-library/react")
 const { focusManager, notifyManager, defaultScheduler } = await import("@tanstack/react-query")
-const { SessionProvider, useSession } = await import("../src/session.tsx")
+const { SessionProvider, SignIn, useSession } = await import("../src/session.tsx")
 const { Dashboard } = await import("../src/dashboard.tsx")
 afterEach(() => {
     cleanup()
@@ -118,4 +118,13 @@ test("a 503 with Retry-After retries across a multi-second token rotation withou
     context.mock.timers.tick(3000)
     await until(() => text() === "Recovered user")
     assert.equal(calls, 4)
+})
+
+test("SignIn discloses the strictly necessary OAuth session cookie lifetime and !mydata DM rights", () => {
+    const ui = render(createElement(SignIn, { returnTo: "/" }))
+    const text = ui.container.textContent ?? ""
+    assert.match(text, /strictly necessary OAuth session cookie/i)
+    assert.match(text, /30-day idle/)
+    assert.match(text, /90-day maximum/)
+    assert.match(text, /!mydata/)
 })

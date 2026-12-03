@@ -11,7 +11,7 @@ const alerts: ReadonlyArray<readonly [AlertKind, string, string]> = [
     [
         "invites",
         "Invite logs",
-        "Log each invite created or deleted with its code, flagging invites that never expire or have unlimited uses",
+        "Log each invite created or deleted with its code, flagging invites that never expire or have unlimited uses, and report staff-only invite-use attribution on member joins (automatically paused during join bursts)",
     ],
     ["bots", "Unexpected bots", "Alert when a bot joins that is not marked expected below"],
     [
@@ -27,7 +27,7 @@ const alerts: ReadonlyArray<readonly [AlertKind, string, string]> = [
     [
         "impersonation",
         "Impersonation",
-        "Alert when a member's username or server nickname closely matches the owner's or a staff member's name. Needs Manage community",
+        "Alert when a member's username, global display name or server nickname closely matches the owner's or a staff member's name. Needs Manage community",
     ],
 ]
 // The action under each alert that can act

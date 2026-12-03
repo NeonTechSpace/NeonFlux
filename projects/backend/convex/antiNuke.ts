@@ -40,6 +40,9 @@ const INCIDENT_WINDOW_MS = 300000
 const OBSERVE_BATCH = 100
 // Incidents one account can reach within that window: Its alert and the one response that follows
 const INCIDENT_WINDOW_ROWS = 3
+// Settled incidents expire after 180 days, matching the website audit log retention period
+const INCIDENT_RETENTION_MS = 180 * 86400000
+const INCIDENT_CLEANUP_BATCH = 100
 
 type Read = QueryCtx | MutationCtx
 export const readAntiNuke = (ctx: Read, serverId: string) =>
@@ -336,3 +339,19 @@ export const incidents = serviceQuery({
         }
     },
 })
+
+/** Retention deletes settled anti-nuke incidents after 180 days, leaving pending and uncertain rows for staff settlement */
+export async function cleanupAntiNuke(ctx: MutationCtx, now: number) {
+    const cutoff = now - INCIDENT_RETENTION_MS
+    const rows = await ctx.db
+        .query("antiNukeIncidents")
+        .withIndex("by_created", (q) => q.lt("createdAt", cutoff))
+        .take(INCIDENT_CLEANUP_BATCH)
+    let removed = 0
+    for (const row of rows) {
+        if (row.outcome === "pending" || row.outcome === "uncertain") continue
+        await ctx.db.delete(row._id)
+        removed++
+    }
+    return { removed, more: rows.length === INCIDENT_CLEANUP_BATCH }
+}

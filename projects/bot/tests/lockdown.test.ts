@@ -937,3 +937,163 @@ test("Ending a live stage treats 404 unknownStageInstance as a silent no-op and 
         ).pipe(Effect.provide(Layer.mergeAll(capture, TestClock.layer()))),
     )
 })
+
+test("Lockdown invites and dms grammar, command replies and status card formatting", () => {
+    assert.deepEqual(parseLockdownCommand(["invites", "on"]), { type: "toggles", pauseInvites: true })
+    assert.deepEqual(parseLockdownCommand(["invites", "off"]), { type: "toggles", pauseInvites: false })
+    assert.deepEqual(parseLockdownCommand(["dms", "on"]), { type: "toggles", pauseMemberDms: true })
+    assert.deepEqual(parseLockdownCommand(["dms", "off"]), { type: "toggles", pauseMemberDms: false })
+    assert.ok("error" in parseLockdownCommand(["invites"]))
+    assert.ok("error" in parseLockdownCommand(["dms", "maybe"]))
+    assert.equal(lockdownCritical(parseLockdownCommand(["invites", "off"])), false)
+
+    const idleCard = lockdownCard(
+        {
+            settings: { exemptChannelIds: [], pauseInvites: true, pauseMemberDms: true },
+            lockdown: null,
+        },
+        "!",
+    )
+    assert.deepEqual(idleCard.fields, [
+        ["Invites", "Pause when locked"],
+        ["Member DMs", "Pause when locked"],
+    ])
+    const activeCard = lockdownCard(
+        {
+            settings: { exemptChannelIds: [], pauseInvites: true, pauseMemberDms: true },
+            lockdown: {
+                state: "active",
+                origin: "command",
+                reason: "Raid",
+                startedBy: "1",
+                startedAt: now,
+                counts: { queued: 0, writing: 0, locked: 2, uncertain: 0, failed: 0, skipped: 0, restored: 0 },
+                problems: [],
+                pausedToggles: ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"],
+            },
+        },
+        "!",
+    )
+    assert.ok(activeCard.fields?.some(([k, v]) => k === "Paused" && v === "Invites, Member DMs"))
+})
+
+test("Lockdown worker applies only newly added server toggles, preserves pre-existing ones on restore and skips cleanly without Manage server", async () => {
+    const f = createFixtures()
+    let guildFeatures: string[] = ["VERIFIED", "INVITES_DISABLED", "HIDE_OWNER_CROWN"]
+    const toggleReports: { phase: "lock" | "restore"; applied: readonly string[] }[] = []
+    const manageOps: unknown[] = []
+    const claims: LockdownWorkResult[] = [
+        {
+            rows: [],
+            notes: [],
+            toggleAction: { phase: "lock", toggles: ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"] },
+        },
+        {
+            rows: [],
+            notes: [],
+            toggleAction: { phase: "restore", toggles: ["MEMBER_DMS_DISABLED"] },
+        },
+    ]
+    const store: LockdownStore = {
+        get: () =>
+            Effect.succeed({
+                settings: { exemptChannelIds: [], pauseInvites: true, pauseMemberDms: true },
+                lockdown: null,
+            }),
+        manage: (input) =>
+            Effect.sync(() => {
+                manageOps.push(input.operation)
+                return {
+                    settings: { exemptChannelIds: [], pauseInvites: true, pauseMemberDms: true },
+                    lockdown: null,
+                    started: input.operation.type === "on",
+                    ended: false,
+                }
+            }),
+        auto: () => Effect.die("unused"),
+        work: (input) =>
+            Effect.sync(() => {
+                if (input.type === "toggles") {
+                    toggleReports.push({ phase: input.phase, applied: input.applied })
+                    return { rows: [], notes: [] }
+                }
+                if (input.type === "claim") return claims.shift() ?? { rows: [], notes: [] }
+                return { rows: [], notes: [] }
+            }),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.adjust(`${now} millis`)
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token: Redacted.make("synthetic-lockdown-token"), serverId: f.ids.guild },
+                        { lockdown: store },
+                    ),
+                )
+                const p = platform(bot, {
+                    actorOwner: false,
+                    botPermissions: Permissions.ManageRoles | Permissions.ManageGuild,
+                })
+                bot.rest.respond(`GET /guilds/${f.ids.guild}`, () => ({
+                    body: bot.fixtures.guild({ id: f.ids.guild, features: guildFeatures }),
+                }))
+                const guildEdits = bot.rest.respond(`PATCH /guilds/${f.ids.guild}`, (request) => {
+                    const body = request.body as { features?: string[] }
+                    if (body.features) guildFeatures = ["VERIFIED", ...body.features]
+                    return { body: bot.fixtures.guild({ id: f.ids.guild, features: guildFeatures }) }
+                })
+                bot.rest.respond("GET /guilds/:id/channels", { body: [] })
+                yield* bot.ready()
+
+                // Configure via chat commands
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown invites on" }))
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown dms on" }))
+                yield* bot.idle()
+                assert.deepEqual(manageOps, [
+                    { type: "toggles", pauseInvites: true },
+                    { type: "toggles", pauseMemberDms: true },
+                ])
+
+                // Start lockdown: only MEMBER_DMS_DISABLED is added because INVITES_DISABLED was already set
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown on" }))
+                yield* bot.idle()
+                assert.equal(guildEdits.requests().length, 1)
+                assert.deepEqual((guildEdits.requests()[0]!.body as { features: string[] }).features, [
+                    "INVITES_DISABLED",
+                    "HIDE_OWNER_CROWN",
+                    "MEMBER_DMS_DISABLED",
+                ])
+                assert.deepEqual(toggleReports[0], { phase: "lock", applied: ["MEMBER_DMS_DISABLED"] })
+
+                // Lift lockdown: only MEMBER_DMS_DISABLED is removed; pre-existing INVITES_DISABLED stays!
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown off" }))
+                yield* bot.idle()
+                assert.equal(guildEdits.requests().length, 2)
+                assert.deepEqual((guildEdits.requests()[1]!.body as { features: string[] }).features, [
+                    "INVITES_DISABLED",
+                    "HIDE_OWNER_CROWN",
+                ])
+                assert.deepEqual(toggleReports[1], { phase: "restore", applied: ["MEMBER_DMS_DISABLED"] })
+
+                // Without ManageGuild, lock toggle skips guild edit cleanly and reports applied: []
+                const noManageGuild = {
+                    ...p.botRole,
+                    permissions: Permissions.ManageRoles.toString(),
+                }
+                bot.rest.respond("GET /guilds/:id/roles", {
+                    body: p.roles.map((r) => (r.id === noManageGuild.id ? noManageGuild : r)),
+                })
+                claims.push({
+                    rows: [],
+                    notes: [],
+                    toggleAction: { phase: "lock", toggles: ["MEMBER_DMS_DISABLED"] },
+                })
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!lockdown on" }))
+                yield* bot.idle()
+                assert.equal(guildEdits.requests().length, 2)
+                assert.deepEqual(toggleReports[2], { phase: "lock", applied: [] })
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})

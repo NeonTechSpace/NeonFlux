@@ -386,6 +386,7 @@ export function extractTemplateReferences(item: BackupConfigObject): {
                 for (const id of list) addRole(id, { staff: true })
             addChannel(item.value.logChannelId, "text")
             for (const id of item.value.honeypotChannelIds) addChannel(id, "text")
+            for (const id of item.value.probationExemptRoleIds ?? []) addRole(id)
             addRole(item.value.privateDataRoleId, { listed: true })
             break
         case "response":
@@ -602,6 +603,8 @@ export function rewriteTemplateConfig(
         case "moderation": {
             const v = sanitized.value
             const privateDataRoleId = mapRoleOptional(v.privateDataRoleId)
+            const probationExemptRoleIds =
+                v.probationExemptRoleIds !== undefined ? mapRoles(v.probationExemptRoleIds) : undefined
             rewritten = {
                 ...sanitized,
                 value: {
@@ -615,6 +618,7 @@ export function rewriteTemplateConfig(
                         security: mapRoles(v.staffRoleIds.security),
                         appeals: mapRoles(v.staffRoleIds.appeals),
                     },
+                    ...(probationExemptRoleIds !== undefined ? { probationExemptRoleIds } : {}),
                     ...(privateDataRoleId !== undefined ? { privateDataRoleId } : {}),
                 },
             }

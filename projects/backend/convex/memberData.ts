@@ -614,7 +614,8 @@ export const MEMBER_DATA: readonly Entry[] = [
 const SECURITY = "A security record. It keeps its own expiry, and showing it could defeat its purpose"
 const ROLE_LEDGER = "Part of the role ledger kept with Roles NeonFlux gave you"
 const STAFF = "Names the staff member who runs a server task, not data about them as a member"
-const WATCHLIST = "A security record staff keep until they remove it. Showing it could defeat its purpose"
+const WATCHLIST =
+    "A security record staff keep until they remove it, which expires after 365 days. Showing it could defeat its purpose"
 const STAFF_SETTING =
     "A server setting staff chose that names members or who last changed it, such as who may use a feature or the roles reserved for a member. It stays until staff change it"
 const RECEIPT =
@@ -682,8 +683,9 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
     cleanupSweeps: STAFF,
     cleanupTargets: CLEANUP,
     dashboardStructureJobs: STAFF,
-    // Its invite list names each invite's creator as Fluxer shows it to staff, and the next refresh replaces it
-    alertSettings: "Server security settings and the invite list staff last read from Fluxer",
+    // Its invite list names each invite's creator as Fluxer shows it to staff, expires after 24 hours, and the next refresh replaces it
+    alertSettings:
+        "Server security settings and the cached invite list staff last read from Fluxer, which expires after 24 hours",
     alertActions: SECURITY,
     // Names the staff member who started or lifted it. A server keeps only its latest lockdown
     lockdowns: STAFF,

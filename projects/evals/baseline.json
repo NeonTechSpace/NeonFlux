@@ -119,5 +119,6 @@
         "public-to-public-33",
         "role-deny-on-source-27",
         "role-deny-on-source-57"
-    ]
+    ],
+    "alt-guard/train": []
 }

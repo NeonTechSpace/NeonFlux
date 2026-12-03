@@ -1,5 +1,5 @@
 import type { BackupConfigObject, BackupXpObject } from "@neonflux/contracts/backup"
-import { warningLimit } from "@neonflux/contracts/moderation"
+import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
 import type { RolesRoleSnapshot } from "@neonflux/contracts/shared"
 import type { MutationCtx } from "./_generated/server.js"
 import type { ConfigurationIdentity } from "./validation.ts"
@@ -145,11 +145,13 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
     switch (item.family) {
         case "moderation": {
             const { privateDataRoleId, ...settings } = item.value
-            // An archive without a case period keeps cases until erased, as the server it came from did, and one without a warning limit
-            // has it off
+            // An archive without a case period keeps cases until erased, as the server it came from did, and one without a warning limit,
+            // alt guard or probation has them off
             const patch = {
                 ...settings,
                 ...warningLimit(settings),
+                ...altGuardSettings(settings),
+                ...probationSettings(settings),
                 caseRetentionDays: settings.caseRetentionDays ?? null,
             }
             await applyModerationConfiguration(ctx, serverId, { type: "settings", patch }, now)
@@ -645,13 +647,26 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                 "dashboard",
             )
             const current = publicLockdownSettings(await readLockdownSettings(ctx, serverId)),
-                endLiveStages = item.value.endLiveStages ?? false
+                endLiveStages = item.value.endLiveStages ?? false,
+                pauseInvites = item.value.pauseInvites ?? false,
+                pauseMemberDms = item.value.pauseMemberDms ?? false
             if ((current.endLiveStages ?? false) !== endLiveStages)
                 await applyLockdownManagement(
                     ctx,
                     serverId,
                     ownerId,
                     { type: "stages", enabled: endLiveStages },
+                    "dashboard",
+                )
+            if (
+                (current.pauseInvites ?? false) !== pauseInvites ||
+                (current.pauseMemberDms ?? false) !== pauseMemberDms
+            )
+                await applyLockdownManagement(
+                    ctx,
+                    serverId,
+                    ownerId,
+                    { type: "toggles", pauseInvites, pauseMemberDms },
                     "dashboard",
                 )
             break

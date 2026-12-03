@@ -89,8 +89,11 @@ function criticalOperation(op: ModerationManageOperation) {
         "automodBotMessagesEnabled",
         "securityEnabled",
         "joinEnabled",
+        "joinPauseInvites",
         "honeypotEnabled",
         "watchlistEnabled",
+        "altGuardEnabled",
+        "probationEnabled",
         "appealsEnabled",
         "warningPenaltyEnabled",
     ]
@@ -467,10 +470,21 @@ export const query = serviceQuery({
             )
             return { type: "rules", rules: result.rows.map(publicRule), page, totalPages: result.totalPages }
         }
-        const entry = ({ userId, reason, createdAt }: { userId: string; reason: string; createdAt: number }) => ({
+        const entry = ({
             userId,
             reason,
             createdAt,
+            expiresAt,
+        }: {
+            userId: string
+            reason: string
+            createdAt: number
+            expiresAt?: number
+        }) => ({
+            userId,
+            reason,
+            createdAt,
+            ...(expiresAt !== undefined ? { expiresAt } : {}),
         })
         // The watchlist and recovery lists continue after the last row shown, so a page reads only its own rows and the next one
         if (op.type === "watchlist-list") {
@@ -961,6 +975,15 @@ export async function cleanupModeration(ctx: MutationCtx, now: number) {
         removed++
     }
     continuation ||= windows.length === BATCH
+    const watchlist = await ctx.db
+        .query("securityWatchlist")
+        .withIndex("by_expiry", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
+        .take(BATCH)
+    for (const row of watchlist) {
+        await ctx.db.delete(row._id)
+        removed++
+    }
+    continuation ||= watchlist.length === BATCH
     const appeals = await ctx.db
         .query("moderationAppeals")
         .withIndex("by_expiry", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
@@ -1151,7 +1174,12 @@ async function applyConfiguration(
             await ctx.db.delete(old._id)
             return { duplicate: false, type: "watchlist-removed", userId }
         }
-        const entry = { userId, reason: op.reason, createdAt: old?.createdAt ?? now }
+        const entry = {
+            userId,
+            reason: op.reason,
+            createdAt: old?.createdAt ?? now,
+            expiresAt: now + 365 * DAY,
+        }
         if (old) await ctx.db.patch(old._id, entry)
         else await ctx.db.insert("securityWatchlist", { serverId: identity.serverId, ...entry })
         return { duplicate: false, type: "watchlist", entry }

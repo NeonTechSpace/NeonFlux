@@ -12,6 +12,7 @@ import {
     type StaffClass,
 } from "@neonflux/contracts/moderation"
 import { ModerationActor } from "@neonflux/contracts/shared"
+import { normalizeAttachmentExtension, stripInvisible } from "@neonflux/contracts/security-guards"
 import { decode, fail, name } from "./validation.ts"
 
 export { LOCK_PERMISSIONS, SEND_MESSAGES }
@@ -27,6 +28,8 @@ export const CORRECTION_BATCH = 1024
 /** The patterns all of a server's automod rules hold together, and one rule holds, as Discord AutoMod allows */
 export const SERVER_PATTERNS = 2000
 const RULE_PATTERNS = 1000
+/** Maximum exempt roles allowed for new-member probation */
+export const PROBATION_EXEMPT_ROLE_LIMIT = 20
 /** Permission bits a lock owns, as every lock recovery stores them */
 export const lockMask = (row: { ownedPermissions?: string }) => BigInt(row.ownedPermissions!) & LOCK_PERMISSIONS
 /** A lock or close owns SendMessages and the thread bits the bot holds, since Fluxer lets a bot stop denying only permissions it holds */
@@ -103,12 +106,20 @@ export function privateRead(
         fail(403, "Private or staff channel required")
 }
 export function settingsPatch(current: ModerationSettings, value: unknown): ModerationSettings {
-    const { staffRoleIds, honeypotChannelIds, ...patch } = decode(ModerationSettingsPatch, value)
+    const { staffRoleIds, honeypotChannelIds, probationExemptRoleIds, ...patch } = decode(
+        ModerationSettingsPatch,
+        value,
+    )
     const next = structuredClone(current)
+    const dedupedProbationExempt =
+        probationExemptRoleIds !== undefined ? [...new Set(probationExemptRoleIds)] : undefined
+    if (dedupedProbationExempt && dedupedProbationExempt.length > PROBATION_EXEMPT_ROLE_LIMIT)
+        fail(400, `Probation can exempt at most ${PROBATION_EXEMPT_ROLE_LIMIT} roles`, "REFUSED")
     return {
         ...next,
         ...patch,
         ...(honeypotChannelIds ? { honeypotChannelIds: [...new Set(honeypotChannelIds)] } : {}),
+        ...(dedupedProbationExempt !== undefined ? { probationExemptRoleIds: dedupedProbationExempt } : {}),
         staffRoleIds: {
             ...next.staffRoleIds,
             ...Object.fromEntries(
@@ -117,9 +128,11 @@ export function settingsPatch(current: ModerationSettings, value: unknown): Mode
         },
     }
 }
+const patternKey = (pattern: string, type?: AutomodRule["type"]) =>
+    type === "attachments" ? normalizeAttachmentExtension(pattern) : pattern.trim().toLowerCase()
 export function rule(value: unknown): AutomodRule {
     const input = decode(AutomodRuleInput, value)
-    const patterns = [...new Set(input.patterns.map((p) => p.trim().toLowerCase()))]
+    const patterns = [...new Set(input.patterns.map((p) => patternKey(p, input.type)))]
     // A words pattern of only its * marks has no text to match, so it would never catch anything
     if (input.type === "words" && patterns.some((pattern) => pattern === "*" || pattern === "**"))
         fail(400, "A words pattern needs text besides its * marks", "REFUSED")
@@ -132,16 +145,15 @@ export function rule(value: unknown): AutomodRule {
         exemptRoleIds: [...new Set(input.exemptRoleIds)],
     }
 }
-const patternKey = (pattern: string) => pattern.trim().toLowerCase()
 /** A rule with a patch applied. Added patterns join the list, then removed ones leave it, so a list grows across commands without reading it first */
 export function rulePatch(current: AutomodRule, value: unknown) {
     const { addPatterns, removePatterns, ...patch } = decode(AutomodRulePatch, value)
     const next = { ...current, ...patch }
     if (addPatterns || removePatterns) {
-        const removed = new Set((removePatterns ?? []).map(patternKey))
-        next.patterns = [...new Set([...next.patterns, ...(addPatterns ?? [])].map(patternKey))].filter(
-            (pattern) => !removed.has(pattern),
-        )
+        const removed = new Set((removePatterns ?? []).map((p) => patternKey(p, current.type)))
+        next.patterns = [
+            ...new Set([...next.patterns, ...(addPatterns ?? [])].map((p) => patternKey(p, current.type))),
+        ].filter((pattern) => !removed.has(pattern))
         if (next.patterns.length > RULE_PATTERNS)
             fail(429, `An automod rule holds at most ${RULE_PATTERNS} patterns`, "REFUSED")
     }
@@ -154,8 +166,8 @@ const unspaced =
     /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]$/u
 /** Whether a character continues a word across an edge. The text's end, punctuation and characters of unspaced scripts never do */
 const joins = (character: string) => character !== "" && wordCharacter.test(character) && !unspaced.test(character)
-/** Text as words patterns compare it: Compatibility forms such as fullwidth letters folded, and lowercase */
-export const foldWords = (text: string) => text.normalize("NFKC").toLowerCase()
+/** Text as words patterns compare it: Invisible characters stripped, compatibility forms such as fullwidth letters folded, and lowercase */
+export const foldWords = (text: string) => stripInvisible(text).normalize("NFKC").toLowerCase()
 const before = (text: string, at: number) => {
     const code = text.charCodeAt(at - 1)
     return at >= 2 && code >= 0xdc00 && code <= 0xdfff ? text.slice(at - 2, at) : text.slice(at - 1, at)

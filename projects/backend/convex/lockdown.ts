@@ -9,10 +9,12 @@ import {
     LockdownWorkRequest,
     type LockdownChannelState,
     type LockdownDashboardOperation,
+    type LockdownFeatureToggle,
     type LockdownOrigin,
     type LockdownPlan,
     type LockdownRefusal,
     type LockdownResult,
+    type LockdownSettings,
     type LockdownStatus,
     type LockdownWorkOutcome,
     type LockdownWorkResult,
@@ -46,6 +48,14 @@ const RETRY_MS = 10000,
     WRITE_TRIES = 5
 
 const anyChannelLeft = (row: Pick<Doc<"lockdowns">, "counts">) => row.counts.queued + row.counts.writing > 0
+function requestedToggles(
+    settings: Pick<LockdownSettings, "pauseInvites" | "pauseMemberDms">,
+): LockdownFeatureToggle[] {
+    return [
+        ...(settings.pauseInvites ? (["INVITES_DISABLED"] as const) : []),
+        ...(settings.pauseMemberDms ? (["MEMBER_DMS_DISABLED"] as const) : []),
+    ]
+}
 
 /** Admits the record of a finished lockdown */
 async function closingFields(ctx: MutationCtx, row: Doc<"lockdowns">) {
@@ -59,9 +69,9 @@ async function closingFields(ctx: MutationCtx, row: Doc<"lockdowns">) {
         }),
     }
 }
-/** The next state once no channel is queued or being written */
+/** The next state once no channel is queued or being written and no guild feature toggle step is pending */
 async function settled(ctx: MutationCtx, row: Doc<"lockdowns">): Promise<{ ended?: boolean; admitted?: boolean }> {
-    if (anyChannelLeft(row)) return {}
+    if (anyChannelLeft(row) || row.togglePhase !== undefined) return {}
     if (row.state === "locking") {
         await ctx.db.patch(row._id, { state: "active" })
         return {}
@@ -97,7 +107,9 @@ async function startLockdown(
     }
     if (current?.state === "restoring") return { refused: "restoring" as const }
     if (current && current.counts.failed + current.counts.uncertain > 0) return { refused: "unrestored" as const }
-    const exempt = new Set(publicLockdownSettings(await readLockdownSettings(ctx, serverId)).exemptChannelIds)
+    const settings = publicLockdownSettings(await readLockdownSettings(ctx, serverId))
+    const exempt = new Set(settings.exemptChannelIds)
+    const togglePhase = requestedToggles(settings).length ? ("lock" as const) : undefined
     for (const state of ["locked", "skipped", "restored", "failed", "uncertain", "queued", "writing"] as const)
         for (const row of await lockdownChannelsIn(ctx, serverId, state).take(LOCKDOWN_CHANNEL_LIMIT))
             await ctx.db.delete(row._id)
@@ -121,13 +133,14 @@ async function startLockdown(
     }
     const fields = {
         serverId,
-        state: counts.queued ? ("locking" as const) : ("active" as const),
+        state: counts.queued || togglePhase ? ("locking" as const) : ("active" as const),
         origin: start.origin,
         reason: start.reason,
         ...(start.actorId ? { startedBy: start.actorId } : {}),
         startedAt: now,
         counts,
         notesDue: ["started" as const],
+        ...(togglePhase ? { togglePhase } : {}),
     }
     if (current) await ctx.db.replace(current._id, fields)
     else await ctx.db.insert("lockdowns", fields)
@@ -178,14 +191,23 @@ async function endLockdown(ctx: MutationCtx, serverId: string, end: { actorId: s
     await move("locked", "queued", true)
     await move("failed", "queued", true)
     await move("uncertain", "queued", true)
-    const next = {
-        ...current,
+    const togglePhase = current.pausedToggles?.length ? ("restore" as const) : undefined
+    const { togglePhase: _previousTogglePhase, ...currentBase } = current
+    const next: Doc<"lockdowns"> = {
+        ...currentBase,
         counts,
         state: "restoring" as const,
         endedBy: end.actorId,
         endReason: end.reason,
+        ...(togglePhase ? { togglePhase } : {}),
     }
-    await ctx.db.patch(current._id, { counts, state: "restoring", endedBy: end.actorId, endReason: end.reason })
+    await ctx.db.patch(current._id, {
+        counts,
+        state: "restoring",
+        endedBy: end.actorId,
+        endReason: end.reason,
+        togglePhase,
+    })
     return settled(ctx, next)
 }
 
@@ -225,6 +247,16 @@ export async function applyLockdownManagement(
     } else if (op.type === "stages") {
         const row = await readLockdownSettings(ctx, serverId)
         const fields = { endLiveStages: op.enabled, updatedAt: Date.now(), updatedBy: actorId }
+        if (row) await ctx.db.patch(row._id, fields)
+        else await ctx.db.insert("lockdownSettings", { serverId, exemptChannelIds: [], ...fields })
+    } else if (op.type === "toggles") {
+        const row = await readLockdownSettings(ctx, serverId)
+        const fields = {
+            ...(op.pauseInvites !== undefined ? { pauseInvites: op.pauseInvites } : {}),
+            ...(op.pauseMemberDms !== undefined ? { pauseMemberDms: op.pauseMemberDms } : {}),
+            updatedAt: Date.now(),
+            updatedBy: actorId,
+        }
         if (row) await ctx.db.patch(row._id, fields)
         else await ctx.db.insert("lockdownSettings", { serverId, exemptChannelIds: [], ...fields })
     }
@@ -371,10 +403,31 @@ export const work = serviceMutation({
             return { rows: rows.map(workRow), notes: [] }
         }
         let rows: LockdownWorkRow[] = []
+        let togglePhase = lockdown.togglePhase
+        let pausedToggles = lockdown.pausedToggles
+        let toggleChanged = false
+        let toggleAction: LockdownWorkResult["toggleAction"]
         if (input.type === "report") {
             for (const { channelId, outcome } of input.rows) {
                 const row = await readLockdownChannel(ctx, serverId, channelId)
                 if (row && (row.state === "writing" || row.state === "uncertain")) await update(row, outcome)
+            }
+        } else if (input.type === "toggles") {
+            const applied = [...new Set(input.applied)]
+            if (input.phase === "lock") {
+                if (lockdown.togglePhase === "lock") {
+                    pausedToggles = applied.length ? applied : undefined
+                    togglePhase = undefined
+                    toggleChanged = true
+                } else if (lockdown.state === "restoring" && applied.length) {
+                    pausedToggles = applied
+                    togglePhase = "restore"
+                    toggleChanged = true
+                }
+            } else if (input.phase === "restore" && lockdown.togglePhase === "restore") {
+                pausedToggles = undefined
+                togglePhase = undefined
+                toggleChanged = true
             }
         } else {
             const expired = await ctx.db
@@ -395,9 +448,35 @@ export const work = serviceMutation({
                 counts = movedCounts(counts, "queued", "writing")
             }
             rows = due.map(workRow)
+            if (togglePhase === "lock") {
+                const toggles = requestedToggles(publicLockdownSettings(await readLockdownSettings(ctx, serverId)))
+                if (toggles.length) toggleAction = { phase: "lock", toggles }
+                else {
+                    togglePhase = undefined
+                    toggleChanged = true
+                }
+            } else if (togglePhase === "restore") {
+                if (pausedToggles?.length) toggleAction = { phase: "restore", toggles: pausedToggles }
+                else {
+                    togglePhase = undefined
+                    toggleChanged = true
+                }
+            }
         }
-        if (counts !== lockdown.counts) await ctx.db.patch(lockdown._id, { counts })
-        const { admitted } = await settled(ctx, { ...lockdown, counts })
+        if (counts !== lockdown.counts || toggleChanged) {
+            await ctx.db.patch(lockdown._id, {
+                ...(counts !== lockdown.counts ? { counts } : {}),
+                ...(toggleChanged ? { pausedToggles, togglePhase } : {}),
+            })
+        }
+        const { pausedToggles: _prevPaused, togglePhase: _prevPhase, ...lockdownBase } = lockdown
+        const nextLockdown: Doc<"lockdowns"> = {
+            ...lockdownBase,
+            counts,
+            ...(pausedToggles ? { pausedToggles } : {}),
+            ...(togglePhase ? { togglePhase } : {}),
+        }
+        const { admitted } = await settled(ctx, nextLockdown)
         const endLiveStages =
             input.type === "claim" &&
             rows.some((row) => row.phase === "lock") &&
@@ -407,6 +486,7 @@ export const work = serviceMutation({
             notes: await takeNotes(ctx, serverId),
             ...(admitted ? { admitted } : {}),
             ...(endLiveStages ? { endLiveStages: true } : {}),
+            ...(toggleAction ? { toggleAction } : {}),
         }
     },
 })

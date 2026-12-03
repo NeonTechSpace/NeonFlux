@@ -13,9 +13,13 @@ export const LOCKDOWN_WORK_BATCH = 20
 export const LOCKDOWN_PROBLEM_LIMIT = 10
 const Bits = PermissionOverwriteSnapshot.fields.allow
 
+export const LockdownFeatureToggle = Schema.Literals(["INVITES_DISABLED", "MEMBER_DMS_DISABLED"])
+export type LockdownFeatureToggle = typeof LockdownFeatureToggle.Type
 export const LockdownSettings = Schema.Struct({
     exemptChannelIds: Ids(LOCKDOWN_CHANNEL_LIMIT),
     endLiveStages: Schema.optionalKey(Schema.Boolean),
+    pauseInvites: Schema.optionalKey(Schema.Boolean),
+    pauseMemberDms: Schema.optionalKey(Schema.Boolean),
 })
 export type LockdownSettings = typeof LockdownSettings.Type
 
@@ -89,6 +93,7 @@ export const LockdownView = Schema.Struct({
     endedAt: Schema.optionalKey(Millis),
     counts: LockdownCounts,
     problems: List(LockdownProblem, 2 * LOCKDOWN_PROBLEM_LIMIT),
+    pausedToggles: Schema.optionalKey(List(LockdownFeatureToggle, 2)),
 })
 export type LockdownView = typeof LockdownView.Type
 export const LockdownStatus = Schema.Struct({ settings: LockdownSettings, lockdown: Schema.NullOr(LockdownView) })
@@ -98,11 +103,17 @@ const on = Schema.Struct({ type: Schema.Literal("on"), reason: Schema.optionalKe
 const off = Schema.Struct({ type: Schema.Literal("off"), reason: Schema.optionalKey(Text(512)) })
 const exempt = Schema.Struct({ type: Schema.Literal("exempt"), channelId: Id, exempt: Schema.Boolean })
 const stages = Schema.Struct({ type: Schema.Literal("stages"), enabled: Schema.Boolean })
+const toggles = Schema.Struct({
+    type: Schema.Literal("toggles"),
+    pauseInvites: Schema.optionalKey(Schema.Boolean),
+    pauseMemberDms: Schema.optionalKey(Schema.Boolean),
+}).check(Schema.makeFilter((value) => value.pauseInvites !== undefined || value.pauseMemberDms !== undefined))
 export const LockdownOperation = Schema.Union([
     Schema.Struct({ ...on.fields, plan: LockdownPlan }),
     off,
     exempt,
     stages,
+    toggles,
 ])
 export type LockdownOperation = typeof LockdownOperation.Type
 /**
@@ -114,6 +125,7 @@ export const LockdownDashboardOperation = Schema.Union([
     off,
     exempt,
     stages,
+    toggles,
     Schema.Struct({ type: Schema.Literal("exempt-set"), channelIds: Ids(LOCKDOWN_CHANNEL_LIMIT) }),
     Schema.Struct({ type: Schema.Literal("settle") }),
 ])
@@ -185,6 +197,12 @@ export const LockdownWorkRequest = Schema.Union([
         ),
     }),
     Schema.Struct({ serverId: Id, type: Schema.Literal("problems") }),
+    Schema.Struct({
+        serverId: Id,
+        type: Schema.Literal("toggles"),
+        phase: LockdownPhase,
+        applied: List(LockdownFeatureToggle, 2),
+    }),
 ])
 export type LockdownWorkRequest = typeof LockdownWorkRequest.Type
 /** A staff log note the worker owes for a lockdown's start or end. The backend hands each out once */
@@ -201,5 +219,11 @@ export const LockdownWorkResult = Schema.Struct({
     notes: List(LockdownNote, 2),
     admitted: Schema.optionalKey(Schema.Boolean),
     endLiveStages: Schema.optionalKey(Schema.Boolean),
+    toggleAction: Schema.optionalKey(
+        Schema.Struct({
+            phase: LockdownPhase,
+            toggles: List(LockdownFeatureToggle, 2).check(Schema.isMinLength(1)),
+        }),
+    ),
 })
 export type LockdownWorkResult = typeof LockdownWorkResult.Type

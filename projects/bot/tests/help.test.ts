@@ -437,10 +437,10 @@ test("help all lists a command's remaining forms ten at a time with next, also f
                     "There is no next page to show. Send ?auto help all to start the list again",
                 ])
                 // Ten forms fill one page, so the page offers no next
-                assert.equal(safetyHelpAll.security.length, 10)
-                assert.deepEqual(yield* say("?security help all"), [prefixed(safetyHelpAll.security)])
-                assert.deepEqual(yield* say("?security help all next"), [
-                    "There is no next page to show. Send ?security help all to start the list again",
+                assert.equal(scheduleHelpAll.length, 10)
+                assert.deepEqual(yield* say("?publish schedule help all"), [prefixed(scheduleHelpAll)])
+                assert.deepEqual(yield* say("?publish schedule help all next"), [
+                    "There is no next page to show. Send ?publish schedule help all to start the list again",
                 ])
                 assert.ok(publishingHelpAll.length > 10 && publishingHelpAll.length <= 20)
                 assert.deepEqual(yield* say("?publish help all"), [

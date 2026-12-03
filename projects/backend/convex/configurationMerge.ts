@@ -76,6 +76,7 @@ export async function isDirectCommitEligible(
                     patch.staffRoleIds === undefined &&
                     patch.logChannelId === undefined &&
                     patch.honeypotChannelIds === undefined &&
+                    patch.probationExemptRoleIds === undefined &&
                     patch.defcon === undefined
                 )
             return true

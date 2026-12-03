@@ -1,5 +1,6 @@
 import {
     LOCKDOWN_PROBLEM_LIMIT,
+    type LockdownFeatureToggle,
     type LockdownPlan,
     type LockdownStatus,
     type LockdownView,
@@ -48,15 +49,23 @@ const stateText: Record<LockdownView["state"], string> = {
     restoring: "Being lifted, still restoring channels",
     ended: "Off",
 }
+const toggleNames: Record<LockdownFeatureToggle, string> = {
+    INVITES_DISABLED: "Invites",
+    MEMBER_DMS_DISABLED: "Member DMs",
+}
 /** The status card: The state first, then counts and at most 10 problem channels */
 export function lockdownCard(status: LockdownStatus, prefix: string): Card {
     const row = status.lockdown,
         exempt = status.settings.exemptChannelIds.length,
-        endLiveStages = Boolean(status.settings.endLiveStages)
+        endLiveStages = Boolean(status.settings.endLiveStages),
+        pauseInvites = Boolean(status.settings.pauseInvites),
+        pauseMemberDms = Boolean(status.settings.pauseMemberDms)
     if (!row) {
         const fields = [
             ...(exempt ? [["Exempt", String(exempt)] as const] : []),
             ...(endLiveStages ? [["Live stages", "End when locked"] as const] : []),
+            ...(pauseInvites ? [["Invites", "Pause when locked"] as const] : []),
+            ...(pauseMemberDms ? [["Member DMs", "Pause when locked"] as const] : []),
         ]
         return {
             title: "Lockdown",
@@ -74,6 +83,7 @@ export function lockdownCard(status: LockdownStatus, prefix: string): Card {
                 `${format.channelMention(problem.channelId)}: ${problem.state === "uncertain" ? "Uncertain" : "Failed"}`,
         )
     const on = row.state === "locking" || row.state === "active"
+    const paused = row.pausedToggles?.map((toggle) => toggleNames[toggle]) ?? []
     return {
         title: "Lockdown",
         description: stateText[row.state],
@@ -85,6 +95,7 @@ export function lockdownCard(status: LockdownStatus, prefix: string): Card {
             ...(c.restored ? [["Restored", String(c.restored)] as const] : []),
             ...(c.failed ? [["Failed", String(c.failed)] as const] : []),
             ...(c.uncertain ? [["Uncertain", String(c.uncertain)] as const] : []),
+            ...(paused.length ? [["Paused", paused.join(", ")] as const] : []),
             ...(problems.length ? [["Problems", problems.join("\n")] as const] : []),
         ],
         note: c.failed
@@ -208,6 +219,23 @@ export function handleLockdownCommand(
                 command.enabled
                     ? "A lockdown now ends live stages in stage channels it locks and disconnects everyone in them. NeonFlux needs Manage channels, Mute members and Move members on those channels"
                     : "A lockdown no longer ends live stages in stage channels it locks",
+            )
+            return
+        }
+        if (command.type === "toggles") {
+            yield* manage({
+                type: "toggles",
+                ...(command.pauseInvites !== undefined ? { pauseInvites: command.pauseInvites } : {}),
+                ...(command.pauseMemberDms !== undefined ? { pauseMemberDms: command.pauseMemberDms } : {}),
+            })
+            yield* reply(
+                command.pauseInvites !== undefined
+                    ? command.pauseInvites
+                        ? "A lockdown now pauses server invites while active. NeonFlux needs Manage server for this"
+                        : "A lockdown no longer pauses server invites"
+                    : command.pauseMemberDms
+                      ? "A lockdown now pauses member DMs while active. NeonFlux needs Manage server for this"
+                      : "A lockdown no longer pauses member DMs",
             )
             return
         }

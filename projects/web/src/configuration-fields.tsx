@@ -100,7 +100,8 @@ function ListField({
     maxLength,
     ids = false,
     paste = false,
-}: Field & { max: number; maxLength: number; ids?: boolean; paste?: boolean }) {
+    placeholder,
+}: Field & { max: number; maxLength: number; ids?: boolean; paste?: boolean; placeholder?: string | undefined }) {
     const rows = JSON.parse(value || "[]") as string[],
         name = lowerFirst(label)
     const change = (next: string[]) => onChange(JSON.stringify(next))
@@ -115,6 +116,7 @@ function ListField({
                             required
                             maxLength={maxLength}
                             inputMode={ids ? "numeric" : undefined}
+                            placeholder={placeholder}
                             value={row}
                             disabled={disabled}
                             onChange={(event) =>
@@ -149,6 +151,7 @@ function ListField({
                     maxLength={maxLength}
                     ids={ids}
                     disabled={disabled}
+                    placeholder={placeholder}
                     onChange={change}
                 />
             )}
@@ -174,6 +177,7 @@ function PasteRows({
     maxLength,
     ids = false,
     disabled,
+    placeholder,
     onChange,
 }: {
     label: string
@@ -182,6 +186,7 @@ function PasteRows({
     maxLength: number
     ids?: boolean
     disabled?: boolean | undefined
+    placeholder?: string | undefined
     onChange: (next: string[]) => void
 }) {
     const [text, setText] = useState(""),
@@ -211,7 +216,13 @@ function PasteRows({
         <div className="paste-rows">
             <label>
                 Add several {name}, {ids ? "apart or split by commas or lines" : "one per line"}
-                <textarea value={text} rows={4} disabled={disabled} onChange={(event) => setText(event.target.value)} />
+                <textarea
+                    value={text}
+                    rows={4}
+                    placeholder={placeholder}
+                    disabled={disabled}
+                    onChange={(event) => setText(event.target.value)}
+                />
             </label>
             <div className="paste-rows-actions">
                 <button
@@ -243,7 +254,9 @@ function PasteRows({
 export function IdList(props: Field & { max: number }) {
     return <ListField {...props} maxLength={19} ids paste />
 }
-export function StringList(props: Field & { max: number; maxLength: number; paste?: boolean }) {
+export function StringList(
+    props: Field & { max: number; maxLength: number; paste?: boolean; placeholder?: string | undefined },
+) {
     return <ListField {...props} />
 }
 

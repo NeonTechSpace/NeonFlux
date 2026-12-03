@@ -154,6 +154,10 @@ export function VerificationChallenge({ token, userName }: { token: string; user
                     setFinal(body.error)
                     return
                 }
+                if (response.status === 429 && body.error) {
+                    setError(body.error)
+                    return
+                }
                 throw new Error()
             }
             const next = (await response.json()) as VerificationPageView
@@ -258,6 +262,20 @@ export function VerificationChallenge({ token, userName }: { token: string; user
                         You get {attemptsText(view.attemptsRemaining)} and {solveSeconds} seconds once you start. If
                         motion is uncomfortable, request staff assistance below
                     </p>
+                    <aside className="verification-privacy" aria-label="Verification privacy notice">
+                        <p>
+                            Verification uses{" "}
+                            <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noreferrer">
+                                Cloudflare Turnstile
+                            </a>{" "}
+                            to check a one-time challenge token for this server only. NeonFlux saves no raw IP address
+                            and keeps no cross-server profile
+                        </p>
+                        <p>
+                            Prefer human review? Ask server staff to run <code>!verify review</code> in the server. Send{" "}
+                            <code>!mydata</code> in a DM to NeonFlux to export or delete your member data
+                        </p>
+                    </aside>
                     {view.turnstileSiteKey ? (
                         <Turnstile
                             siteKey={view.turnstileSiteKey}

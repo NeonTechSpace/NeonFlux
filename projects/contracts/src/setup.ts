@@ -90,6 +90,7 @@ export const SetupProblem = Schema.Union([
         kind: Schema.Literal("verification-bypass"),
         features: List(DashboardOverviewSection, 20).check(Schema.isMinLength(1)),
     }),
+    Schema.Struct({ kind: Schema.Literal("security-log-public"), channel: role }),
 ])
 export type SetupProblem = typeof SetupProblem.Type
 export const SetupStatusRequest = Schema.Struct({ serverId: Id })
@@ -110,6 +111,8 @@ export const SetupStatus = Schema.Struct({
     alertActions: Schema.optionalKey(Schema.mutable(Schema.Array(AlertAction))),
     /** Bot-only staff rights, while they are on, so the safety audit reads what roles hold through NeonFlux */
     rights: Schema.optionalKey(RightsSettings),
+    /** Channels currently receiving security or invite logs, checked for public readability by the safety audit */
+    securityLogChannelIds: Schema.optionalKey(List(Id, 20)),
 })
 export type SetupStatus = typeof SetupStatus.Type
 export const SetupReadyRequest = Schema.Struct({ serverId: Id })

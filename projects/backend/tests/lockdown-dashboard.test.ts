@@ -112,8 +112,17 @@ test("The website starts and lifts a lockdown with the plan the bot read, and sa
     const list = await d.queue({ type: "exempt-set", channelIds: ["31", "32", "31"] })
     assert.equal((await d.execute(list)).job.state, "applied")
     assert.deepEqual(
-        ((await d.snapshot()).data as { settings: { exemptChannelIds: string[]; endLiveStages: boolean } }).settings,
-        { exemptChannelIds: ["31", "32"], endLiveStages: false },
+        (
+            (await d.snapshot()).data as {
+                settings: {
+                    exemptChannelIds: string[]
+                    endLiveStages: boolean
+                    pauseInvites: boolean
+                    pauseMemberDms: boolean
+                }
+            }
+        ).settings,
+        { exemptChannelIds: ["31", "32"], endLiveStages: false, pauseInvites: false, pauseMemberDms: false },
     )
     const stages = await d.queue({ type: "stages", enabled: true })
     assert.equal((await d.execute(stages)).job.state, "applied")

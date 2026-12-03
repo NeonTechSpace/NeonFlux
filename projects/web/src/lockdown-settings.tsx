@@ -1,5 +1,5 @@
 import { LOCKDOWN_CHANNEL_LIMIT } from "@neonflux/contracts/lockdown"
-import type { LockdownView } from "@neonflux/contracts/lockdown"
+import type { LockdownFeatureToggle, LockdownView } from "@neonflux/contracts/lockdown"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { confirmValue } from "./configuration-values"
@@ -11,6 +11,10 @@ const stateText: Record<LockdownView["state"], string> = {
     active: "On",
     restoring: "Being lifted, still restoring channels",
     ended: "Off",
+}
+const toggleLabels: Record<LockdownFeatureToggle, string> = {
+    INVITES_DISABLED: "Server invites paused",
+    MEMBER_DMS_DISABLED: "Member DMs paused",
 }
 
 export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
@@ -49,6 +53,9 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                         <li>Restored: {row.counts.restored}</li>
                         <li>Failed: {row.counts.failed}</li>
                         <li>Uncertain: {row.counts.uncertain}</li>
+                        {row.state !== "ended" && row.pausedToggles && row.pausedToggles.length > 0 && (
+                            <li>Active pauses: {row.pausedToggles.map((toggle) => toggleLabels[toggle]).join(", ")}</li>
+                        )}
                         {row.problems.slice(0, 10).map((problem) => (
                             <li key={problem.channelId}>
                                 {nameOf(problem.channelId)}: {problem.state === "failed" ? "Failed" : "Uncertain"}
@@ -129,6 +136,47 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     fields={() => null}
                 />
             )}
+            <ConfigForm<"lockdown">
+                {...common}
+                draftKey="toggles"
+                title="Server pauses during lockdown"
+                description="When on, starting a lockdown also pauses server invites or member DMs and restores them when the lockdown ends. Needs Manage Server"
+                submitLabel="Save server pauses"
+                snapshot={{
+                    revision,
+                    values: {
+                        pauseInvites: Boolean(data.settings.pauseInvites),
+                        pauseMemberDms: Boolean(data.settings.pauseMemberDms),
+                    },
+                }}
+                operation={(values) => ({
+                    type: "toggles",
+                    pauseInvites: Boolean(values.pauseInvites),
+                    pauseMemberDms: Boolean(values.pauseMemberDms),
+                })}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.pauseInvites)}
+                                disabled={disabled}
+                                onChange={(event) => edit("pauseInvites", event.target.checked)}
+                            />
+                            Pause invites during lockdown
+                        </label>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.pauseMemberDms)}
+                                disabled={disabled}
+                                onChange={(event) => edit("pauseMemberDms", event.target.checked)}
+                            />
+                            Pause member DMs during lockdown
+                        </label>
+                    </>
+                )}
+            />
             <ConfigForm<"lockdown">
                 {...common}
                 draftKey="stages"

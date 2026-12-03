@@ -1117,3 +1117,83 @@ test("While anti-nuke is on, health safety names the dangerous roles that rank a
         ),
     )
 })
+
+test("health safety flags public security log channels and ignores staff-only ones", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const publicId = "8801"
+                const memberVisibleId = "8802"
+                const privateId = "8803"
+                const store: SetupStore = {
+                    status: () =>
+                        Effect.succeed({
+                            sections: [{ id: "logs", state: "on" }],
+                            managedRoles: [],
+                            staffRoleIds: { moderation: [], cases: [], automod: [], security: [], appeals: [] },
+                            threadFeatures: [],
+                            securityLogChannelIds: [publicId, memberVisibleId, privateId],
+                        }),
+                    ready: () => Effect.succeed({ queued: false }),
+                    record: () => Effect.succeed({ recorded: true }),
+                    recovery: (serverId) => Effect.succeed({ serverId, truncated: false, entries: [] }),
+                }
+                const { bot, p, say } = yield* setupBot(store, { everyonePermissions: Permissions.ViewChannel })
+                const guildId = bot.fixtures.ids.guild
+                bot.rest.respond("GET /guilds/:id/channels", {
+                    body: [
+                        bot.fixtures.channel({
+                            id: publicId,
+                            name: "security-public",
+                            permission_overwrites: [],
+                        }),
+                        bot.fixtures.channel({
+                            id: memberVisibleId,
+                            name: "security-members",
+                            permission_overwrites: [
+                                {
+                                    id: guildId,
+                                    type: 0,
+                                    allow: "0",
+                                    deny: Permissions.ViewChannel.toString(),
+                                },
+                                {
+                                    id: p.targetRole.id,
+                                    type: 0,
+                                    allow: Permissions.ViewChannel.toString(),
+                                    deny: "0",
+                                },
+                            ],
+                        }),
+                        bot.fixtures.channel({
+                            id: privateId,
+                            name: "security-staff",
+                            permission_overwrites: [
+                                {
+                                    id: guildId,
+                                    type: 0,
+                                    allow: "0",
+                                    deny: Permissions.ViewChannel.toString(),
+                                },
+                            ],
+                        }),
+                    ],
+                })
+                const [safety] = yield* say("!health safety")
+                assert.match(
+                    safety!,
+                    new RegExp(`Security logs go to <#${publicId}>, which non-staff members can view`),
+                )
+                assert.match(
+                    safety!,
+                    new RegExp(`Security logs go to <#${memberVisibleId}>, which non-staff members can view`),
+                )
+                assert.equal(safety!.includes(`<#${privateId}>`), false)
+                assert.match(
+                    problemText({ kind: "security-log-public", channel: { id: publicId, name: "security-public" } }),
+                    new RegExp(`^Safety: Security logs go to <#${publicId}>`),
+                )
+            }),
+        ),
+    )
+})

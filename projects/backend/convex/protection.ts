@@ -1,20 +1,27 @@
 import { v } from "convex/values"
+import { JAIL_RECORD_LIMIT } from "@neonflux/contracts/jail"
 import {
     ModerationEvaluateRequest,
     ModerationJoinRequest,
+    altGuardSettings,
+    probationSettings,
     type AutomodRule,
     type ModerationEvaluateResult,
     type ModerationJoinResult,
 } from "@neonflux/contracts/moderation"
+import { matchesAttachmentRule, stripInvisible } from "@neonflux/contracts/security-guards"
 import { serviceMutation } from "./serviceGuard.ts"
 import { reserveAction } from "./moderationActions.ts"
 import { domains, domainMatches, foldWords, gateFor, wordMatches } from "./moderationDomain.ts"
 import { deceptiveLink, protectedDomains } from "./moderationLinks.ts"
 import { config, readSettings, receipt, state } from "./moderationStore.ts"
+import { jailedRows, publicJailSettings, readJailRecord, readJailSettings } from "./jailStore.ts"
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { decode, fresh, listsChannel } from "./validation.ts"
 import { recordAudit } from "./auditLog.ts"
+
+const PROBATION_INVITE = /(?:fluxer\.gg|discord\.gg|discord\.com\/invite|discordapp\.com\/invite)\/[^\s<>]+/i
 
 const byPriority = (a: AutomodRule, b: AutomodRule) =>
     b.priority - a.priority || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
@@ -79,6 +86,8 @@ export const evaluate = serviceMutation({
         const userMentions = [...new Set(input.mentionedUserIds)]
         const roleMentions = input.mentionedRoleIds === null ? null : [...new Set(input.mentionedRoleIds)]
         const everyone = input.mentionedEveryone
+        const massMention = everyone === true || input.mentionedHere === true
+        const attachments = input.attachments ?? []
         const targetIsStaff = input.targetIsStaff
         const current = await state(ctx, serverId)
         const settings = config(current)
@@ -133,8 +142,16 @@ export const evaluate = serviceMutation({
                       .take(101)
               ).map((row) => row.rule as AutomodRule)
             : []
-        const mentions = userMentions.length + (roleMentions?.length ?? 0) + (everyone ? 1 : 0)
+        const mentions = userMentions.length + (roleMentions?.length ?? 0) + (massMention ? 1 : 0)
         const links = domains(content).length
+        const raidHashes = [
+            ...new Set([
+                ...(content.trim().length > 0 ? [hash] : []),
+                ...attachments
+                    .map((attachment) => attachment.contentHash?.trim())
+                    .filter((value): value is string => Boolean(value)),
+            ]),
+        ]
         if (input.event === "create" && settings.automodEnabled) {
             const where = {
                 serverId,
@@ -146,12 +163,15 @@ export const evaluate = serviceMutation({
             }
             // Window rows are stored only while at least one enabled rule actually counts that window kind
             const counted = (type: AutomodRule["type"]) => rules.some((r) => r.enabled && r.type === type)
-            if (counted("spam") || counted("repeat"))
+            if (counted("spam") || counted("repeat") || counted("channel-burst"))
                 await ctx.db.insert("automodWindows", { ...where, kind: "message", contentHash: hash })
             if (mentions && counted("mention-rate"))
                 await ctx.db.insert("automodWindows", { ...where, kind: "mention", count: mentions })
             if (links && counted("link-rate"))
                 await ctx.db.insert("automodWindows", { ...where, kind: "link", count: links })
+            if (raidHashes.length && counted("raid-wave"))
+                for (const raidHash of raidHashes)
+                    await ctx.db.insert("automodWindows", { ...where, kind: "raid", contentHash: raidHash })
         }
         // Evaluates rate rules with bounded reads and zero cross-rule starvation. Channel-scoped rules (up to 8 channels)
         // read their channel and parent-thread indexes directly; unscoped or content-hash rules share one cached bounded scan
@@ -241,6 +261,57 @@ export const evaluate = serviceMutation({
             }
             return false
         }
+        const channelBurstReaches = async (candidate: AutomodRule) => {
+            const since = now - candidate.windowSeconds * 1000
+            const channels = new Set<string>()
+            for (const w of await readSharedWindows("message", false)) {
+                if (w.timestamp < since) break
+                if (
+                    w.kind === "message" &&
+                    w.channelId !== undefined &&
+                    (!candidate.channelIds.length ||
+                        listsChannel(candidate.channelIds, w.channelId, w.parentChannelId)) &&
+                    !listsChannel(candidate.exemptChannelIds, w.channelId, w.parentChannelId)
+                ) {
+                    channels.add(w.channelId)
+                    if (channels.size >= candidate.threshold) return true
+                }
+            }
+            return false
+        }
+        const raidWindowCache = new Map<string, Promise<Doc<"automodWindows">[]>>()
+        const readRaidWindows = (targetHash: string) => {
+            let pending = raidWindowCache.get(targetHash)
+            if (!pending) {
+                pending = ctx.db
+                    .query("automodWindows")
+                    .withIndex("by_server_hash_time", (q) => q.eq("serverId", serverId).eq("contentHash", targetHash))
+                    .order("desc")
+                    .take(MAX_SHARED_WINDOW_SCAN)
+                raidWindowCache.set(targetHash, pending)
+            }
+            return pending
+        }
+        const raidWaveReaches = async (candidate: AutomodRule) => {
+            if (!raidHashes.length) return false
+            const since = now - candidate.windowSeconds * 1000
+            for (const targetHash of raidHashes) {
+                const users = new Set<string>()
+                for (const w of await readRaidWindows(targetHash)) {
+                    if (w.timestamp < since) break
+                    if (w.kind !== "raid") continue
+                    if (
+                        candidate.channelIds.length > 0 &&
+                        !listsChannel(candidate.channelIds, w.channelId, w.parentChannelId)
+                    )
+                        continue
+                    if (listsChannel(candidate.exemptChannelIds, w.channelId, w.parentChannelId)) continue
+                    users.add(w.userId)
+                    if (users.size >= candidate.threshold) return true
+                }
+            }
+            return false
+        }
         const candidates = rules
             .filter(
                 (r) =>
@@ -258,14 +329,20 @@ export const evaluate = serviceMutation({
                     ? created && (await reaches(candidate, "message"))
                     : candidate.type === "repeat"
                       ? created && (await reaches(candidate, "message", true))
-                      : candidate.type === "mention-rate"
-                        ? created && mentions > 0 && (await reaches(candidate, "mention"))
-                        : candidate.type === "link-rate"
-                          ? created && links > 0 && (await reaches(candidate, "link"))
-                          : candidate.type === "mentions"
-                            ? everyone === true ||
-                              userMentions.length + (roleMentions?.length ?? 0) >= candidate.threshold
-                            : contentMatches(candidate, content)
+                      : candidate.type === "channel-burst"
+                        ? created && (await channelBurstReaches(candidate))
+                        : candidate.type === "raid-wave"
+                          ? created && (await raidWaveReaches(candidate))
+                          : candidate.type === "attachments"
+                            ? matchesAttachmentRule(attachments, candidate.patterns, candidate.domainMode)
+                            : candidate.type === "mention-rate"
+                              ? created && mentions > 0 && (await reaches(candidate, "mention"))
+                              : candidate.type === "link-rate"
+                                ? created && links > 0 && (await reaches(candidate, "link"))
+                                : candidate.type === "mentions"
+                                  ? massMention ||
+                                    userMentions.length + (roleMentions?.length ?? 0) >= candidate.threshold
+                                  : contentMatches(candidate, content)
             if (hits) {
                 selected = candidate
                 break
@@ -279,15 +356,45 @@ export const evaluate = serviceMutation({
             listsChannel(settings.honeypotChannelIds, channelId, parentChannelId) &&
             // A dry-run honeypot never replaces a matching automod rule that enforces
             (settings.securityMode === "enforce" || !selected || settings.automodMode !== "enforce")
-        if (!honeypot && !selected) return answer({ duplicate: false, blocked: false })
-        const enforce = honeypot ? settings.securityMode === "enforce" : settings.automodMode === "enforce"
+        const probation = probationSettings(settings)
+        const probationTriggers: string[] = []
+        if (
+            !honeypot &&
+            !author &&
+            settings.securityEnabled &&
+            probation.probationEnabled &&
+            input.joinedAt !== undefined &&
+            now - input.joinedAt < probation.probationMinutes * 60000 &&
+            !probation.probationExemptRoleIds.some((id) => roleIds.includes(id))
+        ) {
+            const cleanContent = stripInvisible(content)
+            if (probation.probationBlockInvites && PROBATION_INVITE.test(cleanContent))
+                probationTriggers.push("invite link")
+            if (probation.probationBlockLinks && domains(cleanContent).length > 0 && !probationTriggers.length)
+                probationTriggers.push("link")
+            if (probation.probationBlockAttachments && attachments.length > 0) probationTriggers.push("attachment")
+            if (probation.probationBlockForwards && input.hasForward === true)
+                probationTriggers.push("forwarded message")
+        }
+        const probationHit =
+            probationTriggers.length > 0 &&
+            (settings.securityMode === "enforce" ? !selected || settings.automodMode !== "enforce" : !selected)
+        if (!honeypot && !probationHit && !selected) return answer({ duplicate: false, blocked: false })
+        const securityTrigger = honeypot || probationHit
+        const enforce = securityTrigger ? settings.securityMode === "enforce" : settings.automodMode === "enforce"
         // A webhook or bot has no member to warn or time out, so a warning only logs and a timeout deletes the message
         const desired = honeypot
             ? "quarantine"
-            : author
-              ? ({ log: "log", warn: "log", delete: "delete", timeout: "delete" } as const)[selected!.action]
-              : selected!.action
-        const durationSeconds = honeypot ? 900 : selected!.durationSeconds
+            : probationHit
+              ? probation.probationAction
+              : author
+                ? ({ log: "log", warn: "log", delete: "delete", timeout: "delete" } as const)[selected!.action]
+                : selected!.action
+        const durationSeconds = honeypot
+            ? 900
+            : probationHit
+              ? probation.probationDurationSeconds
+              : selected!.durationSeconds
         const strongerTimeout =
             ["timeout", "quarantine"].includes(desired) &&
             context.currentTimeoutUntil &&
@@ -298,10 +405,12 @@ export const evaluate = serviceMutation({
             (!context.botActionAuthorized ||
                 (context.botAuthorizedActions !== undefined && !context.botAuthorizedActions.includes(desired)) ||
                 (["warn", "timeout", "quarantine"].includes(desired) &&
-                    (!context.botCanManageTarget || !context.actorCanManageTarget)))
+                    (!context.botCanManageTarget || !context.actorCanManageTarget)) ||
+                (["timeout", "quarantine"].includes(desired) && context.currentTimeoutUntil === undefined))
         const action = !enforce || strongerTimeout || cannotAct ? "log" : desired
         const dryRun = enforce ? "" : " (dry run)"
         const unable = enforce && cannotAct ? " (NeonFlux could not act)" : ""
+        const raidWave = !securityTrigger && selected?.type === "raid-wave"
         const result = await reserveAction(ctx, {
             serverId,
             sourceId: messageId,
@@ -314,14 +423,22 @@ export const evaluate = serviceMutation({
                 ...(["timeout", "quarantine"].includes(action) ? { durationSeconds } : {}),
                 reason: honeypot
                     ? `Honeypot triggered${unable}`
-                    : author
-                      ? `Automod ${selected!.name}, ${author} ${userId}${dryRun}${unable}`
-                      : `Automod ${selected!.name}${dryRun}${unable}`,
+                    : probationHit
+                      ? `New-member probation blocked ${probationTriggers.join(", ")}${dryRun}${unable}`
+                      : author
+                        ? `Automod ${selected!.name}, ${author} ${userId}${dryRun}${unable}`
+                        : `Automod ${selected!.name}${dryRun}${unable}`,
             },
             context,
-            origin: honeypot ? "security" : "automod",
-            ...(honeypot ? { incident: "honeypot" as const } : {}),
-            ...(selected ? { ruleName: selected.name } : {}),
+            origin: securityTrigger || raidWave ? "security" : "automod",
+            ...(honeypot
+                ? { incident: "honeypot" as const }
+                : probationHit
+                  ? { incident: "probation" as const }
+                  : raidWave
+                    ? { incident: "raid-wave" as const }
+                    : {}),
+            ...(!securityTrigger && selected ? { ruleName: selected.name } : {}),
             blocked: enforce,
             now,
         })
@@ -351,12 +468,17 @@ export const join = serviceMutation({
                 expiresAt: now + 300000,
             })
         }
-        const watched = settings.watchlistEnabled
+        const altGuard = altGuardSettings(settings)
+        const altReasons = input.altReasons?.map((reason) => reason.trim()).filter(Boolean) ?? []
+        const altFlagged = altGuard.altGuardEnabled && altReasons.length > 0
+        const rawWatched = settings.watchlistEnabled
             ? await ctx.db
                   .query("securityWatchlist")
                   .withIndex("by_server_user", (q) => q.eq("serverId", serverId).eq("userId", userId))
                   .unique()
             : null
+        const watched =
+            rawWatched && (rawWatched.expiresAt === undefined || rawWatched.expiresAt > now) ? rawWatched : null
         const joins = settings.joinEnabled
             ? await ctx.db
                   .query("automodWindows")
@@ -369,37 +491,102 @@ export const join = serviceMutation({
                   .take(101)
             : []
         const burst = joins.length >= settings.joinThreshold
-        if (!watched && !burst) return { duplicate: false, settings }
+        if (!watched && !burst && !altFlagged) return { duplicate: false, settings }
         // One join-burst case covers every join inside the burst window
-        const burstCase =
-            burst && !watched
-                ? await ctx.db
-                      .query("moderationCases")
-                      .withIndex("by_server_incident", (q) =>
-                          q
-                              .eq("serverId", serverId)
-                              .eq("incident", "join-burst")
-                              .gte("createdAt", now - settings.joinWindowSeconds * 1000),
-                      )
-                      .first()
-                : null
-        if (burstCase) return { duplicate: false, settings }
-        const result = await reserveAction(ctx, {
-            serverId,
-            sourceId: `join:${userId}:${joinedAt}`,
-            settings,
-            input: {
-                type: "log",
-                targetId: userId,
-                reason: watched ? "Watchlist member joined" : "Join burst detected",
-            },
-            context,
-            origin: "security",
-            incident: watched ? "watchlist" : "join-burst",
-            now,
-        })
+        const burstCase = burst
+            ? await ctx.db
+                  .query("moderationCases")
+                  .withIndex("by_server_incident", (q) =>
+                      q
+                          .eq("serverId", serverId)
+                          .eq("incident", "join-burst")
+                          .gte("createdAt", now - settings.joinWindowSeconds * 1000),
+                  )
+                  .first()
+            : null
+        if (burstCase && !watched && !altFlagged) return { duplicate: false, settings, burstActive: true }
+        let result: Awaited<ReturnType<typeof reserveAction>>
+        if (watched || (burst && !burstCase)) {
+            result = await reserveAction(ctx, {
+                serverId,
+                sourceId: `join:${userId}:${joinedAt}`,
+                settings,
+                input: {
+                    type: "log",
+                    targetId: userId,
+                    reason: watched ? "Watchlist member joined" : "Join burst detected",
+                },
+                context,
+                origin: "security",
+                incident: watched ? "watchlist" : "join-burst",
+                now,
+            })
+        } else {
+            const enforce = settings.securityMode === "enforce"
+            const desired = altGuard.altAction
+            const durationSeconds = altGuard.altQuarantineSeconds
+            const strongerTimeout =
+                desired === "quarantine" &&
+                context.currentTimeoutUntil &&
+                Date.parse(context.currentTimeoutUntil) >= now + durationSeconds * 1000
+            let jailReady = desired === "jail"
+            if (jailReady && enforce) {
+                const jail = publicJailSettings(await readJailSettings(ctx, serverId))
+                const jailRecord = await readJailRecord(ctx, serverId, userId)
+                const atLimit =
+                    !jailRecord && (await jailedRows(ctx, serverId, JAIL_RECORD_LIMIT)).length >= JAIL_RECORD_LIMIT
+                jailReady =
+                    jail.enabled &&
+                    Boolean(jail.roleId && jail.channelId) &&
+                    context.targetRoleIds !== undefined &&
+                    !(jailRecord && jailRecord.state !== "active") &&
+                    !atLimit
+            }
+            const cannotAct =
+                desired !== "log" &&
+                (!context.botActionAuthorized ||
+                    (context.botAuthorizedActions !== undefined && !context.botAuthorizedActions.includes(desired)) ||
+                    !context.botCanManageTarget ||
+                    !context.actorCanManageTarget ||
+                    (desired === "quarantine" && context.currentTimeoutUntil === undefined) ||
+                    (desired === "jail" && !jailReady))
+            const action = !enforce || strongerTimeout || cannotAct ? "log" : desired
+            const dryRun = enforce ? "" : " (dry run)"
+            const unable = enforce && cannotAct ? " (NeonFlux could not act)" : ""
+            const suffix = `${dryRun}${unable}`
+            const base = `Alt guard: ${altReasons.join(", ")}`
+            const maxBase = 512 - suffix.length
+            const reason = `${base.length > maxBase ? `${base.slice(0, Math.max(0, maxBase - 1))}…` : base}${suffix}`
+            result = await reserveAction(ctx, {
+                serverId,
+                sourceId: `join:${userId}:${joinedAt}`,
+                settings,
+                input: {
+                    type: action,
+                    targetId: userId,
+                    ...(action === "quarantine" ? { durationSeconds } : {}),
+                    reason,
+                },
+                context,
+                origin: "security",
+                incident: "alt-guard",
+                now,
+            })
+        }
         await ctx.db.patch(claim.row._id, { claimed: true })
-        if (burst && settings.joinDefcon2 && settings.securityMode === "enforce" && settings.defcon === 3) {
+        const pauseInvites =
+            burst &&
+            !burstCase &&
+            settings.securityMode === "enforce" &&
+            altGuard.joinPauseInvites &&
+            input.pauseInvitesAuthorized === true
+        if (
+            burst &&
+            !burstCase &&
+            settings.joinDefcon2 &&
+            settings.securityMode === "enforce" &&
+            settings.defcon === 3
+        ) {
             settings = { ...settings, defcon: 2 }
             await ctx.db.patch((await state(ctx, serverId))._id, { config: settings })
             await recordAudit(
@@ -415,6 +602,12 @@ export const join = serviceMutation({
                 },
             )
         }
-        return { duplicate: false, settings, ...result }
+        return {
+            duplicate: false,
+            settings,
+            ...result,
+            ...(pauseInvites ? { pauseInvites: true as const } : {}),
+            burstActive: true as const,
+        }
     },
 })

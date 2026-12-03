@@ -185,7 +185,12 @@ export async function configurationData(
                               .take(size + 1),
                           (row) => row.userId,
                       )
-                ).map(({ userId, reason, createdAt }) => ({ userId, reason, createdAt })),
+                ).map(({ userId, reason, createdAt, expiresAt }) => ({
+                    userId,
+                    reason,
+                    createdAt,
+                    ...(expiresAt !== undefined ? { expiresAt } : {}),
+                })),
             }
             break
         }

@@ -23,7 +23,7 @@ import { internalMutation } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { internal } from "./_generated/api.js"
-import { requireAdministrator } from "./moderationStore.ts"
+import { config as moderationConfig, readSettings as readModeration, requireAdministrator } from "./moderationStore.ts"
 import { canonicalPublishingContent } from "./publishingDomain.ts"
 import { currentTemplate } from "./publishing.ts"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
@@ -324,9 +324,26 @@ export const observe = serviceMutation({
             } catch {
                 protectedAdmission = true
             }
+            let suppressDm = false
+            if (!protectedAdmission && enabled.dm.enabled) {
+                const modSettings = moderationConfig(await readModeration(ctx, serverId))
+                const burstWindowMs = Math.max(modSettings.joinWindowSeconds * 1000, 300000)
+                const burstCase = await ctx.db
+                    .query("moderationCases")
+                    .withIndex("by_server_incident", (q) =>
+                        q
+                            .eq("serverId", serverId)
+                            .eq("incident", "join-burst")
+                            .gte("createdAt", now - burstWindowMs),
+                    )
+                    .first()
+                suppressDm = burstCase !== null
+            }
             if (!protectedAdmission)
-                for (const destination of ["welcome", "dm"] as const)
+                for (const destination of ["welcome", "dm"] as const) {
+                    if (destination === "dm" && suppressDm) continue
                     if (await admit(ctx, member, destination)) admitted++
+                }
             return { recorded: true, member: publicGreetingMember(member), admitted }
         }
         if (op.type === "present") {

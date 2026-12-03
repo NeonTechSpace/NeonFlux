@@ -21,6 +21,8 @@ export const readLockdownSettings = (ctx: Read, serverId: string) =>
 export const publicLockdownSettings = (row: Doc<"lockdownSettings"> | null): LockdownSettings => ({
     exemptChannelIds: row?.exemptChannelIds ?? [],
     endLiveStages: row?.endLiveStages ?? false,
+    pauseInvites: row?.pauseInvites ?? false,
+    pauseMemberDms: row?.pauseMemberDms ?? false,
 })
 export const readLockdown = (ctx: Read, serverId: string) =>
     ctx.db
@@ -65,6 +67,7 @@ export async function publicLockdown(ctx: Read, row: Doc<"lockdowns"> | null): P
             phase: problem.phase,
             bits: problem.bits,
         })),
+        ...(row.pausedToggles?.length ? { pausedToggles: row.pausedToggles } : {}),
     }
 }
 export const lockdownStatus = async (ctx: Read, serverId: string): Promise<LockdownStatus> => ({

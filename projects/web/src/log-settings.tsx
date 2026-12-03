@@ -131,6 +131,7 @@ const events = {
     "mod-appeal": { category: "moderation" },
     "invite-create": { category: "security" },
     "invite-delete": { category: "security" },
+    "invite-used": { category: "security" },
     "bot-join": { category: "security" },
     "webhook-change": { category: "security" },
     "privilege-change": { category: "security" },

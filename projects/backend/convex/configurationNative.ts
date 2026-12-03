@@ -72,6 +72,7 @@ export async function configurationNativeTarget(
         }
         if (patch.logChannelId) channels.add(requireId(patch.logChannelId))
         if (patch.staffRoleIds) Object.values(object(patch.staffRoleIds)).forEach((list) => add(list, roles))
+        add(patch.probationExemptRoleIds, roles)
         const rule = op.rule ? object(op.rule) : patch
         add(rule.channelIds, channels)
         add(rule.exemptChannelIds, channels)

@@ -333,3 +333,33 @@ test("the bot reads the moderation staff roles, and the safety audit's problems 
     })
     assert.deepEqual((await t.query(api.setupCheck.view, args))?.problems, audit)
 })
+
+test("setup status exposes enabled security and invite log channels and records security-log-public problems", async () => {
+    const t = backend(),
+        args = await session(t)
+    const { metadataState } = await import("../convex/metadataLogsStore.ts")
+    await t.run(async (ctx) => {
+        const logs = await metadataState(ctx, "10")
+        await ctx.db.patch(logs._id, {
+            enabled: true,
+            routes: logs.routes.map((route) =>
+                route.category === "security" ? { ...route, enabled: true, channelId: "701", ownerId: "20" } : route,
+            ),
+            eventRoutes: [
+                { eventType: "invite-used", revision: 1, enabled: true, channelId: "702", ownerId: "20" },
+                { eventType: "invite-create", revision: 1, enabled: true, channelId: "701", ownerId: "20" },
+                { eventType: "invite-delete", revision: 1, enabled: false, channelId: "703", ownerId: "20" },
+            ],
+        })
+    })
+    const status = (await (await botCall(t, "/setup/status", { serverId: "10" })).json()) as {
+        securityLogChannelIds?: string[]
+    }
+    assert.deepEqual(status.securityLogChannelIds?.sort(), ["701", "702"])
+    await t.mutation(api.setupCheck.request, args)
+    const publicLogProblem = [{ kind: "security-log-public", channel: { id: "701", name: "security-logs" } }]
+    assert.deepEqual(await (await botCall(t, "/setup/record", { serverId: "10", problems: publicLogProblem })).json(), {
+        recorded: true,
+    })
+    assert.deepEqual((await t.query(api.setupCheck.view, args))?.problems, publicLogProblem)
+})

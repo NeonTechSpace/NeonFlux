@@ -7,11 +7,11 @@ import type {
     AlertsActionClaimRequest,
     AlertsOperation,
 } from "@neonflux/contracts/alerts"
-import type { MetadataLogsEvent, MetadataLogsRecord } from "@neonflux/contracts/metadata-logs"
+import { MetadataLogsEvent, type MetadataLogsRecord } from "@neonflux/contracts/metadata-logs"
 import type { DashboardConfigurationReadyJob } from "@neonflux/contracts/dashboard"
 import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect, Fiber, Option, Redacted } from "effect"
+import { Effect, Fiber, Option, Redacted, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import type { AlertsStore } from "../src/alerts-store.ts"
@@ -1375,6 +1375,163 @@ test("turning an action on needs the owner or an Administrator, turning it off a
                 yield* ask(bot, native, "!alerts action bots on"),
                 "Kick unexpected bots turned on. It fails until NeonFlux has it: Grant Kick members to the NeonFlux role",
             )
+        }),
+    )
+})
+
+test("impersonation checks global displayName against staff and owner displayName, ignoring invisible characters", async () => {
+    await run({ impersonation: true }, (bot, native, _alerts, metadata) =>
+        Effect.gen(function* () {
+            const f = bot.fixtures
+            bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${native.ownerId}`, {
+                body: f.member({
+                    user: f.user({ id: native.ownerId, username: "founder", global_name: "Aurora Chief" }),
+                    roles: [],
+                }),
+            })
+            // Zero-width space inside displayName imitating moderator's global displayName ("Kestrel Watch")
+            yield* bot.emit("GUILD_MEMBER_ADD", {
+                ...f.member({
+                    user: f.user({ id: "6901", username: "plainuser1", global_name: "Kestrel\u200B Watch" }),
+                    joined_at: new Date(0).toISOString(),
+                }),
+                guild_id: f.ids.guild,
+            })
+            // Display name imitating the server owner's global displayName ("Aurora Chief")
+            yield* bot.emit("GUILD_MEMBER_ADD", {
+                ...f.member({
+                    user: f.user({ id: "6902", username: "plainuser2", global_name: "Aur0ra Chief" }),
+                    joined_at: new Date(0).toISOString(),
+                }),
+                guild_id: f.ids.guild,
+            })
+            yield* bot.idle()
+            assert.deepEqual(
+                metadata.events.map((event) => ({
+                    type: event.type,
+                    resourceIds: event.resourceIds,
+                    changedFields: event.changedFields,
+                })),
+                [
+                    { type: "impersonation", resourceIds: ["6901", modId], changedFields: ["displayName"] },
+                    { type: "impersonation", resourceIds: ["6902", native.ownerId], changedFields: ["displayName"] },
+                ],
+            )
+            for (const event of metadata.events) assert.equal(Schema.is(MetadataLogsEvent)(event), true)
+        }),
+    )
+})
+
+test("event-driven invite attribution emits invite-used on exact +1 diff, suppresses ambiguity, respects cooldown and pauses during bursts", async () => {
+    await run({ invites: true }, (bot, native, _alerts, metadata) =>
+        Effect.gen(function* () {
+            const f = bot.fixtures
+            let currentInvites = [rawInvite(bot, "AlphaOne", { uses: 0, max_uses: 10 })]
+            native.invites.remove()
+            const listCalls = bot.rest.respond("GET /guilds/:id/invites", () => ({ body: currentInvites }))
+
+            // Seed snapshot from INVITE_CREATE with 0 REST calls
+            yield* bot.emit("INVITE_CREATE", {
+                ...rawInvite(bot, "AlphaOne", { uses: 0, max_uses: 10 }),
+                guild_id: f.ids.guild,
+                channel_id: channelId,
+            })
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 0)
+
+            // Exact +1 use emits invite-used passing schema validation
+            currentInvites = [rawInvite(bot, "AlphaOne", { uses: 1, max_uses: 10 })]
+            yield* join(bot, "7001")
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 1)
+            const used = metadata.events.filter((event) => event.type === "invite-used")
+            assert.equal(used.length, 1)
+            assert.deepEqual(used[0]?.resourceIds, ["7001"])
+            assert.equal(used[0]?.channelId, channelId)
+            assert.deepEqual(used[0]?.actor, { kind: "event", userId: memberId })
+            assert.deepEqual(used[0]?.details, { inviteCode: "AlphaOne" })
+            assert.equal(Schema.is(MetadataLogsEvent)(used[0]!), true)
+
+            // Second join within 15s cooldown skips invite list refresh
+            currentInvites = [rawInvite(bot, "AlphaOne", { uses: 2, max_uses: 10 })]
+            yield* TestClock.adjust("5 seconds")
+            yield* join(bot, "7002")
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 1)
+            assert.equal(metadata.events.filter((event) => event.type === "invite-used").length, 1)
+
+            // After cooldown, ambiguous +2 jump emits nothing while updating the snapshot
+            currentInvites = [rawInvite(bot, "AlphaOne", { uses: 3, max_uses: 10 })]
+            yield* TestClock.adjust("16 seconds")
+            yield* join(bot, "7003")
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 2)
+            assert.equal(metadata.events.filter((event) => event.type === "invite-used").length, 1)
+
+            // Burst of >= 4 joins inside 15s automatically skips refresh even after cooldown expires
+            yield* TestClock.adjust("20 seconds")
+            currentInvites = [rawInvite(bot, "AlphaOne", { uses: 4, max_uses: 10 })]
+            yield* join(bot, "7004") // 1st in window, refreshes -> +1 match
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 3)
+            assert.equal(metadata.events.filter((event) => event.type === "invite-used").length, 2)
+            yield* TestClock.adjust("1 second")
+            yield* join(bot, "7005") // 2nd in window (cooldown)
+            yield* join(bot, "7006") // 3rd in window (cooldown)
+            yield* join(bot, "7007") // 4th in window (burst active!)
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 3)
+            // After 15s from join 7004, joins 7005..7007 are still inside 15s, so a 4th recent join stays suppressed
+            yield* TestClock.adjust("14 seconds")
+            currentInvites = [rawInvite(bot, "AlphaOne", { uses: 5, max_uses: 10 })]
+            yield* join(bot, "7008")
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 3)
+
+            // Two invites increasing by +1 at once is ambiguous and emits nothing
+            yield* TestClock.adjust("20 seconds")
+            yield* bot.emit("INVITE_CREATE", {
+                ...rawInvite(bot, "BetaTwo", { uses: 0, max_uses: 10 }),
+                guild_id: f.ids.guild,
+                channel_id: channelId,
+            })
+            yield* bot.idle()
+            currentInvites = [
+                rawInvite(bot, "AlphaOne", { uses: 5, max_uses: 10 }),
+                rawInvite(bot, "BetaTwo", { uses: 1, max_uses: 10 }),
+            ]
+            yield* join(bot, "7009")
+            yield* bot.idle()
+            assert.equal(listCalls.requests().length, 4)
+            assert.equal(metadata.events.filter((event) => event.type === "invite-used").length, 2)
+        }),
+    )
+})
+
+test("invite attribution makes zero invite list calls when NeonFlux lacks Manage server", async () => {
+    await run({ invites: true }, (bot, native, _alerts, metadata) =>
+        Effect.gen(function* () {
+            const f = bot.fixtures
+            const reduced = {
+                ...native.botRole,
+                permissions: (Permissions.ViewChannel | Permissions.SendMessages).toString(),
+            }
+            bot.rest.respond("GET /guilds/:id/roles", {
+                body: native.roles.map((role) => (role.id === reduced.id ? reduced : role)),
+            })
+            yield* bot.emit("GUILD_ROLE_UPDATE", { guild_id: f.ids.guild, role: reduced })
+            yield* bot.idle()
+
+            const before = native.invites.requests().length
+            yield* bot.emit("INVITE_CREATE", {
+                ...rawInvite(bot, "NoPermInv", { uses: 0 }),
+                guild_id: f.ids.guild,
+                channel_id: channelId,
+            })
+            yield* join(bot, "7010")
+            yield* bot.idle()
+            assert.equal(native.invites.requests().length, before)
+            assert.equal(metadata.events.filter((event) => event.type === "invite-used").length, 0)
         }),
     )
 })

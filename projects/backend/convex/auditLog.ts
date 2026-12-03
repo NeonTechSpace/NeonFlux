@@ -227,6 +227,7 @@ const BOOKKEEPING = new Set([
     "updatedAt",
     "updatedBy",
     "createdAt",
+    "expiresAt",
     "activatedAt",
     "observedAt",
     "result",

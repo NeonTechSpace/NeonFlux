@@ -1177,3 +1177,48 @@ test("Internal multi-page scans bind a fixed cutoff across controlled clock adva
     assert.equal(second.candidates.length, 2)
     assert.equal(second.scanAt, first.scanAt)
 })
+test("Join DM greetings are suppressed during an active join-burst window while welcome greetings stay admitted", async (test) => {
+    const f = fixture(test)
+    await f.template()
+    await f.configure("welcome")
+    await f.configure("dm")
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("moderationCases", {
+            serverId: "1",
+            caseNo: 1,
+            sourceId: "join:999:1700000000000",
+            action: "log",
+            origin: "security",
+            incident: "join-burst",
+            targetId: "999",
+            reason: "Join burst detected",
+            createdAt: f.now(),
+            expiresAt: f.now() + 86400000,
+            outcome: "succeeded",
+            logOutcome: "none",
+            notificationOutcome: "none",
+            erased: false,
+            voided: false,
+            blocksPublic: false,
+            correctionCount: 0,
+        })
+    })
+    // During the burst window, welcome admits (1) and dm is suppressed
+    const during = await read(await f.join(f.member({ userId: "301" })))
+    assert.equal(during.admitted, 1)
+    const routesDuring = await f.t.run(async (ctx) =>
+        (await ctx.db.query("greetingDeliveries").collect()).map((d) => [d.userId, d.route]),
+    )
+    assert.deepEqual(routesDuring, [["301", "welcome"]])
+    // After the 5-minute floor passes, dm admits again
+    f.advance(300001)
+    const after = await read(await f.join(f.member({ userId: "302" })))
+    assert.equal(after.admitted, 2)
+    const routesAfter = await f.t.run(async (ctx) =>
+        (await ctx.db.query("greetingDeliveries").collect())
+            .filter((d) => d.userId === "302")
+            .map((d) => d.route)
+            .sort(),
+    )
+    assert.deepEqual(routesAfter, ["dm", "welcome"])
+})

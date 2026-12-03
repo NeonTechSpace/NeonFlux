@@ -40,7 +40,7 @@ The reply explains each item. Typical reasons:
 - A board post with an unknown outcome stays until staff settle it
 - Birthday and anniversary posts already sent stay for a while so no year is celebrated twice
 - An open suggestion stays while staff review it, so withdraw it with `!suggest withdraw` and then delete again
-- Security records keep their own expiry
+- Security records keep their own expiry (short-lived spam windows, up to 365 days for staff watchlist entries, 180 days for settled anti-nuke incidents and 24 hours for cached invite snapshots)
 - The bot keeps that the member deleted their data in the server, and when, so a restored backup cannot bring their XP back
 
 The server's managers see in the audit log that a member deleted data and from which features, never the data itself

@@ -12,6 +12,7 @@ import {
 import {
     format,
     hierarchy,
+    isThreadChannel,
     Permissions,
     type BotEventContext,
     type Client,
@@ -28,6 +29,7 @@ import { ago, clip, code, notSetUp, replyCard, replyText } from "./reply-style.t
 import { rightsAboveDefault, type BotRight, type RightsSettings } from "@neonflux/contracts/rights"
 import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
 import { alertActionPermissions } from "./alerts-worker.ts"
+import { privateChannel } from "./lockdown-permissions.ts"
 
 export function createSetupStore(backend: BackendConfig) {
     const request = createBackendRequest(backend)
@@ -445,6 +447,30 @@ function readSafetyAudit(
         const bypassing = roleGrantingFeatures.filter(on)
         if ((guild.verificationLevel ?? 0) > 0 && bypassing.length)
             problems.push({ kind: "verification-bypass", features: bypassing })
+        if (status.securityLogChannelIds?.length) {
+            const ids = [...new Set(status.securityLogChannelIds)]
+            const all =
+                ids.length > 1
+                    ? yield* client.channels
+                          .fetchAll(serverId, { timeoutMs: 5000 })
+                          .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                    : undefined
+            const byId = new Map((all ?? []).map((channel) => [channel.id, channel]))
+            const readChannel = (id: string) =>
+                byId.has(id)
+                    ? Effect.succeed(byId.get(id))
+                    : client.channels.fetch(id, { timeoutMs: 5000 }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            for (const channelId of ids) {
+                const channel = yield* readChannel(channelId)
+                if (!channel || channel.guildId !== serverId) continue
+                const target = isThreadChannel(channel) ? ((yield* readChannel(channel.parentId)) ?? channel) : channel
+                if (!privateChannel(target, serverId, roles))
+                    problems.push({
+                        kind: "security-log-public",
+                        channel: { id: channel.id, name: clip(channel.name ?? "", 100, "") || channel.id },
+                    })
+            }
+        }
         return problems
     })
 }
@@ -474,14 +500,23 @@ const staffCommands: Record<StaffClass, string> = {
 }
 type Safety = Extract<
     SetupProblem,
-    { kind: "dangerous-role" | "staff-permissions" | "verification-bypass" | "antinuke-rank" | "rights-limits" }
+    {
+        kind:
+            | "dangerous-role"
+            | "staff-permissions"
+            | "verification-bypass"
+            | "antinuke-rank"
+            | "rights-limits"
+            | "security-log-public"
+    }
 >
 const isSafety = (problem: SetupProblem): problem is Safety =>
     problem.kind === "dangerous-role" ||
     problem.kind === "staff-permissions" ||
     problem.kind === "verification-bypass" ||
     problem.kind === "antinuke-rank" ||
-    problem.kind === "rights-limits"
+    problem.kind === "rights-limits" ||
+    problem.kind === "security-log-public"
 /** A safety warning as a sentence that names its fix */
 function safetyText(problem: Safety) {
     const them = (names: readonly string[]) => (names.length > 1 ? "them" : "it")
@@ -495,6 +530,8 @@ function safetyText(problem: Safety) {
         return `Bot-only staff rights are on with limits above the default for ${sentenceList([...problem.rights])}. A hacked staff account can do that much through NeonFlux before it is stopped. Lower them with \`!mod rights limit\``
     if (problem.kind === "staff-permissions")
         return `The ${problem.staffClass} staff role ${format.roleMention(problem.role.id)} lacks ${labelList(problem.permissions)}, which its ${staffCommands[problem.staffClass]} commands need. Grant ${them(problem.permissions)} to the role`
+    if (problem.kind === "security-log-public")
+        return `Security logs go to ${format.channelMention(problem.channel.id)}, which non-staff members can view. Restrict View channel on that channel to staff roles only or route security logs to a private staff channel`
     return (
         `Fluxer skips its verification level for members with any role, so ${sentenceList(problem.features.map((id) => features[id].name))} let${problem.features.length > 1 ? "" : "s"} members past it. ` +
         "If you rely on it, turn these off or use rules verification with advanced verification on"

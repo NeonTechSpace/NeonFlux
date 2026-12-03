@@ -76,6 +76,10 @@ export function SignIn({ returnTo = "/" }: { returnTo?: string }) {
                     </svg>
                 </a>
             </div>
+            <p className="status-card-note">
+                Signing in sets a strictly necessary OAuth session cookie (30-day idle, 90-day maximum lifetime). Send{" "}
+                <code>!mydata</code> in a DM to NeonFlux to export or delete your data
+            </p>
         </section>
     )
 }

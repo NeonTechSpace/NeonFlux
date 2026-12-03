@@ -253,6 +253,9 @@ test("Automod policy turns on bot and webhook message checks, and rules offer th
             "Domains",
             "Invites",
             "Deceptive links",
+            "Cross-channel burst",
+            "Attachments",
+            "Coordinated raid wave",
         ],
     )
 })
@@ -498,6 +501,113 @@ test("SafetySettings shows the active Moderation log channel read-only and links
     await submit(form)
     assert.equal(calls.length, 1)
     assert.equal("logChannelId" in (calls[0]!.operation as { patch: Record<string, unknown> }).patch, false)
+})
+
+test("Automod supports channel-burst, attachments and raid-wave rules with extension hints and threshold validation", async () => {
+    // Cross-channel burst enforces threshold >= 2
+    const burst = setup(SafetySettings, "moderation", moderation)
+    const burstCreate = section(burst.ui, "Create automod rule")
+    fireEvent.change(burstCreate.getByLabelText("Rule name"), { target: { value: "burst" } })
+    fireEvent.change(burstCreate.getByLabelText("Rule type"), { target: { value: "channel-burst" } })
+    fireEvent.change(burstCreate.getByLabelText("Rule threshold"), { target: { value: "1" } })
+    await submit(burstCreate)
+    assert.equal(burst.calls.length, 0)
+    fireEvent.change(burstCreate.getByLabelText("Rule threshold"), { target: { value: "4" } })
+    await submit(burstCreate)
+    assert.equal(
+        (burst.calls[0]?.operation as { rule: { type: string; threshold: number } }).rule.type,
+        "channel-burst",
+    )
+    assert.equal((burst.calls[0]?.operation as { rule: { threshold: number } }).rule.threshold, 4)
+    cleanup()
+
+    // Attachments shows extension placeholder/hint, validates allow mode and normalizes listed extensions
+    const files = setup(SafetySettings, "moderation", moderation)
+    const filesCreate = section(files.ui, "Create automod rule")
+    fireEvent.change(filesCreate.getByLabelText("Rule name"), { target: { value: "files" } })
+    fireEvent.change(filesCreate.getByLabelText("Rule type"), { target: { value: "attachments" } })
+    const pasteBox = filesCreate.getByLabelText("Add several rule patterns, one per line") as HTMLTextAreaElement
+    assert.match(pasteBox.placeholder, /exe, scr, bat, js, ps1, zip/)
+    assert.ok(filesCreate.getByText(/File extensions such as exe, scr, bat, js, ps1, zip/))
+    fireEvent.change(filesCreate.getByLabelText("Attachment match mode"), { target: { value: "allow" } })
+    await submit(filesCreate)
+    assert.equal(files.calls.length, 0)
+    fireEvent.change(pasteBox, { target: { value: ".ZIP\ntar" } })
+    fireEvent.click(filesCreate.getByRole("button", { name: "Add lines", hidden: true }))
+    await submit(filesCreate)
+    const attachmentsRule = (
+        files.calls[0]?.operation as { rule: { type: string; patterns: string[]; domainMode: string } }
+    ).rule
+    assert.equal(attachmentsRule.type, "attachments")
+    assert.deepEqual(attachmentsRule.patterns, ["zip", "tar"])
+    assert.equal(attachmentsRule.domainMode, "allow")
+    cleanup()
+
+    // Coordinated raid wave enforces threshold >= 2 and creates cleanly
+    const wave = setup(SafetySettings, "moderation", moderation)
+    const waveCreate = section(wave.ui, "Create automod rule")
+    fireEvent.change(waveCreate.getByLabelText("Rule name"), { target: { value: "wave" } })
+    fireEvent.change(waveCreate.getByLabelText("Rule type"), { target: { value: "raid-wave" } })
+    fireEvent.change(waveCreate.getByLabelText("Rule threshold"), { target: { value: "1" } })
+    await submit(waveCreate)
+    assert.equal(wave.calls.length, 0)
+    fireEvent.change(waveCreate.getByLabelText("Rule threshold"), { target: { value: "3" } })
+    await submit(waveCreate)
+    assert.equal((wave.calls[0]?.operation as { rule: { type: string; threshold: number } }).rule.type, "raid-wave")
+    assert.equal((wave.calls[0]?.operation as { rule: { threshold: number } }).rule.threshold, 3)
+})
+
+test("Security policy toggles joinPauseInvites, and Alt-account guard and New-member probation save partial patches", async () => {
+    const { ui, calls } = setup(SafetySettings, "moderation", moderation)
+    const security = section(ui, "Security policy")
+    assert.ok(security.getByText(/Manage Server permission/))
+    fireEvent.click(security.getByLabelText("Pause server invites automatically during join bursts"))
+    await submit(security)
+    assert.deepEqual(calls[0]?.operation, { type: "settings", patch: { joinPauseInvites: true } })
+
+    const alt = section(ui, "Alt-account guard")
+    assert.equal((alt.getByLabelText("Alt-account guard enabled") as HTMLInputElement).checked, false)
+    assert.equal((alt.getByLabelText("Minimum account age (hours)") as HTMLInputElement).value, "24")
+    assert.equal((alt.getByLabelText("Alt-account action") as HTMLSelectElement).value, "log")
+    fireEvent.click(alt.getByLabelText("Alt-account guard enabled"))
+    fireEvent.click(alt.getByLabelText("Flag accounts without a custom avatar"))
+    fireEvent.change(alt.getByLabelText("Minimum account age (hours)"), { target: { value: "48" } })
+    fireEvent.change(alt.getByLabelText("Alt-account action"), { target: { value: "quarantine" } })
+    fireEvent.change(alt.getByLabelText("Quarantine or jail duration (seconds)"), { target: { value: "1800" } })
+    await submit(alt)
+    assert.deepEqual(calls[1]?.operation, {
+        type: "settings",
+        patch: {
+            altGuardEnabled: true,
+            altRequireAvatar: true,
+            altMinAccountAgeHours: 48,
+            altAction: "quarantine",
+            altQuarantineSeconds: 1800,
+        },
+    })
+
+    const probation = section(ui, "New-member probation")
+    assert.equal((probation.getByLabelText("New-member probation enabled") as HTMLInputElement).checked, false)
+    assert.equal((probation.getByLabelText("Probation window (minutes)") as HTMLInputElement).value, "30")
+    assert.equal((probation.getByLabelText("Probation action") as HTMLSelectElement).value, "delete")
+    fireEvent.click(probation.getByLabelText("New-member probation enabled"))
+    fireEvent.click(probation.getByLabelText("Block links"))
+    fireEvent.change(probation.getByLabelText("Probation window (minutes)"), { target: { value: "60" } })
+    fireEvent.change(probation.getByLabelText("Probation action"), { target: { value: "timeout" } })
+    fireEvent.change(probation.getByLabelText("Probation timeout (seconds)"), { target: { value: "900" } })
+    pick(probation, "Probation exempt roles", "support")
+    await submit(probation)
+    assert.deepEqual(calls[2]?.operation, {
+        type: "settings",
+        patch: {
+            probationEnabled: true,
+            probationBlockLinks: false,
+            probationMinutes: 60,
+            probationAction: "timeout",
+            probationDurationSeconds: 900,
+            probationExemptRoleIds: ["55"],
+        },
+    })
 })
 
 test("Autoresponder creation saves the complete supported reply, trigger, restrictions and default cooldown atomically", async () => {

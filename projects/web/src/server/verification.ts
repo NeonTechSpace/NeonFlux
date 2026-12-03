@@ -19,12 +19,152 @@ type VerificationBridge = {
         args: FunctionArgs<VerificationApi[K]>,
     ) => Promise<FunctionReturnType<VerificationApi[K]>>
 }
+const VELOCITY_WINDOW_MS = 15 * 60 * 1000
+const VELOCITY_MAX_SESSIONS = 3
+const VELOCITY_SECRET_TTL_MS = 24 * 60 * 60 * 1000
+const VELOCITY_MAX_ENTRIES = 10_000
+const velocityEncoder = new TextEncoder()
+
+function bytesToHex(bytes: Uint8Array): string {
+    let out = ""
+    for (let index = 0; index < bytes.length; index++) out += bytes[index]!.toString(16).padStart(2, "0")
+    return out
+}
+
+export interface VerificationVelocityGuardOptions {
+    maxSessions?: number
+    windowMs?: number
+    secretTtlMs?: number
+    maxEntries?: number
+}
+export interface VerificationVelocityCheck {
+    allowed: boolean
+    retryAfterSeconds: number
+    release?: () => void
+}
+export interface VerificationVelocityGuard {
+    check(serverId: string, clientIp: string, sessionId: string, now: number): Promise<VerificationVelocityCheck>
+    reset(): void
+}
+
+/**
+ * Server-local, volatile in-memory keyed HMAC velocity guard for verification starts.
+ * Uses a rotating 24-hour random secret held strictly in RAM so no raw IPs or cross-server profiles exist
+ */
+export function createVerificationVelocityGuard(
+    options: VerificationVelocityGuardOptions = {},
+): VerificationVelocityGuard {
+    const maxSessions = options.maxSessions ?? VELOCITY_MAX_SESSIONS
+    const windowMs = options.windowMs ?? VELOCITY_WINDOW_MS
+    const secretTtlMs = options.secretTtlMs ?? VELOCITY_SECRET_TTL_MS
+    const maxEntries = options.maxEntries ?? VELOCITY_MAX_ENTRIES
+    let secret: { key: CryptoKey; createdAt: number } | undefined
+    const buckets = new Map<string, Map<string, number>>()
+
+    async function activeKey(now: number): Promise<CryptoKey> {
+        if (secret && now >= secret.createdAt && now - secret.createdAt < secretTtlMs) return secret.key
+        const raw = new Uint8Array(32)
+        globalThis.crypto.getRandomValues(raw)
+        const key = await globalThis.crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, [
+            "sign",
+        ])
+        raw.fill(0)
+        if (!secret || now < secret.createdAt || now - secret.createdAt >= secretTtlMs) {
+            secret = { key, createdAt: now }
+            buckets.clear()
+        }
+        return secret.key
+    }
+
+    function sweepExpired(cutoff: number) {
+        for (const [key, sessions] of buckets) {
+            let newest = -Infinity
+            for (const [id, seenAt] of sessions) {
+                if (seenAt <= cutoff) sessions.delete(id)
+                else if (seenAt > newest) newest = seenAt
+            }
+            if (sessions.size === 0 || newest <= cutoff) buckets.delete(key)
+        }
+    }
+
+    return {
+        async check(
+            serverId: string,
+            clientIp: string,
+            sessionId: string,
+            now: number,
+        ): Promise<VerificationVelocityCheck> {
+            const key = await activeKey(now)
+            const signature = await globalThis.crypto.subtle.sign(
+                "HMAC",
+                key,
+                velocityEncoder.encode(`${serverId}:${clientIp}`),
+            )
+            const bucketKey = bytesToHex(new Uint8Array(signature))
+            const cutoff = now - windowMs
+            const sessions = buckets.get(bucketKey) ?? new Map<string, number>()
+            for (const [id, seenAt] of sessions) {
+                if (seenAt <= cutoff) sessions.delete(id)
+            }
+            if (sessions.has(sessionId)) {
+                sessions.set(sessionId, now)
+                buckets.delete(bucketKey)
+                buckets.set(bucketKey, sessions)
+                return { allowed: true, retryAfterSeconds: 0 }
+            }
+            if (sessions.size >= maxSessions) {
+                let oldest = now
+                for (const seenAt of sessions.values()) if (seenAt < oldest) oldest = seenAt
+                buckets.delete(bucketKey)
+                buckets.set(bucketKey, sessions)
+                return {
+                    allowed: false,
+                    retryAfterSeconds: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)),
+                }
+            }
+            sessions.set(sessionId, now)
+            buckets.delete(bucketKey)
+            buckets.set(bucketKey, sessions)
+            if (buckets.size > maxEntries) {
+                sweepExpired(cutoff)
+                while (buckets.size > maxEntries) {
+                    const oldestKey = buckets.keys().next().value
+                    if (oldestKey === undefined) break
+                    buckets.delete(oldestKey)
+                }
+            }
+            return {
+                allowed: true,
+                retryAfterSeconds: 0,
+                release: () => {
+                    const current = buckets.get(bucketKey)
+                    if (current?.get(sessionId) === now) {
+                        current.delete(sessionId)
+                        if (current.size === 0) buckets.delete(bucketKey)
+                    }
+                },
+            }
+        },
+        reset() {
+            secret = undefined
+            buckets.clear()
+        },
+    }
+}
+
 export interface VerificationHandlerOptions {
     rateLimiter?: RateLimiter
+    velocityGuard?: VerificationVelocityGuard
     now?: () => number
     trustProxy?: TrustProxyMode
 }
 const defaultVerificationRateLimiter = createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
+const defaultVerificationVelocityGuard = createVerificationVelocityGuard()
+
+/** Clears the process-wide verification velocity guard state, mainly for deterministic tests */
+export function resetVerificationVelocityGuard(): void {
+    defaultVerificationVelocityGuard.reset()
+}
 
 export function createVerificationHandler(
     origin: string,
@@ -34,6 +174,7 @@ export function createVerificationHandler(
 ) {
     const headers = apiSecurityHeaders(origin)
     const rateLimiter = options.rateLimiter ?? createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
+    const velocityGuard = options.velocityGuard ?? createVerificationVelocityGuard()
     const now = options.now ?? Date.now
     const trustProxy = options.trustProxy ?? false
     return async (request: Request): Promise<Response> => {
@@ -48,11 +189,9 @@ export function createVerificationHandler(
                     { status: 429, headers: { ...headers, "Retry-After": String(ipCheck.retryAfterSeconds) } },
                 )
         }
-        if (sessionToken) {
-            const sessionCheck = rateLimiter.check(
-                `verification:session:${await hashRateLimitKey(sessionToken)}`,
-                checkedAt,
-            )
+        const sessionKey = sessionToken ? await hashRateLimitKey(sessionToken) : undefined
+        if (sessionKey) {
+            const sessionCheck = rateLimiter.check(`verification:session:${sessionKey}`, checkedAt)
             if (!sessionCheck.allowed)
                 return Response.json(
                     { error: "Too many requests. Try again shortly" },
@@ -91,14 +230,33 @@ export function createVerificationHandler(
                         { error: "Complete the browser check before starting" },
                         { status: 400, headers },
                     )
-                const view =
-                    data.operation === "start"
-                        ? await bridge.start({
-                              sessionToken,
-                              linkToken: data.linkToken,
-                              turnstileToken: data.turnstileToken as string,
-                          })
-                        : await bridge.inspect({ sessionToken, linkToken: data.linkToken })
+                let releaseVelocity: (() => void) | undefined
+                if (data.operation === "start" && ip && sessionKey) {
+                    const inspected = await bridge.inspect({ sessionToken, linkToken: data.linkToken })
+                    const velocity = await velocityGuard.check(inspected.serverId, ip, sessionKey, checkedAt)
+                    if (!velocity.allowed)
+                        return Response.json(
+                            {
+                                error: "Too many verification starts from this connection for this server. Ask server staff for manual verification with !verify review",
+                            },
+                            { status: 429, headers: { ...headers, "Retry-After": String(velocity.retryAfterSeconds) } },
+                        )
+                    releaseVelocity = velocity.release
+                }
+                let view: FunctionReturnType<VerificationApi["inspect"]>
+                try {
+                    view =
+                        data.operation === "start"
+                            ? await bridge.start({
+                                  sessionToken,
+                                  linkToken: data.linkToken,
+                                  turnstileToken: data.turnstileToken as string,
+                              })
+                            : await bridge.inspect({ sessionToken, linkToken: data.linkToken })
+                } catch (startError) {
+                    releaseVelocity?.()
+                    throw startError
+                }
                 return Response.json(
                     { ...view, ...(view.status === "issued" && turnstileSiteKey ? { turnstileSiteKey } : {}) },
                     { headers },
@@ -178,7 +336,11 @@ export async function verificationRoute(request: Request): Promise<Response> {
                 answer: (args) => client.action(verification.answer, args),
             },
             settings.turnstileSiteKey,
-            { rateLimiter: defaultVerificationRateLimiter, trustProxy: settings.trustProxy },
+            {
+                rateLimiter: defaultVerificationRateLimiter,
+                velocityGuard: defaultVerificationVelocityGuard,
+                trustProxy: settings.trustProxy,
+            },
         )(request)
     } catch {
         const origin = securityHeaderContext().websiteUrl ?? request.url

@@ -670,7 +670,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, and the
     // first join asks once whether the member has temporary roles to get back
     "a member join": {
-        expected: { fluxer: 12, backend: 9, delivered: 1 },
+        expected: { fluxer: 11, backend: 9, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => {
                 const userId = bot.fixtures.nextId()
@@ -691,7 +691,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // With jail on and nobody jailed a join reads only memory, so it costs what any join costs
     "a member join with jail on": {
         // Its pass at startup already read what the join's role check would read again
-        expected: { fluxer: 9, backend: 9, delivered: 1 },
+        expected: { fluxer: 8, backend: 9, delivered: 1 },
         run: (t) => {
             jailOn = true
             t.after(() => {
@@ -716,7 +716,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     },
     // A join after another skips the role policy read, and metadata admission waits while logs answered that they are off
     "a member join after an earlier join": {
-        expected: { fluxer: 9, backend: 6, delivered: 1 },
+        expected: { fluxer: 8, backend: 6, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => {
                 const join = () => {

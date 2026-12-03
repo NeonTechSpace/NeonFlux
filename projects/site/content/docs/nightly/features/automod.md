@@ -16,17 +16,20 @@ Automod checks every message against the server's rules and can log it, delete i
 
 ### Rule types
 
-| Type              | Catches                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `spam`            | Too many messages in a window, 5 in 10 seconds by default                                                                       |
-| `repeat`          | The same message repeated, 3 in 30 seconds by default                                                                           |
-| `mentions`        | Too many mentions in one message, 5 by default                                                                                  |
-| `mention-rate`    | Mentions added up across messages in a window, 10 in 30 seconds by default                                                      |
-| `link-rate`       | Links added up across messages in a window, 6 in 30 seconds by default                                                          |
-| `words`           | Blocked words or phrases from the rule's patterns                                                                               |
-| `domains`         | Links to listed hosts, or to any host not listed                                                                                |
-| `invites`         | Server invite links                                                                                                             |
-| `deceptive-links` | Masked links whose label names another address, addresses hidden in a link's user name, and hosts that imitate well-known sites |
+| Type              | Catches                                                                                                                             |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `spam`            | Too many messages in a window, 5 in 10 seconds by default                                                                           |
+| `repeat`          | The same message repeated, 3 in 30 seconds by default                                                                               |
+| `mentions`        | Too many mentions in one message, 5 by default                                                                                      |
+| `mention-rate`    | Mentions added up across messages in a window, 10 in 30 seconds by default                                                          |
+| `link-rate`       | Links added up across messages in a window, 6 in 30 seconds by default                                                              |
+| `channel-burst`   | Messages sprayed across too many channels by one account in a window, 4 channels in 15 seconds by default                           |
+| `attachments`     | Dangerous executable, script and disk-image extensions (plus listed extensions in block mode, or unlisted extensions in allow mode) |
+| `raid-wave`       | Coordinated identical text or attachment hashes posted across multiple accounts in a window, 4 accounts in 30 seconds by default    |
+| `words`           | Blocked words or phrases from the rule's patterns, after stripping invisible zero-width and direction-override characters           |
+| `domains`         | Links to listed hosts, or to any host not listed                                                                                    |
+| `invites`         | Server invite links                                                                                                                 |
+| `deceptive-links` | Masked links whose label names another address, addresses hidden in a link's user name, and hosts that imitate well-known sites     |
 
 ## Set it up
 
@@ -82,4 +85,5 @@ The first rule logs repeated messages. The second warns anyone who writes `free 
 - A server holds up to 100 rules and 2000 patterns across all rules. Each rule holds up to 1000 patterns of up to 200 characters
 - Replies name the first 20 patterns, channels or roles of a list and count the rest
 - Warnings from automod count toward the [warning limit](./moderation.md#warning-limit), but in dry run the limit only logs
+- Automod also inspects forwarded message snapshots, `@here` mass mentions and attachment content hashes alongside regular message content
 - With `!automod bots on`, a bot message has no member to warn or time out, so `warn` only logs and `timeout` deletes the message

@@ -74,6 +74,7 @@ export const metadataTypes = {
     security: [
         "invite-create",
         "invite-delete",
+        "invite-used",
         "bot-join",
         "webhook-change",
         "privilege-change",
@@ -172,6 +173,7 @@ export const metadataChangedFields = {
         "KickMembers",
         "ModerateMembers",
         "username",
+        "displayName",
         "nickname",
         "kick-bot",
         "delete-webhook",
@@ -234,6 +236,7 @@ const eventLabels: Record<(typeof metadataEventTypes)[number], string> = {
     "gateway-discontinuity": "Connection to Fluxer interrupted",
     "invite-create": "Invite created",
     "invite-delete": "Invite deleted",
+    "invite-used": "Invite used",
     "bot-join": "Unexpected bot joined",
     "webhook-change": "Unexpected webhook change",
     "privilege-change": "Dangerous permissions granted",
@@ -471,7 +474,7 @@ function detailKeys(type: (typeof metadataEventTypes)[number], category: Metadat
         return ["caseNo", "appealNo", "action", "origin", "durationSeconds", "viaRight", "reason"]
     if (type === "voice-move") return ["fromChannelId", "toChannelId"]
     if (type === "voice-state") return ["changes"]
-    if (type === "invite-create" || type === "invite-delete") return ["inviteCode"]
+    if (type === "invite-create" || type === "invite-delete" || type === "invite-used") return ["inviteCode"]
     if (type === "webhook-change" || type === "alert-action") return ["webhookName"]
     return []
 }
@@ -562,7 +565,8 @@ export const MetadataLogsEvent = Schema.Struct({
                 (v.actor.kind === "audit" && (v.category === "audit" || auditAlert(v))) ||
                 (v.actor.kind === "configuration" &&
                     (v.category === "settings" || v.type === "lockdown-change" || v.category === "moderation")) ||
-                (v.actor.kind === "event" && (v.type === "invite-create" || v.category === "moderation"))) &&
+                (v.actor.kind === "event" &&
+                    (v.type === "invite-create" || v.type === "invite-used" || v.category === "moderation"))) &&
             (v.category === "audit"
                 ? v.source.kind === "audit" && v.auditAction !== undefined && v.resourceIds.length <= 1
                 : v.auditAction === undefined) &&
@@ -1271,7 +1275,7 @@ export function metadataLogContent(
                           ? `Sticker: ${ids.join(", ")}`
                           : type === "privilege-change" && event.changedFields.includes("member-roles")
                             ? `About: ${[user(ids[0]!), ...ids.slice(1).map(role)].join(", ")}`
-                            : `About: ${ids.map(type.startsWith("member-") || type.startsWith("voice-") || type === "bot-join" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel).join(", ")}`
+                            : `About: ${ids.map(type.startsWith("member-") || type.startsWith("voice-") || type === "bot-join" || type === "invite-used" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel).join(", ")}`
     // NeonFlux wrote these itself, so no Fluxer event is behind them. A lockdown or an incident with no person came from anti-nuke
     const antiNukeRecord = type === "lockdown-change" || type === "anti-nuke-incident"
     const ownRecord = antiNukeRecord || type === "jail-change" || type === "bot-rights"

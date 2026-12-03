@@ -22,7 +22,7 @@ const EXPORT_PAGES = 50,
     DELETE_CALLS = 20,
     REPLY_LIMIT = 1900
 const SECURITY_NOTE =
-    "Security records, such as spam detection counts, watchlist entries and verification links, are kept under their own expiry and are not listed"
+    "Security records, such as short-lived spam windows, watchlist entries (up to 365 days) and verification links, expire on their own schedule and are not listed"
 
 const lines = (items: string[]) => {
     const kept: string[] = []

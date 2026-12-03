@@ -1,0 +1,493 @@
+[
+    {
+        "name": "Fluxer spammer flag on aged account",
+        "family": "spammer-flag",
+        "flagged": true,
+        "input": {
+            "userId": "1001",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1600000000000,
+            "username": "regular_person",
+            "hasAvatar": true,
+            "flags": 64
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Fresh account under 24h age threshold",
+        "family": "account-age",
+        "flagged": true,
+        "input": {
+            "userId": "1002",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1699960000000,
+            "username": "newcomer_cat",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Account over 24h threshold with avatar is harmless",
+        "family": "account-age",
+        "flagged": false,
+        "input": {
+            "userId": "1003",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1699800000000,
+            "username": "newcomer_cat",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Default avatar flagged only when require-avatar is on",
+        "family": "default-avatar",
+        "flagged": true,
+        "input": {
+            "userId": "1004",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "quiet_reader",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": true,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Default avatar harmless when require-avatar is off",
+        "family": "default-avatar",
+        "flagged": false,
+        "input": {
+            "userId": "1005",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "quiet_reader",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Ban evader with leet spelling of recently banned member",
+        "family": "ban-evader",
+        "flagged": true,
+        "input": {
+            "userId": "1006",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "Gr1efMaster",
+            "hasAvatar": true,
+            "flags": 0,
+            "recentBannedNames": ["GriefMaster"]
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Ban evader matching via display name",
+        "family": "ban-evader",
+        "flagged": true,
+        "input": {
+            "userId": "1007",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "freshhandle",
+            "displayName": "Shad0wTroll",
+            "hasAvatar": true,
+            "flags": 0,
+            "recentBannedNames": ["ShadowTroll"]
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Short banned name does not trigger false ban evader match",
+        "family": "ban-evader",
+        "flagged": false,
+        "input": {
+            "userId": "1008",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "alex",
+            "hasAvatar": true,
+            "flags": 0,
+            "recentBannedNames": ["alec", "alex"]
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Unrelated member with recent bans list stays clean",
+        "family": "ban-evader",
+        "flagged": false,
+        "input": {
+            "userId": "1009",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "StarlightPainter",
+            "hasAvatar": true,
+            "flags": 0,
+            "recentBannedNames": ["GriefMaster", "ShadowTroll"]
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Support lure handle combining brand and authority",
+        "family": "lure-handle",
+        "flagged": true,
+        "input": {
+            "userId": "1010",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "fluxer_support",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Nitro giveaway lure in display name",
+        "family": "lure-handle",
+        "flagged": true,
+        "input": {
+            "userId": "1011",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "normalname",
+            "displayName": "N1tro Giveaway Claim",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Steam security staff lure with joined words",
+        "family": "lure-handle",
+        "flagged": true,
+        "input": {
+            "userId": "1012",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "SteamSecurity",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Harmless developer handle mentioning fluxer",
+        "family": "lure-handle",
+        "flagged": false,
+        "input": {
+            "userId": "1013",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "fluxer_sdk_dev",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Harmless fan handle mentioning steam",
+        "family": "lure-handle",
+        "flagged": false,
+        "input": {
+            "userId": "1014",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "steam_gamer_fan",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Zero-width character spoofing inside handle",
+        "family": "invisible-chars",
+        "flagged": true,
+        "input": {
+            "userId": "1015",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "normal",
+            "displayName": "Mod\u200bUser",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Bidi override character in display name",
+        "family": "invisible-chars",
+        "flagged": true,
+        "input": {
+            "userId": "1016",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1650000000000,
+            "username": "plainuser",
+            "displayName": "Admin\u202eFake",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Automated throwaway numbered handle on default avatar account",
+        "family": "throwaway",
+        "flagged": true,
+        "input": {
+            "userId": "1017",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1699000000000,
+            "username": "user_98374621",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Random gibberish mixed-case digit handle on default avatar",
+        "family": "throwaway",
+        "flagged": true,
+        "input": {
+            "userId": "1018",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1699000000000,
+            "username": "kX9qM4zR7tB2vP",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Aged account with avatar and numeric username stays clean",
+        "family": "throwaway",
+        "flagged": false,
+        "input": {
+            "userId": "1019",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1600000000000,
+            "username": "user_98374621",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Normal handle with year digits on default avatar stays clean",
+        "family": "throwaway",
+        "flagged": false,
+        "input": {
+            "userId": "1020",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1699700000000,
+            "username": "LunaSky2026",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Disabled alt guard flags nothing even with spammer flag",
+        "family": "disabled",
+        "flagged": false,
+        "input": {
+            "userId": "1021",
+            "joinedAt": 1700000000000,
+            "accountCreatedAt": 1699999000000,
+            "username": "fluxer_support",
+            "hasAvatar": false,
+            "flags": 64
+        },
+        "policy": {
+            "altGuardEnabled": false,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": true,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    }
+]

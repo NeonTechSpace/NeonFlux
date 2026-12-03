@@ -9,6 +9,7 @@ export type LockdownCommand =
     | { type: "exempt"; channelId: string; exempt: boolean }
     | { type: "exempt-list"; next?: true }
     | { type: "stages"; enabled: boolean }
+    | { type: "toggles"; pauseInvites?: boolean; pauseMemberDms?: boolean }
 
 export const lockdownHelp = [
     "!lockdown on [reason]: Stop posting in every text, announcement, forum, media, voice and stage channel the everyone role can see",
@@ -17,6 +18,8 @@ export const lockdownHelp = [
     "!lockdown exempt add|remove #channel: Leave a channel out of the next lockdown",
     "!lockdown exempt list [next]: The channels a lockdown leaves out",
     "!lockdown stages on|off: Also end live stages in stage channels a lockdown locks, disconnecting everyone in them. It starts off",
+    "!lockdown invites on|off: Also pause server invites during a lockdown and restore them when lifted",
+    "!lockdown dms on|off: Also pause member DMs during a lockdown and restore them when lifted",
     "A channel locked with !security lock stays locked after !lockdown off. A channel created during a lockdown is not touched",
     "Before a raid, exempt staff channels that a role without staff permissions can see, since a lockdown counts those as public",
 ].join("\n")
@@ -44,6 +47,14 @@ export function parseLockdownCommand(args: readonly string[]): LockdownCommand |
     if (verb === "stages" && args.length === 2) {
         const enabled = onOff(args[1]?.toLowerCase())
         return enabled === undefined ? syntax : { type: "stages", enabled }
+    }
+    if (verb === "invites" && args.length === 2) {
+        const pauseInvites = onOff(args[1]?.toLowerCase())
+        return pauseInvites === undefined ? syntax : { type: "toggles", pauseInvites }
+    }
+    if (verb === "dms" && args.length === 2) {
+        const pauseMemberDms = onOff(args[1]?.toLowerCase())
+        return pauseMemberDms === undefined ? syntax : { type: "toggles", pauseMemberDms }
     }
     return syntax
 }

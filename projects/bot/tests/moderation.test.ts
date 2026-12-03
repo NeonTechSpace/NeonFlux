@@ -1772,7 +1772,7 @@ test("ordinary uncertain case recovery observes current state without resending 
     )
 })
 
-test("observed human joins reach enabled security with fresh identity while bot joins and disabled joins are excluded", async () => {
+test("observed human joins reach enabled security without per-join user fetches while bot joins and disabled joins are excluded", async () => {
     const f = createFixtures()
     const joins: ModerationJoinRequest[] = []
     const b = boundary({
@@ -1790,7 +1790,9 @@ test("observed human joins reach enabled security with fresh identity while bot 
                     createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
                 )
                 const p = platform(bot)
-                bot.rest.respond(`GET /users/${p.targetId}`, { body: bot.fixtures.user({ id: p.targetId }) })
+                const userReads = bot.rest.respond(`GET /users/${p.targetId}`, {
+                    body: bot.fixtures.user({ id: p.targetId }),
+                })
                 yield* bot.ready()
                 const member = bot.fixtures.member({
                     user: bot.fixtures.user({ id: p.targetId }),
@@ -1802,10 +1804,15 @@ test("observed human joins reach enabled security with fresh identity while bot 
                 assert.equal(joins[0]?.userId, p.targetId)
                 assert.equal(joins[0]?.joinedAt, Date.parse(member.joined_at))
                 assert.ok(joins[0]?.context.botAuthorizedActions?.includes("quarantine"))
-                bot.rest.respond(`GET /users/${p.targetId}`, { body: bot.fixtures.botUser({ id: p.targetId }) })
-                yield* bot.emit("GUILD_MEMBER_ADD", { ...member, guild_id: f.ids.guild })
-                yield* bot.idle()
+                assert.ok(joins[0]?.context.botAuthorizedActions?.includes("jail"))
+                assert.equal(userReads.requests().length, 0)
+                const botMember = bot.fixtures.member({
+                    user: bot.fixtures.botUser({ id: p.targetId }),
+                    roles: [p.targetRole.id],
+                })
                 b.current.joinEnabled = false
+                yield* bot.emit("GUILD_MEMBER_ADD", { ...botMember, guild_id: f.ids.guild })
+                yield* bot.idle()
                 yield* bot.emit("GUILD_MEMBER_ADD", { ...member, guild_id: f.ids.guild })
                 yield* bot.idle()
                 assert.equal(joins.length, 1)
@@ -4107,11 +4114,17 @@ test("each safety status command shows its own feature, and !appeal status shows
                     "Automod staff": "Owner and Administrators only",
                     Rules: "`!automod list`",
                 })
-                // Security status is three lines, with its staff only when set
+                // Security status lists join protection, alt guard, probation, honeypots and watchlist, with staff only when set
                 assert.deepEqual(yield* status("!security status"), {
                     color: 0x5560e6,
                     title: "Security",
-                    description: "Off\nJoin protection off\nHoneypots off, watchlist off",
+                    description: [
+                        "Off",
+                        "Join protection off",
+                        "Alt guard off",
+                        "New-member probation off",
+                        "Honeypots off, watchlist off",
+                    ].join("\n"),
                 })
                 Object.assign(b.current, {
                     securityEnabled: true,
@@ -4125,6 +4138,8 @@ test("each safety status command shows its own feature, and !appeal status shows
                     [
                         "On, test mode (logs only, no action)",
                         "Join protection on at 5 joins in 10 seconds, and a join burst sets DEFCON 2",
+                        "Alt guard off",
+                        "New-member probation off",
                         `Honeypots on in <#${f.ids.channel}>, watchlist off`,
                         `Security staff: <@&${p.actorRole.id}>`,
                     ].join("\n"),

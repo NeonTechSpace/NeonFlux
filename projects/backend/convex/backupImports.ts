@@ -231,6 +231,7 @@ function backupConfigReferences(
                 .forEach((id) => role(id, false, true))
             channel(item.value.logChannelId)
             item.value.honeypotChannelIds.forEach((id) => channel(id))
+            ;(item.value.probationExemptRoleIds ?? []).forEach((id) => role(id))
             if (item.value.privateDataRoleId) role(item.value.privateDataRoleId, false, false, true)
             break
         case "response":

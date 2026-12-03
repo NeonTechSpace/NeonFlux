@@ -52,7 +52,10 @@ export const publicAlerts = (row: Doc<"alertSettings"> | null): AlertSettings =>
               expectedWebhookIds: row.expectedWebhookIds,
           }
         : defaultAlertSettings()
-export const publicInviteList = (row: Doc<"alertSettings"> | null): AlertInviteList | null => row?.inviteList ?? null
+export const publicInviteList = (row: Doc<"alertSettings"> | null): AlertInviteList | null =>
+    row?.inviteList && (row.inviteListExpiresAt === undefined || row.inviteListExpiresAt > Date.now())
+        ? row.inviteList
+        : null
 
 // The bot reads the settings once when a server starts and keeps them in memory, so events of a server with every alert off cost no backend call
 export const get = serviceQuery({
@@ -114,7 +117,7 @@ export async function applyAlertsManagement(
         if (list.length > ALERT_EXPECTED_LIMIT)
             fail(429, `A server can mark up to ${ALERT_EXPECTED_LIMIT.toLocaleString("en-US")} expected ${op.kind}s`)
         patch = { [key]: list }
-    } else patch = { inviteList: op.invites! }
+    } else patch = { inviteList: op.invites!, inviteListExpiresAt: Date.now() + ALERT_ACTION_TTL_MS }
     await writeAlerts(ctx, serverId, actorId, row, patch)
     const next = await readAlerts(ctx, serverId)
     return { settings: publicAlerts(next), invites: publicInviteList(next) }
@@ -234,12 +237,17 @@ export const observeActions = serviceMutation({
     },
 })
 
-/** Retention deletes action rows after 24 hours */
+/** Retention deletes action rows after 24 hours and clears cached invite lists after 24 hours */
 export async function cleanupAlertActions(ctx: MutationCtx, now: number) {
     const rows = await ctx.db
         .query("alertActions")
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
         .take(ALERT_ACTION_BATCH)
     for (const row of rows) await ctx.db.delete(row._id)
-    return { more: rows.length === ALERT_ACTION_BATCH }
+    const invites = await ctx.db
+        .query("alertSettings")
+        .withIndex("by_invite_expiry", (q) => q.gt("inviteListExpiresAt", 0).lte("inviteListExpiresAt", now))
+        .take(ALERT_ACTION_BATCH)
+    for (const row of invites) await ctx.db.patch(row._id, { inviteList: undefined, inviteListExpiresAt: undefined })
+    return { more: rows.length === ALERT_ACTION_BATCH || invites.length === ALERT_ACTION_BATCH }
 }

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
-import { createVerificationHandler } from "../src/server/verification.ts"
+import {
+    createVerificationHandler,
+    createVerificationVelocityGuard,
+    resetVerificationVelocityGuard,
+} from "../src/server/verification.ts"
 
 test("Verification bridge takes identity only from HttpOnly session and rejects cross-origin/malformed answers", async () => {
     const seen: unknown[] = []
@@ -338,4 +342,118 @@ test("Verification enforces __Host- session cookie on HTTPS, Sec-Fetch-Site, rat
         ).status,
         200,
     )
+})
+
+test("Verification velocity guard allows 3 distinct sessions per server in 15m, blocks 4th with 429 and isolates servers without leaking IP or hashes", async () => {
+    const startCalls: Array<{ sessionToken: string; linkToken: string }> = []
+    const linkToServer = new Map<string, string>([
+        ["a".repeat(32), "1001"],
+        ["b".repeat(32), "1001"],
+        ["c".repeat(32), "1001"],
+        ["d".repeat(32), "1001"],
+        ["e".repeat(32), "2002"],
+    ])
+    const makeView = (linkToken: string) => ({
+        challengeId: `challenge-${linkToken.slice(0, 4)}`,
+        serverId: linkToServer.get(linkToken) ?? "1001",
+        panelName: "Verify",
+        status: "issued" as const,
+        linkExpiresAt: 9_999_999,
+        expiresAt: 9_999_999,
+        attemptsRemaining: 2,
+        instruction: "Guide the spark",
+    })
+    let now = 1_000_000
+    const clientIp = "198.51.100.42"
+    const handler = createVerificationHandler(
+        "https://dashboard.example.test",
+        {
+            inspect: async (args) => makeView(args.linkToken),
+            start: async (args) => {
+                startCalls.push({ sessionToken: args.sessionToken, linkToken: args.linkToken })
+                return { ...makeView(args.linkToken), status: "started" }
+            },
+            answer: async () => makeView("a".repeat(32)),
+        },
+        "",
+        { now: () => now, trustProxy: "cloudflare" },
+    )
+    const startReq = (session: string, linkToken: string, ip?: string) =>
+        handler(
+            new Request("https://dashboard.example.test/api/verification", {
+                method: "POST",
+                headers: {
+                    origin: "https://dashboard.example.test",
+                    "sec-fetch-site": "same-origin",
+                    cookie: `__Host-neonflux_session=${session}`,
+                    ...(ip ? { "cf-connecting-ip": ip } : {}),
+                },
+                body: JSON.stringify({
+                    operation: "start",
+                    linkToken,
+                    turnstileToken: "synthetic-turnstile-token",
+                }),
+            }),
+        )
+
+    // First 3 distinct sessions on server 1001 succeed, and repeating an existing session does not burn a new slot
+    assert.equal((await startReq("sess-1", "a".repeat(32), clientIp)).status, 200)
+    assert.equal((await startReq("sess-1", "a".repeat(32), clientIp)).status, 200)
+    assert.equal((await startReq("sess-2", "b".repeat(32), clientIp)).status, 200)
+    assert.equal((await startReq("sess-3", "c".repeat(32), clientIp)).status, 200)
+    assert.equal(startCalls.length, 4)
+
+    // 4th distinct session on server 1001 from the same IP is blocked with 429 before bridge.start runs
+    const blocked = await startReq("sess-4", "d".repeat(32), clientIp)
+    assert.equal(blocked.status, 429)
+    assert.ok(Number(blocked.headers.get("retry-after")) >= 1)
+    assert.equal(startCalls.length, 4)
+    const blockedText = await blocked.text()
+    const blockedJson = JSON.parse(blockedText) as { error?: string }
+    assert.match(blockedJson.error ?? "", /!verify review/)
+    assert.equal(blockedText.includes(clientIp), false)
+    assert.equal(/[a-f0-9]{64}/i.test(blockedText), false)
+    for (const [, value] of blocked.headers.entries()) {
+        assert.equal(value.includes(clientIp), false)
+        assert.equal(/[a-f0-9]{64}/i.test(value), false)
+    }
+
+    // Strict server isolation: same IP and 4th session still succeed on a different server
+    assert.equal((await startReq("sess-4", "e".repeat(32), clientIp)).status, 200)
+    assert.equal(startCalls.length, 5)
+
+    // Missing trusted IP fails open safely
+    assert.equal((await startReq("sess-4", "d".repeat(32))).status, 200)
+    assert.equal(startCalls.length, 6)
+
+    // After the 15-minute sliding window expires, server 1001 allows starts again
+    now += 15 * 60 * 1000 + 1
+    assert.equal((await startReq("sess-4", "d".repeat(32), clientIp)).status, 200)
+    assert.equal(startCalls.length, 7)
+})
+
+test("Verification velocity guard releases slots on failed starts, bounds map size and rotates its secret after 24h", async () => {
+    const guard = createVerificationVelocityGuard({ maxSessions: 3, maxEntries: 2 })
+    let now = 10_000
+    const first = await guard.check("1001", "198.51.100.1", "s1", now)
+    assert.equal(first.allowed, true)
+    first.release?.()
+    assert.equal((await guard.check("1001", "198.51.100.1", "s2", now)).allowed, true)
+    assert.equal((await guard.check("1001", "198.51.100.1", "s3", now)).allowed, true)
+    assert.equal((await guard.check("1001", "198.51.100.1", "s4", now)).allowed, true)
+    assert.equal((await guard.check("1001", "198.51.100.1", "s5", now)).allowed, false)
+
+    // Evicts oldest keys once maxEntries (2) is exceeded
+    assert.equal((await guard.check("1002", "198.51.100.2", "s1", now)).allowed, true)
+    assert.equal((await guard.check("1003", "198.51.100.3", "s1", now)).allowed, true)
+    assert.equal((await guard.check("1001", "198.51.100.1", "s5", now)).allowed, true)
+
+    // 24-hour rotating secret clears all previous buckets
+    assert.equal((await guard.check("1004", "198.51.100.4", "s1", now)).allowed, true)
+    assert.equal((await guard.check("1004", "198.51.100.4", "s2", now)).allowed, true)
+    assert.equal((await guard.check("1004", "198.51.100.4", "s3", now)).allowed, true)
+    assert.equal((await guard.check("1004", "198.51.100.4", "s4", now)).allowed, false)
+    now += 24 * 60 * 60 * 1000
+    assert.equal((await guard.check("1004", "198.51.100.4", "s4", now)).allowed, true)
+    resetVerificationVelocityGuard()
 })

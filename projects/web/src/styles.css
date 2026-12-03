@@ -2039,6 +2039,23 @@ nav a[aria-current="page"] .icon {
     gap: 12px;
     flex-wrap: wrap;
 }
+.status-card-note {
+    margin: 20px auto 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    max-width: 44ch;
+    font-size: 12.5px;
+    color: var(--muted);
+}
+.status-card-note code {
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgb(110 160 255 / 12%);
+    border: 1px solid rgb(134 152 242 / 24%);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
 .button-primary {
     padding: 11px 22px;
     font-size: 15px;
@@ -4011,6 +4028,35 @@ summary:active {
     background: rgb(248 113 113 / 14%);
     border-color: rgb(248 113 113 / 40%);
     color: #fda4af;
+}
+.verification-privacy {
+    margin: 16px 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgb(255 255 255 / 3%);
+    font-size: 13px;
+    color: var(--muted);
+}
+.verification-privacy p {
+    margin: 0;
+}
+.verification-privacy p + p {
+    margin-top: 8px;
+}
+.verification-privacy a {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.verification-privacy code {
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgb(110 160 255 / 12%);
+    border: 1px solid rgb(134 152 242 / 24%);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
 }
 .verification-assistance {
     margin-top: 28px;

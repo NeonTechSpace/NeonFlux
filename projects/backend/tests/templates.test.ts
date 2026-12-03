@@ -1296,3 +1296,126 @@ test("channel type mismatches, @everyone restrictions and duplicate remapped tar
     assert.equal(stickies[1]!.disposition, "blocked")
     assert.ok(stickies[1]!.reason?.includes("already maps onto target"))
 })
+
+test("backup and template round-trip preserves alt-guard, probation, probationExemptRoleIds and lockdown toggle settings", async () => {
+    const t = convexBackend(modules)
+    await setupServers(t)
+    await seedConfigItems(t, SRC_SERVER, guilds[SRC_SERVER]!, [
+        makeItem("moderation", {
+            manualModerationEnabled: true,
+            logChannelId: SRC_CHAN_LOGS,
+            automodEnabled: true,
+            automodMode: "enforce",
+            automodBotMessagesEnabled: false,
+            securityEnabled: true,
+            securityMode: "enforce",
+            joinEnabled: true,
+            joinThreshold: 8,
+            joinWindowSeconds: 30,
+            joinDefcon2: true,
+            joinPauseInvites: true,
+            honeypotEnabled: false,
+            honeypotChannelIds: [],
+            watchlistEnabled: true,
+            appealsEnabled: true,
+            altGuardEnabled: true,
+            altMinAccountAgeHours: 48,
+            altRequireAvatar: true,
+            altFlagSpammer: true,
+            altBanEvaderNames: true,
+            altSuspiciousNames: true,
+            altAction: "quarantine",
+            altQuarantineSeconds: 3600,
+            probationEnabled: true,
+            probationMinutes: 20,
+            probationBlockLinks: true,
+            probationBlockInvites: true,
+            probationBlockAttachments: false,
+            probationBlockForwards: true,
+            probationAction: "timeout",
+            probationDurationSeconds: 900,
+            probationExemptRoleIds: [SRC_ROLE_MEMBER],
+            staffRoleIds: {
+                moderation: [SRC_ROLE_STAFF],
+                cases: [],
+                automod: [],
+                security: [],
+                appeals: [],
+            },
+        }),
+        makeItem("lockdown", {
+            exemptChannelIds: [SRC_CHAN_LOGS],
+            endLiveStages: true,
+            pauseInvites: true,
+            pauseMemberDms: true,
+        }),
+    ])
+    const ownerSession = await t.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    const exported = await t.action(api.templates.exportTemplate, {
+        sessionToken: ownerSession.sessionToken,
+        serverId: SRC_SERVER,
+    })
+    assert.ok(exported.roles.some((r) => r.id === SRC_ROLE_MEMBER))
+    const modItem = exported.items.find((item) => item.family === "moderation")
+    assert.ok(modItem && modItem.family === "moderation")
+    assert.equal(modItem.value.joinPauseInvites, true)
+    assert.equal(modItem.value.altGuardEnabled, true)
+    assert.equal(modItem.value.altMinAccountAgeHours, 48)
+    assert.equal(modItem.value.probationEnabled, true)
+    assert.deepEqual(modItem.value.probationExemptRoleIds, [SRC_ROLE_MEMBER])
+    const lockItem = exported.items.find((item) => item.family === "lockdown")
+    assert.ok(lockItem && lockItem.family === "lockdown")
+    assert.equal(lockItem.value.pauseInvites, true)
+    assert.equal(lockItem.value.pauseMemberDms, true)
+
+    const mapping: TemplateMapping = {
+        roles: { [SRC_ROLE_STAFF]: DST_ROLE_STAFF, [SRC_ROLE_MEMBER]: DST_ROLE_MEMBER },
+        channels: { [SRC_CHAN_LOGS]: DST_CHAN_LOGS },
+        families: ["moderation", "lockdown"],
+    }
+    const preview = await t.action(api.templates.preview, {
+        sessionToken: ownerSession.sessionToken,
+        serverId: DST_SERVER,
+        template: exported,
+        mapping,
+    })
+    assert.equal(preview.summary.blocked, 0)
+    assert.equal(preview.summary.create, 2)
+    const applied = await t.action(api.templates.apply, {
+        sessionToken: ownerSession.sessionToken,
+        serverId: DST_SERVER,
+        template: exported,
+        mapping,
+        previewToken: preview.previewToken,
+    })
+    assert.equal(applied.created, 2)
+
+    const stored = await t.run(async (ctx) => ({
+        mod: await ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", DST_SERVER))
+            .unique(),
+        lock: await ctx.db
+            .query("lockdownSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", DST_SERVER))
+            .unique(),
+    }))
+    assert.equal(stored.mod?.config.joinPauseInvites, true)
+    assert.equal(stored.mod?.config.altGuardEnabled, true)
+    assert.equal(stored.mod?.config.altAction, "quarantine")
+    assert.equal(stored.mod?.config.altQuarantineSeconds, 3600)
+    assert.equal(stored.mod?.config.probationEnabled, true)
+    assert.equal(stored.mod?.config.probationBlockAttachments, false)
+    assert.deepEqual(stored.mod?.config.probationExemptRoleIds, [DST_ROLE_MEMBER])
+    assert.equal(stored.lock?.pauseInvites, true)
+    assert.equal(stored.lock?.pauseMemberDms, true)
+
+    // Re-previewing after apply reports both families unchanged
+    const secondPreview = await t.action(api.templates.preview, {
+        sessionToken: ownerSession.sessionToken,
+        serverId: DST_SERVER,
+        template: exported,
+        mapping,
+    })
+    assert.equal(secondPreview.summary.unchanged, 2)
+})

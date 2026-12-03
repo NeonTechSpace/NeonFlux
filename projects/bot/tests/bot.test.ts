@@ -164,6 +164,8 @@ const handledDispatches = [
     "GUILD_MEMBER_ADD",
     "GUILD_MEMBER_UPDATE",
     "GUILD_MEMBER_REMOVE",
+    "GUILD_BAN_ADD",
+    "GUILD_BAN_REMOVE",
     "GUILD_ROLE_CREATE",
     "GUILD_ROLE_UPDATE",
     "GUILD_ROLE_DELETE",

@@ -151,6 +151,46 @@ test("The live stages toggle defaults off and queues the stages operation when s
     assert.deepEqual(on.calls, [{ type: "stages", enabled: false }])
 })
 
+test("Lockdown server pause toggles queue the toggles operation and running lockdowns show active pausedToggles", async () => {
+    const { ui, calls } = setupLockdown({
+        settings: { exemptChannelIds: [] },
+        lockdown: {
+            state: "active",
+            origin: "dashboard",
+            reason: "Raid defense",
+            startedAt: at,
+            counts,
+            problems: [],
+            pausedToggles: ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"],
+        },
+    })
+    assert.ok(ui.getByText("Active pauses: Server invites paused, Member DMs paused"))
+    const pauseInvites = ui.getByLabelText("Pause invites during lockdown") as HTMLInputElement
+    const pauseDms = ui.getByLabelText("Pause member DMs during lockdown") as HTMLInputElement
+    assert.equal(pauseInvites.checked, false)
+    assert.equal(pauseDms.checked, false)
+    fireEvent.click(pauseInvites)
+    fireEvent.click(pauseDms)
+    await save(ui, "Save server pauses")
+    assert.deepEqual(calls, [{ type: "toggles", pauseInvites: true, pauseMemberDms: true }])
+    cleanup()
+    const ended = setupLockdown({
+        settings: { exemptChannelIds: [], pauseInvites: true, pauseMemberDms: false },
+        lockdown: {
+            state: "ended",
+            origin: "dashboard",
+            reason: "Over",
+            startedAt: at,
+            counts: { ...counts, failed: 0, uncertain: 0 },
+            problems: [],
+            pausedToggles: ["INVITES_DISABLED"],
+        },
+    })
+    assert.equal(ended.ui.queryByText(/Active pauses:/) === null, true)
+    assert.equal((ended.ui.getByLabelText("Pause invites during lockdown") as HTMLInputElement).checked, true)
+    assert.equal((ended.ui.getByLabelText("Pause member DMs during lockdown") as HTMLInputElement).checked, false)
+})
+
 test("Anti-nuke's settings save with the same operations as chat, and the section shows only how many incidents there are", async () => {
     const { ui, calls } = setupAntiNuke({
         settings: defaultAntiNukeSettings(),

@@ -42,6 +42,8 @@ export function problemText(problem: SetupProblem) {
             `Safety: Fluxer skips its verification level for members who have any role, so ${list(problem.features.map((id) => sectionNames[id]))} let${problem.features.length > 1 ? "" : "s"} members past it. ` +
             "If you rely on the verification level, turn these off, or use rules verification with advanced verification on, so members solve a challenge before NeonFlux gives a role and autorole waits for it"
         )
+    if (problem.kind === "security-log-public")
+        return `Safety: #${problem.channel.name} receives security or invite logs and is readable by the everyone role. Restrict it to staff or route those logs to a private channel in ${sectionNames.logs}`
     const feature = problem.feature === "general" ? "Replies" : sectionNames[problem.feature]
     return problem.kind === "permissions"
         ? `${feature}: Grant ${permissions} to the NeonFlux role`

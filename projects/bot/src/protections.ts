@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto"
 import {
+    altGuardSettings,
     moderationGate,
+    type AutomodAttachment,
     type ModerationActionContext,
     type ModerationActionType,
     type ModerationGateRequest,
     type ModerationGateResult,
     type ModerationSettings,
 } from "@neonflux/contracts/moderation"
+import { evaluateAltRisk, snowflakeCreatedAt, stripInvisible } from "@neonflux/contracts/security-guards"
 import {
+    GuildFeatureToggles,
     permissionBits,
     isThreadChannel,
     type BotEventContext,
@@ -15,9 +19,11 @@ import {
     type GuildMember,
     type Message,
 } from "@neontechspace/fluxerly/effect"
-import { Data, Effect } from "effect"
+import { Clock, Data, Effect } from "effect"
 import { actionPermission } from "./action-executor.ts"
 import type { BotConfig } from "./config.ts"
+import { contained, warnFailure } from "./contained.ts"
+import { guildFeatureToggles } from "./lockdown-permissions.ts"
 import { actionContext, applyDefconPresence, performActionGrant } from "./moderation.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -27,7 +33,21 @@ import {
     readSafetyAuthority,
     type SafetyAuthority,
 } from "./safety-permissions.ts"
-import { warnFailure } from "./contained.ts"
+import {
+    forgetRecentBanName,
+    forgetServerSecurityMemory,
+    recentBanNamesForServer,
+    recordRecentBanName,
+    rememberMemberName,
+} from "./security-memory.ts"
+
+export {
+    forgetRecentBanName,
+    forgetServerSecurityMemory,
+    recentBanNamesForServer,
+    recordRecentBanName,
+    rememberMemberName,
+}
 
 class ProtectionHandlingError extends Data.TaggedError("ProtectionHandlingError")<{
     readonly stage: "identity" | "timestamp" | "context"
@@ -40,6 +60,16 @@ export function containProtection<A, E, R, B = A>(protection: Effect.Effect<A, E
             warnFailure("Protection could not verify an event and took no action", error).pipe(Effect.as(fallback)),
         ),
     )
+}
+
+const MAX_CONTENT = 20000,
+    MAX_MENTIONS = 1000,
+    MAX_ATTACHMENTS = 20
+
+function parseTimestamp(value: string | null | undefined) {
+    if (!value) return undefined
+    const parsed = Date.parse(value)
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined
 }
 
 // Evaluation uses the bot's cached server data. A granted action reads Fluxer again before it acts
@@ -64,14 +94,22 @@ function protectionContext(client: Client, serverId: string, userId: string, cha
         const targetBits = yield* Effect.try(() =>
             client.permissions.calculate({ guild: authority.guild, member: target, roles: authority.roles }),
         )
-        const actions: ModerationActionType[] = ["log", "warn", "delete", "timeout", "quarantine"]
+        const actions: ModerationActionType[] =
+            channelId === undefined
+                ? ["log", "warn", "delete", "timeout", "quarantine", "jail"]
+                : ["log", "warn", "delete", "timeout", "quarantine"]
         const botAuthorizedActions = actions.filter((action) => {
             const permission = actionPermission(action)
             return permission === undefined || (bits & permission) === permission
         })
-        const context: ModerationActionContext = { ...actionContext(authority), botAuthorizedActions }
+        const context: ModerationActionContext = {
+            ...actionContext(authority),
+            botAuthorizedActions,
+            ...(channelId === undefined ? { targetRoleIds: [...target.roleIds] } : {}),
+        }
         const targetIsStaff =
             target.userId === authority.guild.ownerId || permissionBits.has(targetBits, "Administrator")
+        const pauseInvitesAuthorized = permissionBits.has(authority.botServerPermissions, "ManageGuild")
         return {
             authority,
             target,
@@ -79,17 +117,60 @@ function protectionContext(client: Client, serverId: string, userId: string, cha
             context,
             roleIds: [...new Set([serverId, ...target.roleIds])],
             targetIsStaff,
+            pauseInvitesAuthorized,
         }
     }).pipe(Effect.mapError(() => new ProtectionHandlingError({ stage: "context" })))
 }
 
-// What evaluation reads from the message itself, checked before any read
-function messageFacts(config: BotConfig, event: "create" | "edit", message: Message) {
+/** What evaluation reads from the message itself, including forwarded snapshots and attachment metadata */
+export function messageFacts(config: BotConfig, event: "create" | "edit", message: Message) {
     return Effect.gen(function* () {
         const createdAt = yield* sourceTimestamp(message)
         const editedAt = event === "edit" && message.editedAt ? Date.parse(message.editedAt) : undefined
         if (event === "edit" && (editedAt === undefined || !Number.isSafeInteger(editedAt)))
             return yield* Effect.fail(new ProtectionHandlingError({ stage: "timestamp" }))
+        const snapshots = message.messageSnapshots ?? []
+        const hasForward = snapshots.length > 0
+        const snapshotTexts = snapshots.map((snapshot) => snapshot.content ?? "").filter((text) => text.length > 0)
+        const combined =
+            snapshotTexts.length > 0
+                ? [message.content, ...snapshotTexts].filter((text) => text.length > 0).join("\n")
+                : message.content
+        const content = combined.length > MAX_CONTENT ? combined.slice(0, MAX_CONTENT) : combined
+        const mentionedUserIds = [
+            ...new Set([
+                ...(message.mentions ?? []).map((user) => user.id),
+                ...snapshots.flatMap((snapshot) => snapshot.mentionUserIds ?? []),
+            ]),
+        ].slice(0, MAX_MENTIONS)
+        const hasRoleMentions =
+            message.mentionRoleIds !== undefined ||
+            snapshots.some((snapshot) => snapshot.mentionRoleIds !== undefined && snapshot.mentionRoleIds !== null)
+        const mentionedRoleIds = hasRoleMentions
+            ? [
+                  ...new Set([
+                      ...(message.mentionRoleIds ?? []),
+                      ...snapshots.flatMap((snapshot) => snapshot.mentionRoleIds ?? []),
+                  ]),
+              ].slice(0, MAX_MENTIONS)
+            : null
+        const rawAttachments = [
+            ...(message.attachments ?? []),
+            ...snapshots.flatMap((snapshot) => snapshot.attachments ?? []),
+        ]
+        const attachments: AutomodAttachment[] = rawAttachments.slice(0, MAX_ATTACHMENTS).map((attachment) => ({
+            filename: attachment.filename.slice(0, 256),
+            ...(attachment.contentType ? { contentType: attachment.contentType.slice(0, 128) } : {}),
+            ...(attachment.contentHash ? { contentHash: attachment.contentHash.slice(0, 128) } : {}),
+        }))
+        const normalizedText = stripInvisible(content).normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()
+        const attachmentHashes = attachments
+            .map((attachment) => attachment.contentHash)
+            .filter((hash): hash is string => Boolean(hash))
+            .sort()
+        const hashSource =
+            attachmentHashes.length > 0 ? `${normalizedText}\0${attachmentHashes.join("\0")}` : normalizedText
+        const joinedAt = parseTimestamp(message.member?.joinedAt)
         return {
             serverId: config.serverId,
             messageId: message.id,
@@ -98,11 +179,15 @@ function messageFacts(config: BotConfig, event: "create" | "edit", message: Mess
             ...(editedAt !== undefined ? { editedAt } : {}),
             userId: message.author.id,
             channelId: message.channelId,
-            content: message.content,
-            contentHash: createHash("sha256").update(message.content).digest("hex"),
-            mentionedUserIds: [...new Set((message.mentions ?? []).map((user) => user.id))],
-            mentionedRoleIds: message.mentionRoleIds ? [...new Set(message.mentionRoleIds)] : null,
+            content,
+            contentHash: createHash("sha256").update(hashSource).digest("hex"),
+            mentionedUserIds,
+            mentionedRoleIds,
             mentionedEveryone: message.mentionedEveryone ?? null,
+            mentionedHere: Boolean(message.mentionedHere),
+            hasForward,
+            ...(joinedAt !== undefined ? { joinedAt } : {}),
+            ...(attachments.length > 0 ? { attachments } : {}),
         }
     })
 }
@@ -123,8 +208,10 @@ function evaluateMemberMessage(
     return Effect.gen(function* () {
         const facts = yield* messageFacts(config, event, message)
         const identity = yield* protectionContext(client, config.serverId, message.author.id, message.channelId)
+        const joinedAt = facts.joinedAt ?? parseTimestamp(identity.target.joinedAt)
         const result = yield* store.evaluate({
             ...facts,
+            ...(joinedAt !== undefined ? { joinedAt } : {}),
             ...parent(identity.authority.channel),
             roleIds: identity.roleIds,
             targetIsStaff: identity.targetIsStaff,
@@ -274,6 +361,7 @@ export interface ModerationHints {
     readonly messageProtection: () => boolean
     readonly joinProtection: () => boolean
     readonly defcon: () => 1 | 2 | 3 | undefined
+    readonly settings: () => ModerationSettings | undefined
     readonly recheck: () => void
 }
 
@@ -284,17 +372,26 @@ export interface ModerationHints {
  */
 export function trackModerationHints(store: ModerationStore) {
     let gate: ModerationGateResult | undefined
+    let currentSettings: ModerationSettings | undefined
     const learn = (answer: ModerationGateResult | undefined) =>
         Effect.sync(() => {
             if (answer) gate = answer
         })
-    const settings = (value: ModerationSettings) => learn(moderationGate(value, "public"))
+    const settings = (value: ModerationSettings) =>
+        Effect.sync(() => {
+            currentSettings = value
+            gate = moderationGate(value, "public")
+        })
     const tracked: ModerationStore = {
         ...store,
         evaluate: (input) => store.evaluate(input).pipe(Effect.tap((result) => learn(result.gate))),
         observe: (input) => store.observe(input).pipe(Effect.tap((result) => settings(result.settings))),
         join: (input) => store.join(input).pipe(Effect.tap((result) => settings(result.settings))),
         gate: (input) => store.gate(input).pipe(Effect.tap(learn)),
+        query: (input) =>
+            store
+                .query(input)
+                .pipe(Effect.tap((result) => (result.type === "settings" ? settings(result.settings) : Effect.void))),
         manage: (input) =>
             store
                 .manage(input)
@@ -310,39 +407,82 @@ export function trackModerationHints(store: ModerationStore) {
         messageProtection: () => gate?.messageProtectionEnabled ?? true,
         joinProtection: () => gate?.joinProtectionEnabled ?? true,
         defcon: () => gate?.defcon,
+        settings: () => currentSettings,
         recheck: () => {
             gate = undefined
+            currentSettings = undefined
         },
     }
     return { hints, store: tracked }
 }
 
-/** Join protection for a new member. Its answer carries the settings, which are undefined when the member was not checked */
+/** Join protection for a new member, using zero per-join user fetches. Returns the server settings and whether a burst is active */
 export function handleProtectionJoin(
     store: ModerationStore,
     config: BotConfig,
     context: BotEventContext<"guildMemberAdd">,
-): Effect.Effect<ModerationSettings | undefined, unknown> {
+    hints?: ModerationHints,
+): Effect.Effect<{ readonly settings: ModerationSettings; readonly burstActive: boolean } | undefined, unknown> {
     return Effect.gen(function* () {
         const member: GuildMember = context.event
         if (member.guildId !== config.serverId) return
-        const user = yield* context.client.users.fetch(member.userId, { timeoutMs: 5000 })
-        if (user.id !== member.userId) return yield* Effect.fail(new ProtectionHandlingError({ stage: "identity" }))
-        if (user.isBot || user.isSystem) return
+        if (member.user && member.user.id !== member.userId)
+            return yield* Effect.fail(new ProtectionHandlingError({ stage: "identity" }))
+        if (member.isBot || member.user?.isBot || member.user?.isSystem) return
         const joinedAt = Date.parse(member.joinedAt)
         if (!Number.isSafeInteger(joinedAt) || joinedAt < 0)
             return yield* Effect.fail(new ProtectionHandlingError({ stage: "timestamp" }))
+        const username = member.user?.username ?? member.username
+        const displayName = member.user?.displayName ?? null
+        rememberMemberName(config.serverId, member.userId, [username, displayName, member.nickname])
         const identity = yield* protectionContext(context.client, config.serverId, member.userId)
+        const cachedSettings = hints?.settings()
+        const policy = cachedSettings
+            ? altGuardSettings(cachedSettings)
+            : { ...altGuardSettings({}), altGuardEnabled: true }
+        const now = yield* Clock.currentTimeMillis
+        const accountCreatedAt = snowflakeCreatedAt(member.userId)
+        const verdict = evaluateAltRisk(
+            {
+                userId: member.userId,
+                joinedAt,
+                ...(accountCreatedAt !== undefined ? { accountCreatedAt } : {}),
+                username,
+                displayName,
+                hasAvatar: member.user ? Boolean(member.user.avatar || member.avatar) : true,
+                flags: member.user?.flags ?? 0,
+                recentBannedNames: recentBanNamesForServer(config.serverId, now),
+            },
+            policy,
+        )
+        const altReasons = verdict.reasons.slice(0, 10).map((reason) => reason.slice(0, 160))
         const result = yield* store.join({
             serverId: config.serverId,
             userId: member.userId,
             joinedAt,
             targetIsStaff: identity.targetIsStaff,
+            ...(altReasons.length ? { altReasons } : {}),
+            pauseInvitesAuthorized: identity.pauseInvitesAuthorized,
             context: identity.context,
         })
         yield* applyDefconPresence(context.client, config, result.settings.defcon)
+        if (result.pauseInvites) {
+            yield* contained(
+                Effect.gen(function* () {
+                    const guild = yield* context.client.guilds.fetch(config.serverId, { timeoutMs: 5000 })
+                    const current = guildFeatureToggles(guild.features)
+                    if (current.includes(GuildFeatureToggles.InvitesDisabled)) return
+                    yield* context.client.guilds.edit(
+                        config.serverId,
+                        { featureToggles: [...current, GuildFeatureToggles.InvitesDisabled] },
+                        { timeoutMs: 5000, auditReason: "NeonFlux join-burst protection" },
+                    )
+                }),
+                "Server invites could not be paused during join-burst protection",
+            )
+        }
         if (result.grant)
             yield* performActionGrant(store, config.serverId, identity.botId, context.client, result.grant, config)
-        return result.settings
+        return { settings: result.settings, burstActive: Boolean(result.burstActive) }
     })
 }

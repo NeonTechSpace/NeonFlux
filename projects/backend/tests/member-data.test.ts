@@ -654,7 +654,8 @@ test("Tables that name members in staff settings, cleanup, security records or t
         "ticketTranscriptPages",
     ] as const)
         assert.ok(MEMBER_DATA_EXEMPT[table], table)
-    // The watchlist has no expiry, and cleanup records name message authors
-    assert.doesNotMatch(MEMBER_DATA_EXEMPT.securityWatchlist!, /expir/)
+    // The watchlist expires after 365 days, and cleanup records name message authors
+    assert.match(MEMBER_DATA_EXEMPT.securityWatchlist!, /365 days/)
+    assert.match(MEMBER_DATA_EXEMPT.securityWatchlist!, /expir/)
     assert.match(MEMBER_DATA_EXEMPT.cleanupTargets!, /authors/)
 })

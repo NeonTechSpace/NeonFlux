@@ -1,5 +1,5 @@
 import type { Appeal, AppealCaseSummary } from "@neonflux/contracts/appeal"
-import { warningLimit } from "@neonflux/contracts/moderation"
+import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
 import type {
     AutomodAction,
     AutomodRule,
@@ -59,6 +59,9 @@ const incidentNames: Record<SecurityIncidentKind, string> = {
     "join-burst": "Join burst",
     honeypot: "Honeypot",
     watchlist: "Watchlist",
+    "alt-guard": "Alt guard",
+    probation: "New-member probation",
+    "raid-wave": "Raid wave",
 }
 const staffNames: Record<StaffClass, string> = {
     moderation: "Moderators",
@@ -189,6 +192,9 @@ const ruleTypeNames: Record<AutomodRuleType, string> = {
     domains: "Links to domains",
     invites: "Invites",
     "deceptive-links": "Deceptive links",
+    "channel-burst": "Channel burst",
+    attachments: "Attachments",
+    "raid-wave": "Raid wave",
 }
 const ruleActionNames: Record<AutomodAction, string> = {
     log: "Log only",
@@ -209,7 +215,11 @@ function ruleLimit(rule: AutomodRule) {
               ? `${plural(rule.threshold, "link")}${within}`
               : rule.type === "mentions"
                 ? `${plural(rule.threshold, "mention")} in one message`
-                : undefined
+                : rule.type === "channel-burst"
+                  ? `${plural(rule.threshold, "channel")}${within}`
+                  : rule.type === "raid-wave"
+                    ? `${plural(rule.threshold, "account")} posting the same content${within}`
+                    : undefined
 }
 /** How many patterns a reply lists. One reply must fit Fluxer's message length, and the dashboard lists them all */
 const SHOWN_PATTERNS = 20
@@ -225,6 +235,12 @@ function ruleTrigger(rule: AutomodRule) {
         return rule.domainMode === "block"
             ? `when a message links to ${patterns || "a listed domain"}`
             : `when a message links to a domain other than ${patterns || "the listed ones"}`
+    if (rule.type === "attachments")
+        return rule.domainMode === "block"
+            ? patterns
+                ? `when a message attaches a dangerous file type or ${patterns}`
+                : "when a message attaches a dangerous file type"
+            : `when a message attaches a file other than ${patterns || "the listed extensions"}`
     if (rule.type === "deceptive-links")
         return `when a link imitates a well-known site${patterns ? ` or ${patterns}` : ""}`
     return `when a message contains ${patterns || "a listed pattern"}`
@@ -274,7 +290,9 @@ function ruleChange(patch: AutomodRulePatch, rule: AutomodRule) {
     if (patch.action || patch.durationSeconds)
         return `${name} now acts with ${rule.action === "timeout" ? `a timeout of ${duration(rule.durationSeconds)}` : ruleActionNames[rule.action].toLowerCase()}`
     if (patch.domainMode)
-        return `${name} now ${rule.domainMode === "block" ? "flags the listed domains" : "flags every domain not listed"}`
+        return rule.type === "attachments"
+            ? `${name} now ${rule.domainMode === "block" ? "blocks dangerous and listed file extensions" : "allows only the listed file extensions"}`
+            : `${name} now ${rule.domainMode === "block" ? "flags the listed domains" : "flags every domain not listed"}`
     if (patch.priority !== undefined) return `${name} now has priority ${rule.priority}`
     return limit ? `${name} now acts at ${limit}` : `${name} updated`
 }
@@ -340,17 +358,48 @@ export function settingsCard(
                     ["Rules", code(command("automod", "list"))],
                 ],
             }
-        // Three lines: Whether security acts, how it meets a raid and what else watches. Security staff show only when set
-        case "security":
+        case "security": {
+            const alt = altGuardSettings(s),
+                probation = probationSettings(s)
+            const altParts = [
+                ...(alt.altMinAccountAgeHours > 0 ? [`age under ${alt.altMinAccountAgeHours}h`] : []),
+                ...(alt.altRequireAvatar ? ["default avatar"] : []),
+                ...(alt.altFlagSpammer ? ["spammer flag"] : []),
+                ...(alt.altBanEvaderNames ? ["ban evaders"] : []),
+                ...(alt.altSuspiciousNames ? ["suspicious handles"] : []),
+            ]
+            const altActionText =
+                alt.altAction === "quarantine"
+                    ? `quarantine ${duration(alt.altQuarantineSeconds)}`
+                    : alt.altAction === "jail"
+                      ? "jail"
+                      : "log"
+            const probationBlocks = [
+                ...(probation.probationBlockLinks ? ["links"] : []),
+                ...(probation.probationBlockInvites ? ["invites"] : []),
+                ...(probation.probationBlockAttachments ? ["attachments"] : []),
+                ...(probation.probationBlockForwards ? ["forwards"] : []),
+            ]
+            const probationActionText =
+                probation.probationAction === "timeout"
+                    ? `timeout ${duration(probation.probationDurationSeconds)}`
+                    : probation.probationAction
+            const joinExtras = [
+                ...(s.joinDefcon2 ? ["sets DEFCON 2"] : []),
+                ...(alt.joinPauseInvites ? ["pauses invites"] : []),
+            ]
             return {
                 title: "Security",
                 description: [
                     s.securityEnabled ? `On, ${mode(s.securityMode).toLowerCase()}` : "Off",
-                    `Join protection ${s.joinEnabled ? `on at ${joins}${s.joinDefcon2 ? ", and a join burst sets DEFCON 2" : ""}` : "off"}`,
+                    `Join protection ${s.joinEnabled ? `on at ${joins}${joinExtras.length ? `, and a join burst ${joinExtras.join(" and ")}` : ""}` : "off"}`,
+                    `Alt guard ${alt.altGuardEnabled ? `on (${altActionText}${altParts.length ? `, checks ${altParts.join(", ")}` : ""})` : "off"}`,
+                    `New-member probation ${probation.probationEnabled ? `on for ${plural(probation.probationMinutes, "minute")} (${probationActionText}${probationBlocks.length ? `, blocks ${probationBlocks.join(", ")}` : ""})` : "off"}`,
                     `Honeypots ${s.honeypotEnabled ? `on in ${mentions(s.honeypotChannelIds, format.channelMention, "no channels yet")}` : "off"}, watchlist ${onOff(s.watchlistEnabled).toLowerCase()}`,
                     ...(s.staffRoleIds.security.length ? [`Security staff: ${staff(s.staffRoleIds.security)}`] : []),
                 ].join("\n"),
             }
+        }
         case "honeypots":
             return {
                 title: "Honeypots",
@@ -404,6 +453,8 @@ export function settingsChange(
     s: ModerationSettings,
 ) {
     const now = (value: boolean) => `now ${onOff(value).toLowerCase()}`
+    const alt = altGuardSettings(s),
+        probation = probationSettings(s)
     return Object.keys(patch)
         .map((key) => {
             switch (key as keyof typeof patch) {
@@ -446,6 +497,56 @@ export function settingsChange(
                     return `Join protection now acts at ${plural(s.joinThreshold, "join")} in ${duration(s.joinWindowSeconds)}`
                 case "joinDefcon2":
                     return s.joinDefcon2 ? "A join burst now sets DEFCON 2" : "A join burst no longer changes DEFCON"
+                case "joinPauseInvites":
+                    return alt.joinPauseInvites
+                        ? "An enforced join burst now pauses server invites"
+                        : "A join burst no longer pauses server invites"
+                case "altGuardEnabled":
+                    return `Alt guard is ${now(alt.altGuardEnabled)}`
+                case "altMinAccountAgeHours":
+                    return alt.altMinAccountAgeHours > 0
+                        ? `Alt guard now flags accounts younger than ${plural(alt.altMinAccountAgeHours, "hour")}`
+                        : "Alt guard no longer checks account age"
+                case "altRequireAvatar":
+                    return alt.altRequireAvatar
+                        ? "Alt guard now flags accounts with a default avatar"
+                        : "Alt guard no longer flags default avatars"
+                case "altFlagSpammer":
+                    return alt.altFlagSpammer
+                        ? "Alt guard now flags accounts marked as spammer by Fluxer"
+                        : "Alt guard no longer checks the Fluxer spammer flag"
+                case "altBanEvaderNames":
+                    return alt.altBanEvaderNames
+                        ? "Alt guard now checks names against recently banned or jailed accounts"
+                        : "Alt guard no longer checks recently banned or jailed names"
+                case "altSuspiciousNames":
+                    return alt.altSuspiciousNames
+                        ? "Alt guard now checks for spoofed and throwaway handles"
+                        : "Alt guard no longer checks handle patterns"
+                case "altAction":
+                    return `Alt guard action is now ${alt.altAction === "quarantine" ? `quarantine for ${duration(alt.altQuarantineSeconds)}` : alt.altAction}`
+                case "altQuarantineSeconds":
+                    return `Alt guard quarantine duration is now ${duration(alt.altQuarantineSeconds)}`
+                case "probationEnabled":
+                    return `New-member probation is ${now(probation.probationEnabled)}`
+                case "probationMinutes":
+                    return `New-member probation window is now ${plural(probation.probationMinutes, "minute")}`
+                case "probationBlockLinks":
+                    return `New-member probation ${probation.probationBlockLinks ? "now blocks" : "no longer blocks"} links`
+                case "probationBlockInvites":
+                    return `New-member probation ${probation.probationBlockInvites ? "now blocks" : "no longer blocks"} invites`
+                case "probationBlockAttachments":
+                    return `New-member probation ${probation.probationBlockAttachments ? "now blocks" : "no longer blocks"} attachments`
+                case "probationBlockForwards":
+                    return `New-member probation ${probation.probationBlockForwards ? "now blocks" : "no longer blocks"} forwarded messages`
+                case "probationAction":
+                    return `New-member probation action is now ${probation.probationAction === "timeout" ? `timeout for ${duration(probation.probationDurationSeconds)}` : probation.probationAction}`
+                case "probationDurationSeconds":
+                    return `New-member probation timeout duration is now ${duration(probation.probationDurationSeconds)}`
+                case "probationExemptRoleIds":
+                    return probation.probationExemptRoleIds.length
+                        ? `New-member probation now skips ${mentions(probation.probationExemptRoleIds, format.roleMention, "")}`
+                        : "New-member probation skips no roles now"
                 case "honeypotEnabled":
                     return `Honeypots are ${now(s.honeypotEnabled)}`
                 case "honeypotChannelIds":

@@ -14,7 +14,13 @@ import {
 } from "./backupValidators.ts"
 import { v } from "convex/values"
 import { antiNukeLimit } from "./antiNukeValidators.ts"
-import { lockdownChannelFields, lockdownCounts, lockdownOrigin, lockdownState } from "./lockdownValidators.ts"
+import {
+    lockdownChannelFields,
+    lockdownCounts,
+    lockdownFeatureToggle,
+    lockdownOrigin,
+    lockdownState,
+} from "./lockdownValidators.ts"
 import {
     metadataCategoryCounts,
     metadataDeliveryValidator,
@@ -964,7 +970,10 @@ export default defineSchema({
                 ),
             }),
         ),
-    }).index("by_server", ["serverId"]),
+        inviteListExpiresAt: v.optional(v.number()),
+    })
+        .index("by_server", ["serverId"])
+        .index("by_invite_expiry", ["inviteListExpiresAt"]),
     // Native actions the bot claimed on an alert. key is the alert's cause, so a redelivered event claims nothing. A row
     // starts pending and takes its outcome once. Rows expire after 24 hours, since the posted record keeps the result
     alertActions: defineTable({
@@ -981,11 +990,13 @@ export default defineSchema({
         .index("by_server_key", ["serverId", "key"])
         .index("by_server_outcome", ["serverId", "outcome"])
         .index("by_expiry", ["expiresAt"]),
-    // The channels a server-wide lockdown leaves alone and whether it ends live stages
+    // The channels a server-wide lockdown leaves alone, whether it ends live stages and which guild features it pauses
     lockdownSettings: defineTable({
         serverId: v.string(),
         exemptChannelIds: v.array(v.string()),
         endLiveStages: v.optional(v.boolean()),
+        pauseInvites: v.optional(v.boolean()),
+        pauseMemberDms: v.optional(v.boolean()),
         updatedAt: v.number(),
         updatedBy: v.string(),
     }).index("by_server", ["serverId"]),
@@ -1002,6 +1013,8 @@ export default defineSchema({
         endedAt: v.optional(v.number()),
         counts: lockdownCounts,
         notesDue: v.optional(v.array(v.union(v.literal("started"), v.literal("ended")))),
+        pausedToggles: v.optional(v.array(lockdownFeatureToggle)),
+        togglePhase: v.optional(v.union(v.literal("lock"), v.literal("restore"))),
     }).index("by_server", ["serverId"]),
     // One row per channel of the latest lockdown, holding what the channel's overwrites were before it. At most one row per channel of a
     // server, which holds at most 500, and the next lockdown of the server replaces them
@@ -1154,7 +1167,8 @@ export default defineSchema({
     })
         .index("by_server_number", ["serverId", "incidentNo"])
         .index("by_server_actor", ["serverId", "actorId", "createdAt"])
-        .index("by_server_outcome", ["serverId", "outcome", "incidentNo"]),
+        .index("by_server_outcome", ["serverId", "outcome", "incidentNo"])
+        .index("by_created", ["createdAt"]),
     // Help desk settings. guardDueAt is the next thread budget pass while the guard is on, and warnedAt the last cap warning
     helpDeskSettings: defineTable({
         serverId: v.string(),
@@ -2946,7 +2960,8 @@ export default defineSchema({
         .index("by_server_user_kind_parent_time", ["serverId", "userId", "kind", "parentChannelId", "timestamp"])
         .index("by_server_kind_time", ["serverId", "kind", "timestamp"])
         .index("by_expiry", ["expiresAt"])
-        .index("by_server_user_hash_time", ["serverId", "userId", "contentHash", "timestamp"]),
+        .index("by_server_user_hash_time", ["serverId", "userId", "contentHash", "timestamp"])
+        .index("by_server_hash_time", ["serverId", "contentHash", "timestamp"]),
     automodRules: defineTable({ serverId: v.string(), name: v.string(), rule: automodRule }).index("by_server_name", [
         "serverId",
         "name",
@@ -2979,7 +2994,10 @@ export default defineSchema({
         userId: v.string(),
         reason: v.string(),
         createdAt: v.number(),
-    }).index("by_server_user", ["serverId", "userId"]),
+        expiresAt: v.optional(v.number()),
+    })
+        .index("by_server_user", ["serverId", "userId"])
+        .index("by_expiry", ["expiresAt"]),
     moderationAppeals: defineTable({
         serverId: v.string(),
         appealNo: v.number(),

@@ -2458,3 +2458,388 @@ test("A scoped rate rule listing both a thread and its parent channel counts eac
         "delete",
     )
 })
+
+test("Automod enforces channel-burst, attachments, raid-wave, @here mentions and invisible-character word evasion", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+
+    // 1. Invisible-character word evasion
+    await f.manage({
+        type: "rule-create",
+        rule: rule("words", { name: "evasion", action: "delete", patterns: ["secretword"] }),
+    })
+    assert.equal(foldWords("sec\u200Bret\u00ADword"), "secretword")
+    const evasion = await read<ModerationEvaluateResult>(await f.evaluate("try sec\u200Bret\u200Dword here"))
+    assert.equal(evasion.grant?.action, "delete")
+    assert.equal(evasion.case?.ruleName, "evasion")
+
+    // 2. @here triggers mentions rule and counts toward mention-rate
+    await f.manage({
+        type: "rule-create",
+        rule: rule("mentions", { name: "mass-mention", action: "warn", threshold: 5, patterns: [] }),
+    })
+    const hereHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("ping everyone", { mentionedHere: true, mentionedEveryone: false }),
+    )
+    assert.equal(hereHit.grant?.action, "warn")
+    assert.equal(hereHit.case?.ruleName, "mass-mention")
+
+    // Disable earlier rules before testing attachments, channel-burst and raid-wave
+    await f.manage({ type: "rule-update", name: "evasion", patch: { enabled: false } })
+    await f.manage({ type: "rule-update", name: "mass-mention", patch: { enabled: false } })
+
+    // 3. Attachments rule normalizes extensions and enforces block and allow modes
+    const createdAtt = await f.manage({
+        type: "rule-create",
+        rule: rule("attachments", {
+            name: "files",
+            action: "delete",
+            patterns: [".ZIP", "zip", " .rar "],
+            domainMode: "block",
+        }),
+    })
+    assert.ok(!createdAtt.duplicate && createdAtt.type === "rule")
+    assert.deepEqual(createdAtt.rule.patterns, ["zip", "rar"])
+    const patchedAtt = await f.manage({
+        type: "rule-update",
+        name: "files",
+        patch: { addPatterns: [".7Z"], removePatterns: [".RAR"] },
+    })
+    assert.ok(!patchedAtt.duplicate && patchedAtt.type === "rule")
+    assert.deepEqual(patchedAtt.rule.patterns, ["zip", "7z"])
+    // Built-in dangerous extension (.exe) and custom pattern (.7z) are blocked, safe .png passes
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("ok", { attachments: [{ filename: "pic.png" }] })))
+            .grant,
+        undefined,
+    )
+    const exeHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("run this", { attachments: [{ filename: "installer.EXE" }] }),
+    )
+    assert.equal(exeHit.grant?.action, "delete")
+    assert.equal(exeHit.case?.ruleName, "files")
+    const customHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("archive", { attachments: [{ filename: "pack.7z" }] }),
+    )
+    assert.equal(customHit.grant?.action, "delete")
+    // Allow mode only allows listed extensions
+    await f.manage({
+        type: "rule-update",
+        name: "files",
+        patch: { domainMode: "allow", patterns: [".png", ".jpg"] },
+    })
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("ok", { attachments: [{ filename: "photo.jpg" }] })))
+            .grant,
+        undefined,
+    )
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("doc", { attachments: [{ filename: "notes.pdf" }] })))
+            .grant?.action,
+        "delete",
+    )
+    await f.manage({ type: "rule-update", name: "files", patch: { enabled: false } })
+
+    // 4. channel-burst counts distinct channels per user in window
+    await f.manage({
+        type: "rule-create",
+        rule: rule("channel-burst", {
+            name: "cross-channel",
+            action: "timeout",
+            threshold: 3,
+            windowSeconds: 30,
+            patterns: [],
+        }),
+    })
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("hi 1", { channelId: "30" }))).grant, undefined)
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("hi 2", { channelId: "30" }))).grant, undefined)
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("hi 3", { channelId: "31" }))).grant, undefined)
+    const burstHit = await read<ModerationEvaluateResult>(await f.evaluate("hi 4", { channelId: "32" }))
+    assert.equal(burstHit.grant?.action, "timeout")
+    assert.equal(burstHit.case?.ruleName, "cross-channel")
+    await f.manage({ type: "rule-update", name: "cross-channel", patch: { enabled: false } })
+
+    // 5. raid-wave counts distinct users sharing a text or attachment hash
+    await f.manage({
+        type: "rule-create",
+        rule: rule("raid-wave", {
+            name: "wave",
+            action: "delete",
+            threshold: 3,
+            windowSeconds: 60,
+            patterns: [],
+        }),
+    })
+    // Empty text messages with distinct attachments never trigger a false raid-wave on empty-string hash
+    for (const userId of ["51", "52", "53"]) {
+        const res = await read<ModerationEvaluateResult>(
+            await f.evaluate("", {
+                userId,
+                contentHash: "e".repeat(64),
+                attachments: [{ filename: `${userId}.png`, contentHash: userId.repeat(32) }],
+            }),
+        )
+        assert.equal(res.grant, undefined)
+    }
+    // Same text hash from 3 distinct accounts triggers raid-wave with security origin and raid-wave incident
+    const raidHash = "f".repeat(64)
+    assert.equal(
+        (
+            await read<ModerationEvaluateResult>(
+                await f.evaluate("join our raid", { userId: "61", contentHash: raidHash }),
+            )
+        ).grant,
+        undefined,
+    )
+    assert.equal(
+        (
+            await read<ModerationEvaluateResult>(
+                await f.evaluate("join our raid", { userId: "62", contentHash: raidHash }),
+            )
+        ).grant,
+        undefined,
+    )
+    const waveHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("join our raid", { userId: "63", contentHash: raidHash }),
+    )
+    assert.equal(waveHit.grant?.action, "delete")
+    assert.equal(waveHit.case?.origin, "security")
+    assert.equal(waveHit.case?.incident, "raid-wave")
+    assert.equal(waveHit.case?.ruleName, "wave")
+    // Same attachment contentHash from 3 distinct accounts also triggers raid-wave
+    const sharedFileHash = "9".repeat(64)
+    assert.equal(
+        (
+            await read<ModerationEvaluateResult>(
+                await f.evaluate("", {
+                    userId: "71",
+                    contentHash: "e".repeat(64),
+                    attachments: [{ filename: "a.png", contentHash: sharedFileHash }],
+                }),
+            )
+        ).grant,
+        undefined,
+    )
+    assert.equal(
+        (
+            await read<ModerationEvaluateResult>(
+                await f.evaluate("", {
+                    userId: "72",
+                    contentHash: "e".repeat(64),
+                    attachments: [{ filename: "b.png", contentHash: sharedFileHash }],
+                }),
+            )
+        ).grant,
+        undefined,
+    )
+    const attWaveHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("", {
+            userId: "73",
+            contentHash: "e".repeat(64),
+            attachments: [{ filename: "c.png", contentHash: sharedFileHash }],
+        }),
+    )
+    assert.equal(attWaveHit.grant?.action, "delete")
+    assert.equal(attWaveHit.case?.incident, "raid-wave")
+})
+
+test("New-member probation blocks links, invites, attachments and forwards, respects exempt roles, window and dry-run", async (ctx) => {
+    const f = fixture(ctx)
+    // Max 20 probationExemptRoleIds enforced, duplicates deduplicated
+    const tooMany = Array.from({ length: 21 }, (_, i) => String(500 + i))
+    await status(
+        await f.post(
+            "/moderation/manage",
+            f.manageRequest({ type: "settings", patch: { probationExemptRoleIds: tooMany } }),
+        ),
+        400,
+    )
+    const saved = await f.settings({
+        securityEnabled: true,
+        securityMode: "enforce",
+        probationEnabled: true,
+        probationMinutes: 15,
+        probationBlockLinks: true,
+        probationBlockInvites: true,
+        probationBlockAttachments: true,
+        probationBlockForwards: true,
+        probationAction: "timeout",
+        probationDurationSeconds: 600,
+        probationExemptRoleIds: ["401", "401", "402"],
+    })
+    assert.ok(!saved.duplicate && saved.type === "settings")
+    assert.deepEqual(saved.settings.probationExemptRoleIds, ["401", "402"])
+
+    const recentJoin = f.now() - 5 * 60000
+    // Exempt role bypasses probation
+    assert.equal(
+        (
+            await read<ModerationEvaluateResult>(
+                await f.evaluate("check https://example.com", { joinedAt: recentJoin, roleIds: ["401"] }),
+            )
+        ).grant,
+        undefined,
+    )
+    // Member past probation window bypasses probation
+    assert.equal(
+        (
+            await read<ModerationEvaluateResult>(
+                await f.evaluate("check https://example.com", { joinedAt: f.now() - 20 * 60000 }),
+            )
+        ).grant,
+        undefined,
+    )
+    // Link blocked with timeout
+    const linkHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("visit https://example.com", { joinedAt: recentJoin }),
+    )
+    assert.equal(linkHit.grant?.action, "timeout")
+    assert.equal(linkHit.grant?.durationSeconds, 600)
+    assert.equal(linkHit.case?.origin, "security")
+    assert.equal(linkHit.case?.incident, "probation")
+    assert.match(linkHit.case?.reason ?? "", /link/i)
+    // Invite link blocked
+    const inviteHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("join fluxer.gg/raid123", { joinedAt: recentJoin }),
+    )
+    assert.equal(inviteHit.grant?.action, "timeout")
+    assert.match(inviteHit.case?.reason ?? "", /invite/i)
+    // Attachment blocked
+    const attHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("look", { joinedAt: recentJoin, attachments: [{ filename: "pic.png" }] }),
+    )
+    assert.equal(attHit.grant?.action, "timeout")
+    assert.match(attHit.case?.reason ?? "", /attachment/i)
+    // Forwarded message blocked
+    const fwdHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("", { joinedAt: recentJoin, hasForward: true }),
+    )
+    assert.equal(fwdHit.grant?.action, "timeout")
+    assert.match(fwdHit.case?.reason ?? "", /forwarded/i)
+    // Dry-run downgrades probation action to log without blocking
+    await f.settings({ securityMode: "dry-run" })
+    const dryHit = await read<ModerationEvaluateResult>(
+        await f.evaluate("check https://example.com", { joinedAt: recentJoin }),
+    )
+    assert.equal(dryHit.blocked, false)
+    assert.equal(dryHit.grant?.action, "log")
+    assert.equal(dryHit.case?.incident, "probation")
+    assert.match(dryHit.case?.reason ?? "", /dry run/)
+})
+
+test("Alt-guard join actions enforce quarantine and jail with safe fallbacks, and join bursts set pauseInvites and burstActive", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({
+        securityEnabled: true,
+        securityMode: "dry-run",
+        altGuardEnabled: true,
+        altAction: "quarantine",
+        altQuarantineSeconds: 1800,
+    })
+    // Dry-run logs alt-guard and sets burstActive
+    const dryAlt = await read(await f.join("201", { altReasons: ["Account younger than 24h", "Default avatar"] }))
+    assert.equal(dryAlt.case?.incident, "alt-guard")
+    assert.equal(dryAlt.grant?.action, "log")
+    assert.equal(dryAlt.burstActive, true)
+    assert.match(dryAlt.case?.reason ?? "", /dry run/)
+
+    // Enforced quarantine applies configured duration
+    await f.settings({ securityMode: "enforce" })
+    const quarantined = await read(await f.join("202", { altReasons: ["Fluxer spammer flag"] }))
+    assert.equal(quarantined.case?.incident, "alt-guard")
+    assert.equal(quarantined.grant?.action, "quarantine")
+    assert.equal(quarantined.grant?.durationSeconds, 1800)
+    assert.equal(quarantined.burstActive, true)
+
+    // Unconfigured jail safely falls back to log instead of throwing
+    await f.settings({ altAction: "jail" })
+    const jailFallback = await read(
+        await f.join("203", {
+            altReasons: ["Name resembles a recently banned or jailed account"],
+            context: {
+                ...context,
+                botAuthorizedActions: [...context.botAuthorizedActions!, "jail"],
+                targetRoleIds: [],
+            },
+        }),
+    )
+    assert.equal(jailFallback.case?.incident, "alt-guard")
+    assert.equal(jailFallback.grant?.action, "log")
+    assert.match(jailFallback.case?.reason ?? "", /NeonFlux could not act/)
+
+    // Configured jail succeeds when jailSettings is enabled and targetRoleIds provided
+    await f.t.run((c) =>
+        c.db.insert("jailSettings", {
+            serverId: "1",
+            enabled: true,
+            roleId: "801",
+            channelId: "802",
+            updatedAt: f.now(),
+            updatedBy: "10",
+        }),
+    )
+    const jailed = await read(
+        await f.join("204", {
+            altReasons: ["Fluxer spammer flag"],
+            context: {
+                ...context,
+                botAuthorizedActions: [...context.botAuthorizedActions!, "jail"],
+                targetRoleIds: ["900"],
+            },
+        }),
+    )
+    assert.equal(jailed.case?.incident, "alt-guard")
+    assert.equal(jailed.grant?.action, "jail")
+    assert.equal(jailed.grant?.jailRoleId, "801")
+    assert.equal(jailed.burstActive, true)
+
+    // Join burst returns pauseInvites when enforced + joinPauseInvites + authorized, and burstActive on follow-up joins
+    await f.settings({
+        joinEnabled: true,
+        joinThreshold: 2,
+        joinWindowSeconds: 60,
+        joinPauseInvites: true,
+        altGuardEnabled: false,
+    })
+    const j1 = await read(await f.join("301", { pauseInvitesAuthorized: true }))
+    assert.equal(j1.case, undefined)
+    assert.equal(j1.pauseInvites, undefined)
+    assert.equal(j1.burstActive, undefined)
+    const j2 = await read(await f.join("302", { pauseInvitesAuthorized: true }))
+    assert.equal(j2.case?.incident, "join-burst")
+    assert.equal(j2.pauseInvites, true)
+    assert.equal(j2.burstActive, true)
+    // Subsequent join during burst window skips duplicate case but keeps burstActive
+    const j3 = await read(await f.join("303", { pauseInvitesAuthorized: true }))
+    assert.equal(j3.case, undefined)
+    assert.equal(j3.pauseInvites, undefined)
+    assert.equal(j3.burstActive, true)
+
+    // DEFCON 1 allows disabling altGuardEnabled, probationEnabled and joinPauseInvites
+    await f.settings({ defcon: 1 })
+    const defconOff = await f.settings({ altGuardEnabled: false, probationEnabled: false, joinPauseInvites: false })
+    assert.ok(!defconOff.duplicate && defconOff.type === "settings")
+    await status(
+        await f.post("/moderation/manage", f.manageRequest({ type: "settings", patch: { altGuardEnabled: true } })),
+        403,
+    )
+})
+
+test("Watchlist entries stamp a 365-day expiry, expose it on reads, stop matching once expired and clean up on retention", async (ctx) => {
+    const f = fixture(ctx)
+    const added = await f.manage({ type: "watchlist-add", userId: "450", reason: "Suspicious alt" })
+    assert.ok(!added.duplicate && added.type === "watchlist")
+    const expectedExpiry = f.now() + 365 * DAY
+    assert.equal(added.entry.expiresAt, expectedExpiry)
+    const shown = await read(await f.query({ type: "watchlist-show", userId: "450" }))
+    assert.equal(shown.entry.expiresAt, expectedExpiry)
+    await f.settings({ securityEnabled: true, watchlistEnabled: true })
+    f.advance(365 * DAY + 1)
+    // Expired entry does not match on join even before retention runs
+    const joinAfter = await read(await f.join("450"))
+    assert.equal(joinAfter.case, undefined)
+    assert.equal(joinAfter.burstActive, undefined)
+    await f.t.run((c) => retentionPass(c, cleanupModeration))
+    const remaining = await f.t.run((c) => c.db.query("securityWatchlist").collect())
+    assert.equal(remaining.length, 0)
+})

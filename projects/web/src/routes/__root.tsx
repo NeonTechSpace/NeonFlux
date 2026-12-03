@@ -19,7 +19,6 @@ export const Route = createRootRoute({
             { rel: "preload", href: "/fonts/atkinson.woff2", as: "font", type: "font/woff2", crossOrigin: "anonymous" },
             { rel: "stylesheet", href: stylesheet },
             { rel: "preconnect", href: "https://fluxerusercontent.com", crossOrigin: "anonymous" },
-            { rel: "preconnect", href: "https://challenges.cloudflare.com", crossOrigin: "anonymous" },
         ],
     }),
     component: Root,

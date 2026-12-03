@@ -270,3 +270,90 @@ test("One run forgets every due suggestion, not only the first", async () => {
     assert.deepEqual((await step(t)).result.next, "idle")
     assert.equal(await count(t, "suggestions"), 0)
 })
+
+test("Retention expires watchlist rows after 365 days, settled anti-nuke incidents after 180 days and cached invite lists after 24 hours", async () => {
+    const t = backend()
+    const DAY = 86400000
+    await t.run(async (ctx) => {
+        // Watchlist: one expired, one active, one legacy without expiresAt
+        await ctx.db.insert("securityWatchlist", {
+            serverId: "10",
+            userId: "101",
+            reason: "Old entry",
+            createdAt: now - 365 * DAY,
+            expiresAt: now - 1,
+        })
+        await ctx.db.insert("securityWatchlist", {
+            serverId: "10",
+            userId: "102",
+            reason: "Fresh entry",
+            createdAt: now,
+            expiresAt: now + 365 * DAY,
+        })
+        await ctx.db.insert("securityWatchlist", {
+            serverId: "10",
+            userId: "103",
+            reason: "Legacy entry",
+            createdAt: now - 400 * DAY,
+        })
+        // Anti-nuke incidents: old settled (deleted), old pending/uncertain (kept), recent settled (kept)
+        await insertDocument(ctx, "antiNukeIncidents", "10", {
+            incidentNo: 1,
+            outcome: "succeeded",
+            createdAt: now - 180 * DAY - 1,
+        })
+        await insertDocument(ctx, "antiNukeIncidents", "10", {
+            incidentNo: 2,
+            outcome: "pending",
+            createdAt: now - 200 * DAY,
+        })
+        await insertDocument(ctx, "antiNukeIncidents", "10", {
+            incidentNo: 3,
+            outcome: "uncertain",
+            createdAt: now - 200 * DAY,
+        })
+        await insertDocument(ctx, "antiNukeIncidents", "10", {
+            incidentNo: 4,
+            outcome: "alert",
+            createdAt: now - 10 * DAY,
+        })
+        // Alert settings cached invite lists: one expired, one fresh
+        await insertDocument(ctx, "alertSettings", "10", {
+            invites: true,
+            inviteList: { readAt: now - DAY, more: false, invites: [] },
+            inviteListExpiresAt: now - 1,
+        })
+        await insertDocument(ctx, "alertSettings", "11", {
+            invites: true,
+            inviteList: { readAt: now, more: false, invites: [] },
+            inviteListExpiresAt: now + DAY,
+        })
+    })
+    const runResult = await step(t)
+    assert.deepEqual(runResult.result.failed, [])
+    assert.equal(runResult.result.next, "idle")
+    const after = await t.run(async (ctx) => ({
+        watchlist: (await ctx.db.query("securityWatchlist").collect()).map((row) => row.userId).sort(),
+        incidents: (await ctx.db.query("antiNukeIncidents").collect())
+            .map((row) => [row.incidentNo, row.outcome])
+            .sort((a, b) => Number(a[0]) - Number(b[0])),
+        alerts: (await ctx.db.query("alertSettings").collect())
+            .map((row) => ({
+                serverId: row.serverId,
+                invites: row.invites,
+                hasList: row.inviteList !== undefined,
+                hasExpiry: row.inviteListExpiresAt !== undefined,
+            }))
+            .sort((a, b) => a.serverId.localeCompare(b.serverId)),
+    }))
+    assert.deepEqual(after.watchlist, ["102", "103"])
+    assert.deepEqual(after.incidents, [
+        [2, "pending"],
+        [3, "uncertain"],
+        [4, "alert"],
+    ])
+    assert.deepEqual(after.alerts, [
+        { serverId: "10", invites: true, hasList: false, hasExpiry: false },
+        { serverId: "11", invites: true, hasList: true, hasExpiry: true },
+    ])
+})

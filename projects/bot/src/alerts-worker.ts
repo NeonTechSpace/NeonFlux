@@ -40,7 +40,11 @@ import {
 const STAFF_TTL_MS = 600000,
     STAFF_PAGE = 100,
     STAFF_PAGES = 20,
-    NOTICED_LIMIT = 1000
+    NOTICED_LIMIT = 1000,
+    INVITE_SNAPSHOT_LIMIT = 1000,
+    INVITE_BURST_WINDOW_MS = 15000,
+    INVITE_BURST_THRESHOLD = 4,
+    INVITE_REFRESH_COOLDOWN_MS = 15000
 const loadRetryMs = 60000
 
 /** Permissions whose gain is reported, by their Permissions names */
@@ -130,6 +134,12 @@ export function createSecurityAlerts(
     let scan: { roleIds: string[]; role: number; offset: number; found: Map<string, Staff> } | undefined
     // The name each member was last reported for, so later updates of an unchanged name stay quiet
     const noticed = new Map<string, string>()
+    // Server-local bounded invite snapshot updated from gateway events and rate-limited join refreshes
+    const invitesSnapshot = new Map<string, { uses: number; maxUses: number; inviterId?: string; channelId: string }>()
+    let snapshotSeeded = false,
+        inviteRefreshing = false,
+        lastInviteRefreshAt = Number.NEGATIVE_INFINITY
+    let recentJoinTimestamps: number[] = []
     const observation = createMetadataObservationSession()
 
     const load = Effect.gen(function* () {
@@ -149,7 +159,7 @@ export function createSecurityAlerts(
     const send = (
         type: MetadataLogsEventType,
         fields: Pick<MetadataLogsEvent, "resourceIds" | "changedFields"> &
-            Partial<Pick<MetadataLogsEvent, "actor" | "source" | "details">>,
+            Partial<Pick<MetadataLogsEvent, "actor" | "source" | "details" | "channelId">>,
     ) =>
         Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis,
@@ -320,7 +330,13 @@ export function createSecurityAlerts(
                     role: 0,
                     offset: 0,
                     found: new Map([
-                        [owner.userId, { userId: owner.userId, names: [owner.username, owner.nickname ?? ""] }],
+                        [
+                            owner.userId,
+                            {
+                                userId: owner.userId,
+                                names: [owner.username, owner.user?.displayName ?? "", owner.nickname ?? ""],
+                            },
+                        ],
                     ]),
                 }
             }
@@ -372,6 +388,7 @@ export function createSecurityAlerts(
             Effect.gen(function* () {
                 const candidates = [
                     ["username", member.username],
+                    ["displayName", member.user?.displayName ?? ""],
                     ["nickname", member.nickname ?? ""],
                 ] as const
                 const key = candidates.map(([, name]) => name).join("\n")
@@ -389,6 +406,73 @@ export function createSecurityAlerts(
                 }
             }),
             "A member name could not be checked for impersonation",
+        )
+    const setSnapshotEntry = (invite: Pick<InviteMetadata, "code" | "uses" | "maxUses" | "inviterId" | "channel">) => {
+        invitesSnapshot.delete(invite.code)
+        invitesSnapshot.set(invite.code, {
+            uses: invite.uses ?? 0,
+            maxUses: invite.maxUses ?? 0,
+            ...(invite.inviterId ? { inviterId: invite.inviterId } : {}),
+            channelId: invite.channel.id,
+        })
+        while (invitesSnapshot.size > INVITE_SNAPSHOT_LIMIT)
+            invitesSnapshot.delete(invitesSnapshot.keys().next().value!)
+    }
+    const attributeInvite = (member: GuildMember, client: Client) =>
+        contained(
+            Effect.gen(function* () {
+                const now = yield* Clock.currentTimeMillis
+                recentJoinTimestamps = recentJoinTimestamps.filter((at) => now - at <= INVITE_BURST_WINDOW_MS)
+                recentJoinTimestamps.push(now)
+                // Active join bursts skip invite refreshes so raids never cause REST storms
+                if (recentJoinTimestamps.length >= INVITE_BURST_THRESHOLD) return
+                if (inviteRefreshing || now - lastInviteRefreshAt < INVITE_REFRESH_COOLDOWN_MS) return
+                const botId = yield* readAuthenticatedBotId(client)
+                const authority = yield* readSafetyAuthority(client, serverId, botId, {
+                    permission: Permissions.ManageGuild,
+                    cached: true,
+                })
+                if (!authority.botPermissionAuthorized) return
+                inviteRefreshing = true
+                lastInviteRefreshAt = now
+                const list = yield* client.invites.fetchForGuild(serverId, { timeoutMs: 5000 }).pipe(
+                    Effect.ensuring(
+                        Effect.sync(() => {
+                            inviteRefreshing = false
+                        }),
+                    ),
+                )
+                const increased: InviteMetadata[] = []
+                let ambiguous = false
+                for (const invite of list) {
+                    const uses = invite.uses ?? 0
+                    const previous = invitesSnapshot.get(invite.code)
+                    if (previous !== undefined) {
+                        if (uses === previous.uses + 1) increased.push(invite)
+                        else if (uses > previous.uses + 1) ambiguous = true
+                    } else if (!snapshotSeeded) {
+                        ambiguous = true
+                    } else if (uses === 1) {
+                        increased.push(invite)
+                    } else if (uses > 1) {
+                        ambiguous = true
+                    }
+                }
+                invitesSnapshot.clear()
+                for (const invite of list.slice(0, INVITE_SNAPSHOT_LIMIT)) setSnapshotEntry(invite)
+                snapshotSeeded = true
+                if (ambiguous || increased.length !== 1) return
+                const matched = increased[0]!
+                const inviteCode = shownInviteCode(matched.code)
+                yield* send("invite-used", {
+                    resourceIds: [member.userId],
+                    channelId: matched.channel.id,
+                    actor: matched.inviterId ? { kind: "event", userId: matched.inviterId } : { kind: "unknown" },
+                    changedFields: [],
+                    ...(inviteCode ? { details: { inviteCode } } : {}),
+                })
+            }),
+            "Invite attribution could not be checked for a joining member",
         )
 
     const runtime = {
@@ -419,6 +503,11 @@ export function createSecurityAlerts(
             Effect.sync(() => {
                 settings = next
                 loaded = true
+                if (!next.invites) {
+                    invitesSnapshot.clear()
+                    snapshotSeeded = false
+                    recentJoinTimestamps = []
+                }
             }),
         reload: () => contained(load, "Security alert settings could not be refreshed"),
         settings: () => settings,
@@ -430,7 +519,10 @@ export function createSecurityAlerts(
                         const recorded = yield* send("bot-join", { resourceIds: [member.userId], changedFields: [] })
                         if (recorded && settings.kickBots) yield* kickBot(member, client)
                     }
-                } else if (settings.impersonation) yield* impersonation(member, client)
+                } else {
+                    if (settings.impersonation) yield* impersonation(member, client)
+                    if (settings.invites) yield* attributeInvite(member, client)
+                }
             }),
         memberUpdate: (member: GuildMember, client: Client) =>
             Effect.gen(function* () {
@@ -511,6 +603,7 @@ export function createSecurityAlerts(
             Effect.gen(function* () {
                 yield* ensureLoaded
                 if (!settings.invites) return
+                setSnapshotEntry(invite)
                 const inviteCode = shownInviteCode(invite.code)
                 yield* send("invite-create", {
                     resourceIds: [invite.channel.id],
@@ -526,6 +619,7 @@ export function createSecurityAlerts(
             Effect.gen(function* () {
                 yield* ensureLoaded
                 if (!settings.invites) return
+                invitesSnapshot.delete(event.code)
                 const inviteCode = shownInviteCode(event.code)
                 yield* send("invite-delete", {
                     resourceIds: event.channelId ? [event.channelId] : [],

@@ -173,3 +173,12 @@ test("Each acting alert has its own action switch, and managers who are not the 
     const owner = setup({ settings, invites: null }, "9")
     assert.equal(owner.ui.queryByText(/Turning it on needs/) === null, true)
 })
+
+test("Invite logs and impersonation descriptions cover staff-only attribution and global display names", () => {
+    const { ui } = setup({ settings, invites: null })
+    const invites = section(ui, "Invite logs")
+    assert.ok(invites.getByText(/staff-only invite-use attribution/i))
+    assert.ok(invites.getByText(/automatically paused during join bursts/i))
+    const impersonation = section(ui, "Impersonation")
+    assert.ok(impersonation.getByText(/global display name/i))
+})

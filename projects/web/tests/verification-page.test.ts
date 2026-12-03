@@ -484,3 +484,70 @@ test("Verification countdown interval stops once the challenge is solved or expi
     cleanup()
     assert.equal(clears, 1)
 })
+
+test("Verification page shows upfront Art. 13 privacy disclosure with Cloudflare policy link, !verify review and !mydata", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    const { motionFrames: _frames, ...baseView } = activeView()
+    const issuedView = { ...baseView, status: "issued" as const, linkExpiresAt: 700000 }
+    context.mock.method(globalThis, "fetch", async () => Response.json(issuedView))
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    const privacy = ui.getByLabelText("Verification privacy notice")
+    const link = privacy.querySelector(
+        'a[href="https://www.cloudflare.com/privacypolicy/"]',
+    ) as HTMLAnchorElement | null
+    assert.ok(link)
+    assert.equal(link.textContent, "Cloudflare Turnstile")
+    assert.equal(link.target, "_blank")
+    assert.equal(link.rel, "noreferrer")
+    assert.match(privacy.textContent ?? "", /one-time challenge token/i)
+    assert.match(privacy.textContent ?? "", /no raw IP/i)
+    assert.match(privacy.textContent ?? "", /no cross-server profile/i)
+    assert.match(privacy.textContent ?? "", /!verify review/)
+    assert.match(privacy.textContent ?? "", /!mydata/)
+})
+
+test("Verification page surfaces a 429 velocity error directing the member to !verify review", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    let callbacks: Parameters<NonNullable<Window["turnstile"]>["render"]>[1] | undefined
+    window.turnstile = {
+        ready: () => {},
+        render: (_container, options) => {
+            callbacks = options
+            return "synthetic-widget"
+        },
+        reset: () => {},
+        remove: () => {},
+    }
+    const { motionFrames: _frames, ...baseView } = activeView()
+    const issuedView = {
+        ...baseView,
+        status: "issued" as const,
+        linkExpiresAt: 700000,
+        turnstileSiteKey: "synthetic-public-key",
+    }
+    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+        const data = JSON.parse(String(init.body)) as Record<string, unknown>
+        if (data.operation === "start")
+            return Response.json(
+                {
+                    error: "Too many verification starts from this connection for this server. Ask server staff for manual verification with !verify review",
+                },
+                { status: 429 },
+            )
+        return Response.json(issuedView)
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    await act(async () => {
+        callbacks?.callback("synthetic-token")
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Start challenge" }))
+    })
+    assert.match(ui.getByRole("alert").textContent ?? "", /!verify review/)
+})

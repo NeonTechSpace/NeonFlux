@@ -2,6 +2,7 @@ import { v } from "convex/values"
 import { internal } from "./_generated/api.js"
 import { internalMutation, type MutationCtx } from "./_generated/server.js"
 import { cleanupAlertActions } from "./alerts.ts"
+import { cleanupAntiNuke } from "./antiNuke.ts"
 import { cleanupAuditLog } from "./auditLog.ts"
 import { cleanupBackups } from "./backupRetention.ts"
 import { cleanupCleanupMetadata } from "./cleanupRetention.ts"
@@ -64,6 +65,7 @@ export const RETENTION_PASSES: readonly (readonly [string, RetentionPass])[] = [
     ["giveaways", cleanupGiveaways],
     ["boards", cleanupBoards],
     ["alerts", cleanupAlertActions],
+    ["antiNuke", cleanupAntiNuke],
     ["auditLog", cleanupAuditLog],
     ["dashboardSessions", cleanupDashboardSessions],
     ["dashboardMcpTokens", cleanupMcpTokens],

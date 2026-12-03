@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { deceptiveLink, protectedDomains } from "../backend/convex/moderationLinks.ts"
 import { namesLookAlike } from "../bot/src/alerts-names.ts"
+import { evaluateAltRisk } from "../contracts/src/security-guards.ts"
 import { replayAntiNuke } from "../bot/src/antinuke-detector.ts"
 import { suggestCommand } from "../bot/src/help.ts"
 import { feedItemPosted } from "../backend/convex/feedProviders.ts"
@@ -51,6 +52,11 @@ export const detectors = {
         key: (item) => item.name,
         expected: (item) => item.repost,
         actual: (item) => boardMayRepost(item.roles, item.source, item.board, true),
+    },
+    "alt-guard": {
+        key: (item) => item.name,
+        expected: (item) => item.flagged,
+        actual: (item) => evaluateAltRisk(item.input, item.policy).flagged,
     },
 }
 const hintAudiences = {

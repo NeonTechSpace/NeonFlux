@@ -3074,3 +3074,24 @@ test("Stage instance events route under resources, render stage details with sem
     ])
         await status(await f.admit(invalid), 400)
 })
+
+test("invite-used security event uses positive tone and includes its explanatory note", async () => {
+    const { metadataPresentation } = await import("../convex/metadataLogsDomain.ts")
+    const event: MetadataLogsEvent = {
+        category: "security",
+        type: "invite-used",
+        source: { kind: "observation", sessionId: "a".repeat(32), sequence: 1 },
+        observedAt: Date.now(),
+        actor: { kind: "event", userId: "10" },
+        resourceIds: ["20"],
+        changedFields: [],
+        count: 1,
+        channelId: "30",
+        details: { inviteCode: "fluxer123" },
+    }
+    assert.equal(metadataTone(event), 0)
+    const presentation = metadataPresentation(1, event, "1")
+    assert.match(presentation.embed.title, /Invite used/)
+    assert.match(presentation.embed.description, /<@20>/)
+    assert.match(presentation.embed.description, /invite's creator/)
+})

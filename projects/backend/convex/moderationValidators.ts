@@ -51,7 +51,14 @@ export const moderationDeliveryOutcome = v.union(
 )
 export const securityRecoveryType = v.union(v.literal("timeout"), v.literal("lock"), v.literal("ban"))
 export const securityRecoveryStatus = v.union(v.literal("pending"), v.literal("active"), v.literal("uncertain"))
-export const securityIncidentKind = v.union(v.literal("join-burst"), v.literal("honeypot"), v.literal("watchlist"))
+export const securityIncidentKind = v.union(
+    v.literal("join-burst"),
+    v.literal("honeypot"),
+    v.literal("watchlist"),
+    v.literal("alt-guard"),
+    v.literal("probation"),
+    v.literal("raid-wave"),
+)
 export const moderationAppealStatus = v.union(
     v.literal("open"),
     v.literal("accepted"),
@@ -59,12 +66,13 @@ export const moderationAppealStatus = v.union(
     v.literal("withdrawn"),
 )
 export const moderationCorrectionType = v.union(v.literal("reason"), v.literal("void"))
-// mention and link rows hold a message's mention or link count for the rolling limits
+// mention and link rows hold a message's mention or link count for the rolling limits; raid rows track shared message hashes
 export const moderationWindowKind = v.union(
     v.literal("message"),
     v.literal("join"),
     v.literal("mention"),
     v.literal("link"),
+    v.literal("raid"),
 )
 
 const enforcementMode = v.union(v.literal("dry-run"), v.literal("enforce"))
@@ -99,6 +107,24 @@ export const moderationSettings = v.object({
     warningPenaltyCount: v.optional(v.number()),
     warningPenaltyDays: v.optional(v.number()),
     warningPenaltySeconds: v.optional(v.number()),
+    joinPauseInvites: v.optional(v.boolean()),
+    altGuardEnabled: v.optional(v.boolean()),
+    altMinAccountAgeHours: v.optional(v.number()),
+    altRequireAvatar: v.optional(v.boolean()),
+    altFlagSpammer: v.optional(v.boolean()),
+    altBanEvaderNames: v.optional(v.boolean()),
+    altSuspiciousNames: v.optional(v.boolean()),
+    altAction: v.optional(v.union(v.literal("log"), v.literal("quarantine"), v.literal("jail"))),
+    altQuarantineSeconds: v.optional(v.number()),
+    probationEnabled: v.optional(v.boolean()),
+    probationMinutes: v.optional(v.number()),
+    probationBlockLinks: v.optional(v.boolean()),
+    probationBlockInvites: v.optional(v.boolean()),
+    probationBlockAttachments: v.optional(v.boolean()),
+    probationBlockForwards: v.optional(v.boolean()),
+    probationAction: v.optional(v.union(v.literal("log"), v.literal("delete"), v.literal("timeout"))),
+    probationDurationSeconds: v.optional(v.number()),
+    probationExemptRoleIds: v.optional(v.array(v.string())),
 })
 
 export const automodRule = v.object({
@@ -113,6 +139,9 @@ export const automodRule = v.object({
         v.literal("mention-rate"),
         v.literal("link-rate"),
         v.literal("deceptive-links"),
+        v.literal("channel-burst"),
+        v.literal("attachments"),
+        v.literal("raid-wave"),
     ),
     enabled: v.boolean(),
     priority: v.number(),

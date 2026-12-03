@@ -576,24 +576,21 @@ test(
                     p.target.remove()
                     p.add.remove()
                     for (const userId of [p.targetId, second])
-                        bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${userId}`, () => ({
-                            body: f.member({
-                                user: f.user({ id: userId }),
-                                joined_at: joinedAt,
-                                roles: [...held.get(userId)!],
-                                communication_disabled_until: null,
-                            }),
-                        }))
+                        bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${userId}`, () => {
+                            if (userId === second) Deferred.doneUnsafe(reached, Effect.void)
+                            return {
+                                body: f.member({
+                                    user: f.user({ id: userId }),
+                                    joined_at: joinedAt,
+                                    roles: [...held.get(userId)!],
+                                    communication_disabled_until: null,
+                                }),
+                            }
+                        })
                     bot.rest.respond("PUT /guilds/:id/members/:id/roles/:id", (request) => {
                         const [, , , , userId, , roleId] = request.path.split("/")
                         held.get(userId!)!.add(roleId!)
                         return { status: 204 }
-                    })
-                    // Join protection reads the user of each join
-                    bot.rest.respond("GET /users/:id", (request) => {
-                        const userId = request.path.split("/").at(-1)!
-                        if (userId === second) Deferred.doneUnsafe(reached, Effect.void)
-                        return { body: f.user({ id: userId }) }
                     })
                     t.rejoined.push({
                         ...endedGrant(p.targetId, p.role.id, joinedAt),

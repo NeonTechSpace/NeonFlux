@@ -448,6 +448,32 @@ export const status = serviceQuery({
             (action) => alerts[action] && alerts[alertActions[action].alert],
         )
         const rightsNow = publicRights(await readRights(ctx, serverId))
+        const logsRow = await ctx.db
+            .query("metadataLogSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const normalizedLogs = logsRow ? publicMetadataSettings(logsRow) : null
+        const securityChannels = new Set<string>()
+        if (normalizedLogs?.enabled) {
+            for (const route of normalizedLogs.routes) {
+                if (route.category === "security" && route.enabled && route.channelId) {
+                    securityChannels.add(route.channelId)
+                }
+            }
+            for (const route of normalizedLogs.eventRoutes) {
+                if (
+                    (route.eventType === "invite-create" ||
+                        route.eventType === "invite-delete" ||
+                        route.eventType === "invite-used" ||
+                        (metadataTypes.security as readonly string[]).includes(route.eventType)) &&
+                    route.enabled &&
+                    route.channelId
+                ) {
+                    securityChannels.add(route.channelId)
+                }
+            }
+        }
+        const securityLogChannelIds = [...securityChannels].slice(0, 20)
         return {
             sections: await readSetupSections(ctx, serverId),
             managedRoles: await managedRoles(ctx, serverId),
@@ -455,6 +481,7 @@ export const status = serviceQuery({
             ...(rightsNow.enabled ? { rights: rightsNow } : {}),
             threadFeatures: events?.threads ? ["events"] : [],
             ...(actions.length ? { alertActions: actions } : {}),
+            ...(securityLogChannelIds.length ? { securityLogChannelIds } : {}),
         }
     },
 })

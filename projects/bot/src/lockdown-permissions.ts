@@ -1,11 +1,18 @@
-import type { LockdownPlanRow, LockdownWorkRow } from "@neonflux/contracts/lockdown"
+import type {
+    LockdownFeatureToggle,
+    LockdownPhase,
+    LockdownPlanRow,
+    LockdownWorkRow,
+} from "@neonflux/contracts/lockdown"
 import {
     ChannelType,
     errors,
+    GuildFeatureToggles,
     permissionBits,
     Permissions,
     type Client,
     type GuildChannel,
+    type GuildFeatureToggle,
     type GuildRole,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Data, Effect, Exit } from "effect"
@@ -65,7 +72,7 @@ const staffPermissions =
  * Whether only staff can view a channel. Many servers show channels through a member role and deny View channel to everyone, so a denial for
  * everyone alone does not make a channel private. A member overwrite, as a ticket has, shows it to one person, not to a role
  */
-function privateChannel(channel: GuildChannel, serverId: string, roles: readonly GuildRole[]) {
+export function privateChannel(channel: GuildChannel, serverId: string, roles: readonly GuildRole[]) {
     const base = roles.find((role) => role.id === serverId)?.permissions ?? 0n,
         everyone = roleOverwrite(channel, serverId)
     const views = (role?: GuildRole) => {
@@ -281,4 +288,67 @@ export function lockdownSettled(row: LockdownWorkRow, channel: GuildChannel, ser
     const allowLeft =
         row.botSet && own?.allow.toString() === row.botSet.allow && own.deny.toString() === row.botSet.deny
     return (denied & bits) === 0n && !allowLeft
+}
+
+const validFeatureToggles = new Set<string>(Object.values(GuildFeatureToggles))
+
+/** Filters a guild's features to the toggleable values Fluxer accepts in guild edits */
+export function guildFeatureToggles(features: readonly string[]): GuildFeatureToggle[] {
+    const kept: GuildFeatureToggle[] = []
+    for (const feature of features)
+        if (validFeatureToggles.has(feature) && !kept.includes(feature as GuildFeatureToggle))
+            kept.push(feature as GuildFeatureToggle)
+    return kept
+}
+
+/**
+ * Applies or removes server-level Fluxer feature toggles during a lockdown. On lock, returns only toggles this lockdown
+ * actually added so pre-existing server settings stay untouched on restore
+ */
+export function applyLockdownToggles(
+    client: Client,
+    serverId: string,
+    phase: LockdownPhase,
+    toggles: readonly LockdownFeatureToggle[],
+): Effect.Effect<LockdownFeatureToggle[]> {
+    return Effect.gen(function* () {
+        const botId = yield* readAuthenticatedBotId(client)
+        const authority = yield* readSafetyAuthority(client, serverId, botId, {
+            permission: Permissions.ManageGuild,
+        })
+        const current = guildFeatureToggles(authority.guild.features)
+        if (phase === "lock") {
+            const toAdd = toggles.filter((toggle) => !current.includes(toggle))
+            if (!toAdd.length) return []
+            if (!authority.botPermissionAuthorized) {
+                yield* Effect.logWarning("Lockdown server toggles were skipped because NeonFlux lacks Manage server")
+                return []
+            }
+            yield* client.guilds.edit(serverId, { featureToggles: [...current, ...toAdd] }, options)
+            return toAdd
+        }
+        const alreadyClear = toggles.filter((toggle) => !current.includes(toggle))
+        const toRemove = toggles.filter((toggle) => current.includes(toggle))
+        if (!toRemove.length) return [...toggles]
+        if (!authority.botPermissionAuthorized) {
+            yield* Effect.logWarning(
+                "Lockdown server toggles could not be restored because NeonFlux lacks Manage server",
+            )
+            return alreadyClear
+        }
+        const removeSet = new Set<GuildFeatureToggle>(toRemove)
+        yield* client.guilds.edit(
+            serverId,
+            { featureToggles: current.filter((toggle) => !removeSet.has(toggle)) },
+            options,
+        )
+        return [...toggles]
+    }).pipe(
+        Effect.catch((error) =>
+            Effect.logWarning("Lockdown server toggles could not be updated").pipe(
+                Effect.annotateLogs({ serverId, phase, error: String(error) }),
+                Effect.as<LockdownFeatureToggle[]>([]),
+            ),
+        ),
+    )
 }

@@ -101,6 +101,7 @@ const clipTitle = (value: string) => (value.length > 256 ? `${cutText(value, 255
 const securityNotes: Partial<Record<MetadataLogsEventType, string>> = {
     "invite-create": "About: the invite's channel",
     "invite-delete": "About: the invite's channel, when Fluxer names it",
+    "invite-used": "About: the member who joined. By names the invite's creator when known",
     "bot-join": "A bot that is not marked expected joined. Mark it expected with the alerts command if you added it",
     "webhook-change":
         "A webhook that is not marked expected was created or changed. Mark it expected with the alerts command if it is yours",
@@ -153,6 +154,7 @@ export function metadataTone(event: MetadataLogsEvent): 0 | 1 | 2 | 3 {
             "thread-create",
             "stage-create",
             "invite-create",
+            "invite-used",
             "webhook-message-create",
         ].includes(event.type)
     )

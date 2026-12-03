@@ -9,10 +9,10 @@ import {
     type BackupMove,
     type BackupNativeProof,
 } from "@neonflux/contracts/backup"
-import { warningLimit } from "@neonflux/contracts/moderation"
+import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
 import { metadataGroupCategories } from "@neonflux/contracts/metadata-logs"
 import { movedChannels, places } from "@neonflux/contracts/structure"
-import { rule } from "./moderationDomain.ts"
+import { PROBATION_EXEMPT_ROLE_LIMIT, rule } from "./moderationDomain.ts"
 import { publishingContent } from "./publishingDomain.ts"
 import * as responses from "./responseDomain.ts"
 import { levelMappings } from "./levelingDomain.ts"
@@ -136,6 +136,10 @@ export function backupConfigRule(item: BackupConfigObject) {
         case "helpdeskAnswer":
             if (!isHelpDeskAnswerName(item.value.name)) fail(400, "Invalid saved answer name")
             break
+        case "moderation":
+            if ((item.value.probationExemptRoleIds?.length ?? 0) > PROBATION_EXEMPT_ROLE_LIMIT)
+                fail(400, `Probation can exempt at most ${PROBATION_EXEMPT_ROLE_LIMIT} roles`)
+            break
         // Their shape is all their rules. A new family is listed here or above, so none is restored unchecked by accident
         case "access":
         case "alerts":
@@ -151,7 +155,6 @@ export function backupConfigRule(item: BackupConfigObject) {
         case "lfg":
         case "metadata":
         case "milestones":
-        case "moderation":
         case "panel":
         case "profile":
         case "publishing":
@@ -181,6 +184,8 @@ export const backupDiff = (before: unknown, after: unknown) => valueDiff(before,
 /** Whether a path ends in an on/off switch, such as enabled, customEnabled or routes[2].enabled, or names a security alert or its action */
 export const backupSwitchPath = (path: string, family?: string) =>
     /(^|\.)([a-z]\w*Enabled|enabled)$/.test(path) ||
+    (family === "moderation" && path === "joinPauseInvites") ||
+    (family === "lockdown" && (path === "pauseInvites" || path === "pauseMemberDms")) ||
     (family === "alerts" &&
         /^(invites|bots|webhooks|privileges|impersonation|kickBots|deleteWebhooks|removePermissions)$/.test(path)) ||
     (family === "antinuke" && path === "lockdown")
@@ -199,15 +204,20 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
                     reservations: item.value.reservations ?? [],
                 },
             }
-        case "moderation":
+        case "moderation": {
+            const probation = probationSettings(item.value)
             return {
                 ...item,
                 value: {
                     ...item.value,
                     ...warningLimit(item.value),
+                    ...altGuardSettings(item.value),
+                    ...probation,
+                    probationExemptRoleIds: [...probation.probationExemptRoleIds].sort(),
                     caseRetentionDays: item.value.caseRetentionDays ?? null,
                 },
             }
+        }
         case "events":
             return { ...item, value: { ...item.value, threads: item.value.threads ?? false } }
         case "leveling":
@@ -221,6 +231,8 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
                 value: {
                     exemptChannelIds: [...item.value.exemptChannelIds].sort(),
                     endLiveStages: item.value.endLiveStages ?? false,
+                    pauseInvites: item.value.pauseInvites ?? false,
+                    pauseMemberDms: item.value.pauseMemberDms ?? false,
                 },
             }
         case "antinuke":

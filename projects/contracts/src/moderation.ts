@@ -16,6 +16,7 @@ import {
     origin,
 } from "./common.ts"
 import { BotRight } from "./rights.ts"
+import { isValidAttachmentExtension, type AltGuardPolicy } from "./security-guards.ts"
 import { ModerationActor, ModerationSource } from "./shared.ts"
 
 // Moderation, automod, security and DEFCON, see docs/BOT.md#moderation-protections-defcon-and-appeals
@@ -133,7 +134,9 @@ export const ModerationActionInput = Schema.Struct({
 )
 export type ModerationActionInput = typeof ModerationActionInput.Type
 /** mention-rate and link-rate count mentions or links across the member's messages in the window. deceptive-links flags masked links
- * whose label names another address and hosts that imitate a protected domain, from the built-in list and the rule's patterns */
+ * whose label names another address and hosts that imitate a protected domain, from the built-in list and the rule's patterns.
+ * channel-burst catches one member posting across many channels quickly, attachments blocks risky file extensions and raid-wave catches
+ * several distinct accounts posting the same text or attachment hash together */
 export const AutomodRuleType = Schema.Literals([
     "spam",
     "repeat",
@@ -144,6 +147,9 @@ export const AutomodRuleType = Schema.Literals([
     "mention-rate",
     "link-rate",
     "deceptive-links",
+    "channel-burst",
+    "attachments",
+    "raid-wave",
 ])
 export type AutomodRuleType = typeof AutomodRuleType.Type
 export const AutomodAction = Schema.Literals(["log", "delete", "warn", "timeout"])
@@ -181,13 +187,21 @@ export const AutomodRuleInput = Schema.Struct({
 }).check(
     Schema.makeFilter(
         (rule) =>
-            rule.patterns.length > 0 || (rule.type !== "words" && rule.type !== "domains" && rule.type !== "invites"),
+            rule.patterns.length > 0 ||
+            (rule.type !== "words" &&
+                rule.type !== "domains" &&
+                rule.type !== "invites" &&
+                !(rule.type === "attachments" && rule.domainMode === "allow")),
     ),
     Schema.makeFilter(
         (rule) =>
             (rule.type !== "domains" && rule.type !== "deceptive-links") ||
             rule.patterns.every((pattern) => domain.test(pattern.trim().toLowerCase())),
     ),
+    Schema.makeFilter(
+        (rule) => rule.type !== "attachments" || rule.patterns.every((pattern) => isValidAttachmentExtension(pattern)),
+    ),
+    Schema.makeFilter((rule) => (rule.type !== "channel-burst" && rule.type !== "raid-wave") || rule.threshold >= 2),
 )
 const { name: _name, type: _type, ...patchFields } = AutomodRuleInput.fields
 /** A change to some of a rule's settings. addPatterns and removePatterns change the stored list in place, adding first. The changed rule must still be valid */
@@ -233,12 +247,42 @@ const warningLimitFields = {
     warningPenaltyDays: Schema.optionalKey(Int(1, 365)),
     warningPenaltySeconds: Schema.optionalKey(Int(1, 31536000)),
 }
+export const AltGuardAction = Schema.Literals(["log", "quarantine", "jail"])
+export type AltGuardAction = typeof AltGuardAction.Type
+/** Alt-account join screening, using only zero-REST Fluxer signals and server-local recent ban names. Starts off */
+const altGuardFields = {
+    joinPauseInvites: Schema.optionalKey(Schema.Boolean),
+    altGuardEnabled: Schema.optionalKey(Schema.Boolean),
+    altMinAccountAgeHours: Schema.optionalKey(Int(0, 8760)),
+    altRequireAvatar: Schema.optionalKey(Schema.Boolean),
+    altFlagSpammer: Schema.optionalKey(Schema.Boolean),
+    altBanEvaderNames: Schema.optionalKey(Schema.Boolean),
+    altSuspiciousNames: Schema.optionalKey(Schema.Boolean),
+    altAction: Schema.optionalKey(AltGuardAction),
+    altQuarantineSeconds: Schema.optionalKey(Int(60, 604800)),
+}
+export const ProbationAction = Schema.Literals(["log", "delete", "timeout"])
+export type ProbationAction = typeof ProbationAction.Type
+/** New-member probation window restricting risky message features right after join. Starts off */
+const probationScalarFields = {
+    probationEnabled: Schema.optionalKey(Schema.Boolean),
+    probationMinutes: Schema.optionalKey(Int(1, 10080)),
+    probationBlockLinks: Schema.optionalKey(Schema.Boolean),
+    probationBlockInvites: Schema.optionalKey(Schema.Boolean),
+    probationBlockAttachments: Schema.optionalKey(Schema.Boolean),
+    probationBlockForwards: Schema.optionalKey(Schema.Boolean),
+    probationAction: Schema.optionalKey(ProbationAction),
+    probationDurationSeconds: Schema.optionalKey(Int(60, 86400)),
+}
 export const ModerationSettings = Schema.Struct({
     ...settingsFields,
     honeypotChannelIds: UniqueChannelIds,
     staffRoleIds: Schema.Struct(staff(UniqueRoleIds)),
     caseRetentionDays: CaseRetentionDays,
     ...warningLimitFields,
+    ...altGuardFields,
+    ...probationScalarFields,
+    probationExemptRoleIds: Schema.optionalKey(UniqueRoleIds),
 })
 export type ModerationSettings = typeof ModerationSettings.Type
 /** The warning limit as it applies: Off, 3 warnings, 30 days and 1 hour where a server stored no value, as every server that never set it */
@@ -248,6 +292,34 @@ export const warningLimit = (settings: Pick<ModerationSettings, keyof typeof war
     warningPenaltyDays: settings.warningPenaltyDays ?? 30,
     warningPenaltySeconds: settings.warningPenaltySeconds ?? 3600,
 })
+/** Effective alt-account join guard settings with safe off defaults when omitted on older rows */
+export const altGuardSettings = (
+    settings: Pick<ModerationSettings, keyof typeof altGuardFields>,
+): AltGuardPolicy & { readonly joinPauseInvites: boolean } => ({
+    joinPauseInvites: settings.joinPauseInvites ?? false,
+    altGuardEnabled: settings.altGuardEnabled ?? false,
+    altMinAccountAgeHours: settings.altMinAccountAgeHours ?? 24,
+    altRequireAvatar: settings.altRequireAvatar ?? false,
+    altFlagSpammer: settings.altFlagSpammer ?? true,
+    altBanEvaderNames: settings.altBanEvaderNames ?? true,
+    altSuspiciousNames: settings.altSuspiciousNames ?? true,
+    altAction: settings.altAction ?? "log",
+    altQuarantineSeconds: settings.altQuarantineSeconds ?? 3600,
+})
+/** Effective new-member probation settings with safe off defaults when omitted on older rows */
+export const probationSettings = (
+    settings: Pick<ModerationSettings, keyof typeof probationScalarFields | "probationExemptRoleIds">,
+) => ({
+    probationEnabled: settings.probationEnabled ?? false,
+    probationMinutes: settings.probationMinutes ?? 30,
+    probationBlockLinks: settings.probationBlockLinks ?? true,
+    probationBlockInvites: settings.probationBlockInvites ?? true,
+    probationBlockAttachments: settings.probationBlockAttachments ?? true,
+    probationBlockForwards: settings.probationBlockForwards ?? true,
+    probationAction: settings.probationAction ?? ("delete" as const),
+    probationDurationSeconds: settings.probationDurationSeconds ?? 600,
+    probationExemptRoleIds: settings.probationExemptRoleIds ?? ([] as string[]),
+})
 /** A change to some settings. The backend removes repeated IDs */
 export const ModerationSettingsPatch = Schema.Struct({
     ...partial(settingsFields),
@@ -255,10 +327,20 @@ export const ModerationSettingsPatch = Schema.Struct({
     staffRoleIds: Schema.optionalKey(Schema.Struct(partial(staff(RoleIds)))),
     caseRetentionDays: CaseRetentionDays,
     ...warningLimitFields,
+    ...altGuardFields,
+    ...probationScalarFields,
+    probationExemptRoleIds: Schema.optionalKey(RoleIds),
 }).check(Schema.makeFilter((patch) => Object.keys(patch).length > 0))
 export const ModerationOutcome = Schema.Literals(["succeeded", "failed", "uncertain"])
 export type ModerationOutcome = typeof ModerationOutcome.Type
-export const SecurityIncidentKind = Schema.Literals(["join-burst", "honeypot", "watchlist"])
+export const SecurityIncidentKind = Schema.Literals([
+    "join-burst",
+    "honeypot",
+    "watchlist",
+    "alt-guard",
+    "probation",
+    "raid-wave",
+])
 export type SecurityIncidentKind = typeof SecurityIncidentKind.Type
 export const ProviderObservation = Schema.Struct({
     ...origin,
@@ -377,7 +459,12 @@ export const SecurityRecovery = Schema.Struct({
     knownDeadline: Schema.optionalKey(Millis),
 })
 export type SecurityRecovery = typeof SecurityRecovery.Type
-export const WatchlistEntry = Schema.Struct({ userId: Id, reason: Str(512), createdAt: Millis })
+export const WatchlistEntry = Schema.Struct({
+    userId: Id,
+    reason: Str(512),
+    createdAt: Millis,
+    expiresAt: Schema.optionalKey(Millis),
+})
 export type WatchlistEntry = typeof WatchlistEntry.Type
 
 const op = <const T extends string, F extends Schema.Struct.Fields>(type: T, fields: F) =>
@@ -529,11 +616,22 @@ export function moderationGate(
     return {
         defcon: settings.defcon,
         allowed,
-        messageProtectionEnabled: settings.automodEnabled || (settings.securityEnabled && settings.honeypotEnabled),
-        joinProtectionEnabled: settings.securityEnabled && (settings.joinEnabled || settings.watchlistEnabled),
+        messageProtectionEnabled:
+            settings.automodEnabled ||
+            (settings.securityEnabled && (settings.honeypotEnabled || Boolean(settings.probationEnabled))),
+        joinProtectionEnabled:
+            settings.securityEnabled &&
+            (settings.joinEnabled || settings.watchlistEnabled || Boolean(settings.altGuardEnabled)),
         botMessageProtectionEnabled: settings.automodEnabled && settings.automodBotMessagesEnabled,
     }
 }
+/** Attachment metadata checked by automod and probation without downloading file bytes */
+export const AutomodAttachment = Schema.Struct({
+    filename: Str(256),
+    contentType: Schema.optionalKey(Str(128)),
+    contentHash: Schema.optionalKey(Str(128)),
+})
+export type AutomodAttachment = typeof AutomodAttachment.Type
 /** An edit carries its edit time, never before the message was created. A thread's parent is another channel, and the bot reports the actions it may take */
 export const ModerationEvaluateRequest = Schema.Struct({
     ...ModerationSource.fields,
@@ -550,6 +648,14 @@ export const ModerationEvaluateRequest = Schema.Struct({
     mentionedUserIds: Ids(1000),
     mentionedRoleIds: Schema.NullOr(Ids(1000)),
     mentionedEveryone: Schema.NullOr(Schema.Boolean),
+    /** True when Fluxer reported an @here mention on messageCreate */
+    mentionedHere: Schema.optionalKey(Schema.Boolean),
+    /** True when the message carries forwarded message snapshots */
+    hasForward: Schema.optionalKey(Schema.Boolean),
+    /** Member join timestamp in milliseconds when Fluxer supplied it, used for new-member probation */
+    joinedAt: Schema.optionalKey(Millis),
+    /** Attachment metadata on the message and any forwarded snapshots */
+    attachments: Schema.optionalKey(List(AutomodAttachment, 20)),
     targetIsStaff: Schema.Boolean,
     context: ModerationActionContext,
     /** A message from a webhook or another bot, which automod checks only while bot message checks are on. Absent for members */
@@ -578,6 +684,10 @@ export const ModerationJoinRequest = Schema.Struct({
     userId: Id,
     joinedAt: Millis,
     targetIsStaff: Schema.Boolean,
+    /** Zero-REST alt-guard findings evaluated by the bot for this join, using only Fluxer join payload and server-local ban names */
+    altReasons: Schema.optionalKey(List(Str(160), 10)),
+    /** True when the bot holds ManageGuild and can pause invites during an enforced join burst */
+    pauseInvitesAuthorized: Schema.optionalKey(Schema.Boolean),
     context: ModerationActionContext,
 })
 export type ModerationJoinRequest = typeof ModerationJoinRequest.Type
@@ -586,6 +696,10 @@ export const ModerationJoinResult = Schema.Struct({
     settings: ModerationSettings,
     case: Schema.optionalKey(ModerationCase),
     grant: Schema.optionalKey(ModerationActionGrant),
+    /** Set when an enforced join burst should also enable Fluxer's native INVITES_DISABLED feature toggle */
+    pauseInvites: Schema.optionalKey(Schema.Literal(true)),
+    /** Set when a join burst is active or this join was flagged, so unsolicited join welcome DMs stay quiet */
+    burstActive: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ModerationJoinResult = typeof ModerationJoinResult.Type
 export const ModerationOutcomeRequest = Schema.Struct({

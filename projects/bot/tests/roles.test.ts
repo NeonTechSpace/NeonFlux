@@ -569,11 +569,11 @@ test(
                             }
                             return { body: j.member(userId), headers: reads(39) }
                         })
-                    bot.rest.respond("GET /users/:id", (request) => {
-                        const userId = request.path.split("/").at(-1)!
-                        if (userId === j.second) Deferred.doneUnsafe(protectedBarrier, Effect.void)
-                        return { body: f.user({ id: userId }) }
-                    })
+                    const joinProtection = moderation.store.join
+                    moderation.store.join = (input) => {
+                        if (input.userId === j.second) Deferred.doneUnsafe(protectedBarrier, Effect.void)
+                        return joinProtection(input)
+                    }
                     j.add.remove()
                     bot.rest.respond("PUT /guilds/:id/members/:id/roles/:id", (request) => {
                         const [, , , , userId, , roleId] = request.path.split("/")

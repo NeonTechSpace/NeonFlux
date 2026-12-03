@@ -1,6 +1,17 @@
 import { SERVER_ROLES, STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
-import { warningLimit } from "@neonflux/contracts/moderation"
-import type { AutomodRule, ModerationSettings, StaffClass } from "@neonflux/contracts/moderation"
+import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
+import type {
+    AltGuardAction,
+    AutomodRule,
+    ModerationSettings,
+    ProbationAction,
+    StaffClass,
+} from "@neonflux/contracts/moderation"
+import {
+    DANGEROUS_ATTACHMENT_EXTENSIONS,
+    isValidAttachmentExtension,
+    normalizeAttachmentExtension,
+} from "@neonflux/contracts/security-guards"
 import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, NumberField, StringList } from "./configuration-fields"
@@ -13,7 +24,8 @@ import { messageChannels, publicationChannels, selectableRoles } from "./catalog
 const staffScopes: StaffClass[] = ["moderation", "cases", "automod", "security", "appeals"]
 const flags = ["manualModerationEnabled", "appealsEnabled"] as const
 const flagLabels = { manualModerationEnabled: "Manual moderation enabled", appealsEnabled: "Appeals enabled" }
-// Mentions and links over time add up a member's messages in the window. Deceptive links protect a built-in list of domains and the rule's patterns
+// Mentions and links over time add up a member's messages in the window. Deceptive links protect a built-in list of domains and the rule's patterns.
+// Cross-channel burst, attachments and coordinated raid wave catch multi-channel spam, dangerous file extensions and synchronized raids
 const ruleTypes: Record<AutomodRule["type"], string> = {
     spam: "Spam",
     repeat: "Repeat",
@@ -24,6 +36,17 @@ const ruleTypes: Record<AutomodRule["type"], string> = {
     domains: "Domains",
     invites: "Invites",
     "deceptive-links": "Deceptive links",
+    "channel-burst": "Cross-channel burst",
+    attachments: "Attachments",
+    "raid-wave": "Coordinated raid wave",
+}
+const ruleTypeDescriptions: Partial<Record<AutomodRule["type"], string>> = {
+    "channel-burst":
+        "Flags one member posting across at least the threshold number of distinct channels within the window",
+    attachments:
+        "Checks attachment filenames without downloading files. Block mode blocks built-in dangerous extensions plus any listed extensions, and allow mode allows only listed extensions",
+    "raid-wave":
+        "Flags several distinct accounts posting the same message text or attachment hash together within the window",
 }
 /** Only the settings the user edited relative to base, so untouched remote changes are never reverted or falsely sent as staff changes */
 function changedSettings(
@@ -85,9 +108,35 @@ function parseSecurityPolicy(values: FormValues): Partial<ModerationSettings> {
         joinThreshold: numberValue(values.joinThreshold, 2, 100, "join threshold"),
         joinWindowSeconds: numberValue(values.joinWindowSeconds, 1, 300, "join window"),
         joinDefcon2: Boolean(values.joinDefcon2),
+        joinPauseInvites: Boolean(values.joinPauseInvites),
         honeypotEnabled: Boolean(values.honeypotEnabled),
         honeypotChannelIds: idsValue(values.honeypotChannelIds, STRUCTURE_CHANNELS, "honeypot channels"),
         watchlistEnabled: Boolean(values.watchlistEnabled),
+    }
+}
+function parseAltGuard(values: FormValues): Partial<ModerationSettings> {
+    return {
+        altGuardEnabled: Boolean(values.altGuardEnabled),
+        altMinAccountAgeHours: numberValue(values.altMinAccountAgeHours, 0, 8760, "minimum account age in hours"),
+        altRequireAvatar: Boolean(values.altRequireAvatar),
+        altFlagSpammer: Boolean(values.altFlagSpammer),
+        altBanEvaderNames: Boolean(values.altBanEvaderNames),
+        altSuspiciousNames: Boolean(values.altSuspiciousNames),
+        altAction: values.altAction as AltGuardAction,
+        altQuarantineSeconds: numberValue(values.altQuarantineSeconds, 60, 604800, "quarantine or jail duration"),
+    }
+}
+function parseProbation(values: FormValues): Partial<ModerationSettings> {
+    return {
+        probationEnabled: Boolean(values.probationEnabled),
+        probationMinutes: numberValue(values.probationMinutes, 1, 10080, "probation window in minutes"),
+        probationBlockLinks: Boolean(values.probationBlockLinks),
+        probationBlockInvites: Boolean(values.probationBlockInvites),
+        probationBlockAttachments: Boolean(values.probationBlockAttachments),
+        probationBlockForwards: Boolean(values.probationBlockForwards),
+        probationAction: values.probationAction as ProbationAction,
+        probationDurationSeconds: numberValue(values.probationDurationSeconds, 60, 86400, "probation timeout duration"),
+        probationExemptRoleIds: idsValue(values.probationExemptRoleIds, SERVER_ROLES, "probation exempt roles"),
     }
 }
 function pickBase(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
@@ -120,17 +169,31 @@ function ruleValues(rule?: AutomodRule): FormValues {
     }
 }
 function ruleValue(values: FormValues): AutomodRule {
+    const type = values.type as AutomodRule["type"]
+    const thresholdMin = type === "channel-burst" || type === "raid-wave" ? 2 : 1
+    const domainMode = values.domainMode as AutomodRule["domainMode"]
+    const rawPatterns = stringsValue(values.patterns, 1000, 200, "patterns")
+    if (type === "attachments") {
+        if (domainMode === "allow" && rawPatterns.length === 0)
+            throw new FormInputError("Add at least one file extension when allowing only listed extensions")
+        const invalid = rawPatterns.find((pattern) => !isValidAttachmentExtension(pattern))
+        if (invalid)
+            throw new FormInputError(
+                `Enter valid file extensions such as exe, scr, bat, js, ps1 or zip (invalid: ${invalid})`,
+            )
+    }
+    const patterns = type === "attachments" ? rawPatterns.map(normalizeAttachmentExtension) : rawPatterns
     return {
         name: nameValue(values.name, "rule name"),
-        type: values.type as AutomodRule["type"],
+        type,
         enabled: Boolean(values.enabled),
         priority: numberValue(values.priority, -100, 100, "priority"),
         action: values.action as AutomodRule["action"],
-        threshold: numberValue(values.threshold, 1, 100, "threshold"),
+        threshold: numberValue(values.threshold, thresholdMin, 100, "threshold"),
         windowSeconds: numberValue(values.windowSeconds, 1, 300, "window seconds"),
         durationSeconds: numberValue(values.durationSeconds, 1, 31536000, "timeout seconds"),
-        patterns: stringsValue(values.patterns, 1000, 200, "patterns"),
-        domainMode: values.domainMode as AutomodRule["domainMode"],
+        patterns,
+        domainMode,
         channelIds: idsValue(values.channelIds, STRUCTURE_CHANNELS, "rule channels"),
         exemptChannelIds: idsValue(values.exemptChannelIds, STRUCTURE_CHANNELS, "exempt channels"),
         exemptRoleIds: idsValue(values.exemptRoleIds, SERVER_ROLES, "exempt roles"),
@@ -146,7 +209,9 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
         picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true },
         channels = publicationChannels(props.catalog),
         roles = selectableRoles(props.catalog)
-    const limit = warningLimit(settings)
+    const limit = warningLimit(settings),
+        altGuard = altGuardSettings(settings),
+        probation = probationSettings(settings)
     const activeModerationChannel = settings.logChannelId
         ? channels.find((channel) => channel.id === settings.logChannelId)?.name
             ? `#${channels.find((channel) => channel.id === settings.logChannelId)!.name}`
@@ -426,6 +491,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         joinThreshold: String(settings.joinThreshold),
                         joinWindowSeconds: String(settings.joinWindowSeconds),
                         joinDefcon2: settings.joinDefcon2,
+                        joinPauseInvites: altGuard.joinPauseInvites,
                         honeypotEnabled: settings.honeypotEnabled,
                         honeypotChannelIds: JSON.stringify(settings.honeypotChannelIds),
                         watchlistEnabled: settings.watchlistEnabled,
@@ -453,6 +519,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             ["enabled", "Security enabled"],
                             ["joinEnabled", "Join burst detection enabled"],
                             ["joinDefcon2", "Raise DEFCON to level 2 on a join burst"],
+                            ["joinPauseInvites", "Pause server invites automatically during join bursts"],
                             ["honeypotEnabled", "Honeypots enabled"],
                             ["watchlistEnabled", "Watchlist enabled"],
                         ].map(([key, label]) => (
@@ -466,6 +533,10 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                 {label}
                             </label>
                         ))}
+                        <p className="field-help">
+                            Pausing server invites automatically during join bursts requires the Manage Server
+                            permission
+                        </p>
                         <ChoiceField
                             label="Security mode"
                             value={String(values.mode)}
@@ -501,6 +572,189 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             disabled={disabled}
                             onChange={(ids) => edit("honeypotChannelIds", JSON.stringify(ids))}
                         />
+                    </>
+                )}
+            />
+            <ConfigForm<"moderation">
+                {...common}
+                title="Alt-account guard"
+                description="Screen new joins using zero-REST Fluxer account signals and server-local recent ban names. Starts off"
+                snapshot={{
+                    revision,
+                    values: {
+                        altGuardEnabled: altGuard.altGuardEnabled,
+                        altMinAccountAgeHours: String(altGuard.altMinAccountAgeHours),
+                        altRequireAvatar: altGuard.altRequireAvatar,
+                        altFlagSpammer: altGuard.altFlagSpammer,
+                        altBanEvaderNames: altGuard.altBanEvaderNames,
+                        altSuspiciousNames: altGuard.altSuspiciousNames,
+                        altAction: altGuard.altAction,
+                        altQuarantineSeconds: String(altGuard.altQuarantineSeconds),
+                    },
+                    ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
+                }}
+                operation={(values, meta) => ({
+                    type: "settings",
+                    patch: changedSettings(
+                        parseAltGuard(values),
+                        parseAltGuard(meta.baseValues),
+                        dirtyPatchKeys(meta.dirtyKeys, {}),
+                    ),
+                })}
+                expectedBase={(meta, op) =>
+                    op.type === "settings"
+                        ? pickBase(parseAltGuard(meta.baseValues) as Record<string, unknown>, op.patch)
+                        : undefined
+                }
+                fields={(values, edit, disabled) => (
+                    <>
+                        {[
+                            ["altGuardEnabled", "Alt-account guard enabled"],
+                            ["altRequireAvatar", "Flag accounts without a custom avatar"],
+                            ["altFlagSpammer", "Flag accounts with the Fluxer spammer flag"],
+                            ["altBanEvaderNames", "Flag names resembling recently banned or jailed accounts"],
+                            ["altSuspiciousNames", "Flag suspicious, hidden-character or lure handles"],
+                        ].map(([key, label]) => (
+                            <label key={key}>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values[key!])}
+                                    disabled={disabled}
+                                    onChange={(event) => edit(key!, event.target.checked)}
+                                />
+                                {label}
+                            </label>
+                        ))}
+                        <NumberField
+                            label="Minimum account age (hours)"
+                            value={String(values.altMinAccountAgeHours)}
+                            onChange={(value) => edit("altMinAccountAgeHours", value)}
+                            disabled={disabled}
+                            min={0}
+                            max={8760}
+                        />
+                        <p className="field-help">Set to 0 to skip account age screening</p>
+                        <ChoiceField
+                            label="Alt-account action"
+                            value={String(values.altAction)}
+                            onChange={(value) => edit("altAction", value)}
+                            disabled={disabled}
+                            options={[
+                                { value: "log", label: "Log only" },
+                                { value: "quarantine", label: "Quarantine (timeout)" },
+                                { value: "jail", label: "Jail" },
+                            ]}
+                        />
+                        <NumberField
+                            label="Quarantine or jail duration (seconds)"
+                            value={String(values.altQuarantineSeconds)}
+                            onChange={(value) => edit("altQuarantineSeconds", value)}
+                            disabled={disabled}
+                            min={60}
+                            max={604800}
+                        />
+                        {(!settings.securityEnabled || settings.securityMode !== "enforce") && (
+                            <p className="field-help">
+                                Security must be enabled in Enforce mode before quarantine or jail actions apply
+                                automatically
+                            </p>
+                        )}
+                    </>
+                )}
+            />
+            <ConfigForm<"moderation">
+                {...common}
+                title="New-member probation"
+                description="Restrict links, invites, attachments and forwarded messages right after a member joins. Starts off"
+                snapshot={{
+                    revision,
+                    values: {
+                        probationEnabled: probation.probationEnabled,
+                        probationMinutes: String(probation.probationMinutes),
+                        probationBlockLinks: probation.probationBlockLinks,
+                        probationBlockInvites: probation.probationBlockInvites,
+                        probationBlockAttachments: probation.probationBlockAttachments,
+                        probationBlockForwards: probation.probationBlockForwards,
+                        probationAction: probation.probationAction,
+                        probationDurationSeconds: String(probation.probationDurationSeconds),
+                        probationExemptRoleIds: JSON.stringify(probation.probationExemptRoleIds),
+                    },
+                    ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
+                }}
+                operation={(values, meta) => ({
+                    type: "settings",
+                    patch: changedSettings(
+                        parseProbation(values),
+                        parseProbation(meta.baseValues),
+                        dirtyPatchKeys(meta.dirtyKeys, {}),
+                    ),
+                })}
+                expectedBase={(meta, op) =>
+                    op.type === "settings"
+                        ? pickBase(parseProbation(meta.baseValues) as Record<string, unknown>, op.patch)
+                        : undefined
+                }
+                fields={(values, edit, disabled) => (
+                    <>
+                        {[
+                            ["probationEnabled", "New-member probation enabled"],
+                            ["probationBlockLinks", "Block links"],
+                            ["probationBlockInvites", "Block server invites"],
+                            ["probationBlockAttachments", "Block attachments"],
+                            ["probationBlockForwards", "Block forwarded messages"],
+                        ].map(([key, label]) => (
+                            <label key={key}>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values[key!])}
+                                    disabled={disabled}
+                                    onChange={(event) => edit(key!, event.target.checked)}
+                                />
+                                {label}
+                            </label>
+                        ))}
+                        <NumberField
+                            label="Probation window (minutes)"
+                            value={String(values.probationMinutes)}
+                            onChange={(value) => edit("probationMinutes", value)}
+                            disabled={disabled}
+                            min={1}
+                            max={10080}
+                        />
+                        <ChoiceField
+                            label="Probation action"
+                            value={String(values.probationAction)}
+                            onChange={(value) => edit("probationAction", value)}
+                            disabled={disabled}
+                            options={[
+                                { value: "log", label: "Log only" },
+                                { value: "delete", label: "Delete message" },
+                                { value: "timeout", label: "Delete and time out" },
+                            ]}
+                        />
+                        <NumberField
+                            label="Probation timeout (seconds)"
+                            value={String(values.probationDurationSeconds)}
+                            onChange={(value) => edit("probationDurationSeconds", value)}
+                            disabled={disabled}
+                            min={60}
+                            max={86400}
+                        />
+                        <SearchPicker
+                            {...picks}
+                            label="Probation exempt roles"
+                            options={roles}
+                            multiple
+                            value={JSON.parse(String(values.probationExemptRoleIds)) as string[]}
+                            disabled={disabled}
+                            onChange={(ids) => edit("probationExemptRoleIds", JSON.stringify(ids))}
+                        />
+                        {(!settings.securityEnabled || settings.securityMode !== "enforce") && (
+                            <p className="field-help">
+                                Security must be enabled in Enforce mode before probation deletes messages or times
+                                members out
+                            </p>
+                        )}
                     </>
                 )}
             />
@@ -729,7 +983,10 @@ function RuleFields({
 }) {
     const picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true },
         channels = messageChannels(props.catalog),
-        roles = selectableRoles(props.catalog)
+        roles = selectableRoles(props.catalog),
+        ruleType = values.type as AutomodRule["type"],
+        ruleDescription = ruleTypeDescriptions[ruleType],
+        thresholdMin = ruleType === "channel-burst" || ruleType === "raid-wave" ? 2 : 1
     return (
         <>
             {!existing && (
@@ -753,6 +1010,7 @@ function RuleFields({
                     />
                 </>
             )}
+            {ruleDescription && <p className="field-help">{ruleDescription}</p>}
             <label>
                 <input
                     type="checkbox"
@@ -785,9 +1043,19 @@ function RuleFields({
                 value={String(values.threshold)}
                 onChange={(value) => edit("threshold", value)}
                 disabled={disabled}
-                min={1}
+                min={thresholdMin}
                 max={100}
             />
+            {ruleType === "channel-burst" && (
+                <p className="field-help">
+                    Minimum distinct channels one member must post in within the window (at least 2)
+                </p>
+            )}
+            {ruleType === "raid-wave" && (
+                <p className="field-help">
+                    Minimum distinct accounts posting the same text or attachment hash within the window (at least 2)
+                </p>
+            )}
             <NumberField
                 label="Rule window (seconds)"
                 value={String(values.windowSeconds)}
@@ -812,19 +1080,34 @@ function RuleFields({
                 max={1000}
                 maxLength={200}
                 paste
+                placeholder={ruleType === "attachments" ? "exe, scr, bat, js, ps1, zip" : undefined}
             />
-            {values.type === "words" && (
+            {ruleType === "words" && (
                 <p className="field-help">Whole words. Put * at the start or end to match part of a word</p>
             )}
+            {ruleType === "attachments" && (
+                <p className="field-help">
+                    File extensions such as exe, scr, bat, js, ps1, zip (one per line when pasting). Block mode already
+                    blocks {DANGEROUS_ATTACHMENT_EXTENSIONS.length} built-in dangerous extensions even with an empty
+                    list
+                </p>
+            )}
             <ChoiceField
-                label="Domain match mode"
+                label={ruleType === "attachments" ? "Attachment match mode" : "Domain match mode"}
                 value={String(values.domainMode)}
                 onChange={(value) => edit("domainMode", value)}
                 disabled={disabled}
-                options={[
-                    { value: "block", label: "Block listed domains" },
-                    { value: "allow", label: "Allow listed domains" },
-                ]}
+                options={
+                    ruleType === "attachments"
+                        ? [
+                              { value: "block", label: "Block dangerous and listed extensions" },
+                              { value: "allow", label: "Allow only listed extensions" },
+                          ]
+                        : [
+                              { value: "block", label: "Block listed domains" },
+                              { value: "allow", label: "Allow listed domains" },
+                          ]
+                }
             />
             <SearchPicker
                 {...picks}

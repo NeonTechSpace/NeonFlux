@@ -26,6 +26,7 @@ Advanced verification replaces the plain reaction with a browser challenge calle
 
 - A link expires after ten minutes
 - Start sets one 90-second deadline with two attempts, and reloading does not restart it
+- Cloudflare Turnstile loads only on the verification route with an upfront privacy notice, and a volatile per-server in-memory velocity guard routes repeated challenge bursts to staff assistance (`!verify review`) without storing raw IPs
 - A link opened under another Fluxer account says to sign out and sign in as the account that received it
 - The **Request staff assistance** block on the page shows a reference that staff use with `!verify review <reference>`
 

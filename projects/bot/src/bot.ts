@@ -11,7 +11,7 @@ import {
     type Observation,
     type ReplyInput,
 } from "@neontechspace/fluxerly/effect"
-import { Cause, Context, Deferred, Effect, Exit, Scope, Semaphore, Stream } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Exit, Scope, Semaphore, Stream } from "effect"
 import type { AfkStore } from "./afk-store.ts"
 import { handleAfk } from "./afk.ts"
 import type { BotConfig, BotRootConfig } from "./config.ts"
@@ -27,9 +27,13 @@ import { readAuthenticatedBotId, readSafetyAuthority, verifyPrivateAuthor } from
 import {
     admitMemberMessage,
     containProtection,
+    forgetRecentBanName,
+    forgetServerSecurityMemory,
     handleBotProtectionMessage,
     handleProtectionJoin,
     moderationRechecks,
+    recordRecentBanName,
+    rememberMemberName,
     trackModerationHints,
 } from "./protections.ts"
 import { moderationGate } from "@neonflux/contracts/moderation"
@@ -325,6 +329,8 @@ const routedEvents = [
     "guildMemberAdd",
     "guildMemberRemove",
     "guildMemberUpdate",
+    "guildBanAdd",
+    "guildBanRemove",
     "messageDelete",
     "messageDeleteBulk",
     "guildRoleCreate",
@@ -1562,6 +1568,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         config.serverId,
                         client,
                     )).notify
+                yield* Effect.addFinalizer(() => Effect.sync(() => forgetServerSecurityMemory(config.serverId)))
                 if (moderationHints) {
                     const recheck = moderationHints.recheck
                     moderationRechecks.set(config.serverId, recheck)
@@ -1654,6 +1661,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             (message.type !== MessageType.Default && message.type !== MessageType.Reply)
                         )
                             return
+                        if (message.guildId === config.serverId && !message.author.isBot)
+                            rememberMemberName(config.serverId, message.author.id, [
+                                message.author.username,
+                                message.author.displayName,
+                                message.member?.nickname,
+                            ])
                         // Analytics adds only an in-memory count to this serialized path
                         if (
                             analyticsWorker &&
@@ -2883,6 +2896,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     Effect.gen(function* () {
                         if (admitMetadata) yield* admitMetadata("guildMemberAdd", context.event, context.client)
                         if (context.event.guildId !== config.serverId) return
+                        if (!context.event.isBot)
+                            rememberMemberName(config.serverId, context.event.userId, [
+                                context.event.user?.username ?? context.event.username,
+                                context.event.user?.displayName,
+                                context.event.nickname,
+                            ])
                         // A jailed member who came back goes straight to the jail role, before anything can give them another. Memory answers
                         // for everyone else, so an ordinary join costs nothing here
                         const jailed = jail ? yield* jail.memberJoined(context.event.userId, context.client) : false
@@ -2890,29 +2909,37 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         if (milestoneWorker) yield* milestoneWorker.notifyMember(context.event.userId)
                         // Join protection's answer carries the settings, so while the last answer reported join checks on, a checked join needs no gate
                         let allowed = true
+                        let burstActive = false
                         if (moderation) {
                             const tried = moderationHints!.joinProtection()
                             const checked = tried
-                                ? yield* containProtection(handleProtectionJoin(moderation, config, context), undefined)
+                                ? yield* containProtection(
+                                      handleProtectionJoin(moderation, config, context, moderationHints),
+                                      undefined,
+                                  )
                                 : undefined
-                            if (checked) allowed = moderationGate(checked, "public").allowed
-                            else {
+                            if (checked) {
+                                allowed = moderationGate(checked.settings, "public").allowed
+                                burstActive = checked.burstActive
+                            } else {
                                 const gate = yield* moderation.gate({
                                     serverId: config.serverId,
                                     actor: unprivilegedActor(context.event.userId),
                                     command: "public",
                                 })
                                 allowed = gate.allowed
-                                if (gate.joinProtectionEnabled && !tried)
-                                    yield* containProtection(
-                                        handleProtectionJoin(moderation, config, context),
+                                if (gate.joinProtectionEnabled && !tried) {
+                                    const fallback = yield* containProtection(
+                                        handleProtectionJoin(moderation, config, context, moderationHints),
                                         undefined,
                                     )
+                                    if (fallback) burstActive = fallback.burstActive
+                                }
                             }
                         }
                         // After join protection, so an impersonation check's staff read never delays it
                         if (securityAlerts) yield* securityAlerts.memberAdd(context.event, context.client)
-                        if (greetings && !jailed)
+                        if (greetings && !jailed && !burstActive)
                             yield* observeGreetingJoin(
                                 greetings,
                                 config.serverId,
@@ -2989,10 +3016,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     }),
             },
             guildMemberRemove: {
-                handler: ({ event, client }) =>
+                handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
                         if (admitMetadata) yield* admitMetadata("guildMemberRemove", event, client)
                         if (event.guildId !== config.serverId) return
+                        if (context.previous && !context.previous.isBot)
+                            rememberMemberName(config.serverId, event.userId, [
+                                context.previous.user?.username ?? context.previous.username,
+                                context.previous.user?.displayName,
+                                context.previous.nickname,
+                            ])
                         if (analyticsWorker && (yield* optional("analytics"))) yield* analyticsWorker.leave()
                         if (eventWorker) yield* eventWorker.notifyMember(event.userId)
                         if (milestoneWorker) yield* milestoneWorker.notifyMember(event.userId)
@@ -3011,6 +3044,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     Effect.gen(function* () {
                         if (admitMetadata) yield* admitMetadata("guildMemberUpdate", event, client, context.previous)
                         if (event.guildId !== config.serverId) return
+                        if (!event.isBot)
+                            rememberMemberName(config.serverId, event.userId, [
+                                event.user?.username ?? event.username,
+                                event.user?.displayName,
+                                event.nickname,
+                            ])
                         if (jail) yield* jail.memberUpdated(event, client)
                         if (securityAlerts) yield* securityAlerts.memberUpdate(event, client)
                         // Milestones follow joins and leaves only. An update keeps the join time, and delivery rechecks membership
@@ -3021,6 +3060,23 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             yield* observeGreetingMembership(greetings, config.serverId, client, event.userId).pipe(
                                 Effect.flatMap((recorded) => (recorded ? wake(event.userId) : Effect.void)),
                             )
+                    }),
+            },
+            guildBanAdd: {
+                handler: ({ event, client }) =>
+                    Effect.gen(function* () {
+                        if (event.guildId !== config.serverId) return
+                        const cached = yield* client.users.get(event.userId)
+                        const fallback = cached && !cached.isBot ? [cached.username, cached.displayName] : undefined
+                        const now = yield* Clock.currentTimeMillis
+                        recordRecentBanName(config.serverId, event.userId, fallback, now)
+                    }),
+            },
+            guildBanRemove: {
+                handler: ({ event }) =>
+                    Effect.sync(() => {
+                        if (event.guildId !== config.serverId) return
+                        forgetRecentBanName(config.serverId, event.userId)
                     }),
             },
             // A deleted message's record shows what the process remembered of it, and the memory forgets it

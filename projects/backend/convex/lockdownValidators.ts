@@ -1,6 +1,7 @@
 import { v } from "convex/values"
 import { permissionOverwrite } from "./moderationValidators.ts"
 
+export const lockdownFeatureToggle = v.union(v.literal("INVITES_DISABLED"), v.literal("MEMBER_DMS_DISABLED"))
 export const lockdownState = v.union(
     v.literal("locking"),
     v.literal("active"),

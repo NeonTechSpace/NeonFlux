@@ -54,6 +54,8 @@ Sam:  !lockdown off Raid over
 | `!lockdown status`                      | Show its state and counts, and name up to 10 problem channels |
 | `!lockdown exempt add\|remove #channel` | Leave a channel out of the next lockdown, or take it back in  |
 | `!lockdown exempt list [next]`          | List the exempt channels                                      |
+| `!lockdown invites on\|off`             | Pause server invites during lockdown, restoring only if added |
+| `!lockdown dms on\|off`                 | Pause member DMs during lockdown, restoring only if added     |
 
 The server owner, Administrators and security staff with Manage roles can use these. `!lockdown off` and `!lockdown status` stay reachable for the owner and Administrators at DEFCON 1
 

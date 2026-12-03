@@ -76,6 +76,7 @@ import {
     type Card,
 } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
+import { recordRecentBanName } from "./security-memory.ts"
 import { warnFailure } from "./contained.ts"
 
 class ModerationHandlingError extends Data.TaggedError("ModerationHandlingError")<{
@@ -350,8 +351,13 @@ function performGrant(
             // Held only once confirmed, so a member update never sends a jail again whose outcome is unknown. The command gate and the backend's
             // record keep such a member shut out until a read settles it
             if (grant.action === "jail") {
-                if (executed.outcome === "succeeded") holdJailed(serverId, grant.targetId)
-                else if (executed.outcome === "uncertain") confineOnly(serverId, grant.targetId)
+                if (executed.outcome === "succeeded") {
+                    holdJailed(serverId, grant.targetId)
+                    const fallback = authority?.target
+                        ? [authority.target.username, authority.target.user?.displayName, authority.target.nickname]
+                        : undefined
+                    recordRecentBanName(serverId, grant.targetId, fallback, yield* Clock.currentTimeMillis)
+                } else if (executed.outcome === "uncertain") confineOnly(serverId, grant.targetId)
             }
             if (grant.action === "unjail") {
                 if (executed.outcome === "succeeded") letJailedGo(serverId, grant.targetId)
@@ -539,7 +545,10 @@ function validateReferences(
                 ...(op.patch.honeypotChannelIds ?? []),
                 ...(op.patch.logChannelId ? [op.patch.logChannelId] : []),
             )
-            roleIds.push(...Object.values(op.patch.staffRoleIds ?? {}).flat())
+            roleIds.push(
+                ...Object.values(op.patch.staffRoleIds ?? {}).flat(),
+                ...(op.patch.probationExemptRoleIds ?? []),
+            )
         }
         if (op.type === "private-role" && op.roleId) roleIds.push(op.roleId)
         if (op.type === "rule-create" || op.type === "rule-update") {

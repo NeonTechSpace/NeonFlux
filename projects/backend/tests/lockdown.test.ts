@@ -93,7 +93,10 @@ const report = (f: ReturnType<typeof fixture>, outcome: string, ...ids: string[]
 
 test("A lockdown runs through its channels, stays one per server and records its start and end", async () => {
     const f = fixture()
-    assert.deepEqual(await f.get(), { settings: { exemptChannelIds: [], endLiveStages: false }, lockdown: null })
+    assert.deepEqual(await f.get(), {
+        settings: { exemptChannelIds: [], endLiveStages: false, pauseInvites: false, pauseMemberDms: false },
+        lockdown: null,
+    })
     await f.manage({ type: "exempt", channelId: "33", exempt: true })
     const started = await f.manage({
         type: "on",
@@ -454,7 +457,12 @@ test("Ending live stages defaults off for legacy rows, toggles cleanly, and reac
             updatedBy: "20",
         }),
     )
-    assert.deepEqual((await f.get()).settings, { exemptChannelIds: ["33"], endLiveStages: false })
+    assert.deepEqual((await f.get()).settings, {
+        exemptChannelIds: ["33"],
+        endLiveStages: false,
+        pauseInvites: false,
+        pauseMemberDms: false,
+    })
     await f.manage({ type: "on", plan: [row("31")] })
     const offClaim = await claim(f)
     assert.equal(offClaim.endLiveStages, undefined)
@@ -467,10 +475,14 @@ test("Ending live stages defaults off for legacy rows, toggles cleanly, and reac
     assert.deepEqual((await f.manage({ type: "stages", enabled: true })).settings, {
         exemptChannelIds: ["33"],
         endLiveStages: true,
+        pauseInvites: false,
+        pauseMemberDms: false,
     })
     assert.deepEqual((await f.manage({ type: "exempt", channelId: "34", exempt: true })).settings, {
         exemptChannelIds: ["33", "34"],
         endLiveStages: true,
+        pauseInvites: false,
+        pauseMemberDms: false,
     })
     await f.manage({ type: "on", plan: [row("31")] })
     const onClaim = await claim(f)
@@ -484,5 +496,67 @@ test("Ending live stages defaults off for legacy rows, toggles cleanly, and reac
     assert.deepEqual((await f.manage({ type: "stages", enabled: false })).settings, {
         exemptChannelIds: ["33", "34"],
         endLiveStages: false,
+        pauseInvites: false,
+        pauseMemberDms: false,
     })
+})
+
+test("Lockdown pauseInvites and pauseMemberDms toggles record only newly added features and restore them on lift", async () => {
+    const f = fixture()
+    const updated = await f.manage({ type: "toggles", pauseInvites: true, pauseMemberDms: true })
+    assert.deepEqual(updated.settings, {
+        exemptChannelIds: [],
+        endLiveStages: false,
+        pauseInvites: true,
+        pauseMemberDms: true,
+    })
+
+    // Start lockdown with 1 channel: claim asks bot to lock both toggles
+    const started = await f.manage({ type: "on", reason: "Raid wave", plan: [row("31")] })
+    assert.equal(started.started, true)
+    assert.equal(started.lockdown?.state, "locking")
+    const lockClaim = await claim(f)
+    assert.deepEqual(lockClaim.toggleAction, {
+        phase: "lock",
+        toggles: ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"],
+    })
+
+    // Bot reports only MEMBER_DMS_DISABLED was newly added (INVITES_DISABLED was already set before lockdown)
+    await report(f, "done", "31")
+    // Still locking until toggles report finishes
+    assert.equal((await f.get()).lockdown?.state, "locking")
+    await f.work({ type: "toggles", phase: "lock", applied: ["MEMBER_DMS_DISABLED"] })
+    const active = (await f.get()).lockdown
+    assert.equal(active?.state, "active")
+    assert.deepEqual(active?.pausedToggles, ["MEMBER_DMS_DISABLED"])
+    // Subsequent claims carry no toggleAction once lock toggles are recorded
+    assert.equal((await claim(f)).toggleAction, undefined)
+
+    // Lifting restores only the toggle lockdown added and waits for both channel and toggle restore
+    const lifting = await f.manage({ type: "off", reason: "Clear" })
+    assert.equal(lifting.lockdown?.state, "restoring")
+    const restoreClaim = await claim(f)
+    assert.deepEqual(restoreClaim.toggleAction, {
+        phase: "restore",
+        toggles: ["MEMBER_DMS_DISABLED"],
+    })
+    await report(f, "done", "31")
+    assert.equal((await f.get()).lockdown?.state, "restoring")
+    await f.work({ type: "toggles", phase: "restore", applied: ["MEMBER_DMS_DISABLED"] })
+    const ended = (await f.get()).lockdown
+    assert.equal(ended?.state, "ended")
+    assert.equal(ended?.pausedToggles, undefined)
+
+    // When bot reports applied: [] on lock, lifting needs no toggle restore
+    await f.manage({ type: "on", plan: [] })
+    const emptyClaim = await claim(f)
+    assert.deepEqual(emptyClaim.toggleAction, {
+        phase: "lock",
+        toggles: ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"],
+    })
+    await f.work({ type: "toggles", phase: "lock", applied: [] })
+    assert.equal((await f.get()).lockdown?.state, "active")
+    assert.equal((await f.get()).lockdown?.pausedToggles, undefined)
+    const immediateEnd = await f.manage({ type: "off" })
+    assert.equal(immediateEnd.lockdown?.state, "ended")
 })

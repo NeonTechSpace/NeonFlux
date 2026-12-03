@@ -210,7 +210,7 @@ export function createModerationStore(config: BackendConfig): ModerationStore {
                 (result) =>
                     boundGrant(result, `join:${input.userId}:${input.joinedAt}`) &&
                     (!result.grant ||
-                        (["log", "quarantine"].includes(result.grant.action) &&
+                        (["log", "quarantine", "jail"].includes(result.grant.action) &&
                             result.grant.targetId === input.userId &&
                             result.grant.channelId === undefined)),
             ),
