@@ -6,6 +6,12 @@ and profiles, moderation cases with their corrections and appeals. It is separat
 [encrypted backup](BOT.md#selective-backup-and-restore), which only restores into NeonFlux. NeonFlux does not import
 data from other bots
 
+NeonFlux provides three distinct export formats:
+
+- **Server export**: A one-way readable JSON archive of settings alongside private moderation cases, leveling XP and member showcases and profiles
+- **Encrypted backup**: A same-server full disaster recovery archive that restores structure, settings and XP into NeonFlux, described in [the bot guide](BOT.md#selective-backup-and-restore)
+- **Settings templates**: Portable, zero-PII cross-server configuration templates with role and channel ID remapping, described in [the dashboard guide](WEB.md#settings-templates)
+
 ## Get an export
 
 Only the current server owner can export, because the file holds private moderation data

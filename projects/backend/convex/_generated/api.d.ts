@@ -203,6 +203,8 @@ import type * as suggestionsDomain from "../suggestionsDomain.js";
 import type * as suggestionsStore from "../suggestionsStore.js";
 import type * as suggestionsValidators from "../suggestionsValidators.js";
 import type * as suggestionsWork from "../suggestionsWork.js";
+import type * as templates from "../templates.js";
+import type * as templatesDomain from "../templatesDomain.js";
 import type * as temporaryRoles from "../temporaryRoles.js";
 import type * as temporaryRolesStore from "../temporaryRolesStore.js";
 import type * as temporaryRolesValidators from "../temporaryRolesValidators.js";
@@ -434,6 +436,8 @@ declare const fullApi: ApiFromModules<{
   suggestionsStore: typeof suggestionsStore;
   suggestionsValidators: typeof suggestionsValidators;
   suggestionsWork: typeof suggestionsWork;
+  templates: typeof templates;
+  templatesDomain: typeof templatesDomain;
   temporaryRoles: typeof temporaryRoles;
   temporaryRolesStore: typeof temporaryRolesStore;
   temporaryRolesValidators: typeof temporaryRolesValidators;

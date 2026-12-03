@@ -72,6 +72,7 @@ type BackupWriter = {
     changes?: readonly ValueChange[]
     roles: RolesRoleSnapshot[]
     now: number
+    origin?: "backup" | "template"
 }
 // The dashboard family whose revision a restored setting bumps, so open dashboards reload it. Every family is listed, so a new
 // one decides whether it has one. Role settings and panels keep their own ledger revisions, and an access list names its feature
@@ -716,7 +717,8 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             })
         }
     }
-    // A restore confirmed by the owner records each written item in the audit log; one coalesced Bot Config card is emitted when the plan settles
+    // A restore or template apply confirmed by the owner records each written item in the audit log, and one coalesced Bot Config card is emitted when it finishes
+    const fromTemplate = w.origin === "template"
     await recordAudit(
         ctx,
         serverId,
@@ -724,8 +726,10 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
         {
             kind: "setting",
             feature: family ?? auditFeature[item.family] ?? "roles",
-            setting: `restore ${item.family}`,
-            summary: `Restored ${item.sourceId} from a backup`,
+            setting: fromTemplate ? `template ${item.family}` : `restore ${item.family}`,
+            summary: fromTemplate
+                ? `Applied ${item.sourceId} from a settings template`
+                : `Restored ${item.sourceId} from a backup`,
             ...(w.changes ? { changes: w.changes } : {}),
         },
         { mirror: false },

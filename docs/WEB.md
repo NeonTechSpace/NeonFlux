@@ -65,7 +65,8 @@ tickets, leveling, milestones, suggestions, events, schedules, message cleanup, 
 generators, looking for group, sticky messages, the dashboard link in the server sidebar, the member list order, the
 forum help desk with its saved answers, showcases and profiles, and the names and order of the [server
 structure](#server-structure), and its audit log records every setting change, every view of private cases and every
-server export. The server owner can download a [server export](#server-export). A [recovery inbox](#recovery-inbox)
+server export. The server owner can download a [server export](#server-export) and apply portable [settings
+templates](#settings-templates) across servers. A [recovery inbox](#recovery-inbox)
 collects what needs attention, and the server owner checks and runs a [backup restore](#backup-restore). Chat commands
 described in [the bot guide](BOT.md) remain available. Backup export stays in chat, and so does the archive a restore
 reads
@@ -256,6 +257,16 @@ documents every field of format version 2. It is separate from the encrypted bac
 The section prints the DM command `!export` for the same export. When the bot serves several servers, the command names the open server, such as `!export --server 123`
 
 **Export server data** first runs the same live access check as [private cases](#private-cases), and only a check that finds the server owner starts the export. Administrators and holders of the private data role are refused. The section then reads the export page by page, shows how many records it read and offers **Save** with the file. When the export outlasts the two minutes a passed check serves, the section asks for a new check and continues where it stopped. Each start and continuation appears in the audit log as **Server exported** under **Server export**, never with the content. The owner can also send `!export` in a DM, as [the bot guide](BOT.md#server-export) describes
+
+### Settings templates
+
+The Settings templates section under Insights exports a server's NeonFlux configuration as a portable JSON file (`neonflux-settings-template`, version 1) and imports templates into another server with role and channel ID remapping. Unlike [server export](#server-export) and [backup restore](#backup-restore), a settings template carries configuration only, with zero PII and zero secrets
+
+Export covers any selected subset of the 46 configuration families (up to 1,000 items and 1.5 MiB) together with the names, types and parent categories of referenced roles and channels. Export strips server-specific user, message, bot and webhook IDs before download: Autorole member reservations, cleanup policy owners and excluded authors or messages, channel log route owners, member access user allow and block lists, expected bot and webhook IDs and anti-nuke trusted IDs, recording each stripped field in the file's `stripped` list
+
+Import loads a template file, optionally filters which configuration families to include and maps every referenced source role and channel onto the target server's live catalog using deterministic 4-tier auto-matching: Explicit override, exact ID, `@everyone` and normalized name (plus parent category name to disambiguate channels of the same type). Ambiguous matches stay unmapped instead of guessing, and manual pickers override any mapping. An optional ID map JSON accepts either `{ roles, channels }` or clone maps `{ roleIdMap, channelIdMap }` and automatically inverts the mapping when moving settings from a cloned server back to the original server
+
+A dry-run diff preview evaluates the remapped configuration without modifying the target server, showing each item's disposition (create, update, unchanged, blocked or skipped), field-level before and after changes, missing mappings, mapping collisions and warnings. Applying requires live Fluxer verification that the signed-in member owns the target server (other managers can export and preview, not apply), checks the preview's drift token so concurrent server changes require a fresh preview, validates assignable roles against live role safety rules, writes per-family [audit log](#audit-log) entries with one coalesced `Bot Config` summary and triggers immediate bot cache reloads for updated families
 
 ### Recovery inbox
 

@@ -73,7 +73,21 @@ const iconUrl = (serverId: string, hash: unknown) =>
     typeof hash === "string" && hash !== "a_" && hash.length <= 128 && /^[A-Za-z0-9_]+$/.test(hash)
         ? `https://fluxerusercontent.com/icons/${serverId}/${hash}.webp?size=128&animated=false`
         : null
-export async function providerCatalog(api: string, accessToken: string, serverId: string): Promise<DashboardCatalog> {
+const MAX_PERMISSION_BITS = 18446744073709551615n
+const parseRolePermissions = (value: unknown): string => {
+    if (typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value) && BigInt(value) <= MAX_PERMISSION_BITS)
+        return value
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value)
+    return "0"
+}
+export interface ProviderGuildTemplateSnapshot {
+    serverId: string
+    serverName?: string
+    ownerId?: string
+    channels: Array<{ id: string; name: string; type: number; parentId?: string }>
+    roles: Array<{ id: string; name: string; position: number; permissions: string; managed: boolean }>
+}
+async function readProviderGuild(api: string, accessToken: string, serverId: string) {
     const guild = row(await providerJson(`${api}/v1/guilds/${serverId}`, accessToken))
     if (
         guild.id !== serverId ||
@@ -119,6 +133,8 @@ export async function providerCatalog(api: string, accessToken: string, serverId
             position: role.position as number,
             hoist: role.hoist === true,
             hoistPosition,
+            permissions: parseRolePermissions(role.permissions),
+            managed: role.managed === true,
         }
     })
     if (
@@ -126,7 +142,44 @@ export async function providerCatalog(api: string, accessToken: string, serverId
         new Set(roles.map((role) => role.id)).size !== roles.length
     )
         throw denied()
-    return { serverId, channels, roles, ...(isId(guild.owner_id) ? { ownerId: guild.owner_id } : {}) }
+    const serverName = typeof guild.name === "string" && guild.name.length <= 100 ? guild.name : undefined
+    const ownerId = isId(guild.owner_id) ? guild.owner_id : undefined
+    return { serverId, serverName, ownerId, channels, roles }
+}
+export async function providerCatalog(api: string, accessToken: string, serverId: string): Promise<DashboardCatalog> {
+    const guild = await readProviderGuild(api, accessToken, serverId)
+    return {
+        serverId: guild.serverId,
+        channels: guild.channels,
+        roles: guild.roles.map(({ id, name, position, hoist, hoistPosition }) => ({
+            id,
+            name,
+            position,
+            hoist,
+            hoistPosition,
+        })),
+        ...(guild.ownerId !== undefined ? { ownerId: guild.ownerId } : {}),
+    }
+}
+export async function providerGuildTemplateSnapshot(
+    api: string,
+    accessToken: string,
+    serverId: string,
+): Promise<ProviderGuildTemplateSnapshot> {
+    const guild = await readProviderGuild(api, accessToken, serverId)
+    return {
+        serverId: guild.serverId,
+        ...(guild.serverName !== undefined ? { serverName: guild.serverName } : {}),
+        ...(guild.ownerId !== undefined ? { ownerId: guild.ownerId } : {}),
+        channels: guild.channels,
+        roles: guild.roles.map(({ id, name, position, permissions, managed }) => ({
+            id,
+            name,
+            position,
+            permissions,
+            managed,
+        })),
+    }
 }
 /** The Fluxer OAuth application the deployment owns. The web server fetches it, so only its client secret stays there */
 export function configuredClientId(): string {

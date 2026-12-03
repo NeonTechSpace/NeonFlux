@@ -55,6 +55,7 @@ The [Node version file](../projects/.node-version) owns the exact development ru
 - `convex/` holds the Convex functions. [schema.ts](../projects/backend/convex/schema.ts) owns every table, [botService.ts](../projects/backend/convex/botService.ts) owns the bot's key-checked public entry points, [serviceKey.ts](../projects/backend/convex/serviceKey.ts) checks the key, [crons.ts](../projects/backend/convex/crons.ts) starts scheduled jobs and [retention.ts](../projects/backend/convex/retention.ts) runs every feature's bounded retention cleanup as one chain
 - [valueDiff.ts](../projects/backend/convex/valueDiff.ts) lists the values that differ between two reads of a setting, which backup restore checks and audit log details share
 - [protection.ts](../projects/backend/convex/protection.ts) evaluates messages and joins for automod and security and checks text that NeonFlux posts for members against the content rules, and [moderationLinks.ts](../projects/backend/convex/moderationLinks.ts) judges deceptive links from the message text alone
+- [templates.ts](../projects/backend/convex/templates.ts) and [templatesDomain.ts](../projects/backend/convex/templatesDomain.ts) own portable cross-server settings template export, dry-run preview and owner-verified apply, reusing the backup projection, import and write helpers
 - `convex/_generated/` is created by the Convex CLI and kept in version control
 - [dashboard-contracts.d.ts](../projects/backend/dashboard-contracts.d.ts) and [verification-contracts.d.ts](../projects/backend/verification-contracts.d.ts) are types-only exports of the website's own contracts. They re-export the shared types the website also uses and the generated types of the public functions it calls, and contain no runtime code or credentials
 - `tests/` holds `convex-test` tests and `*-contract.test.ts` files that run the bot's backend adapters against an isolated backend fixture
@@ -67,6 +68,7 @@ The [Node version file](../projects/.node-version) owns the exact development ru
 - [motion-captcha.ts](../projects/contracts/src/motion-captcha.ts) holds the motion challenge's public frame format, palette, particle geometry and spark path bounds, which the backend and the website share. Seeds and route geometry stay in the backend
 - [permission-names.ts](../projects/contracts/src/permission-names.ts) holds Fluxer's titles for each permission bit,
   which the backend and the website show because they cannot load the SDK. A bot test compares every entry with the SDK
+- [templates.ts](../projects/contracts/src/templates.ts) holds the portable settings template schema, personal-field sanitizer, reference extractor, ID rewriter, 4-tier catalog matcher, ID map parser and apply ordering shared by the backend and the website
 - A module imports only these base modules and the modules of the features it builds on, never in a cycle
 - The backend decodes requests with `decode` from [validation.ts](../projects/backend/convex/validation.ts), and each bot `-store.ts` decodes the answers
 
@@ -84,7 +86,7 @@ The [Node version file](../projects/.node-version) owns the exact development ru
   [Turnstile widget](../projects/web/src/turnstile.tsx)
 - [onboarding-checklist.tsx](../projects/web/src/onboarding-checklist.tsx) holds the newcomer checklist section
 - [change-table.tsx](../projects/web/src/change-table.tsx) shows changed settings with their before and after values, for the backup restore check and the audit log's Details
-- [server-export.tsx](../projects/web/src/server-export.tsx) holds the owner's server export download, and [dashboard-tour.tsx](../projects/web/src/dashboard-tour.tsx) holds the first-visit dashboard tour
+- [server-export.tsx](../projects/web/src/server-export.tsx) holds the owner's server export download, [templates-settings.tsx](../projects/web/src/templates-settings.tsx) holds the Settings templates export and cross-server import section, and [dashboard-tour.tsx](../projects/web/src/dashboard-tour.tsx) holds the first-visit dashboard tour
 - [showcase-settings.tsx](../projects/web/src/showcase-settings.tsx) holds the showcase and profile sections, and [showcase-member.tsx](../projects/web/src/showcase-member.tsx) and [profile-member.tsx](../projects/web/src/profile-member.tsx) hold their member pages
 - [voice-room-member.tsx](../projects/web/src/voice-room-member.tsx) holds a room owner's member page, and [command-rules-settings.tsx](../projects/web/src/command-rules-settings.tsx) the Command rules section
 - [structure-editor.tsx](../projects/web/src/structure-editor.tsx) holds the server structure editor, whose live diff [structure-diff.ts](../projects/web/src/structure-diff.ts) builds from the change functions in the [structure contracts](../projects/contracts/src/structure.ts) that the backend's [structureDomain.ts](../projects/backend/convex/structureDomain.ts) merge also uses
@@ -133,6 +135,7 @@ The requests and answers between them live in the feature's module of the [contr
 | Bot-only staff rights | `rights` | `rights` | `rights` |
 | Selective backup | `backup` | `backup` | `backup`, `permission-names` |
 | Readable server export | `server-export` | `serverExport` | `server-export` |
+| Settings templates | None | `templates` | `templates` |
 | Server structure editor on the website | `structure` | `structure` | `structure` |
 | Server analytics | `analytics` | `analytics` | `analytics` |
 | Temporary voice rooms, their controls card and website page | `voice` | `voice` | `voice` |

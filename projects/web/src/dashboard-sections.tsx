@@ -82,6 +82,7 @@ export const navigation = [
             ["audit", "Audit log"],
             ["backup", "Backup restore"],
             ["export", "Server export"],
+            ["templates", "Settings templates"],
             ["mcp", "MCP access"],
         ],
     ],
@@ -135,6 +136,7 @@ export const sectionIcons: Record<SectionId, string> = {
     analytics: "M4 20h16M6 20v-6M11 20V6M16 20v-9",
     audit: "M9 3h6v4H9zM7 5H5v16h14V5h-2M8 12h8M8 16h5",
     export: "M12 3v12M7 10l5 5 5-5M5 21h14",
+    templates: "M8 4h11v12H8zM5 8v12h11M11 8h5M11 12h5",
     sticky: "M5 4h14v16H5zM8 16h8M8 12h8",
     structure: "M4 4h7v4H4zM8 8v11h5M8 13h5M13 11h7v4h-7zM13 17h7v4h-7z",
     sidebar: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
@@ -229,6 +231,7 @@ const loaders: Record<SectionId, () => Promise<Section>> = {
     backup: () => import("./backup-restore").then((module) => module.BackupSection),
     structure: () => import("./structure-editor").then((module) => module.StructureSection),
     export: () => import("./server-export").then((module) => module.ServerExportSection),
+    templates: () => import("./templates-settings").then((module) => module.TemplatesSettingsSection),
     mcp: () => import("./mcp-settings").then((module) => module.McpSection),
 }
 /** Components that load their code the first time they are used and stay loaded. Sections and configuration forms load this way */
