@@ -1,18 +1,27 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { isPureNodeTest, isSafeToShard, planTestBatches } from "./run-tests.mjs"
+import { isPureNodeTest, isSafeToShard, planTestBatches, shardGroupOf } from "./run-tests.mjs"
 
-test("isSafeToShard keeps stateful, timer and custom-hook test files isolated", () => {
+test("isSafeToShard and shardGroupOf keep stateful, global-timer and custom-hook test files isolated", () => {
     assert.equal(isSafeToShard('import test from "node:test"\ntest("pure", () => {})\n'), true)
     assert.equal(isSafeToShard('process.env.FOO = "1"\n'), false)
     assert.equal(isSafeToShard("beforeEach(() => {})\n"), false)
     assert.equal(isSafeToShard("afterEach(() => {})\n"), false)
     assert.equal(isSafeToShard("installBackupEnv()\n"), false)
+    // Pure bot backup-fixture helpers have no process.env mutation and shard cleanly
+    assert.equal(isSafeToShard('import { syntheticPlan } from "./backup-fixture.ts"\n'), true)
+    // Clean adapter-fixture contract tests use their own dedicated shard pool, isolated from default shards
     assert.equal(isSafeToShard('import { adapterFixture } from "./adapter-fixture.ts"\n'), false)
-    assert.equal(isSafeToShard("context.mock.timers.enable()\n"), false)
+    assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\n'), "adapter")
+    assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\nprocess.env.X = "1"\n'), null)
+    assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\nafter(() => {})\n'), null)
+    // Bare process-global mock.timers stays isolated while TestContext-scoped <ctx>.mock.timers resets per test
+    assert.equal(isSafeToShard("mock.timers.enable()\n"), false)
+    assert.equal(isSafeToShard("t.mock.timers.enable()\n"), true)
+    assert.equal(isSafeToShard("context.mock.timers.enable()\n"), true)
     assert.equal(isSafeToShard("globalThis.fetch = async () => new Response()\n"), false)
 
-    // tsx JSDOM tests with standard idempotent cleanup() can shard; custom hooks or local dom refs stay isolated
+    // tsx JSDOM tests with standard idempotent cleanup() can shard, while custom hooks or local dom refs stay isolated
     const standardJsdom = [
         'const dom = new JSDOM("<!doctype html><html><body></body></html>")',
         'Object.defineProperty(globalThis, "window", { value: dom.window })',
@@ -22,6 +31,13 @@ test("isSafeToShard keeps stateful, timer and custom-hook test files isolated", 
         "afterEach(cleanup)",
     ].join("\n")
     assert.equal(isSafeToShard(standardJsdom, { useTsx: true }), true)
+    assert.equal(
+        isSafeToShard(`${standardJsdom}\ntest("x", (t) => { t.mock.timers.enable({ apis: ["Date"] }) })\n`, {
+            useTsx: true,
+        }),
+        true,
+    )
+    assert.equal(isSafeToShard(`${standardJsdom}\nmock.timers.enable({ apis: ["Date"] })\n`, { useTsx: true }), false)
     assert.equal(isSafeToShard(`${standardJsdom}\nafterEach(() => { customReset() })\n`, { useTsx: true }), false)
     assert.equal(
         isSafeToShard(`${standardJsdom}\ntest("x", () => { dom.window.history.pushState({}, "", "/") })\n`, {
@@ -82,4 +98,55 @@ test("planTestBatches preserves every non-excluded file once, schedules prioriti
         .filter((file) => file !== "tests/router.test.ts")
         .sort((a, b) => a.localeCompare(b))
     assert.deepEqual(seen, expected)
+})
+
+test("planTestBatches shards clean adapter-fixture contract tests in a dedicated pool isolated from default shards", () => {
+    const sources = {
+        "tests/pure-1.test.ts": 'import test from "node:test"\ntest("a", () => {})\n',
+        "tests/pure-2.test.ts": 'import test from "node:test"\ntest("b", () => {})\n',
+        "tests/a-contract.test.ts":
+            'import { adapterFixture } from "./adapter-fixture.ts"\ntest("a", (t) => adapterFixture(t, {}))\n',
+        "tests/b-contract.test.ts":
+            'import { adapterFixture } from "./adapter-fixture.ts"\ntest("b", (t) => { t.mock.timers.tick(0); return adapterFixture(t, {}) })\n',
+        "tests/c-contract.test.ts":
+            'import { adapterFixture } from "./adapter-fixture.ts"\ntest("c", (t) => adapterFixture(t, {}))\n',
+        "tests/d-contract.test.ts":
+            'import { adapterFixture } from "./adapter-fixture.ts"\ntest("d", (t) => adapterFixture(t, {}))\n',
+        "tests/env-contract.test.ts":
+            'import { adapterFixture } from "./adapter-fixture.ts"\nprocess.env.TWITCH = "1"\n',
+    }
+    const batches = planTestBatches(Object.keys(sources), {
+        shard: true,
+        workers: 4,
+        sizeOf: () => 1000,
+        readSource: (file) => sources[file] ?? "",
+    })
+
+    const shards = batches.filter((batch) => batch.kind === "shard")
+    assert.equal(shards.length, 2)
+    // Pure files shard together and adapter contract files shard together without mixing pools
+    const pureShard = shards.find((batch) => batch.files.includes("tests/pure-1.test.ts"))
+    const contractShard = shards.find((batch) => batch.files.includes("tests/a-contract.test.ts"))
+    assert.ok(pureShard)
+    assert.ok(contractShard)
+    assert.deepEqual(
+        [...pureShard.files].sort((a, b) => a.localeCompare(b)),
+        ["tests/pure-1.test.ts", "tests/pure-2.test.ts"],
+    )
+    assert.deepEqual(
+        [...contractShard.files].sort((a, b) => a.localeCompare(b)),
+        [
+            "tests/a-contract.test.ts",
+            "tests/b-contract.test.ts",
+            "tests/c-contract.test.ts",
+            "tests/d-contract.test.ts",
+        ],
+    )
+    // Contract test with process.env mutation remains isolated
+    assert.ok(batches.some((batch) => batch.kind === "isolated" && batch.files.includes("tests/env-contract.test.ts")))
+    // Every file runs exactly once
+    assert.deepEqual(
+        batches.flatMap((batch) => batch.files).sort((a, b) => a.localeCompare(b)),
+        Object.keys(sources).sort((a, b) => a.localeCompare(b)),
+    )
 })

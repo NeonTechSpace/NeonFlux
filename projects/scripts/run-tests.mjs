@@ -7,32 +7,49 @@ import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testWorkers } from "./workers.mjs"
 
+// Bare mock.timers (imported from node:test) mutates process-wide timers, while <ctx>.mock.timers resets per test.
+// Only backend/tests/backup-fixture.ts mutates process.env via installBackupEnv, while bot/tests/backup-fixture.ts is
+// pure. adapter-fixture.ts sets one shared synthetic environment and restores per-test mocks via t.after, so clean
+// adapter contract files shard together in a dedicated pool isolated from non-adapter tests
 const nodeStatefulPattern =
-    /\b(?:process\.env|globalThis\.|mock\.timers|process\.exit|process\.on|setInterval|installBackupEnv|installEnv|adapterFixture)\b|adapter-fixture|backup-fixture|Object\.defineProperty\(\s*global(?:This)?\b|\b(?:spawn|execFile)(?:Sync)?\s*\(|^\s*(?:before|after|beforeEach|afterEach)\s*\(|\bfetch\s*=/m
+    /\b(?:process\.env|globalThis\.|process\.exit|process\.on|setInterval|installBackupEnv|installEnv)\b|(?<![.\w$])mock\.timers\b|Object\.defineProperty\(\s*global(?:This)?\b|\b(?:spawn|execFile)(?:Sync)?\s*\(|^\s*(?:before|after|beforeEach|afterEach)\s*\(|\bfetch\s*=/m
+
+const adapterFixturePattern = /\badapterFixture\b|adapter-fixture/
 
 const tsxOnlyPattern = /\.tsx["']|\bJSDOM\b|@testing-library\/|\bregisterHooks\b|\bjsx\b/
 
 const tsxStatefulPattern =
-    /\b(?:process\.env|mock\.timers|registerHooks|localStorage|sessionStorage)\b|delete\s+window\.|Object\.defineProperty\(\s*window\b/
+    /\b(?:process\.env|registerHooks|localStorage|sessionStorage)\b|(?<![.\w$])mock\.timers\b|delete\s+window\.|Object\.defineProperty\(\s*window\b/
 
 /** Pure .ts tests in a tsx package need no JSX loader or JSDOM and run directly on native Node 26 */
 export function isPureNodeTest(source) {
     return !tsxOnlyPattern.test(source)
 }
 
-/** Whether a test file has no top-level mutable hooks or process-wide state so it can run sequentially inside a shard */
-export function isSafeToShard(source, { useTsx = false } = {}) {
-    if (!useTsx) return !nodeStatefulPattern.test(source)
-    if (tsxStatefulPattern.test(source)) return false
+/**
+ * Classifies which isolated shard pool a test file may share, or null when it must run in its own process:
+ * "default" for pure files with no process-global mutations, or "adapter" for pure adapter-fixture contract tests.
+ */
+export function shardGroupOf(source, { useTsx = false } = {}) {
+    if (!useTsx) {
+        if (nodeStatefulPattern.test(source)) return null
+        return adapterFixturePattern.test(source) ? "adapter" : "default"
+    }
+    if (tsxStatefulPattern.test(source)) return null
     // Disallow top-level lifecycle hooks other than idempotent React Testing Library cleanup()
     const hooks = source.match(/^(?:before|after|beforeEach|afterEach)\(.*$/gm) ?? []
     for (const hook of hooks) {
-        if (!/^afterEach\(\s*(?:cleanup|\(\)\s*=>\s*cleanup\(\))\s*\)\s*$/.test(hook.trim())) return false
+        if (!/^afterEach\(\s*(?:cleanup|\(\)\s*=>\s*cleanup\(\))\s*\)\s*$/.test(hook.trim())) return null
     }
     // Disallow files that reference their local `dom.` variable inside any test() body
     const firstTest = source.search(/^\s*test\(/m)
-    if (firstTest !== -1 && /\bdom\./.test(source.slice(firstTest))) return false
-    return true
+    if (firstTest !== -1 && /\bdom\./.test(source.slice(firstTest))) return null
+    return "default"
+}
+
+/** Whether a test file has no top-level mutable hooks or process-wide state so it can run in the default shard pool */
+export function isSafeToShard(source, { useTsx = false } = {}) {
+    return shardGroupOf(source, { useTsx }) === "default"
 }
 
 const matchesName = (file, set) => set.has(file) || set.has(basename(file))
@@ -103,7 +120,7 @@ export function planTestBatches(
 
     const nativeFiles = []
     const isolatedFiles = []
-    const shardableFiles = []
+    const shardPools = new Map()
 
     for (const file of included) {
         const source = readSource(file)
@@ -111,21 +128,22 @@ export function planTestBatches(
             nativeFiles.push(file)
             continue
         }
-        if (
-            !shard ||
-            matchesName(file, isolateSet) ||
-            matchesName(file, prioritySet) ||
-            !isSafeToShard(source, { useTsx })
-        ) {
+        const pool =
+            !shard || matchesName(file, isolateSet) || matchesName(file, prioritySet)
+                ? null
+                : shardGroupOf(source, { useTsx })
+        if (!pool) {
             isolatedFiles.push(file)
             continue
         }
-        shardableFiles.push(file)
+        const poolFiles = shardPools.get(pool) ?? []
+        poolFiles.push(file)
+        shardPools.set(pool, poolFiles)
     }
 
     nativeFiles.sort(compareFiles)
     isolatedFiles.sort(compareFiles)
-    shardableFiles.sort(compareFiles)
+    for (const poolFiles of shardPools.values()) poolFiles.sort(compareFiles)
 
     const runner = useTsx ? "tsx" : "node"
     const priorityBatches = []
@@ -137,11 +155,13 @@ export function planTestBatches(
         else regularBatches.push(item)
     }
 
-    // Balance clean files across shard buckets with greedy LPT so every shard finishes near the same time
-    if (shardableFiles.length > 0) {
-        const shardCount = Math.min(Math.max(1, workers), Math.max(1, Math.ceil(shardableFiles.length / 4)))
+    // Balance each shard pool's files independently with greedy LPT so adapter-fixture shards stay isolated from
+    // non-adapter shards and every shard finishes near the same time
+    for (const poolFiles of shardPools.values()) {
+        if (poolFiles.length === 0) continue
+        const shardCount = Math.min(Math.max(1, workers), Math.max(1, Math.ceil(poolFiles.length / 4)))
         const buckets = Array.from({ length: shardCount }, () => ({ bytes: 0, files: [] }))
-        for (const file of shardableFiles) {
+        for (const file of poolFiles) {
             buckets.sort((a, b) => a.bytes - b.bytes)
             buckets[0].files.push(file)
             buckets[0].bytes += sizeOf(file)

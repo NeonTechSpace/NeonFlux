@@ -18,8 +18,23 @@ function binPath(dir, name) {
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
 
 /**
+ * Expands a scalable step's CPU-token share into idle slots without starving remaining non-descendant steps.
+ * Always stays clamped within [baseNeed, min(free, cap, total)].
+ */
+export function expandStepNeed(baseNeed, total, allocation, cap = total) {
+    const safeTotal = Math.max(1, total)
+    const safeBase = clamp(baseNeed, 1, safeTotal)
+    if (!allocation) return safeBase
+    const clampedCap = clamp(cap, safeBase, safeTotal)
+    const free = clamp(allocation.free ?? safeTotal, safeBase, safeTotal)
+    const siblingDemand = Math.max(0, allocation.siblingDemand ?? 0)
+    const spare = Math.max(0, free - siblingDemand)
+    return Math.min(free, Math.max(safeBase, Math.min(spare, clampedCap)))
+}
+
+/**
  * Plans the workspace check DAG steps and CPU-token weights for a given host budget.
- * Every step weight is clamped to [1, budget] so small hosts never deadlock.
+ * Every step weight and maxWeight is clamped to [1, budget] so small hosts never deadlock.
  */
 export function planCheckSteps(budget, env = process.env, { buildOnly = false, workspaceDir = workspace } = {}) {
     const safeBudget = Math.max(1, budget)
@@ -27,6 +42,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
     const userTestConcurrency = positiveInt(env.NEONFLUX_TEST_CONCURRENCY)
     const userLintThreads = positiveInt(env.NEONFLUX_LINT_THREADS)
     const userTscThreads = positiveInt(env.NEONFLUX_TSC_THREADS)
+    const userGomaxprocs = positiveInt(env.GOMAXPROCS)
 
     const webDir = join(workspaceDir, "web")
     const botDir = join(workspaceDir, "bot")
@@ -34,8 +50,31 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
     const contractsDir = join(workspaceDir, "contracts")
     const siteDir = join(workspaceDir, "site")
 
-    const tscWeight = cap(Math.min(2, userTscThreads ?? 2))
-    const tscEnv = userTscThreads ? env : { ...env, NEONFLUX_TSC_THREADS: String(tscWeight) }
+    const tscScaleEnvVars = userGomaxprocs ? ["NEONFLUX_TSC_THREADS"] : ["NEONFLUX_TSC_THREADS", "GOMAXPROCS"]
+    const lintScaleEnvVars = userGomaxprocs ? ["NEONFLUX_LINT_THREADS"] : ["NEONFLUX_LINT_THREADS", "GOMAXPROCS"]
+
+    const tscStepEnv = (threads) =>
+        userTscThreads
+            ? env
+            : {
+                  ...env,
+                  NEONFLUX_TSC_THREADS: String(threads),
+                  ...(userGomaxprocs ? {} : { GOMAXPROCS: String(threads) }),
+              }
+    const lintStepEnv = (threads) =>
+        userLintThreads
+            ? env
+            : {
+                  ...env,
+                  NEONFLUX_LINT_THREADS: String(threads),
+                  ...(userGomaxprocs ? {} : { GOMAXPROCS: String(threads) }),
+              }
+    const testStepEnv = (workers) =>
+        userTestConcurrency ? env : { ...env, NEONFLUX_TEST_CONCURRENCY: String(workers) }
+
+    const tscBaseThreads = cap(Math.min(2, userTscThreads ?? 2))
+    const tscMaxWeight = userTscThreads ? undefined : cap(6)
+    const tscEnv = tscStepEnv(tscBaseThreads)
 
     if (buildOnly) {
         return [
@@ -52,7 +91,8 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
                     "dist/.tsbuildinfo",
                 ],
                 env: tscEnv,
-                weight: tscWeight,
+                weight: tscBaseThreads,
+                ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
                 priority: 100,
                 after: [],
             },
@@ -92,51 +132,37 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         ]
     }
 
-    // Leave 2 tokens alongside backend:test + lint so fast checks and web:test complete before lint finishes, then bot:test takes lint's 4 tokens
-    const lintWeight = userLintThreads ? cap(userLintThreads) : cap(safeBudget >= 10 ? 4 : Math.min(4, safeBudget))
+    // Split lint across bot and workspace at t=0 while web:build runs, reserving webBuildWeight for lint:web after build.
+    // Scalable heavy steps dynamically expand into freed tokens during dispatch so late suites never idle spare cores
+    const lintBaseWeight = userLintThreads ? cap(userLintThreads) : cap(safeBudget >= 16 ? 3 : safeBudget >= 4 ? 2 : 1)
+    const lintWebWeight = userLintThreads ? cap(userLintThreads) : cap(safeBudget >= 4 ? 2 : 1)
+    const lintMaxWeight = userLintThreads ? undefined : cap(6)
+    const webBuildWeight = cap(safeBudget >= 4 ? 2 : 1)
     const backendWorkers = userTestConcurrency
         ? cap(userTestConcurrency)
-        : cap(safeBudget >= 10 ? Math.min(8, safeBudget - lintWeight - 2) : Math.max(1, safeBudget - 2))
+        : cap(safeBudget >= 10 ? Math.min(8, Math.max(6, safeBudget - 6)) : Math.max(1, Math.floor(safeBudget / 2)))
     const botWorkers = userTestConcurrency
         ? cap(userTestConcurrency)
-        : cap(safeBudget >= 10 ? 4 : Math.max(1, Math.floor(safeBudget / 2)))
+        : cap(safeBudget >= 16 ? 4 : safeBudget >= 10 ? 3 : Math.max(1, Math.floor(safeBudget / 3)))
     const webWorkers = userTestConcurrency
         ? cap(userTestConcurrency)
         : cap(safeBudget >= 10 ? 2 : Math.max(1, Math.floor(safeBudget / 3)))
-
-    const envWith = (extra) => ({ ...env, ...extra })
+    const botTypecheckWeight = userTscThreads ? cap(userTscThreads) : cap(safeBudget >= 6 ? 2 : 1)
 
     return [
-        // Critical builders start immediately; web:build holds lintWeight tokens so lint starts the instant web:build completes
+        // Critical builders and heavy test/lint streams start immediately at t=0 within the polite host budget
         {
             name: "web:build",
             cwd: webDir,
             command: binPath(webDir, "vite"),
             args: ["build"],
             env,
-            weight: lintWeight,
+            weight: webBuildWeight,
             priority: 100,
             after: [],
             shell: process.platform === "win32",
         },
-        {
-            name: "bot:build",
-            cwd: botDir,
-            command: process.execPath,
-            args: [
-                "../scripts/tsc.mjs",
-                "--project",
-                "tsconfig.json",
-                "--incremental",
-                "--tsBuildInfoFile",
-                "dist/.tsbuildinfo",
-            ],
-            env: tscEnv,
-            weight: cap(1),
-            priority: 99,
-            after: [],
-        },
-        // Longest test suite starts at t=0 with the largest polite worker share
+        // Longest test suites start at t=0 and scale worker concurrency when spare tokens open up
         {
             name: "backend:test",
             cwd: backendDir,
@@ -154,60 +180,113 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
                 "milestones.test.ts",
                 "tests/*.test.ts",
             ],
-            env: envWith({ NEONFLUX_TEST_CONCURRENCY: String(backendWorkers) }),
+            env: testStepEnv(backendWorkers),
             weight: backendWorkers,
-            priority: 98,
+            ...(userTestConcurrency ? {} : { maxWeight: cap(10), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
+            priority: 99,
             after: [],
         },
-        // Fast workspace gates overlap immediately at t=0 without blocking heavy suites
         {
-            name: "format:check",
-            cwd: workspaceDir,
-            command: binPath(workspaceDir, "prettier"),
-            args: ["--cache", "--cache-strategy", "metadata", "--check", "."],
-            env,
-            weight: cap(1),
-            priority: 97,
-            after: [],
-            shell: process.platform === "win32",
-        },
-        {
-            name: "scripts:test",
-            cwd: workspaceDir,
+            name: "bot:test",
+            cwd: botDir,
             command: process.execPath,
-            args: ["--test", `--test-concurrency=${cap(2)}`, "scripts/*.test.mjs"],
-            env,
-            weight: cap(1),
+            args: ["../scripts/run-tests.mjs", "--shard", "--exclude", "main.test.ts", "tests/*.test.ts"],
+            env: testStepEnv(botWorkers),
+            weight: botWorkers,
+            ...(userTestConcurrency ? {} : { maxWeight: cap(10), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
             priority: 96,
             after: [],
         },
-        // Lint starts right after web:build using its freed tokens so routeTree.gen.ts is settled before type-aware Oxlint runs
+        // Bot and workspace lint partitions need no generated web route tree and start at t=0 in parallel
         {
-            name: "lint",
+            name: "lint:bot",
             cwd: workspaceDir,
             command: process.execPath,
-            args: ["scripts/lint.mjs"],
-            env: envWith({ NEONFLUX_LINT_THREADS: String(lintWeight) }),
-            weight: lintWeight,
-            priority: 100,
-            after: ["web:build"],
+            args: ["scripts/lint.mjs", "--only=bot"],
+            env: lintStepEnv(lintBaseWeight),
+            weight: lintBaseWeight,
+            ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
+            priority: 98,
+            after: [],
         },
-        // Incremental typechecks and fast post-build checks slip into the 2-token lane before heavy web/bot tests
         {
-            name: "contracts:typecheck",
-            cwd: contractsDir,
+            name: "lint:workspace",
+            cwd: workspaceDir,
+            command: process.execPath,
+            args: ["scripts/lint.mjs", "--only=workspace"],
+            env: lintStepEnv(lintBaseWeight),
+            weight: lintBaseWeight,
+            ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
+            priority: 97,
+            after: [],
+        },
+        // Heavy typecheck expands Go compiler threads up to 6 when tokens are free
+        {
+            name: "bot:typecheck",
+            cwd: botDir,
             command: process.execPath,
             args: [
                 "../scripts/effect-tsc.mjs",
                 "--project",
+                "tsconfig.test.json",
+                "--incremental",
+                "--tsBuildInfoFile",
+                "node_modules/.cache/tsc/bot-test.tsbuildinfo",
+            ],
+            env: tscStepEnv(Math.max(tscBaseThreads, botTypecheckWeight)),
+            weight: botTypecheckWeight,
+            ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
+            priority: 95,
+            after: [],
+        },
+        // Only web lint reads routeTree.gen.ts from web:build
+        {
+            name: "lint:web",
+            cwd: workspaceDir,
+            command: process.execPath,
+            args: ["scripts/lint.mjs", "--only=web"],
+            env: lintStepEnv(lintWebWeight),
+            weight: lintWebWeight,
+            ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
+            priority: 94,
+            after: ["web:build"],
+        },
+        {
+            name: "bot:build",
+            cwd: botDir,
+            command: process.execPath,
+            args: [
+                "../scripts/tsc.mjs",
+                "--project",
                 "tsconfig.json",
                 "--incremental",
                 "--tsBuildInfoFile",
-                "node_modules/.cache/tsc/contracts.tsbuildinfo",
+                "dist/.tsbuildinfo",
             ],
             env: tscEnv,
             weight: cap(1),
-            priority: 95,
+            ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
+            priority: 93,
+            after: [],
+        },
+        // Sharded + native web test suite (47 files) scales workers when spare tokens are available
+        {
+            name: "web:test",
+            cwd: webDir,
+            command: process.execPath,
+            args: [
+                "../scripts/run-tests.mjs",
+                "--tsx",
+                "--auto-native",
+                "--shard",
+                "--exclude",
+                "router.test.ts",
+                "tests/*.test.ts",
+            ],
+            env: testStepEnv(webWorkers),
+            weight: webWorkers,
+            ...(userTestConcurrency ? {} : { maxWeight: cap(6), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
+            priority: 92,
             after: [],
         },
         {
@@ -224,24 +303,8 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             ],
             env: tscEnv,
             weight: cap(1),
-            priority: 94,
-            after: [],
-        },
-        {
-            name: "bot:typecheck",
-            cwd: botDir,
-            command: process.execPath,
-            args: [
-                "../scripts/effect-tsc.mjs",
-                "--project",
-                "tsconfig.test.json",
-                "--incremental",
-                "--tsBuildInfoFile",
-                "node_modules/.cache/tsc/bot-test.tsbuildinfo",
-            ],
-            env: tscEnv,
-            weight: cap(1),
-            priority: 93,
+            ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
+            priority: 91,
             after: [],
         },
         {
@@ -258,59 +321,9 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             ],
             env: tscEnv,
             weight: cap(1),
-            priority: 92,
-            after: ["web:build"],
-        },
-        // Sharded + native web test suite (47 files) overlaps lint in the 2-token lane; router.test.ts waits for web:build
-        {
-            name: "web:test",
-            cwd: webDir,
-            command: process.execPath,
-            args: [
-                "../scripts/run-tests.mjs",
-                "--tsx",
-                "--auto-native",
-                "--shard",
-                "--exclude",
-                "router.test.ts",
-                "tests/*.test.ts",
-            ],
-            env: envWith({ NEONFLUX_TEST_CONCURRENCY: String(webWorkers) }),
-            weight: webWorkers,
-            priority: 91,
-            after: [],
-        },
-        // Sharded bot unit suite (122 files) starts right when lint frees 4 tokens; main.test.ts runs after bot:build
-        {
-            name: "bot:test",
-            cwd: botDir,
-            command: process.execPath,
-            args: ["../scripts/run-tests.mjs", "--shard", "--exclude", "main.test.ts", "tests/*.test.ts"],
-            env: envWith({ NEONFLUX_TEST_CONCURRENCY: String(botWorkers) }),
-            weight: botWorkers,
+            ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
             priority: 90,
-            after: [],
-        },
-        {
-            name: "bot:test:main",
-            cwd: botDir,
-            command: process.execPath,
-            args: ["--test", "tests/main.test.ts"],
-            env,
-            weight: cap(1),
-            priority: 89,
-            after: ["bot:build"],
-        },
-        {
-            name: "web:test:router",
-            cwd: webDir,
-            command: binPath(webDir, "tsx"),
-            args: ["--test", "tests/router.test.ts"],
-            env,
-            weight: cap(1),
-            priority: 88,
             after: ["web:build"],
-            shell: process.platform === "win32",
         },
         // Public site build, search index and link/SEO tests
         {
@@ -320,8 +333,69 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             args: ["build"],
             env,
             weight: cap(1),
+            priority: 89,
+            after: [],
+            shell: process.platform === "win32",
+        },
+        // Fast workspace gates and post-build single-file checks fill freed single-token slots
+        {
+            name: "format:check",
+            cwd: workspaceDir,
+            command: binPath(workspaceDir, "prettier"),
+            args: ["--cache", "--cache-strategy", "metadata", "--check", "."],
+            env,
+            weight: cap(1),
+            priority: 88,
+            after: [],
+            shell: process.platform === "win32",
+        },
+        {
+            name: "scripts:test",
+            cwd: workspaceDir,
+            command: process.execPath,
+            args: ["--test", `--test-concurrency=${cap(2)}`, "scripts/*.test.mjs"],
+            env,
+            weight: cap(1),
             priority: 87,
             after: [],
+        },
+        {
+            name: "contracts:typecheck",
+            cwd: contractsDir,
+            command: process.execPath,
+            args: [
+                "../scripts/effect-tsc.mjs",
+                "--project",
+                "tsconfig.json",
+                "--incremental",
+                "--tsBuildInfoFile",
+                "node_modules/.cache/tsc/contracts.tsbuildinfo",
+            ],
+            env: tscEnv,
+            weight: cap(1),
+            ...(userTscThreads ? {} : { maxWeight: cap(4), scaleEnvVars: tscScaleEnvVars }),
+            priority: 86,
+            after: [],
+        },
+        {
+            name: "bot:test:main",
+            cwd: botDir,
+            command: process.execPath,
+            args: ["--test", "tests/main.test.ts"],
+            env,
+            weight: cap(1),
+            priority: 85,
+            after: ["bot:build"],
+        },
+        {
+            name: "web:test:router",
+            cwd: webDir,
+            command: binPath(webDir, "tsx"),
+            args: ["--test", "tests/router.test.ts"],
+            env,
+            weight: cap(1),
+            priority: 84,
+            after: ["web:build"],
             shell: process.platform === "win32",
         },
         {
@@ -331,7 +405,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             args: ["--site", "dist"],
             env,
             weight: cap(1),
-            priority: 85,
+            priority: 83,
             after: ["site:build"],
             shell: process.platform === "win32",
         },
@@ -342,7 +416,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             args: ["--test", `--test-concurrency=${cap(3)}`, "tests/*.test.mjs"],
             env,
             weight: cap(1),
-            priority: 84,
+            priority: 82,
             after: ["site:search"],
         },
     ]
@@ -379,8 +453,27 @@ function runStep(step) {
     })
 }
 
+function scaleStepForDispatch(step, baseNeed, allocatedNeed) {
+    if (allocatedNeed <= baseNeed) return step
+    const scaledEnv =
+        step.scaleEnvVars && step.scaleEnvVars.length > 0
+            ? {
+                  ...step.env,
+                  ...Object.fromEntries(
+                      step.scaleEnvVars.map((key) => [
+                          key,
+                          String(Math.max(positiveInt(step.env?.[key]) ?? 0, allocatedNeed)),
+                      ]),
+                  ),
+              }
+            : step.env
+    return { ...step, weight: allocatedNeed, env: scaledEnv }
+}
+
 /**
- * Executes a dependency DAG under a strict CPU-token budget. Steps whose dependencies failed are marked skipped.
+ * Executes a dependency DAG under a strict CPU-token budget. Scalable steps dynamically expand into idle slots on
+ * dispatch when remaining non-descendant steps have their base demand covered. Steps whose dependencies failed are
+ * marked skipped.
  */
 export async function runDag(steps, budget, executor = runStep, onFinish = () => {}) {
     const safeBudget = Math.max(1, budget)
@@ -388,6 +481,28 @@ export async function runDag(steps, budget, executor = runStep, onFinish = () =>
     const done = new Map()
     let used = 0
     const active = new Set()
+
+    // Precompute transitive dependents so dispatch-time expansion never reserves slots for steps blocked on the active step
+    const directDependents = new Map(steps.map((step) => [step.name, []]))
+    for (const step of steps) {
+        for (const dep of step.after ?? []) directDependents.get(dep)?.push(step.name)
+    }
+    const descendantsByName = new Map()
+    const descendantsOf = (name, visiting = new Set()) => {
+        const cached = descendantsByName.get(name)
+        if (cached) return cached
+        if (visiting.has(name)) return new Set()
+        visiting.add(name)
+        const found = new Set()
+        for (const child of directDependents.get(name) ?? []) {
+            found.add(child)
+            for (const nested of descendantsOf(child, visiting)) found.add(nested)
+        }
+        visiting.delete(name)
+        descendantsByName.set(name, found)
+        return found
+    }
+    for (const step of steps) descendantsOf(step.name)
 
     const canRun = (step) => (step.after ?? []).every((dep) => done.get(dep)?.code === 0)
     const blockedByFailure = (step) => (step.after ?? []).some((dep) => done.has(dep) && done.get(dep).code !== 0)
@@ -419,12 +534,25 @@ export async function runDag(steps, budget, executor = runStep, onFinish = () =>
                 .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (b.weight ?? 1) - (a.weight ?? 1))
 
             for (const step of ready) {
-                const need = Math.min(safeBudget, Math.max(1, step.weight ?? 1))
-                if (used + need > safeBudget) continue
+                const baseNeed = clamp(step.weight ?? 1, 1, safeBudget)
+                const free = safeBudget - used
+                if (baseNeed > free) continue
+                const maxNeed = step.maxWeight === undefined ? baseNeed : clamp(step.maxWeight, baseNeed, safeBudget)
+                let allocatedNeed = baseNeed
+                if (maxNeed > baseNeed) {
+                    const blockedOnSelf = descendantsOf(step.name)
+                    let siblingDemand = 0
+                    for (const other of remaining.values()) {
+                        if (other.name === step.name || blockedOnSelf.has(other.name)) continue
+                        siblingDemand += clamp(other.weight ?? 1, 1, safeBudget)
+                    }
+                    allocatedNeed = expandStepNeed(baseNeed, safeBudget, { free, siblingDemand }, maxNeed)
+                }
                 remaining.delete(step.name)
-                used += need
-                const promise = Promise.resolve(executor(step)).then((result) => {
-                    used -= need
+                used += allocatedNeed
+                const dispatched = scaleStepForDispatch(step, baseNeed, allocatedNeed)
+                const promise = Promise.resolve(executor(dispatched)).then((result) => {
+                    used -= allocatedNeed
                     active.delete(promise)
                     done.set(step.name, result)
                     onFinish(result)
