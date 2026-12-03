@@ -19,12 +19,14 @@ import type {
 import {
     ChannelType,
     Permissions,
+    type BotEventContext,
     type Client,
+    type RtcRegion,
     type VoiceState,
     type VoiceStateSnapshot,
 } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Deferred, Effect, Exit, Fiber, Redacted } from "effect"
+import { Deferred, Effect, Exit, Fiber, Logger, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
@@ -32,8 +34,13 @@ import { parseServerScope } from "@neonflux/contracts/service"
 import { VoiceStoreError, type VoiceStore } from "../src/voice-store.ts"
 import { defaultJailSettings } from "@neonflux/contracts/jail"
 import { forgetJail, rememberJail } from "../src/jail-memory.ts"
-import { prepareVoiceDashboardJob, processVoiceMemberPass, VoiceDashboardError } from "../src/voice-management.ts"
-import { createVoiceRuntime, renderRoomName } from "../src/voice-worker.ts"
+import {
+    handleVoiceCommand,
+    prepareVoiceDashboardJob,
+    processVoiceMemberPass,
+    VoiceDashboardError,
+} from "../src/voice-management.ts"
+import { createRoomChannel, createVoiceRuntime, renderRoomName } from "../src/voice-worker.ts"
 import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 
 const token = Redacted.make("synthetic-voice-test-token")
@@ -510,6 +517,9 @@ function withFakeClient(
     const client = {
         shards,
         shardIdForGuild: () => 0,
+        voice: {
+            getRegions: () => Effect.succeed([]),
+        },
         channels: {
             fetch: () => Effect.as(read(), channel),
             delete: (id: string) => Effect.sync(() => void deleted.push(id)),
@@ -2384,6 +2394,8 @@ test("a new owner of a locked room gets access, and a stranger cannot lock it", 
 test("a room owner sets the room's region with the generator's validation, and Fluxer's refusal is named", async () => {
     await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native, memory) =>
         Effect.gen(function* () {
+            // Without rtc_regions from READY, getRegions() is empty and Fluxer's HTTP 400 remains the fallback
+            assert.deepEqual(yield* bot.client.voice.getRegions(), [])
             yield* say(bot, ownerId, "!voice region eu-west")
             yield* say(bot, ownerId, "!voice region auto")
             yield* say(bot, ownerId, "!voice region not*valid")
@@ -2406,6 +2418,177 @@ test("a room owner sets the room's region with the generator's validation, and F
                 "Fluxer does not offer that region. Check the region ID, or use auto",
             ])
         }),
+    )
+})
+
+test("READY voice regions reject unknown regions before HTTP writes for rooms, generators, dashboard jobs and new rooms", async () => {
+    await run(
+        {
+            generators: [generator(), generator({ channelId: "5099", region: "retired-region" })],
+            rooms: [room("7001")],
+        },
+        (bot, native, memory) =>
+            Effect.gen(function* () {
+                const regions: readonly RtcRegion[] = [
+                    { id: "eu-west", name: "Europe West", emoji: "🇪🇺" },
+                    { id: "us-east", name: "US East", emoji: "🇺🇸" },
+                ]
+                const regionClient = Object.create(bot.client, {
+                    voice: {
+                        value: Object.create(bot.client.voice, {
+                            getRegions: { value: () => Effect.succeed(regions) },
+                        }),
+                    },
+                }) as unknown as Client
+                const runtime = createVoiceRuntime(memory.store, bot.fixtures.ids.guild)
+                const config = { token, serverId: bot.fixtures.ids.guild }
+                const sent: string[] = []
+                let nextMsg = 9100
+                const runCommand = (authorId: string, command: Parameters<typeof handleVoiceCommand>[3]) =>
+                    handleVoiceCommand(memory.store, runtime, config, command, {
+                        client: regionClient,
+                        message: {
+                            id: String(++nextMsg),
+                            guildId: bot.fixtures.ids.guild,
+                            author: { id: authorId },
+                            createdAt: "2026-10-01T00:00:00Z",
+                        },
+                        reply: (body: { content?: string }) =>
+                            Effect.sync(() => {
+                                if (body.content) sent.push(body.content)
+                                return { id: String(++nextMsg) }
+                            }),
+                    } as unknown as BotEventContext<"messageCreate">)
+                // Unknown room region is refused locally without calling PATCH /channels/:id
+                yield* runCommand(ownerId, { type: "region", region: "nowhere" })
+                yield* runCommand(ownerId, { type: "region", region: "eu-west" })
+                yield* runCommand(ownerId, { type: "region", region: null })
+                assert.deepEqual(
+                    native.edit.requests().map((request) => [segment(request.path, 2), request.body]),
+                    [
+                        ["7001", { rtc_region: "eu-west" }],
+                        ["7001", { rtc_region: null }],
+                    ],
+                )
+                // Unknown generator region is refused up front without saving to the store
+                yield* runCommand(adminId, {
+                    type: "generator-set",
+                    channelId: generatorId,
+                    patch: { region: "nowhere" },
+                })
+                assert.equal(memory.generators.get(generatorId)?.region, null)
+                yield* runCommand(adminId, {
+                    type: "generator-set",
+                    channelId: generatorId,
+                    patch: { region: "us-east" },
+                })
+                assert.equal(memory.generators.get(generatorId)?.region, "us-east")
+                assert.deepEqual(sent, [
+                    "Fluxer does not offer that region. Available regions: eu-west, us-east, or use auto",
+                    "Room region set to eu-west",
+                    "Room region set to automatic",
+                    "Fluxer does not offer that region. Available regions: eu-west, us-east, or use auto",
+                    `Rooms from <#${generatorId}> now use region us-east`,
+                ])
+                // Dashboard generator add and set reject unknown regions before any channel create or edit
+                const makeJob = (
+                    operation: DashboardConfigurationOperationMap["voice"],
+                ): DashboardConfigurationReadyJob => ({
+                    id: "job_region",
+                    actorId: adminId,
+                    family: "voice",
+                    expectedConfigRevision: 1,
+                    operation,
+                    state: "queued",
+                    createdAt: 0,
+                    expiresAt: 120000,
+                    native: {},
+                })
+                const badAdd = yield* Effect.exit(
+                    prepareVoiceDashboardJob(
+                        regionClient,
+                        bot.fixtures.ids.guild,
+                        makeJob({
+                            type: "generator-add",
+                            channelName: "Lobby",
+                            categoryId: null,
+                            template: "{owner}'s room",
+                            userLimit: null,
+                            region: "nowhere",
+                        }),
+                    ),
+                )
+                assert.ok(Exit.isFailure(badAdd))
+                const badAddFail = badAdd.cause.reasons.find((reason) => reason._tag === "Fail")
+                assert.ok(
+                    badAddFail?._tag === "Fail" &&
+                        badAddFail.error instanceof VoiceDashboardError &&
+                        badAddFail.error.problem.includes("eu-west, us-east"),
+                )
+                assert.equal(native.create.requests().length, 0)
+                const editsBefore = native.edit.requests().length
+                const badSet = yield* Effect.exit(
+                    prepareVoiceDashboardJob(
+                        regionClient,
+                        bot.fixtures.ids.guild,
+                        makeJob({
+                            type: "generator-set",
+                            channelId: generatorId,
+                            expectedRevision: 1,
+                            patch: { channelName: "Renamed", region: "nowhere" },
+                        }),
+                    ),
+                )
+                assert.ok(Exit.isFailure(badSet))
+                const badSetFail = badSet.cause.reasons.find((reason) => reason._tag === "Fail")
+                assert.ok(
+                    badSetFail?._tag === "Fail" &&
+                        badSetFail.error instanceof VoiceDashboardError &&
+                        badSetFail.error.problem.includes("eu-west, us-east"),
+                )
+                assert.equal(native.edit.requests().length, editsBefore)
+                const goodSet = yield* prepareVoiceDashboardJob(
+                    regionClient,
+                    bot.fixtures.ids.guild,
+                    makeJob({
+                        type: "generator-set",
+                        channelId: generatorId,
+                        expectedRevision: 1,
+                        patch: { region: "us-east" },
+                    }),
+                )
+                assert.ok(goodSet !== undefined)
+                // Creating a room from a generator whose stored region is not offered skips the doomed edit and warns
+                const warnings: string[] = []
+                const capture = Logger.layer([
+                    Logger.make(({ message }) => {
+                        warnings.push(String(message))
+                    }),
+                ])
+                yield* createRoomChannel(
+                    regionClient,
+                    bot.fixtures.ids.guild,
+                    generator({ channelId: "5099", region: "retired-region" }),
+                    "Retired Room",
+                ).pipe(Effect.provide(capture))
+                assert.equal(native.created.length, 1)
+                assert.equal(native.edit.requests().length, editsBefore)
+                assert.ok(warnings.some((line) => line.includes("not offered by Fluxer")))
+                // A valid offered region still applies via the post-create edit
+                const createdValid = yield* createRoomChannel(
+                    regionClient,
+                    bot.fixtures.ids.guild,
+                    generator({ region: "eu-west" }),
+                    "Valid Room",
+                )
+                assert.deepEqual(
+                    native.edit
+                        .requests()
+                        .slice(editsBefore)
+                        .map((request) => [segment(request.path, 2), request.body]),
+                    [[createdValid.id, { rtc_region: "eu-west" }]],
+                )
+            }),
     )
 })
 

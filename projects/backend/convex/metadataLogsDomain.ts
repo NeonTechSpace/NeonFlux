@@ -119,9 +119,9 @@ const securityNotes: Partial<Record<MetadataLogsEventType, string>> = {
 }
 export function metadataTone(event: MetadataLogsEvent): 0 | 1 | 2 | 3 {
     if (event.type === "audit-entry")
-        return [10, 13, 23, 28, 30, 40, 50, 60, 74, 90, 110].includes(event.auditAction!)
+        return [10, 13, 23, 28, 30, 40, 50, 60, 74, 83, 90, 110].includes(event.auditAction!)
             ? 0
-            : [12, 15, 20, 21, 22, 27, 32, 42, 52, 62, 72, 73, 92, 112].includes(event.auditAction!)
+            : [12, 15, 20, 21, 22, 27, 32, 42, 52, 62, 72, 73, 85, 92, 112].includes(event.auditAction!)
               ? 3
               : 2
     if (event.type === "gateway-discontinuity")

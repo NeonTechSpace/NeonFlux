@@ -623,16 +623,14 @@ test("temporary ban uses the native duration and ASCII audit metadata while pres
                 const p = platform(bot)
                 const bans = bot.rest.respond("PUT /guilds/:id/bans/:id", { status: 204 })
                 const expires = "2026-10-05T00:00:00.000Z"
-                bot.rest.respond("GET /guilds/:id/bans", {
-                    body: [
-                        {
-                            user: bot.fixtures.user({ id: p.targetId }),
-                            moderator_id: f.ids.user,
-                            banned_at: "2026-10-04T00:00:00.000Z",
-                            reason: "É",
-                            expires_at: expires,
-                        },
-                    ],
+                bot.rest.respond(`GET /guilds/:id/bans/${p.targetId}`, {
+                    body: {
+                        user: bot.fixtures.user({ id: p.targetId }),
+                        moderator_id: f.ids.user,
+                        banned_at: "2026-10-04T00:00:00.000Z",
+                        reason: "É",
+                        expires_at: expires,
+                    },
                 })
                 yield* bot.ready()
                 yield* emit(bot, `!mod ban ${p.targetId} 1d ${"É".repeat(512)}`)
@@ -4472,7 +4470,10 @@ test("a timeout DMs the member after it lands, a ban notice names its length, an
                     body: f.member({ user: f.user({ id: targetId }), communication_disabled_until: until }),
                 })
                 const bans = bot.rest.respond("PUT /guilds/:id/bans/:id", { status: 204 })
-                bot.rest.respond("GET /guilds/:id/bans", { body: [] })
+                bot.rest.respond("GET /guilds/:id/bans/:id", {
+                    status: 404,
+                    body: { code: "UNKNOWN_BAN", message: "Synthetic unknown ban" },
+                })
                 const dm = bot.rest.respond(`POST /channels/${p.dmId}/messages`, () => ({
                     body: f.message({ channel_id: p.dmId, author: f.botUser() }),
                 }))

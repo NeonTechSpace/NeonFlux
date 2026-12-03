@@ -25,6 +25,7 @@ const catalog = {
         { id: "123", name: "Members", type: 2 },
         { id: "124", name: "general", type: 0 },
         { id: "125", name: "uploads", type: 15 },
+        { id: "126", name: "town-hall", type: 13 },
     ],
 }
 const saved: Counter = { channelId: "123", kind: "members", template: "Members: {count}", enabled: true, createdAt: at }
@@ -122,4 +123,13 @@ test("A full server offers no add form", () => {
         counters: ["1", "2", "3", "4", "5"].map((channelId) => ({ ...saved, channelId })),
     })
     assert.ok(ui.getByText(/has the maximum of 5 counters/))
+})
+
+test("A stage channel can be picked for a counter", async () => {
+    const { ui, calls } = setup({ enabled: true, counters: [] })
+    const form = section(ui, "Add a counter")
+    pick(form, "Channel to rename", "town-hall")
+    fireEvent.change(form.getByLabelText("Channel name"), { target: { value: "Members: {count}" } })
+    await submit(form, "Add counter")
+    assert.deepEqual(calls, [{ type: "add", channelId: "126", kind: "members", template: "Members: {count}" }])
 })

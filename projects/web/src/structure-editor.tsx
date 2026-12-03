@@ -23,6 +23,7 @@ const kinds: Record<StructureChannelType, string> = {
     category: "Category",
     text: "Text",
     voice: "Voice",
+    stage: "Stage",
     announcement: "Announcement",
     forum: "Forum",
     media: "Media",

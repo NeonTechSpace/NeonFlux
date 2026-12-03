@@ -105,7 +105,7 @@ export function handleCounterCommand(
         if (target) {
             if (!counterChannel(authority.channel)) {
                 yield* reply(
-                    "Choose a voice, text or announcement channel or a category of this server for the counter",
+                    "Choose a voice, stage, text or announcement channel or a category of this server for the counter",
                 )
                 return
             }

@@ -40,7 +40,9 @@ const lockableTypes: readonly unknown[] = [
     ChannelType.Text,
     ChannelType.Announcement,
     ChannelType.Forum,
+    ChannelType.Media,
     ChannelType.Voice,
+    ChannelType.Stage,
 ]
 type Overwrites = NonNullable<GuildChannel["permissionOverwrites"]>[number]
 const memberOverwrite = (channel: GuildChannel, botId: string): Overwrites | undefined =>

@@ -24,6 +24,7 @@ const kinds: Partial<Record<string, StructureChannelType>> = {
     [ChannelType.Category]: "category",
     [ChannelType.Text]: "text",
     [ChannelType.Voice]: "voice",
+    [ChannelType.Stage]: "stage",
     [ChannelType.Announcement]: "announcement",
     [ChannelType.Forum]: "forum",
     [ChannelType.Media]: "media",

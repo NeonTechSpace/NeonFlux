@@ -7,6 +7,7 @@ import {
     type AntiNukeSettings,
 } from "@neonflux/contracts/anti-nuke"
 import {
+    errors,
     format,
     hierarchy,
     Permissions,
@@ -436,8 +437,14 @@ export function readIncidentOutcome(client: Client, serverId: string, incident: 
             return incident.removedRoleIds.some((id) => member.roleIds.includes(id)) ? "failed" : "succeeded"
         }
         if (incident.response === "ban") {
-            const bans = yield* client.members.fetchBans(serverId, { timeoutMs: 5000 })
-            return bans.some((ban) => ban.userId === incident.actorId) ? "succeeded" : "failed"
+            const ban = yield* client.members
+                .fetchBan({ guildId: serverId, userId: incident.actorId }, { timeoutMs: 5000 })
+                .pipe(
+                    Effect.catch((error) =>
+                        errors.isNotFound(error, "ban") ? Effect.succeed(undefined) : Effect.fail(error),
+                    ),
+                )
+            return ban !== undefined ? "succeeded" : "failed"
         }
         return member ? "failed" : "succeeded"
     }).pipe(Effect.catch(() => Effect.succeed(undefined)))

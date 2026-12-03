@@ -146,7 +146,22 @@ export function createMetadataGatewayAdmission(
 ) {
     const observation = createMetadataObservationSession()
     const excludedWebhookChannels = new Map<string, true>()
-    const voiceStates = new Map<string, TrackedVoiceState>()
+    const voiceStates = new Map<string, TrackedVoiceState & { readonly receipt: number }>()
+    // Latest receipt observed per user across voice updates and snapshots so separate event queues never apply stale state
+    const voiceReceipts = new Map<string, number>()
+    let voiceResetReceipt = 0
+    const pruneVoiceBefore = (receipt: number) => {
+        for (const [userId, entry] of voiceStates) if (entry.receipt <= receipt) voiceStates.delete(userId)
+        for (const [userId, seen] of voiceReceipts) if (seen <= receipt) voiceReceipts.delete(userId)
+    }
+    const rememberVoiceReceipt = (userId: string, receipt: number) => {
+        if (voiceReceipts.size >= 10000 && !voiceReceipts.has(userId)) {
+            const oldest = voiceReceipts.keys().next().value
+            if (oldest !== undefined) voiceReceipts.delete(oldest)
+        }
+        voiceReceipts.delete(userId)
+        voiceReceipts.set(userId, receipt)
+    }
     // A recheck starts a new generation, so a disabled answer to an admission sent before it cannot pause admission again
     let lastFailureAt = -Infinity,
         failures = 0,
@@ -186,7 +201,10 @@ export function createMetadataGatewayAdmission(
                         disabledEvents: new Set(result.disabledEvents ?? []),
                         fetchedAt,
                     }
-                    if (!isVoiceRouted(routing)) voiceStates.clear()
+                    if (!isVoiceRouted(routing)) {
+                        voiceStates.clear()
+                        voiceReceipts.clear()
+                    }
                 }
             } else if (failed === "forget") messageRevisionsOf(client).keepText(serverId, false)
         })
@@ -319,38 +337,48 @@ export function createMetadataGatewayAdmission(
             }),
         )
 
-    const voiceSnapshot = (snapshot: VoiceStateSnapshot, client: Client) =>
+    const voiceSnapshot = (snapshot: VoiceStateSnapshot, client: Client, receipt = Number.POSITIVE_INFINITY) =>
         Effect.sync(() => {
             known = client
             if (snapshot.guildId !== serverId) return
+            if (receipt < voiceResetReceipt) return
+            if (Number.isFinite(receipt)) voiceResetReceipt = receipt
             if (!routing || !isVoiceRouted(routing)) {
-                voiceStates.clear()
+                pruneVoiceBefore(receipt)
                 return
             }
-            voiceStates.clear()
+            pruneVoiceBefore(receipt)
             for (const state of snapshot.voiceStates) {
-                if (state.channelId) {
+                if (state.channelId && (voiceReceipts.get(state.userId) ?? 0) <= receipt) {
                     voiceStates.set(state.userId, {
                         channelId: state.channelId,
                         isMuted: state.isMuted,
                         isDeafened: state.isDeafened,
+                        receipt,
                     })
                 }
             }
         })
 
-    const voiceState = (state: VoiceState, client: Client) =>
+    const voiceState = (state: VoiceState, client: Client, receipt = Number.POSITIVE_INFINITY) =>
         Effect.gen(function* () {
             known = client
             if (state.guildId !== serverId) return
+            if (receipt < voiceResetReceipt) return
+            if (Number.isFinite(receipt) && receipt <= (voiceReceipts.get(state.userId) ?? 0)) return
             const now = yield* Clock.currentTimeMillis
             if (now < offUntil) return
             yield* refreshIfStale(client, now)
             // Opt-in voice: zero RAM and zero Convex calls while voice is unrouted
             if (!routing || !isVoiceRouted(routing)) {
                 if (voiceStates.size > 0) voiceStates.clear()
+                if (voiceReceipts.size > 0) voiceReceipts.clear()
                 return
             }
+            // Recheck receipt order after the async refresh in case a newer snapshot, outage or update ran first
+            if (receipt < voiceResetReceipt) return
+            if (Number.isFinite(receipt) && receipt <= (voiceReceipts.get(state.userId) ?? 0)) return
+            if (Number.isFinite(receipt)) rememberVoiceReceipt(state.userId, receipt)
             const previous = voiceStates.get(state.userId)
             if (state.channelId === null) voiceStates.delete(state.userId)
             else
@@ -358,6 +386,7 @@ export function createMetadataGatewayAdmission(
                     channelId: state.channelId,
                     isMuted: state.isMuted,
                     isDeafened: state.isDeafened,
+                    receipt,
                 })
             const scope = observation(serverId, now)
             const event = projectVoiceMetadataEvent(previous, state, scope)
@@ -370,6 +399,7 @@ export function createMetadataGatewayAdmission(
                 offUntil = now + METADATA_OFF_RECHECK_MS
                 routing = { ...routing, enabled: false }
                 voiceStates.clear()
+                voiceReceipts.clear()
             }
         }).pipe(Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)))
 
@@ -381,9 +411,11 @@ export function createMetadataGatewayAdmission(
             ),
         voiceSnapshot,
         voiceState,
-        voiceClear: () =>
+        voiceClear: (receipt = Number.POSITIVE_INFINITY) =>
             Effect.sync(() => {
-                voiceStates.clear()
+                if (receipt < voiceResetReceipt) return
+                if (Number.isFinite(receipt)) voiceResetReceipt = receipt
+                pruneVoiceBefore(receipt)
             }),
         // At a server's start the first edit already shows its earlier text where message events are logged and caches the routing manifest.
         // A failed read keeps nothing, and the first admitted message event starts keeping it

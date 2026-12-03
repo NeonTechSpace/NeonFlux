@@ -15,9 +15,9 @@ import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 
-// Voice, text and announcement channels and categories
+// Voice, stage, text and announcement channels and categories
 const counterChannels = (catalog?: DashboardCatalog) =>
-    catalog?.channels.filter((channel) => [0, 2, 4, 5].includes(channel.type)) ?? []
+    catalog?.channels.filter((channel) => [0, 2, 4, 5, 13].includes(channel.type)) ?? []
 function templateValue(values: FormValues) {
     const value = counterTemplate(String(values.template ?? ""))
     if (!isCounterTemplate(value))

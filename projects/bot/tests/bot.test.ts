@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { runBot, type Client } from "@neontechspace/fluxerly/effect"
+import { ChannelType, MessageType, runBot, type Client } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Logger, Queue, Redacted } from "effect"
 import { createBotOptions } from "../src/bot.ts"
@@ -393,5 +393,110 @@ test("multi mode logs how many servers Fluxer lists at startup, without the back
                 yield* bot.idle()
             }),
         ).pipe(Effect.provide(logs.layer)),
+    )
+})
+
+test("Stage channel messages route when guildId is omitted and Stage system messages are ignored", async () => {
+    const fixtures = createFixtures()
+    const cachedStageId = fixtures.nextId()
+    const uncachedStageId = fixtures.nextId()
+
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: fixtures.ids.guild }))
+                const replies = bot.rest.respond("POST /channels/:id/messages", (request) => ({
+                    body: bot.fixtures.message({
+                        channel_id: request.path.split("/")[2]!,
+                        content: "Pong!",
+                    }),
+                }))
+                const channelReads = bot.rest.respond("GET /channels/:id", (request) => ({
+                    body: bot.fixtures.channel({
+                        id: request.path.split("/")[2]!,
+                        guild_id: fixtures.ids.guild,
+                        type: ChannelType.Stage,
+                    }),
+                }))
+                yield* bot.ready()
+
+                // Cache one Stage channel via CHANNEL_CREATE so guildId resolution uses the cache path
+                yield* bot.emit(
+                    "CHANNEL_CREATE",
+                    bot.fixtures.channel({
+                        id: cachedStageId,
+                        guild_id: fixtures.ids.guild,
+                        type: ChannelType.Stage,
+                    }),
+                )
+                yield* bot.idle()
+
+                const withoutGuild = (channelId: string, content: string, type: number = MessageType.Default) => {
+                    const { guild_id: _, ...message } = bot.fixtures.message({
+                        channel_id: channelId,
+                        content,
+                        type,
+                    })
+                    return message
+                }
+
+                // Cached Stage channel routes without a REST channel read
+                yield* bot.emit("MESSAGE_CREATE", withoutGuild(cachedStageId, "!ping"))
+                const cachedReply = yield* replies.next()
+                yield* bot.idle()
+                assert.equal(cachedReply.path, `/channels/${cachedStageId}/messages`)
+                assert.equal(channelReads.requests().length, 0)
+
+                // Uncached Stage channel resolves its server via REST GET /channels/:id
+                yield* bot.emit("MESSAGE_CREATE", withoutGuild(uncachedStageId, "!ping"))
+                const uncachedReply = yield* replies.next()
+                yield* bot.idle()
+                assert.equal(uncachedReply.path, `/channels/${uncachedStageId}/messages`)
+                assert.equal(channelReads.requests().length, 1)
+
+                // Stage system messages (27 through 31) are ignored even with command text
+                for (const type of [
+                    MessageType.StageStart,
+                    MessageType.StageEnd,
+                    MessageType.StageSpeaker,
+                    MessageType.StageRaiseHand,
+                    MessageType.StageTopic,
+                ]) {
+                    yield* bot.emit(
+                        "MESSAGE_CREATE",
+                        bot.fixtures.message({ channel_id: cachedStageId, content: "!ping", type }),
+                    )
+                }
+                yield* bot.idle()
+
+                assert.equal(replies.requests().length, 2)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("createBotOptions handles commands over a zstd-stream compressed gateway", async () => {
+    const fixtures = createFixtures()
+
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const options = createBotOptions({ token, serverId: fixtures.ids.guild })
+                const bot = yield* createTestBot({
+                    ...options,
+                    gateway: { ...options.gateway, compress: "zstd-stream" as const },
+                })
+                const replies = bot.rest.respond("POST /channels/:id/messages", {
+                    body: bot.fixtures.message({ content: "Pong!" }),
+                })
+                yield* bot.ready()
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!ping" }))
+                const reply = yield* replies.next()
+                yield* bot.idle()
+                assert.equal(reply.path, `/channels/${fixtures.ids.channel}/messages`)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
     )
 })

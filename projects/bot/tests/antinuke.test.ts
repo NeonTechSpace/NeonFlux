@@ -16,7 +16,7 @@ import {
 } from "../src/antinuke-management.ts"
 import type { AntiNukeStore } from "../src/antinuke-store.ts"
 import type { LockdownStore } from "../src/lockdown-store.ts"
-import { antiNukeRuleText, createAntiNuke, restoreIncidentRoles } from "../src/antinuke-worker.ts"
+import { antiNukeRuleText, createAntiNuke, readIncidentOutcome, restoreIncidentRoles } from "../src/antinuke-worker.ts"
 import { antiNukeFedAction } from "../src/moderation.ts"
 import { renderText } from "../src/reply-style.ts"
 import { platform } from "./moderation-fixture.ts"
@@ -870,5 +870,51 @@ test("A strip that meets Fluxer's five second 429 waits it out instead of failin
             yield* bot.idle()
             assert.equal(writes.requests().length, 2)
             assert.equal(finished(store)[0]!.outcome, "succeeded")
+        }),
+    ))
+
+test("A ban incident outcome checks the single ban route, maps UNKNOWN_BAN to failed and leaves other errors unknown", () =>
+    start({ mode: "enforce", response: "ban" }, ({ bot, p }) =>
+        Effect.gen(function* () {
+            const incident: AntiNukeIncident = {
+                incidentNo: 7,
+                actorId: p.targetId,
+                actorKind: "staff",
+                rule: "bans",
+                counts: { ban: 12 },
+                firstAt: now,
+                lastAt: now,
+                mode: "enforce",
+                response: "ban",
+                outcome: "uncertain",
+                removedRoleIds: [],
+                lockdown: "none",
+                createdAt: now,
+            }
+            const client = bot.client as never
+            const banRoute = `GET /guilds/${bot.fixtures.ids.guild}/bans/${p.targetId}`
+            const bannedRead = bot.rest.respond(banRoute, {
+                body: {
+                    user: bot.fixtures.user({ id: p.targetId }),
+                    moderator_id: bot.fixtures.ids.bot,
+                    banned_at: "2026-10-04T00:00:00.000Z",
+                },
+            })
+            assert.equal(yield* readIncidentOutcome(client, bot.fixtures.ids.guild, incident), "succeeded")
+            assert.equal(bannedRead.requests().length, 1)
+
+            bot.rest.respond(banRoute, {
+                status: 404,
+                body: { code: "UNKNOWN_BAN", message: "Synthetic unknown ban" },
+            })
+            assert.equal(yield* readIncidentOutcome(client, bot.fixtures.ids.guild, incident), "failed")
+
+            for (const failure of [
+                { status: 404, body: { code: "UNKNOWN_GUILD", message: "Synthetic unknown guild" } },
+                { status: 403, body: { message: "Synthetic forbidden" } },
+            ]) {
+                bot.rest.respond(banRoute, failure)
+                assert.equal(yield* readIncidentOutcome(client, bot.fixtures.ids.guild, incident), undefined)
+            }
         }),
     ))

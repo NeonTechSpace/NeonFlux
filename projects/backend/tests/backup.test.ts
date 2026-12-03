@@ -954,6 +954,47 @@ test("Forum and media channel definitions keep their post settings, and other ty
         assert.throws(() => backupStructure(invalid), JSON.stringify(invalid).slice(0, 200))
 })
 
+test("Stage channel definitions enforce stage bitrate and user limit bounds without weakening voice bounds", () => {
+    const stage = {
+        sourceId: "120",
+        type: "stage",
+        name: "town-hall",
+        parentId: null,
+        overwrites: [],
+        bitrate: 64000,
+        userLimit: 10000,
+        capturedAt: 1,
+    }
+    const voice = {
+        sourceId: "121",
+        type: "voice",
+        name: "lounge",
+        parentId: null,
+        overwrites: [],
+        bitrate: 384000,
+        userLimit: 99,
+        capturedAt: 1,
+    }
+    assert.deepEqual(backupStructure(stage), stage)
+    assert.deepEqual(backupStructure({ ...stage, bitrate: 8000, userLimit: 0 }), {
+        ...stage,
+        bitrate: 8000,
+        userLimit: 0,
+    })
+    assert.deepEqual(backupStructure(voice), voice)
+    for (const invalid of [
+        { ...stage, bitrate: 64001 },
+        { ...stage, bitrate: 7999 },
+        { ...stage, userLimit: 10001 },
+        { ...stage, topic: "Weekly Q&A" },
+        { ...stage, nsfw: false },
+        { ...stage, slowmodeSeconds: 5 },
+        { ...stage, tags: [] },
+        { ...voice, userLimit: 100 },
+    ])
+        assert.throws(() => backupStructure(invalid), JSON.stringify(invalid).slice(0, 200))
+})
+
 test("Committed backend results remain idempotent after expiry and malformed cached operations are rejected", async (t) => {
     const f = await fixture(t),
         planned = await f.plan(f.manifest([], [{ sourceId: "20", userId: "20", xp: 12 }]))

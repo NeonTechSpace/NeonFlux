@@ -1,4 +1,4 @@
-import type { Client, Message } from "@neontechspace/fluxerly/effect"
+import { MessageType, type Client, type Message } from "@neontechspace/fluxerly/effect"
 import { cutText } from "@neonflux/contracts/common"
 import { METADATA_TEXT, METADATA_WEBHOOK_NAME, metadataSlice } from "@neonflux/contracts/metadata-logs"
 
@@ -62,11 +62,15 @@ export function createMessageRevisions(limit = messageRevisionLimit, textBytes =
     // Messages of other bots and the system, which logs leave out. A deletion names no author flags, so this is how it is
     // known to be one of theirs. Only the IDs are kept, up to the same count as the messages
     const excluded = new Set<string>()
-    // Other bots and the system keep only their IDs, never their text. Fluxer may mark a webhook's author as a bot, and a
+    // Other bots and the system keep only their IDs, never their text. Non-default, non-reply types such as Stage
+    // notices count as system messages even with a member author. Fluxer may mark a webhook's author as a bot, and a
     // webhook message still counts as a webhook's
+    const systemType = (message: Message) =>
+        message.type !== undefined && message.type !== MessageType.Default && message.type !== MessageType.Reply
     const webhookOf = (message: Message) =>
-        message.webhookId && !message.author.isSystem ? message.webhookId : undefined
-    const other = (message: Message) => !webhookOf(message) && (message.author.isBot || !!message.author.isSystem)
+        message.webhookId && !message.author.isSystem && !systemType(message) ? message.webhookId : undefined
+    const other = (message: Message) =>
+        !webhookOf(message) && (message.author.isBot || !!message.author.isSystem || systemType(message))
     const exclude = (message: Message) => {
         if (!other(message)) return
         excluded.delete(message.id)

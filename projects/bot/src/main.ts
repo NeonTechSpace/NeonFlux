@@ -17,7 +17,8 @@ const program = readConfig(process.env).pipe(
             const options = createBotOptions(config)
             return runBot({
                 ...options,
-                // Enable streaming zstd at the real entrypoint until Fluxerly's TestGatewayTransport supports compressed frames
+                // Streaming zstd runs on node:zlib's threadpool, so Effect's synchronous TestClock.adjust advances past
+                // gateway heartbeat timeouts before compressed ACKs return. Enable it here for the real runtime
                 gateway: { ...options.gateway, compress: "zstd-stream" as const },
             })
         },

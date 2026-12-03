@@ -1371,3 +1371,59 @@ test("A pass reads the next 20 items to start in item order, a page lists proble
     }
     assert.equal(total, planned.plan.itemCount)
 })
+
+test("Stage channels plan creates, updates, match deletions, cascade blocks, type mismatches and co-selected config references", async (t) => {
+    const f = await fixture(t),
+        category = f.channel("200", "category"),
+        stage: BackupStructureObject = {
+            sourceId: "120",
+            type: "stage",
+            name: "town-hall",
+            parentId: null,
+            overwrites: [{ id: "1", type: "role", allow: "0", deny: VIEW_CHANNEL.toString() }],
+            bitrate: 64000,
+            userLimit: 5000,
+            capturedAt: f.now(),
+        }
+    // Missing stage channel plans as a create, and a config referencing it in the same archive validates as a message channel
+    const exempt: BackupConfigObject = {
+        family: "lockdown",
+        sourceId: "lockdown",
+        value: { exemptChannelIds: ["120"] },
+    }
+    const created = await f.plan(f.manifest([exempt], [], [stage]), f.proof([stage]))
+    assert.deepEqual(
+        created.items.map((item) => [item.family, item.sourceId, item.disposition]),
+        [
+            ["structure", "120", "create"],
+            ["lockdown", "lockdown", "create"],
+        ],
+    )
+    // Stage settings diff cleanly on updates, including stage user limits above voice's 99 cap
+    const updated = await decide(f, stage, live(stage, { bitrate: 32000, userLimit: 250 }))
+    assert.equal(updated.item.disposition, "update")
+    assert.deepEqual(updated.item.changed, ["bitrate", "userLimit"])
+    // Fluxer cannot convert between voice and stage channels
+    const wrongType = await decide(f, stage, {
+        ...f.channel("120", "voice"),
+        name: "town-hall",
+        bitrate: 64000,
+        userLimit: 0,
+    })
+    assert.equal(wrongType.item.disposition, "blocked")
+    assert.equal(wrongType.item.reason, "It is another kind of channel now, and Fluxer cannot change that")
+    // An extra stage channel is restorable, so match mode deletes it and category permission cascades do not treat it as a link
+    const extraStage: BackupStructureObject = { ...stage, sourceId: "121", name: "extra-stage", parentId: "200" }
+    const matched = await f.plan(
+        f.manifest([], [], [stage]),
+        f.proof([], [], [f.seen(stage)], [f.listing(stage), f.listing(extraStage, { parentId: null })]),
+        true,
+    )
+    assert.equal(matched.items.find((item) => item.sourceId === "121")?.disposition, "delete")
+    const cascade = await f.plan(
+        f.manifest([], [], [{ ...category, overwrites: [] }]),
+        f.proof([], [], [f.seen(category)], [f.listing(category), f.listing(extraStage, { synced: true })]),
+    )
+    assert.equal(onlyItem(cascade).disposition, "blocked")
+    assert.match(onlyItem(cascade).reason!, /extra-stage/)
+})

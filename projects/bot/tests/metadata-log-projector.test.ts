@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { MessageType } from "@neontechspace/fluxerly/effect"
 import { createFixtures } from "@neontechspace/fluxerly/effect/testing"
 import { Schema } from "effect"
 import { projectMetadataEvent } from "../src/metadata-log-projector.ts"
 import {
     MetadataLogsEvent,
+    auditActionCategory,
     metadataEventLabel,
     metadataLogContent,
     metadataPlain,
@@ -478,4 +480,72 @@ test("a deleted channel's threads, a bulk deletion and a role batch are counted 
     )!
     decode({ ...bulk, privateChannel: false })
     assert.equal(bulk.count, 1100)
+})
+test("stage instance audit entries project, decode, label, categorize and render without channel-mentioning the instance ID", () => {
+    const cases = [
+        [83, "Audit: Stage instance created", [{ key: "topic", newValue: "Town hall" }]],
+        [
+            84,
+            "Audit: Stage instance changed",
+            [
+                { key: "topic", oldValue: "Town hall", newValue: "Community Q&A" },
+                { key: "privacy_level", oldValue: 2, newValue: 1 },
+            ],
+        ],
+        [85, "Audit: Stage instance deleted", [{ key: "topic", oldValue: "Community Q&A" }]],
+    ] as const
+    for (const [actionType, expectedLabel, changes] of cases) {
+        const instanceId = f.nextId()
+        const event = projectMetadataEvent(
+            "guildAuditLogEntryCreate",
+            {
+                guildId: f.ids.guild,
+                id: f.nextId(),
+                userId: f.ids.user,
+                targetId: instanceId,
+                actionType,
+                reason: "Stage moderation",
+                options: { channelId: f.ids.channel },
+                changes,
+            },
+            scope,
+        )!
+        assert.ok(event, `actionType ${actionType} should project`)
+        decode(event)
+        assert.equal(event.auditAction, actionType)
+        assert.deepEqual(event.resourceIds, [instanceId])
+        assert.equal(metadataEventLabel(`audit-entry:${actionType}`), expectedLabel)
+        assert.equal(auditActionCategory(actionType), "resources")
+        const lines = metadataLogContent(1, event, f.ids.guild).split("\n")
+        assert.ok(lines.includes(`Stage instance: ${instanceId}`), lines.join("\n"))
+        assert.ok(!lines.includes(`About: <#${instanceId}>`), lines.join("\n"))
+        assert.ok(lines.includes(`**Channel**: <#${f.ids.channel}>`), lines.join("\n"))
+    }
+})
+
+test("Stage system messages with a human author stay out of message update and delete metadata logs", () => {
+    const base = {
+        guildId: f.ids.guild,
+        channelId: f.ids.channel,
+        id: f.nextId(),
+        content: "Town hall",
+        editedAt: null,
+        pinned: false,
+        flags: 0,
+        author: { id: f.ids.user, isBot: false, isSystem: false },
+    }
+    for (const type of [
+        MessageType.StageStart,
+        MessageType.StageEnd,
+        MessageType.StageSpeaker,
+        MessageType.StageRaiseHand,
+        MessageType.StageTopic,
+    ]) {
+        assert.equal(projectMetadataEvent("messageUpdate", { ...base, type }, scope), undefined, String(type))
+        assert.equal(projectMetadataEvent("messageDelete", { ...base, type }, scope), undefined, String(type))
+    }
+    for (const type of [MessageType.Default, MessageType.Reply]) {
+        assert.ok(projectMetadataEvent("messageUpdate", { ...base, type }, scope), String(type))
+        assert.ok(projectMetadataEvent("messageDelete", { ...base, type }, scope), String(type))
+    }
 })

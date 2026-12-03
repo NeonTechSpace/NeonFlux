@@ -91,6 +91,7 @@ const backupChannelTypes: readonly (string | number)[] = [
     ChannelType.Category,
     ChannelType.Text,
     ChannelType.Voice,
+    ChannelType.Stage,
     ChannelType.Forum,
     ChannelType.Media,
     ChannelType.Announcement,
@@ -99,6 +100,7 @@ const structureType = {
     [ChannelType.Category]: "category",
     [ChannelType.Text]: "text",
     [ChannelType.Voice]: "voice",
+    [ChannelType.Stage]: "stage",
     [ChannelType.Forum]: "forum",
     [ChannelType.Media]: "media",
     [ChannelType.Announcement]: "announcement",
@@ -152,7 +154,7 @@ export function snapshotBackupChannel(channel: GuildChannel, capturedAt: number)
                       ...(channel.rateLimitPerUser !== undefined ? { slowmodeSeconds: channel.rateLimitPerUser } : {}),
                   }
                 : {}),
-            ...(channel.type === ChannelType.Voice
+            ...(channel.type === ChannelType.Voice || channel.type === ChannelType.Stage
                 ? {
                       ...(channel.bitrate !== undefined && channel.bitrate !== null
                           ? { bitrate: channel.bitrate }
@@ -174,7 +176,7 @@ export function captureBackupStructure(client: Client, serverId: string, ownerId
         const startedAt = yield* Clock.currentTimeMillis
         const all = yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 })
         const observedAt = yield* Clock.currentTimeMillis
-        // Only category, text, announcement, voice, forum and media channels are restorable. Other channel types stay out of the archive
+        // Only category, text, announcement, voice, stage, forum and media channels are restorable. Other channel types stay out of the archive
         const channels = all.filter((c) => backupChannelTypes.includes(c.type))
         // Fluxer allows 500 channels in a server, so a longer list is not one this server can have
         if (channels.length > STRUCTURE_CHANNELS)
@@ -505,7 +507,7 @@ export function readBackupNativeProof(
                     direct = omitted.get(id)
                 if (direct?.channel === null) continue
                 const channel = listing ?? (fromList ? direct?.channel : yield* read(id))
-                // An announcement, forum or media channel counts as a message channel when configuration names it, such as a suggestion forum.
+                // An announcement, stage, forum or media channel counts as a message channel when configuration names it, such as a suggestion forum or stage text chat.
                 // So does a thread, such as one leveling excludes, which takes its permissions from its parent
                 if (
                     channel &&

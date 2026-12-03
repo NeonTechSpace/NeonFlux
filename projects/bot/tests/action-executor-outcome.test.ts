@@ -4,7 +4,7 @@ import type { ModerationActionGrant } from "@neonflux/contracts/moderation"
 import { createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Cause, Effect, Exit, Fiber } from "effect"
 import { TestClock } from "effect/testing"
-import { executeAction } from "../src/action-executor.ts"
+import { executeAction, observeAction } from "../src/action-executor.ts"
 import { platform } from "./moderation-fixture.ts"
 
 type Bot = Effect.Success<ReturnType<typeof createTestBot>>
@@ -101,7 +101,7 @@ test("a failed native expiry lookup cannot replace an already successful ban out
                         status: 204,
                     })
                     const read = bot.rest.respond(
-                        `GET /guilds/${bot.fixtures.ids.guild}/bans`,
+                        `GET /guilds/${bot.fixtures.ids.guild}/bans/${p.targetId}`,
                         variation === "rejection"
                             ? { status: 403, body: { message: "Synthetic private expiry rejection" } }
                             : variation === "rateLimit"
@@ -197,4 +197,55 @@ test("a slowmode change Fluxer makes after the 5 second deadline succeeds after 
             ).pipe(Effect.provide(TestClock.layer())),
         )
     }
+})
+
+test("ban observation reads the single ban route, maps UNKNOWN_BAN to unbanned and fails on other errors", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-executor-observe-ban-token" })
+                const p = platform(bot)
+                const expires = "2026-10-05T00:00:00.000Z"
+                const banRoute = `GET /guilds/${bot.fixtures.ids.guild}/bans/${p.targetId}`
+                const bannedRead = bot.rest.respond(banRoute, {
+                    body: {
+                        user: bot.fixtures.user({ id: p.targetId }),
+                        moderator_id: bot.fixtures.ids.user,
+                        banned_at: "2026-10-04T00:00:00.000Z",
+                        reason: "Synthetic reason",
+                        expires_at: expires,
+                    },
+                })
+                const observed = yield* observeAction(bot.client, bot.fixtures.ids.guild, {
+                    action: "ban",
+                    targetId: p.targetId,
+                })
+                assert.equal(observed.banned, true)
+                assert.equal(observed.banExpiresAt, expires)
+                assert.equal(bannedRead.requests().length, 1)
+
+                bot.rest.respond(banRoute, {
+                    status: 404,
+                    body: { code: "UNKNOWN_BAN", message: "Synthetic unknown ban" },
+                })
+                const unbanned = yield* observeAction(bot.client, bot.fixtures.ids.guild, {
+                    action: "unban",
+                    targetId: p.targetId,
+                })
+                assert.equal(unbanned.banned, false)
+                assert.equal(unbanned.banExpiresAt, undefined)
+
+                for (const failure of [
+                    { status: 404, body: { code: "UNKNOWN_GUILD", message: "Synthetic unknown guild" } },
+                    { status: 403, body: { message: "Synthetic forbidden" } },
+                ]) {
+                    bot.rest.respond(banRoute, failure)
+                    const result = yield* Effect.exit(
+                        observeAction(bot.client, bot.fixtures.ids.guild, { action: "ban", targetId: p.targetId }),
+                    )
+                    assert.ok(Exit.isFailure(result))
+                }
+            }),
+        ),
+    )
 })

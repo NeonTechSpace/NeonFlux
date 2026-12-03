@@ -66,13 +66,7 @@ function read<A, E, R>(operation: Effect.Effect<A, E, R>, name: TicketReadOperat
                 native._tag === "TimeoutError"
                     ? "timeout"
                     : (readKinds.find((value) => value === native.reason || value === native.kind) ?? "unknown")
-            const status =
-                typeof native.status === "number" &&
-                Number.isInteger(native.status) &&
-                native.status >= 100 &&
-                native.status <= 599
-                    ? native.status
-                    : undefined
+            const status = errors.status(error)
             return new TicketPermissionError({
                 stage: "read",
                 operation: name,

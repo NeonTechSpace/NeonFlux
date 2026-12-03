@@ -6,11 +6,11 @@ import type {
     StructureChannelType,
     StructureWork,
 } from "@neonflux/contracts/structure"
-import { Permissions } from "@neontechspace/fluxerly/effect"
+import { ChannelType, Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
 import { createBotOptions } from "../src/bot.ts"
-import { processStructurePass } from "../src/structure.ts"
+import { processStructurePass, readClosedThreads } from "../src/structure.ts"
 import { createStructureStore } from "../src/structure-store.ts"
 import { fakeClient, type BackendCall } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -391,6 +391,96 @@ test("The first channel change after startup or after a read tells the backend o
                 yield* b.store.answer(f.ids.guild, waiting, { read })
                 yield* bot.emit("CHANNEL_DELETE", f.channel()).pipe(Effect.andThen(bot.idle()))
                 assert.equal(b.bodies("/structure/changed").length, 3)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("Stage channels appear in structure reads without thread lookups and can be renamed and moved", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    { f, ids, setChannels } = server(bot)
+                const stageId = f.nextId()
+                const stageWire = f.channel({
+                    id: stageId,
+                    type: ChannelType.Stage,
+                    name: "town-hall",
+                    position: 2,
+                    parent_id: ids.chat,
+                    bitrate: 64000,
+                    user_limit: 500,
+                })
+                setChannels([
+                    f.channel({ id: ids.chat, type: ChannelType.Category, name: "Chat", position: 0 }),
+                    f.channel({ id: ids.info, type: ChannelType.Category, name: "Info", position: 1 }),
+                    f.channel({
+                        id: ids.rules,
+                        type: ChannelType.Text,
+                        name: "rules",
+                        position: 0,
+                        parent_id: ids.info,
+                    }),
+                    stageWire,
+                ])
+                bot.rest.respond(`GET /channels/${stageId}`, { body: stageWire })
+                const apply: StructureApply[] = [
+                    { itemNo: 1, type: "rename", channelId: stageId, name: "keynote" },
+                    { itemNo: 2, type: "move", channelId: stageId, parentId: ids.info, precedingSiblingId: ids.rules },
+                ]
+                let step = 0
+                const b = backend(f.ids.guild, {
+                    "/structure/ready": () => job(f.ids.user, step++ === 0 ? { type: "read" } : { type: "save" }),
+                    "/structure/answer": () => ({ recorded: true }),
+                    "/structure/claim": () => ({ claimed: true, applyUntil: Date.now() + 60000, apply }),
+                    "/structure/record": () => ({ recorded: true }),
+                })
+                const rename = bot.rest.respond(`PATCH /channels/${stageId}`, (request) => ({
+                    body: { ...stageWire, name: (request.body as { name: string }).name },
+                }))
+                const reorder = bot.rest.respond(`PATCH /guilds/${f.ids.guild}/channels`, { status: 204 })
+                yield* bot.ready()
+                yield* processStructurePass(b.store, f.ids.guild, bot.client)
+                const [answered] = b.bodies("/structure/answer") as Array<{
+                    read: { channels: StructureChannel[]; threads: unknown[] }
+                }>
+                assert.deepEqual(
+                    answered!.read.channels.map((row) => [row.id, row.type, row.name, row.parentId]),
+                    [
+                        [ids.chat, "category", "Chat", null],
+                        [stageId, "stage", "town-hall", ids.chat],
+                        [ids.info, "category", "Info", null],
+                        [ids.rules, "text", "rules", ids.info],
+                    ],
+                )
+                // Stage channels do not hold threads, so closed thread reads return empty without querying thread routes
+                assert.deepEqual(yield* readClosedThreads(bot.client, f.ids.guild, f.ids.user, stageId), {
+                    channelId: stageId,
+                    threads: [],
+                    more: false,
+                })
+                yield* processStructurePass(b.store, f.ids.guild, bot.client)
+                assert.deepEqual(
+                    rename.requests().map((request) => request.body),
+                    [{ name: "keynote" }],
+                )
+                assert.deepEqual(
+                    reorder.requests().map((request) => request.body),
+                    [[{ id: stageId, parent_id: ids.info, preceding_sibling_id: ids.rules }]],
+                )
+                assert.deepEqual(b.bodies("/structure/record"), [
+                    {
+                        serverId: f.ids.guild,
+                        userId: f.ids.user,
+                        requestedAt: 5,
+                        results: [
+                            { itemNo: 1, outcome: "applied" },
+                            { itemNo: 2, outcome: "applied" },
+                        ],
+                    },
+                ])
                 assert.equal(bot.failures().length, 0)
             }),
         ),

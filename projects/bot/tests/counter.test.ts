@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { Counter, CounterOperation, CounterView } from "@neonflux/contracts/counters"
 import { CounterTemplate, renderCounter } from "@neonflux/contracts/counters"
-import { Permissions } from "@neontechspace/fluxerly/effect"
+import { ChannelType, Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted, Schema, type Scope } from "effect"
 import { TestClock } from "effect/testing"
@@ -10,7 +10,13 @@ import { createBotOptions } from "../src/bot.ts"
 import { counterHelp, parseCounterCommand } from "../src/counter-command.ts"
 import { counterList } from "../src/counter-management.ts"
 import type { CounterStore } from "../src/counter-store.ts"
-import { COUNTER_AUDIT_REASON, COUNTER_INTERVAL_MS, counterOffset, counterRuntimes } from "../src/counter-worker.ts"
+import {
+    COUNTER_AUDIT_REASON,
+    COUNTER_INTERVAL_MS,
+    counterChannel,
+    counterOffset,
+    counterRuntimes,
+} from "../src/counter-worker.ts"
 import type { MetadataLogsStore } from "../src/metadata-log-store.ts"
 import { reloadServerRuntime } from "../src/runtime-reload.ts"
 import type { StructureStore } from "../src/structure-store.ts"
@@ -637,5 +643,48 @@ test("a role count that turns unreadable is noted once and shown, and clears whe
                 String(counterList(runtime.view(), "!", runtime.uncertain).description),
                 /cannot be read/,
             )
+        }),
+    ))
+
+test("stage channels are accepted as counters while forum channels are refused", () =>
+    run(
+        Effect.gen(function* () {
+            for (const type of [
+                ChannelType.Text,
+                ChannelType.Voice,
+                ChannelType.Stage,
+                ChannelType.Category,
+                ChannelType.Announcement,
+            ])
+                assert.equal(counterChannel({ type }), true, String(type))
+            assert.equal(counterChannel({ type: ChannelType.Forum }), false)
+            assert.equal(counterChannel({ type: ChannelType.Media }), false)
+            const stageId = "5013",
+                forumId = "5015",
+                { r, bot, serverId } = yield* started({ enabled: true, counters: [] })
+            const p = platform(bot, { actorOwner: false, actorPermissions: Permissions.ManageGuild })
+            bot.rest.respond(`GET /channels/${stageId}`, {
+                body: bot.fixtures.channel({ id: stageId, name: "Stage", type: ChannelType.Stage }),
+            })
+            const renames = bot.rest.respond(`PATCH /channels/${stageId}`, {
+                body: bot.fixtures.channel({ id: stageId, name: "Members: 40", type: ChannelType.Stage }),
+            })
+            bot.rest.respond(`GET /channels/${forumId}`, {
+                body: bot.fixtures.channel({ id: forumId, name: "Forum", type: ChannelType.Forum }),
+            })
+            yield* answerCounts(bot, serverId, () => 40)
+            yield* bot.ready()
+            yield* settle(bot)
+            const say = (content: string) =>
+                bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content })).pipe(Effect.andThen(settle(bot)))
+            yield* say(`!counter add members <#${stageId}> "Members: {count}"`)
+            yield* say(`!counter add members <#${forumId}> "Members: {count}"`)
+            assert.deepEqual(r.operations, [
+                { type: "add", kind: "members", channelId: stageId, template: "Members: {count}" },
+            ])
+            assert.equal(renames.requests().length, 1)
+            const replies = p.replies.requests().map((request) => (request.body as { content?: string }).content ?? "")
+            assert.match(replies[0]!, /Counter saved/)
+            assert.match(replies[1]!, /voice, stage, text or announcement channel or a category/)
         }),
     ))

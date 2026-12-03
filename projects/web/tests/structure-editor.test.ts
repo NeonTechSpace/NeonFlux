@@ -529,3 +529,66 @@ test("Leaving the section keeps the draft with its start, and Discard draft clea
     assert.deepEqual(names(ui), ["Chat", "general", "lounge", "Info", "rules", "welcome"])
     assert.ok(ui.queryByText(/^Unsaved draft/) === null)
 })
+
+test("Stage channels show the Stage label, offer no closed thread button, and edit like other channels", async () => {
+    const withStage = [
+        channel("200", "category", "Chat"),
+        channel("201", "text", "general", "200"),
+        channel("203", "stage", "town-hall", "200"),
+        channel("100", "category", "Info"),
+    ]
+    const preview: DashboardStructurePreview = {
+        readAt: 1,
+        items: [
+            {
+                itemNo: 1,
+                disposition: "apply",
+                reason: null,
+                change: { type: "rename", channelId: "203", from: "town-hall", to: "keynote" },
+            },
+            {
+                itemNo: 2,
+                disposition: "apply",
+                reason: null,
+                change: {
+                    type: "move",
+                    channelId: "203",
+                    name: "keynote",
+                    from: { parentId: "200", parentName: "Chat", afterId: "201", afterName: "general" },
+                    to: { parentId: "100", parentName: "Info", afterId: null, afterName: null },
+                },
+            },
+        ],
+    }
+    const { calls, convex } = client(view({ read: { ...view().read!, channels: withStage, threads: [] } }), preview)
+    const ui = render(createElement(StructureSection, props(convex)))
+    await act(async () => {})
+    const input = ui.getByRole("textbox", { name: "Name of stage town-hall" }) as HTMLInputElement
+    assert.equal(input.closest(".structure-row")!.querySelector(".structure-kind")?.textContent, "Stage")
+    assert.equal(ui.queryByRole("button", { name: "Show closed threads of town-hall" }), null)
+    await act(async () => {
+        fireEvent.change(input, { target: { value: "keynote" } })
+    })
+    await act(async () => {
+        fireEvent.change(ui.getByRole("combobox", { name: "Category of stage town-hall" }), {
+            target: { value: "100" },
+        })
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Review changes" }))
+    })
+    assert.deepEqual(calls.at(-1), [
+        "structure:preview",
+        {
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            base: entries(withStage),
+            draft: [
+                { id: "200", type: "category", name: "Chat", parentId: null },
+                { id: "201", type: "text", name: "general", parentId: "200" },
+                { id: "100", type: "category", name: "Info", parentId: null },
+                { id: "203", type: "stage", name: "keynote", parentId: "100" },
+            ],
+        },
+    ])
+})

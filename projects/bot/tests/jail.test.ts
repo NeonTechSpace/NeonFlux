@@ -308,6 +308,54 @@ test("Setup makes the role and channel, then denies the role every other channel
     )
 })
 
+test("Setup refuses non-text channel types without creating a role or channel, and accepts an announcement channel", async () => {
+    const jail = fakeJail({ settings: { enabled: false, roleId: null, channelId: null } })
+    await start(
+        ({ bot, p, jail }) =>
+            Effect.gen(function* () {
+                const made = bot.fixtures.role({ id: JAIL_ROLE, name: "Jailed", permissions: "0" })
+                const roleCreate = bot.rest.respond("POST /guilds/:id/roles", () => {
+                    p.roles.push(made)
+                    return { body: made }
+                })
+                const channelCreate = bot.rest.respond("POST /guilds/:id/channels", {
+                    body: bot.fixtures.channel({ id: JAIL_CHANNEL, name: "jail" }),
+                })
+                bot.rest.respond("GET /guilds/:id/channels", {
+                    body: [
+                        bot.fixtures.channel({ id: "6210", type: ChannelType.Voice, name: "voice" }),
+                        bot.fixtures.channel({ id: "6211", type: ChannelType.Category, name: "category" }),
+                        bot.fixtures.channel({ id: "6212", type: ChannelType.Stage, name: "stage" }),
+                        bot.fixtures.channel({ id: "6213", type: ChannelType.Forum, name: "forum" }),
+                        bot.fixtures.channel({ id: "6214", type: ChannelType.Media, name: "media" }),
+                        bot.fixtures.channel({ id: "6215", type: ChannelType.Link, name: "link" }),
+                        bot.fixtures.channel({ id: "6216", type: ChannelType.Announcement, name: "jail-news" }),
+                    ],
+                })
+                bot.rest.respond("GET /channels/6212", {
+                    body: bot.fixtures.channel({ id: "6212", type: ChannelType.Stage, name: "stage" }),
+                })
+                for (const invalidId of ["6210", "6211", "6212", "6213", "6214", "6215"]) {
+                    yield* emit(bot, `!jail setup <#${invalidId}>`)
+                    assert.match(replies(p).at(-1)!, /cannot find that channel/)
+                }
+                yield* emit(bot, "!jail channel <#6212>")
+                assert.match(replies(p).at(-1)!, /cannot find that channel/)
+                assert.equal(roleCreate.requests().length, 0)
+                assert.equal(channelCreate.requests().length, 0)
+                assert.equal(jail.count("manage"), 0)
+                yield* emit(bot, "!jail setup <#6216>")
+                assert.equal(roleCreate.requests().length, 1)
+                assert.equal(channelCreate.requests().length, 0)
+                assert.deepEqual(
+                    (jail.calls.find((call) => call.method === "manage")!.input as { operation: unknown }).operation,
+                    { type: "setup", roleId: JAIL_ROLE, channelId: "6216" },
+                )
+            }),
+        { jail, platform: { actorOwner: true, moreRoles: [] } },
+    )
+})
+
 test("A channel it could not change is listed, not repeated, and the next setup reads it first", async () => {
     const jail = fakeJail({ setupRunning: true })
     let refused: ReturnType<Bot["rest"]["respond"]>

@@ -1478,3 +1478,149 @@ test("a scheduled or event post's recovery and edit replies name its schedule or
         ),
     )
 })
+
+test("publishingMessageContent strips received embed metadata via EmbedBuilder.from and preserves empty and optional field parity", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-publishing-content-token" })
+                const id = bot.fixtures.nextId()
+                const full = bot.fixtures.message({
+                    id,
+                    author: bot.fixtures.botUser(),
+                    content: "  Release notes  ",
+                    embeds: [
+                        {
+                            type: "link",
+                            url: "https://example.com/preview",
+                            title: "Ignored preview",
+                        },
+                        {
+                            type: "rich",
+                            title: "  Build  ",
+                            description: "  Ready  ",
+                            url: "https://example.com/build",
+                            color: 0x336699,
+                            timestamp: "2026-10-04T20:00:00Z",
+                            provider: { name: "Synthetic", url: "https://example.com" },
+                            nsfw: false,
+                            author: {
+                                name: "  CI  ",
+                                url: "https://example.com/ci",
+                                icon_url: "https://example.com/ci.png",
+                                proxy_icon_url: "https://proxy.example.invalid/ci.png",
+                            },
+                            footer: {
+                                text: "  v1  ",
+                                icon_url: "https://example.com/foot.png",
+                                proxy_icon_url: "https://proxy.example.invalid/foot.png",
+                            },
+                            image: {
+                                url: "https://example.com/img.png",
+                                proxy_url: "https://proxy.example.invalid/img.png",
+                                description: "  Chart  ",
+                                width: 640,
+                                height: 320,
+                                flags: 0,
+                            },
+                            thumbnail: {
+                                url: "https://example.com/thumb.png",
+                                proxy_url: "https://proxy.example.invalid/thumb.png",
+                                flags: 0,
+                            },
+                            fields: [
+                                { name: "  Status  ", value: "  Green  ", inline: true },
+                                { name: "Notes", value: "", inline: false },
+                            ],
+                        },
+                    ],
+                })
+                bot.rest.respond(`GET /channels/${bot.fixtures.ids.channel}/messages/${id}`, { body: full })
+                const fetched = yield* bot.client.messages.fetch({ id, channelId: bot.fixtures.ids.channel })
+                assert.deepEqual(publishingMessageContent(fetched), {
+                    content: "Release notes",
+                    embed: {
+                        color: 0x336699,
+                        title: "Build",
+                        description: "Ready",
+                        url: "https://example.com/build",
+                        timestamp: "2026-10-04T20:00:00.000Z",
+                        author: {
+                            name: "CI",
+                            url: "https://example.com/ci",
+                            iconUrl: "https://example.com/ci.png",
+                        },
+                        footer: {
+                            text: "v1",
+                            iconUrl: "https://example.com/foot.png",
+                        },
+                        image: {
+                            url: "https://example.com/img.png",
+                            description: "Chart",
+                        },
+                        thumbnail: {
+                            url: "https://example.com/thumb.png",
+                        },
+                        fields: [
+                            { name: "Status", value: "Green", inline: true },
+                            { name: "Notes", value: "" },
+                        ],
+                    },
+                })
+
+                // Empty fields array and empty title/description canonicalize away, while explicit color 0 stays
+                const emptyId = bot.fixtures.nextId()
+                bot.rest.respond(`GET /channels/${bot.fixtures.ids.channel}/messages/${emptyId}`, {
+                    body: bot.fixtures.message({
+                        id: emptyId,
+                        author: bot.fixtures.botUser(),
+                        content: "Plain",
+                        embeds: [{ type: "rich", title: "", description: "", fields: [] }],
+                    }),
+                })
+                const emptyFetched = yield* bot.client.messages.fetch({
+                    id: emptyId,
+                    channelId: bot.fixtures.ids.channel,
+                })
+                assert.deepEqual(publishingMessageContent(emptyFetched), { content: "Plain" })
+
+                const colorOnlyId = bot.fixtures.nextId()
+                bot.rest.respond(`GET /channels/${bot.fixtures.ids.channel}/messages/${colorOnlyId}`, {
+                    body: bot.fixtures.message({
+                        id: colorOnlyId,
+                        author: bot.fixtures.botUser(),
+                        content: "Plain",
+                        embeds: [{ type: "rich", color: 0, title: "", description: "", fields: [] }],
+                    }),
+                })
+                const colorOnlyFetched = yield* bot.client.messages.fetch({
+                    id: colorOnlyId,
+                    channelId: bot.fixtures.ids.channel,
+                })
+                assert.deepEqual(publishingMessageContent(colorOnlyFetched), {
+                    content: "Plain",
+                    embed: { color: 0 },
+                })
+
+                // Multiple rich embeds remain rejected
+                const multiId = bot.fixtures.nextId()
+                bot.rest.respond(`GET /channels/${bot.fixtures.ids.channel}/messages/${multiId}`, {
+                    body: bot.fixtures.message({
+                        id: multiId,
+                        author: bot.fixtures.botUser(),
+                        content: "Two",
+                        embeds: [
+                            { type: "rich", title: "One" },
+                            { type: "rich", title: "Two" },
+                        ],
+                    }),
+                })
+                const multiFetched = yield* bot.client.messages.fetch({
+                    id: multiId,
+                    channelId: bot.fixtures.ids.channel,
+                })
+                assert.equal(publishingMessageContent(multiFetched), undefined)
+            }),
+        ),
+    )
+})

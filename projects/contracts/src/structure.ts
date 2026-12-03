@@ -14,6 +14,7 @@ export const StructureChannelType = Schema.Literals([
     "category",
     "text",
     "voice",
+    "stage",
     "announcement",
     "forum",
     "media",

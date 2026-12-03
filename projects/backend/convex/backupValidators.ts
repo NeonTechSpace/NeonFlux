@@ -298,6 +298,7 @@ export const backupStructureObject = v.object({
         v.literal("category"),
         v.literal("text"),
         v.literal("voice"),
+        v.literal("stage"),
         v.literal("forum"),
         v.literal("media"),
         v.literal("announcement"),

@@ -194,7 +194,7 @@ export const metadataChangedFields = {
 /** Every audit action Fluxer lists */
 export const metadataAuditActions = [
     1, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62, 72,
-    73, 74, 75, 90, 91, 92, 110, 111, 112,
+    73, 74, 75, 83, 84, 85, 90, 91, 92, 110, 111, 112,
 ] as const
 export const metadataEventSelectors: readonly (
     (typeof metadataEventTypes)[number] | `audit-entry:${(typeof metadataAuditActions)[number]}`
@@ -276,6 +276,9 @@ const auditLabels: Record<(typeof metadataAuditActions)[number], string> = {
     73: "Messages deleted in bulk",
     74: "Message pinned",
     75: "Message unpinned",
+    83: "Stage instance created",
+    84: "Stage instance changed",
+    85: "Stage instance deleted",
     90: "Sticker created",
     91: "Sticker changed",
     92: "Sticker deleted",
@@ -1247,11 +1250,13 @@ export function metadataLogContent(
                     ? `Webhook: ${d.webhookName ? `${d.webhookName} (${ids.join(", ")})` : ids.join(", ")}`
                     : action >= 60 && action <= 62
                       ? `Emoji: ${ids.join(", ")}`
-                      : action >= 90 && action <= 92
-                        ? `Sticker: ${ids.join(", ")}`
-                        : type === "privilege-change" && event.changedFields.includes("member-roles")
-                          ? `About: ${[user(ids[0]!), ...ids.slice(1).map(role)].join(", ")}`
-                          : `About: ${ids.map(type.startsWith("member-") || type.startsWith("voice-") || type === "bot-join" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel).join(", ")}`
+                      : action >= 83 && action <= 85
+                        ? `Stage instance: ${ids.join(", ")}`
+                        : action >= 90 && action <= 92
+                          ? `Sticker: ${ids.join(", ")}`
+                          : type === "privilege-change" && event.changedFields.includes("member-roles")
+                            ? `About: ${[user(ids[0]!), ...ids.slice(1).map(role)].join(", ")}`
+                            : `About: ${ids.map(type.startsWith("member-") || type.startsWith("voice-") || type === "bot-join" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel).join(", ")}`
     // NeonFlux wrote these itself, so no Fluxer event is behind them. A lockdown or an incident with no person came from anti-nuke
     const antiNukeRecord = type === "lockdown-change" || type === "anti-nuke-incident"
     const ownRecord = antiNukeRecord || type === "jail-change" || type === "bot-rights"

@@ -14,6 +14,7 @@ import { permissionKeyTitles, permissionNames } from "@neonflux/contracts/permis
 import { randomBytes } from "node:crypto"
 import { Schema } from "effect"
 import {
+    MessageType,
     snowflakes,
     type Guild,
     type GuildChannel,
@@ -556,6 +557,9 @@ export function projectMetadataEvent(
         // author as a bot, so a webhook message is told apart by its webhook. Only a webhook's post is ever logged as created
         if (
             author?.isSystem === true ||
+            (typeof value.type === "number" &&
+                value.type !== MessageType.Default &&
+                value.type !== MessageType.Reply) ||
             (!webhookId && (author?.isBot === true || remembered?.authorBot === true)) ||
             (scope.botId &&
                 (author?.id === scope.botId ||

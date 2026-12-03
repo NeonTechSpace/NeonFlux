@@ -100,6 +100,35 @@ test("With no jail the section reads off and asks for nothing", () => {
     assert.ok(ui.getByText("Role: None"))
 })
 
+test("Jail channel pickers offer only text and announcement channels", () => {
+    const props = {
+        remote: { family: "jail" as const, serverId: "2", configRevision: 4, jobs: [], data: jailView() },
+        connected: true,
+        catalog: {
+            serverId: "2",
+            roles: catalog.roles,
+            channels: [
+                { id: "101", name: "jail-chat", type: 0 },
+                { id: "102", name: "jail-news", type: 5 },
+                { id: "103", name: "Voice", type: 2 },
+                { id: "104", name: "Category", type: 4 },
+                { id: "105", name: "Stage", type: 13 },
+                { id: "106", name: "Forum", type: 15 },
+                { id: "107", name: "Media", type: 16 },
+                { id: "108", name: "Link", type: 998 },
+            ],
+        },
+        queue: async () => ({ queued: true, conflict: false, revision: 4, jobId: "job1" }),
+    }
+    const ui = render(createElement(JailSettings, props as unknown as ConfigSectionProps<"jail">))
+    for (const label of ["Jail channel (optional)", "Jail channel"]) {
+        fireEvent.focus(ui.getByRole("combobox", { name: label }))
+        const listbox = ui.getByRole("listbox", { name: label })
+        const names = Array.from(listbox.querySelectorAll('[role="option"]')).map((node) => node.textContent ?? "")
+        assert.deepEqual(names, ["jail-chat101", "jail-news102"])
+    }
+})
+
 test("The rights section states what it cannot limit and sends each change as one operation", async () => {
     const { ui, calls } = setup(
         "rights",

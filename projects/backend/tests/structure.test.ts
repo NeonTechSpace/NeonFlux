@@ -511,3 +511,52 @@ test("A claimed save the bot never confirms becomes uncertain and is recorded as
         { recorded: false },
     )
 })
+
+test("Stage channels round-trip through reads, reject closed thread requests, and apply renames and moves", async () => {
+    const t = backend(),
+        args = await session(t)
+    const withStage = [...base.slice(0, 6), entry("203", "stage", "town-hall", "200"), base[6]!]
+    const stageDraft = [
+        at(withStage, "100"),
+        at(withStage, "101"),
+        at(withStage, "102"),
+        { ...at(withStage, "203"), name: "keynote", parentId: "100" },
+        at(withStage, "200"),
+        at(withStage, "201"),
+        at(withStage, "202"),
+        at(withStage, "300"),
+    ]
+    await t.mutation(api.structure.request, args)
+    assert.deepEqual(await json(await answerRead(t, now, withStage)), { recorded: true })
+    const view = await t.query(api.structure.view, args)
+    assert.equal(view?.read?.channels.find((channel) => channel.id === "203")?.type, "stage")
+    // Stage channels do not hold threads
+    await assert.rejects(t.mutation(api.structure.threads, { ...args, channelId: "203" }))
+    const preview = await t.query(api.structure.preview, { ...args, base: withStage, draft: stageDraft })
+    assert.deepEqual(
+        preview?.items.map((item) => [item.change.type, item.change.channelId, item.disposition]),
+        [
+            ["rename", "203", "apply"],
+            ["move", "203", "apply"],
+        ],
+    )
+    now += 1000
+    const saved = now
+    assert.deepEqual(await t.mutation(api.structure.save, { ...args, base: withStage, draft: stageDraft }), {
+        queued: true,
+        requestedAt: saved,
+    })
+    const claimed = (await json(
+        await botCall(t, "/structure/claim", {
+            serverId: "10",
+            originServerId: "10",
+            userId: "20",
+            requestedAt: saved,
+            current: current(withStage),
+        }),
+    )) as StructureClaim
+    assert.deepEqual(claimed.apply, [
+        { itemNo: 1, type: "rename", channelId: "203", name: "keynote" },
+        { itemNo: 2, type: "move", channelId: "203", parentId: "100", precedingSiblingId: "102" },
+    ])
+})

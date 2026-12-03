@@ -49,6 +49,7 @@ import { pageKey, rememberPosition } from "../src/paging.ts"
 import {
     markManagedChannels,
     nativeBackupCreate,
+    nativeBackupEdit,
     processBackupPlanPass,
     processBackupJobPass,
     reconcileBackupPlan,
@@ -407,6 +408,107 @@ test("an announcement channel restores as an announcement channel with its text 
         topic: "Synthetic news",
         rateLimitPerUser: 5,
     })
+})
+
+test("a stage channel snapshots, validates, lists in native proofs, creates and edits through the SDK", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    fixtures = bot.fixtures,
+                    p = platform(bot, { actorOwner: true, botPermissions: Permissions.Administrator }),
+                    stageId = fixtures.nextId()
+                const stageWire = fixtures.channel({
+                    id: stageId,
+                    type: ChannelType.Stage,
+                    name: "town-hall",
+                    parent_id: null,
+                    topic: "Ignored by voice-like stage snapshot",
+                    nsfw: false,
+                    rate_limit_per_user: 10,
+                    bitrate: 64000,
+                    user_limit: 5000,
+                    permission_overwrites: [],
+                })
+                bot.rest.respond(`GET /channels/${stageId}`, { body: stageWire })
+                bot.rest.respond(`GET /guilds/${fixtures.ids.guild}/channels`, { body: [stageWire] })
+                const createRoute = bot.rest.respond(`POST /guilds/${fixtures.ids.guild}/channels`, (request) => ({
+                    body: { ...stageWire, ...(request.body as Record<string, unknown>), id: fixtures.nextId() },
+                }))
+                const editRoute = bot.rest.respond(`PATCH /channels/${stageId}`, (request) => ({
+                    body: { ...stageWire, ...(request.body as Record<string, unknown>) },
+                }))
+                yield* bot.ready()
+                const fetched = yield* bot.client.channels.fetch(stageId)
+                const snapshot = snapshotBackupChannel(fetched, 1)
+                assert.deepEqual(snapshot, {
+                    sourceId: stageId,
+                    type: "stage",
+                    name: "town-hall",
+                    parentId: null,
+                    overwrites: [],
+                    bitrate: 64000,
+                    userLimit: 5000,
+                    capturedAt: 1,
+                })
+                // Stage create passes the SDK's own stageCreateRules validation and wire encoding
+                const createInput = nativeBackupCreate(snapshot)
+                assert.deepEqual(createInput, {
+                    type: ChannelType.Stage,
+                    name: "town-hall",
+                    parentId: null,
+                    permissionOverwrites: [],
+                    bitrate: 64000,
+                    userLimit: 5000,
+                })
+                const created = yield* bot.client.channels.create(fixtures.ids.guild, createInput)
+                assert.equal(created.type, ChannelType.Stage)
+                assert.equal((createRoute.requests()[0]!.body as { type: number; user_limit: number }).type, 13)
+                assert.equal((createRoute.requests()[0]!.body as { user_limit: number }).user_limit, 5000)
+                // Stage edit sends only changed fields and passes the SDK's edit validation up to 10,000 users
+                const editInput = nativeBackupEdit(fetched, snapshot, {
+                    ...snapshot,
+                    name: "keynote",
+                    bitrate: 48000,
+                    userLimit: 10000,
+                })
+                assert.deepEqual(editInput, { name: "keynote", bitrate: 48000, userLimit: 10000 })
+                yield* bot.client.channels.edit(stageId, editInput)
+                assert.deepEqual(editRoute.requests()[0]!.body, {
+                    name: "keynote",
+                    bitrate: 48000,
+                    user_limit: 10000,
+                })
+                // Native proof lists the stage channel as "stage" (not "other") and proves stage config references
+                const evidence = yield* readBackupEvidence(bot.client, fixtures.ids.guild, fixtures.ids.user, p.dmId)
+                const configObj: BackupConfigObject = {
+                    family: "lockdown",
+                    sourceId: "lockdown",
+                    value: { exemptChannelIds: [stageId] },
+                }
+                const proof = yield* readBackupNativeProof(
+                    bot.client,
+                    fixtures.ids.guild,
+                    evidence,
+                    [snapshot, configObj],
+                    new Map(),
+                    [],
+                    true,
+                    true,
+                )
+                assert.equal(proof.channels.find((channel) => channel.id === stageId)?.type, "stage")
+                assert.equal(proof.observations.find((row) => row.sourceId === stageId)?.status, "present")
+                assert.equal(proof.references.find((row) => row.id === stageId)?.type, "text")
+                // Stage snapshot refuses out-of-range stage bitrate or user limit
+                bot.rest.respond(`GET /channels/${stageId}`, { body: { ...stageWire, bitrate: 64001 } })
+                const badBitrate = yield* bot.client.channels.fetch(stageId)
+                assert.throws(() => snapshotBackupChannel(badBitrate, 1))
+                bot.rest.respond(`GET /channels/${stageId}`, { body: { ...stageWire, user_limit: 10001 } })
+                const badLimit = yield* bot.client.channels.fetch(stageId)
+                assert.throws(() => snapshotBackupChannel(badLimit, 1))
+            }),
+        ),
+    )
 })
 test("an overwrite with Manage messages allowed and a permission nobody names denied is archived and restored unchanged", async () => {
     await Effect.runPromise(

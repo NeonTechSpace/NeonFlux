@@ -409,6 +409,18 @@ const CACHE = {
     channels: { maxEntries: 20000, maxBytes: 33554432 },
 } as const
 
+// Guild channel types whose messages can be routed to a server runtime when a gateway event omits guildId
+const routableGuildChannelTypes: readonly number[] = [
+    ChannelType.Text,
+    ChannelType.Voice,
+    ChannelType.Category,
+    ChannelType.Announcement,
+    ChannelType.AnnouncementThread,
+    ChannelType.PublicThread,
+    ChannelType.PrivateThread,
+    ChannelType.Stage,
+]
+
 export function createBotOptions(options: BotRootConfig, stores: BotStores = {}) {
     // Every runtime's backend answers report the due times of work their writes create to the one dispatcher
     const notices = createWorkNotices()
@@ -547,7 +559,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                         if (
                             !served(cached.guildId) ||
                             typeof cached.type !== "number" ||
-                            ![0, 2, 4, 5, 10, 11, 12].includes(cached.type)
+                            !routableGuildChannelTypes.includes(cached.type)
                         )
                             return
                         guildId = cached.guildId
@@ -568,7 +580,10 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                             // The channel read names the server, so the joins of it received before this message are
                             // awaited here
                             yield* runtimes.joinedBefore(channel.guild_id, receipt)
-                            if (!served(channel.guild_id) || ![0, 2, 4, 5, 10, 11, 12].includes(channel.type as number))
+                            if (
+                                !served(channel.guild_id) ||
+                                !routableGuildChannelTypes.includes(channel.type as number)
+                            )
                                 return
                             guildId = channel.guild_id
                         } else if (name !== "messageCreate" || channel.type !== 1) return
@@ -3128,21 +3143,22 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                 handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
                         if (voiceRooms) yield* voiceRooms.voiceState(event, context.receipt)
-                        if (admitMetadata) yield* admitMetadata.voiceState(event, client)
+                        if (admitMetadata) yield* admitMetadata.voiceState(event, client, context.receipt)
                     }),
             },
             voiceStateSnapshot: {
                 handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
                         if (voiceRooms) yield* voiceRooms.snapshot(event, context.sessionEpoch, context.receipt)
-                        if (admitMetadata) yield* admitMetadata.voiceSnapshot(event, client)
+                        if (admitMetadata) yield* admitMetadata.voiceSnapshot(event, client, context.receipt)
                     }),
             },
             guildDelete: {
                 handler: ({ event, context }) =>
                     Effect.gen(function* () {
                         if (voiceRooms && event.id === config.serverId) yield* voiceRooms.unavailable(context.receipt)
-                        if (admitMetadata && event.id === config.serverId) yield* admitMetadata.voiceClear()
+                        if (admitMetadata && event.id === config.serverId)
+                            yield* admitMetadata.voiceClear(context.receipt)
                     }),
             },
             guildChannelUpdateBulk: {

@@ -18,6 +18,7 @@ import {
     type MessageReaction,
     type OverwritePatch,
     type PermissionOverwrite,
+    type RtcRegion,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
@@ -41,6 +42,13 @@ export class VoiceDashboardError extends Data.TaggedError("VoiceDashboardError")
 export const voiceDefaultTemplate = "{owner}'s room"
 const access = ["ViewChannel", "Connect"] as const
 const staffRule = "the server owner, an Administrator or a moderation staff role with Manage channels"
+
+/** Refuses an unknown voice region before any write once READY has advertised Fluxer's offered regions */
+function unknownVoiceRegion(region: string, regions: readonly RtcRegion[]): string | undefined {
+    if (regions.length === 0 || regions.some((known) => known.id === region)) return undefined
+    const available = [...new Set(regions.map((known) => known.id))].join(", ")
+    return `Fluxer does not offer that region. Available regions: ${available}, or use auto`
+}
 
 function describe(error: unknown) {
     if (error instanceof VoiceStoreError) {
@@ -265,6 +273,13 @@ function manageGenerators(
             yield* reply("That channel is not a generator. Check !voice generator list")
             return
         }
+        if (command.patch.region !== undefined && command.patch.region !== null) {
+            const problem = unknownVoiceRegion(command.patch.region, yield* client.voice.getRegions())
+            if (problem) {
+                yield* reply(problem)
+                return
+            }
+        }
         if (command.patch.channelName !== undefined)
             yield* client.channels.edit(
                 command.channelId,
@@ -325,18 +340,36 @@ function lockedOverwrites(
     occupants: readonly string[],
 ) {
     const next = new Map(overwrites.map((entry) => [`${entry.type}:${entry.id}`, entry]))
-    const entry = (id: string, type: "role" | "member") =>
-        next.get(`${type}:${id}`) ?? { id, type, allow: 0n, deny: 0n }
-    const everyone = entry(serverId, "role")
-    next.set(`role:${serverId}`, { ...everyone, ...permissionBits.patchOverwrite(everyone, { deny: ["Connect"] }) })
+    const current = (id: string, type: "role" | "member") => next.get(`${type}:${id}`)
+    next.set(
+        `role:${serverId}`,
+        permissionBits.overwrite({
+            id: serverId,
+            type: "role",
+            ...permissionBits.patchOverwrite(current(serverId, "role"), { deny: ["Connect"] }),
+        }),
+    )
     for (const id of occupants) {
-        const current = entry(id, "member")
-        next.set(`member:${id}`, { ...current, allow: current.allow | Permissions.Connect })
+        const own = current(id, "member")
+        next.set(
+            `member:${id}`,
+            permissionBits.overwrite({
+                id,
+                type: "member",
+                allow: (own?.allow ?? 0n) | Permissions.Connect,
+                deny: own?.deny,
+            }),
+        )
     }
-    for (const id of keepers) {
-        const current = entry(id, "member")
-        next.set(`member:${id}`, { ...current, ...permissionBits.patchOverwrite(current, { allow: access }) })
-    }
+    for (const id of keepers)
+        next.set(
+            `member:${id}`,
+            permissionBits.overwrite({
+                id,
+                type: "member",
+                ...permissionBits.patchOverwrite(current(id, "member"), { allow: access }),
+            }),
+        )
     return [...next.values()]
 }
 /** The members inside a lock has to give Connect: Not the owner or NeonFlux, a blocked or jailed member or one who already holds it */
@@ -433,26 +466,20 @@ function changeRoom(
                     : Permissions.ManageChannels)
         if ((botBits & required) !== required)
             return refused(fixSentence({ permissions: permissionNames(required & ~botBits), channelId: roomId }))
-        const current = (id: string, type: "role" | "member"): PermissionOverwrite =>
-            overwrites.find((entry) => entry.id === id && entry.type === type) ?? {
-                id,
-                type,
-                allow: 0n,
-                deny: 0n,
-            }
+        const current = (id: string, type: "role" | "member") =>
+            overwrites.find((entry) => entry.id === id && entry.type === type)
         const change = (id: string, type: "role" | "member", patch: OverwritePatch) =>
-            client.channels.setPermissionOverwrite(roomId, {
-                id,
-                type,
-                ...permissionBits.patchOverwrite(current(id, type), patch),
-            })
+            client.channels.setPermissionOverwrite(
+                roomId,
+                permissionBits.overwrite({ id, type, ...permissionBits.patchOverwrite(current(id, type), patch) }),
+            )
         // An explicit allow for everyone would be lost to a deny on the same bit, so the bits go on the record before the native change. Without
         // the record the room could not get them back, so a failure here stops the change
         const everyone = current(serverId, "role"),
             heldAllow = BigInt(room.heldAllow ?? "0")
         const lockGrants = room.lockGrants ?? []
         const holdAllow = (bit: bigint, grants: readonly string[] = []) => {
-            const allowed = (everyone.allow & bit) !== 0n
+            const allowed = ((everyone?.allow ?? 0n) & bit) !== 0n
             return !allowed && !grants.length
                 ? Effect.void
                 : store.rooms({
@@ -498,6 +525,10 @@ function changeRoom(
             return done(limit ? `Room limit set to ${limit} members` : "Room limit removed")
         }
         if (command.type === "region") {
+            if (command.region !== null) {
+                const problem = unknownVoiceRegion(command.region, yield* client.voice.getRegions())
+                if (problem) return refused(problem)
+            }
             const applied = yield* client.channels.edit(roomId, { rtcRegion: command.region }).pipe(
                 Effect.as(true),
                 // Fluxer knows the regions it offers and answers 400 for any other ID
@@ -544,12 +575,15 @@ function changeRoom(
             return done("Room hidden from everyone without explicit access")
         }
         if (command.type === "show") {
-            yield* client.channels.setPermissionOverwrite(roomId, {
-                id: serverId,
-                type: "role",
-                allow: everyone.allow | (heldAllow & Permissions.ViewChannel),
-                deny: everyone.deny & ~Permissions.ViewChannel,
-            })
+            yield* client.channels.setPermissionOverwrite(
+                roomId,
+                permissionBits.overwrite({
+                    id: serverId,
+                    type: "role",
+                    allow: (everyone?.allow ?? 0n) | (heldAllow & Permissions.ViewChannel),
+                    deny: (everyone?.deny ?? 0n) & ~Permissions.ViewChannel,
+                }),
+            )
             yield* releaseAllow(Permissions.ViewChannel)
             yield* record({ hidden: false })
             return done("Room visible again")
@@ -675,17 +709,15 @@ function handOverRoom(
                 return done(
                     `${owned}. ${fixSentence({ permissions: permissionNames(Permissions.ManageRoles), channelId: roomId })}`,
                 )
-            const current = roomOverwrites.find((entry) => entry.id === newOwner && entry.type === "member") ?? {
-                id: newOwner,
-                type: "member" as const,
-                allow: 0n,
-                deny: 0n,
-            }
-            yield* client.channels.setPermissionOverwrite(roomId, {
-                id: newOwner,
-                type: "member",
-                ...permissionBits.patchOverwrite(current, { allow: access }),
-            })
+            const current = roomOverwrites.find((entry) => entry.id === newOwner && entry.type === "member")
+            yield* client.channels.setPermissionOverwrite(
+                roomId,
+                permissionBits.overwrite({
+                    id: newOwner,
+                    type: "member",
+                    ...permissionBits.patchOverwrite(current, { allow: access }),
+                }),
+            )
         }
         return done(owned)
     })
@@ -818,6 +850,10 @@ export function prepareVoiceDashboardJob(client: Client, serverId: string, job: 
         if (job.family !== "voice") return undefined
         const op = job.operation
         if (op.type === "generator-add") {
+            if (op.region !== null) {
+                const problem = unknownVoiceRegion(op.region, yield* client.voice.getRegions())
+                if (problem) return yield* Effect.fail(new VoiceDashboardError({ problem }))
+            }
             if (op.existingChannelId) {
                 const channel = yield* client.channels
                     .fetch(op.existingChannelId, { timeoutMs: 5000 })
@@ -849,12 +885,18 @@ export function prepareVoiceDashboardJob(client: Client, serverId: string, job: 
                     .pipe(Effect.catch(() => Effect.void)),
             }
         }
-        if (op.type === "generator-set" && op.patch.channelName !== undefined)
-            yield* client.channels.edit(
-                op.channelId,
-                { name: op.patch.channelName },
-                { auditReason: "Voice generator renamed" },
-            )
+        if (op.type === "generator-set") {
+            if (op.patch.region !== undefined && op.patch.region !== null) {
+                const problem = unknownVoiceRegion(op.patch.region, yield* client.voice.getRegions())
+                if (problem) return yield* Effect.fail(new VoiceDashboardError({ problem }))
+            }
+            if (op.patch.channelName !== undefined)
+                yield* client.channels.edit(
+                    op.channelId,
+                    { name: op.patch.channelName },
+                    { auditReason: "Voice generator renamed" },
+                )
+        }
         return { undo: Effect.void }
     })
 }

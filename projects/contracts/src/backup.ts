@@ -604,11 +604,12 @@ const forumFields = [
 const channelName = Str(100).check(
     Schema.makeFilter((value: string) => value.trim() !== "" && !/[\u0000-\u001f\u202e]/.test(value)),
 )
-const BackupChannelType = Schema.Literals(["category", "text", "voice", "forum", "media", "announcement"])
+const BackupChannelType = Schema.Literals(["category", "text", "voice", "stage", "forum", "media", "announcement"])
 /**
  * position is the channel's place among the channels of its category, or among the top-level channels and categories, counted from 0 in
  * Fluxer's order. A restore puts the channels back in that order with one order item, and position is not part of what a channel restores to.
- * Announcement channels keep the same settings as text channels. Forum and media channels also keep their tags, default reaction, default auto-archive minutes, sort order, the REQUIRE_TAG flag and,
+ * Announcement channels keep the same settings as text channels, and stage channels keep their bitrate (8,000 to 64,000) and user limit (0 to 10,000).
+ * Forum and media channels also keep their tags, default reaction, default auto-archive minutes, sort order, the REQUIRE_TAG flag and,
  * for forums, the layout. Their posts are threads, which are not backed up. managed labels a channel that NeonFlux's tickets or temporary voice rooms
  * made, which a restore never brings back or changes, since NeonFlux forgets those channels after it closes them
  */
@@ -624,7 +625,7 @@ export const BackupStructureObject = Schema.Struct({
     nsfw: optional(Schema.Boolean),
     slowmodeSeconds: optional(Int(0, 21600)),
     bitrate: optional(Int(8000, 384000)),
-    userLimit: optional(Int(0, 99)),
+    userLimit: optional(Int(0, 10000)),
     tags: optional(List(BackupForumTag, 20).check(Schema.makeFilter((tags) => unique(tags, (tag) => tag.name)))),
     defaultReaction: optional(Schema.NullOr(Schema.Struct(emoji).check(Schema.makeFilter(oneEmoji)))),
     defaultAutoArchiveMinutes: optional(
@@ -643,8 +644,13 @@ export const BackupStructureObject = Schema.Struct({
             (v.type === "forum" || v.type === "media"
                 ? v.bitrate === undefined && v.userLimit === undefined && (v.type === "forum" || v.layout === undefined)
                 : forumFields.every((key) => v[key] === undefined) &&
-                  (v.type === "voice"
-                      ? v.topic === undefined && v.nsfw === undefined && v.slowmodeSeconds === undefined
+                  (v.type === "voice" || v.type === "stage"
+                      ? v.topic === undefined &&
+                        v.nsfw === undefined &&
+                        v.slowmodeSeconds === undefined &&
+                        (v.type === "stage"
+                            ? v.bitrate === undefined || v.bitrate <= 64000
+                            : v.userLimit === undefined || v.userLimit <= 99)
                       : v.bitrate === undefined &&
                         v.userLimit === undefined &&
                         (v.topic ?? "").length <= 1024 &&

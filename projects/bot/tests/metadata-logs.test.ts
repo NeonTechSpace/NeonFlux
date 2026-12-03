@@ -3474,3 +3474,188 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("metadata voice tracking ignores stale snapshots, clears and updates arriving out of receipt order", async () => {
+    const r = state(),
+        admissions: MetadataLogsAdmitRequest[] = []
+    r.store.work = (input) =>
+        Effect.succeed(
+            input.operation.type === "messages"
+                ? ({
+                      type: "messages",
+                      logged: false,
+                      webhookPosts: false,
+                      enabled: true,
+                      configRevision: 1,
+                      activeCategories: ["voice"],
+                      enabledEvents: [],
+                      disabledEvents: [],
+                  } as const)
+                : ({ type: "work", records: [] } as const),
+        )
+    r.store.admit = (input) =>
+        Effect.sync(() => {
+            admissions.push(input)
+            return { admitted: false, duplicate: false, reason: "excluded" } as const
+        })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: "synthetic-voice-receipt-token" })
+                yield* bot.ready()
+                const admit = createMetadataGatewayAdmission(r.store, f.ids.guild, () => Effect.void)
+                yield* admit.start(bot.client)
+                const channelA = f.nextId(),
+                    channelB = f.nextId(),
+                    userA = f.nextId(),
+                    userB = f.nextId()
+                // Newer voice state for userB runs before an older snapshot carrying userA and userB
+                yield* admit.voiceState(
+                    {
+                        guildId: f.ids.guild,
+                        channelId: channelB,
+                        userId: userB,
+                        connectionId: "conn-b",
+                        isMuted: false,
+                        isDeafened: false,
+                        isSelfMuted: false,
+                        isSelfDeafened: false,
+                        isSelfVideoOn: false,
+                        isSelfStreaming: false,
+                        isMobile: false,
+                        isSuppressed: false,
+                        requestToSpeakTimestamp: null,
+                        isE2eeCapable: false,
+                        isPeerToPeer: false,
+                        viewerStreamKeys: [],
+                    },
+                    bot.client,
+                    15,
+                )
+                yield* admit.voiceSnapshot(
+                    {
+                        guildId: f.ids.guild,
+                        voiceStates: [
+                            {
+                                guildId: f.ids.guild,
+                                channelId: channelA,
+                                userId: userA,
+                                connectionId: "conn-a",
+                                isMuted: false,
+                                isDeafened: false,
+                                isSelfMuted: false,
+                                isSelfDeafened: false,
+                                isSelfVideoOn: false,
+                                isSelfStreaming: false,
+                                isMobile: false,
+                                isSuppressed: false,
+                                requestToSpeakTimestamp: null,
+                                isE2eeCapable: false,
+                                isPeerToPeer: false,
+                                viewerStreamKeys: [],
+                            },
+                            {
+                                guildId: f.ids.guild,
+                                channelId: channelA,
+                                userId: userB,
+                                connectionId: "conn-b",
+                                isMuted: false,
+                                isDeafened: false,
+                                isSelfMuted: false,
+                                isSelfDeafened: false,
+                                isSelfVideoOn: false,
+                                isSelfStreaming: false,
+                                isMobile: false,
+                                isSuppressed: false,
+                                requestToSpeakTimestamp: null,
+                                isE2eeCapable: false,
+                                isPeerToPeer: false,
+                                viewerStreamKeys: [],
+                            },
+                        ],
+                    },
+                    bot.client,
+                    10,
+                )
+                // Stale guildDelete (receipt 5) and stale voiceState (receipt 8) must not wipe or emit after receipt 10
+                yield* admit.voiceClear(5)
+                yield* admit.voiceState(
+                    {
+                        guildId: f.ids.guild,
+                        channelId: null,
+                        userId: userA,
+                        connectionId: "conn-a",
+                        isMuted: false,
+                        isDeafened: false,
+                        isSelfMuted: false,
+                        isSelfDeafened: false,
+                        isSelfVideoOn: false,
+                        isSelfStreaming: false,
+                        isMobile: false,
+                        isSuppressed: false,
+                        requestToSpeakTimestamp: null,
+                        isE2eeCapable: false,
+                        isPeerToPeer: false,
+                        viewerStreamKeys: [],
+                    },
+                    bot.client,
+                    8,
+                )
+                // Leaving at receipt 20 should see userA still in channelA and userB still in channelB (not overwritten to channelA)
+                yield* admit.voiceState(
+                    {
+                        guildId: f.ids.guild,
+                        channelId: null,
+                        userId: userA,
+                        connectionId: "conn-a",
+                        isMuted: false,
+                        isDeafened: false,
+                        isSelfMuted: false,
+                        isSelfDeafened: false,
+                        isSelfVideoOn: false,
+                        isSelfStreaming: false,
+                        isMobile: false,
+                        isSuppressed: false,
+                        requestToSpeakTimestamp: null,
+                        isE2eeCapable: false,
+                        isPeerToPeer: false,
+                        viewerStreamKeys: [],
+                    },
+                    bot.client,
+                    20,
+                )
+                yield* admit.voiceState(
+                    {
+                        guildId: f.ids.guild,
+                        channelId: null,
+                        userId: userB,
+                        connectionId: "conn-b",
+                        isMuted: false,
+                        isDeafened: false,
+                        isSelfMuted: false,
+                        isSelfDeafened: false,
+                        isSelfVideoOn: false,
+                        isSelfStreaming: false,
+                        isMobile: false,
+                        isSuppressed: false,
+                        requestToSpeakTimestamp: null,
+                        isE2eeCapable: false,
+                        isPeerToPeer: false,
+                        viewerStreamKeys: [],
+                    },
+                    bot.client,
+                    21,
+                )
+                assert.deepEqual(
+                    admissions.map((entry) => [entry.event.type, entry.event.channelId, entry.event.resourceIds]),
+                    [
+                        ["voice-join", channelB, [userB]],
+                        ["voice-leave", channelA, [userA]],
+                        ["voice-leave", channelB, [userB]],
+                    ],
+                )
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})

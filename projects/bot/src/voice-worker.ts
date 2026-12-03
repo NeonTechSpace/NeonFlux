@@ -58,11 +58,18 @@ export function createRoomChannel(
             { auditReason: "Temporary voice room" },
         )
         // Fluxer ignores rtc_region on creation, so a fixed region is set with an edit right after
-        if (generator.region !== null)
-            yield* contained(
-                client.channels.edit(created.id, { rtcRegion: generator.region }),
-                "A temporary voice room kept automatic region routing because its fixed region could not be applied",
-            )
+        if (generator.region !== null) {
+            const regions = yield* client.voice.getRegions()
+            if (regions.length > 0 && !regions.some((known) => known.id === generator.region))
+                yield* Effect.logWarning(
+                    "A temporary voice room kept automatic region routing because its fixed region is not offered by Fluxer",
+                )
+            else
+                yield* contained(
+                    client.channels.edit(created.id, { rtcRegion: generator.region }),
+                    "A temporary voice room kept automatic region routing because its fixed region could not be applied",
+                )
+        }
         return created
     })
 }

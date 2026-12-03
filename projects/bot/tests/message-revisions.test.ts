@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import type { Message } from "@neontechspace/fluxerly/effect"
+import { MessageType, type Message } from "@neontechspace/fluxerly/effect"
 import { createMessageRevisions } from "../src/message-revisions.ts"
 
 const message = (id: string, overrides: { readonly [K in keyof Message]?: Message[K] | undefined } = {}) =>
@@ -176,4 +176,38 @@ test("a server that keeps message text keeps none of another bot's or the system
     const human = revisions.deleted("43")!
     assert.equal(human.text, "Synthetic text")
     assert.equal(human.attachments?.length, 1)
+})
+
+test("Stage system messages with a human author are excluded by observed and created so deletes do not leak", () => {
+    const revisions = createMessageRevisions()
+    revisions.keepText("1", true)
+    const stageStart = guild("70", {
+        type: MessageType.StageStart,
+        content: "Town hall",
+        author: { id: "3", username: "Synthetic host", isBot: false, isSystem: false },
+    })
+    const stageEnd = guild("71", {
+        type: MessageType.StageEnd,
+        content: "Town hall",
+        author: { id: "3", username: "Synthetic host", isBot: false, isSystem: false },
+    })
+    const reply = guild("72", {
+        type: MessageType.Reply,
+        content: "Human reply",
+        author: { id: "3", username: "Synthetic host", isBot: false, isSystem: false },
+    })
+    const normal = guild("73", {
+        type: MessageType.Default,
+        content: "Human post",
+        author: { id: "3", username: "Synthetic host", isBot: false, isSystem: false },
+    })
+    revisions.observed(stageStart)
+    revisions.created(stageEnd)
+    revisions.created(reply)
+    revisions.created(normal)
+    assert.deepEqual(revisions.deleted("70"), { authorBot: true })
+    const deletedEnd = revisions.deleted("71")!
+    assert.deepEqual([deletedEnd.text, deletedEnd.attachments, deletedEnd.authorBot], [undefined, undefined, true])
+    assert.equal(revisions.deleted("72")?.text, "Human reply")
+    assert.equal(revisions.deleted("73")?.text, "Human post")
 })

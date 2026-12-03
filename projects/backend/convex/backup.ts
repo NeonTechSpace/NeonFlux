@@ -362,9 +362,11 @@ const segmentPhase: Record<BackupSegment["kind"], number> = {
     config: 3,
     xp: 4,
 }
-/** Configuration names a forum, media or announcement channel as a message channel, such as a suggestion forum */
+/** Configuration names a stage, forum, media or announcement channel as a message channel, such as a suggestion forum or stage text chat */
 const pendingType = (object: BackupStructureObject) =>
-    object.type === "forum" || object.type === "media" || object.type === "announcement" ? "text" : object.type
+    object.type === "forum" || object.type === "media" || object.type === "announcement" || object.type === "stage"
+        ? "text"
+        : object.type
 /**
  * What a restore check does with one segment of an archive against the server as the segment's fresh native evidence shows it, with what each
  * item changes, numbered after the plan's earlier items. Previews and plans are the same thing, so there is one decision. It only reads, and

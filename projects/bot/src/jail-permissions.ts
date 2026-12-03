@@ -6,6 +6,7 @@ import {
     type Client,
     type GuildChannel,
     type GuildRole,
+    type PermissionOverwrite,
 } from "@neontechspace/fluxerly/effect"
 import { Data, Effect } from "effect"
 import { nativeOutcome } from "./alerts-worker.ts"
@@ -15,17 +16,21 @@ export class JailHandlingError extends Data.TaggedError("JailHandlingError")<{
     readonly stage: "permissions" | "role" | "channel"
 }> {}
 const options = { timeoutMs: 5000, auditReason: "NeonFlux jail" }
+const JAIL_DENIED_NAMES = ["ViewChannel", "SendMessages", "Connect"] as const
+const JAIL_CHANNEL_ALLOWED_NAMES = ["ViewChannel", "SendMessages", "ReadMessageHistory"] as const
 /** What the jail role is denied everywhere but its channel */
-export const JAIL_DENIED = Permissions.ViewChannel | Permissions.SendMessages | Permissions.Connect
+export const JAIL_DENIED = permissionBits.from(JAIL_DENIED_NAMES)
 /** What the jailed member and staff hold in the jail channel */
-export const JAIL_CHANNEL_ALLOWED = Permissions.ViewChannel | Permissions.SendMessages | Permissions.ReadMessageHistory
+export const JAIL_CHANNEL_ALLOWED = permissionBits.from(JAIL_CHANNEL_ALLOWED_NAMES)
 const JAIL_ROLE_NAME = "Jailed",
     JAIL_CHANNEL_NAME = "jail"
 /** A role carrying these would keep its power through the jail. A plain role gives nothing beyond what the everyone role gives */
 const unsafeRole = (role: GuildRole) => role.permissions !== 0n
+/** A jail channel must be a text or announcement channel so jailed members and staff can chat there */
+export const isJailChannel = (channel: Pick<GuildChannel, "type">): boolean =>
+    channel.type === ChannelType.Text || channel.type === ChannelType.Announcement
 
-type Overwrite = NonNullable<GuildChannel["permissionOverwrites"]>[number]
-const overwriteOf = (channel: GuildChannel, id: string): Overwrite | undefined =>
+const overwriteOf = (channel: GuildChannel, id: string): PermissionOverwrite | undefined =>
     channel.permissionOverwrites?.find((item) => item.id === id)
 /** Whether a role may be the jail role: One NeonFlux outranks and that gives nothing itself */
 export function jailRoleProblem(role: GuildRole | undefined, canManage: boolean) {
@@ -72,6 +77,10 @@ export function prepareJailSetup(
         const set = roles.find((role) => role.id === current.roleId)
         if (set && !fit(set)) return yield* new JailHandlingError({ stage: "role" })
         const found = set ?? roles.find((role) => role.name === JAIL_ROLE_NAME && fit(role))
+        const channels = yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 })
+        const wanted = namedChannelId ?? current.channelId
+        const inServer = channels.find((channel) => channel.id === wanted && isJailChannel(channel))
+        if (namedChannelId && !inServer) return yield* new JailHandlingError({ stage: "channel" })
         const made: Effect.Effect<unknown, unknown>[] = []
         const roleId =
             found?.id ??
@@ -81,10 +90,6 @@ export function prepareJailSetup(
                 ),
                 Effect.map((role) => role.id),
             ))
-        const channels = yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 })
-        const wanted = namedChannelId ?? current.channelId
-        const inServer = channels.find((channel) => channel.id === wanted)
-        if (namedChannelId && !inServer) return yield* new JailHandlingError({ stage: "channel" })
         const channelId =
             inServer?.id ??
             channels.find((channel) => channel.name === JAIL_CHANNEL_NAME && channel.type === ChannelType.Text)?.id ??
@@ -96,8 +101,8 @@ export function prepareJailSetup(
                         name: JAIL_CHANNEL_NAME,
                         // Nobody but NeonFlux sees it until the pass lets the jail role and staff in
                         permissionOverwrites: [
-                            { id: serverId, type: "role", allow: 0n, deny: Permissions.ViewChannel },
-                            { id: botId, type: "member", allow: JAIL_CHANNEL_ALLOWED, deny: 0n },
+                            permissionBits.overwrite({ id: serverId, type: "role", deny: ["ViewChannel"] }),
+                            permissionBits.overwrite({ id: botId, type: "member", allow: JAIL_CHANNEL_ALLOWED }),
                         ],
                     },
                     options,
@@ -114,7 +119,7 @@ export function prepareJailSetup(
     })
 }
 
-const holds = (current: Overwrite | undefined, allow: bigint, deny: bigint) =>
+const holds = (current: PermissionOverwrite | undefined, allow: bigint, deny: bigint) =>
     current !== undefined &&
     (current.allow & allow) === allow &&
     (current.deny & deny) === deny &&
@@ -135,12 +140,11 @@ export function denyJailRole(client: Client, channel: GuildChannel, roleId: stri
     return nativeOutcome(
         client.channels.setPermissionOverwrite(
             channel.id,
-            {
+            permissionBits.overwrite({
                 id: roleId,
                 type: "role",
-                allow: (current?.allow ?? 0n) & ~JAIL_DENIED,
-                deny: (current?.deny ?? 0n) | JAIL_DENIED,
-            },
+                ...permissionBits.patchOverwrite(current, { deny: JAIL_DENIED_NAMES }),
+            }),
             options,
         ),
     )
@@ -159,33 +163,36 @@ export function openJailChannel(
     botServerPermissions: bigint,
 ) {
     return Effect.gen(function* () {
-        const writes: { id: string; type: "role" | "member"; allow: bigint; deny: bigint }[] = []
+        const writes: PermissionOverwrite[] = []
         const own = overwriteOf(channel, botId)
         if (!permissionBits.has(botServerPermissions, "Administrator") && !holds(own, JAIL_CHANNEL_ALLOWED, 0n))
-            writes.push({
-                id: botId,
-                type: "member",
-                allow: (own?.allow ?? 0n) | JAIL_CHANNEL_ALLOWED,
-                deny: (own?.deny ?? 0n) & ~JAIL_CHANNEL_ALLOWED,
-            })
+            writes.push(
+                permissionBits.overwrite({
+                    id: botId,
+                    type: "member",
+                    ...permissionBits.patchOverwrite(own, { allow: JAIL_CHANNEL_ALLOWED_NAMES }),
+                }),
+            )
         for (const id of [roleId, ...staffRoleIds]) {
             const current = overwriteOf(channel, id)
             if (!holds(current, JAIL_CHANNEL_ALLOWED, 0n))
-                writes.push({
-                    id,
-                    type: "role",
-                    allow: (current?.allow ?? 0n) | JAIL_CHANNEL_ALLOWED,
-                    deny: (current?.deny ?? 0n) & ~JAIL_CHANNEL_ALLOWED,
-                })
+                writes.push(
+                    permissionBits.overwrite({
+                        id,
+                        type: "role",
+                        ...permissionBits.patchOverwrite(current, { allow: JAIL_CHANNEL_ALLOWED_NAMES }),
+                    }),
+                )
         }
         const everyone = overwriteOf(channel, serverId)
         if (!holds(everyone, 0n, Permissions.ViewChannel))
-            writes.push({
-                id: serverId,
-                type: "role",
-                allow: (everyone?.allow ?? 0n) & ~Permissions.ViewChannel,
-                deny: (everyone?.deny ?? 0n) | Permissions.ViewChannel,
-            })
+            writes.push(
+                permissionBits.overwrite({
+                    id: serverId,
+                    type: "role",
+                    ...permissionBits.patchOverwrite(everyone, { deny: ["ViewChannel"] }),
+                }),
+            )
         if (!writes.length) return "unchanged" as const
         return yield* nativeOutcome(
             Effect.forEach(writes, (write) => client.channels.setPermissionOverwrite(channel.id, write, options), {

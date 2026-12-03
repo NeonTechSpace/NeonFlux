@@ -1671,7 +1671,7 @@ test("New immutable embeds preserve category hues and semantic tones", async (t)
     await f.open()
     const { metadataEventTypes, metadataEventSelectors, metadataPalette, metadataPresentation, metadataContent } =
         await import("../convex/metadataLogsDomain.ts")
-    assert.equal(metadataEventSelectors.length, metadataEventTypes.length + 38)
+    assert.equal(metadataEventSelectors.length, metadataEventTypes.length + 41)
     const addition = await f.admitted(f.event({ type: "member-add", changedFields: [] })),
         departure = await f.admitted(f.event({ type: "member-remove", changedFields: [] })),
         modification = await f.admitted()
@@ -1763,6 +1763,9 @@ test("A record's text names members, roles and channels as mentions with a times
                 [72, "Messages: 31"],
                 [50, "Webhook: 31"],
                 [61, "Emoji: 31"],
+                [83, "Stage instance: 31"],
+                [84, "Stage instance: 31"],
+                [85, "Stage instance: 31"],
                 [92, "Sticker: 31"],
                 [111, "About: <#31>"],
             ] as const
@@ -2183,9 +2186,46 @@ test("Layer 1 zero-write gating drops unrouted events without writes, and legacy
     // Removing synthesized catchall falls back to natural grouped category (22 -> moderation, 72 -> messages, 24 -> membership, 10 -> resources)
     const { auditActionCategory } = await import("@neonflux/contracts/metadata-logs")
     assert.deepEqual(
-        [auditActionCategory(22), auditActionCategory(24), auditActionCategory(72), auditActionCategory(10)],
-        ["moderation", "membership", "messages", "resources"],
+        [
+            auditActionCategory(22),
+            auditActionCategory(24),
+            auditActionCategory(72),
+            auditActionCategory(10),
+            auditActionCategory(83),
+            auditActionCategory(84),
+            auditActionCategory(85),
+        ],
+        ["moderation", "membership", "messages", "resources", "resources", "resources", "resources"],
     )
+    // Stage instance audit actions 83 through 85 admit and route under Server (resources) when not overridden
+    await f.route("resources", "38", "10", true)
+    await f.read(
+        await f.manage({
+            type: "event-clear",
+            eventType: "audit-entry",
+            expectedRevision: (await f.settings()).configRevision,
+        }),
+    )
+    for (const [action, label] of [
+        [83, "Audit: Stage instance created"],
+        [84, "Audit: Stage instance changed"],
+        [85, "Audit: Stage instance deleted"],
+    ] as const) {
+        const record = await f.admitted(
+            f.event({
+                category: "audit",
+                type: "audit-entry",
+                source: { kind: "audit", auditEntryId: String(9100 + action) },
+                actor: { kind: "audit", userId: "11" },
+                resourceIds: ["801"],
+                auditAction: action,
+                changedFields: [],
+            }),
+        )
+        assert.equal(record.delivery?.channelId, "38")
+        assert.ok(record.presentation!.embed.title.endsWith(`: ${label}`))
+        assert.match(record.presentation!.embed.description, /Stage instance: 801/)
+    }
 })
 
 test("Atomic routes-batch configures presets, syncs moderation.logChannelId, and routes mod-case via Moderation bus without double-posting", async (t) => {

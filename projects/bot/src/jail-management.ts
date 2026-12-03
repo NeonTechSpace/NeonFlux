@@ -7,7 +7,7 @@ import type { BotConfig } from "./config.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { jailHelp, parseJailCommand } from "./jail-command.ts"
 import { jailSettingsOf } from "./jail-memory.ts"
-import { JailHandlingError, prepareJailSetup, readJailRole } from "./jail-permissions.ts"
+import { isJailChannel, JailHandlingError, prepareJailSetup, readJailRole } from "./jail-permissions.ts"
 import { JailStoreError, type JailStore } from "./jail-store.ts"
 import type { JailRuntime } from "./jail-worker.ts"
 import { moderationActor, privateChannel } from "./moderation.ts"
@@ -215,7 +215,11 @@ export function handleJailCommand(
             return
         }
         if (command.type === "channel") {
-            yield* readSafetyAuthority(client, serverId, message.author.id, { channelId: command.channelId })
+            const checked = yield* readSafetyAuthority(client, serverId, message.author.id, {
+                channelId: command.channelId,
+            })
+            if (!checked.channel || !isJailChannel(checked.channel))
+                return yield* new JailHandlingError({ stage: "channel" })
             const { settings } = yield* manage(command)
             yield* runtime.changed(settings)
             yield* reply(
@@ -244,6 +248,16 @@ export function prepareJailDashboardJob(client: Client, serverId: string, job: D
         if (job.operation.type === "role") {
             const problem = yield* readJailRole(client, serverId, job.operation.roleId)
             if (problem) return yield* new JailDashboardError({ problem })
+            return undefined
+        }
+        if (job.operation.type === "channel") {
+            const found = yield* client.channels
+                .fetch(job.operation.channelId, { timeoutMs: 5000 })
+                .pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (!found || found.id !== job.operation.channelId || found.guildId !== serverId || !isJailChannel(found))
+                return yield* new JailDashboardError({
+                    problem: "NeonFlux cannot find a text channel with that ID in this server. Check it and try again",
+                })
             return undefined
         }
         if (job.operation.type !== "setup") return undefined

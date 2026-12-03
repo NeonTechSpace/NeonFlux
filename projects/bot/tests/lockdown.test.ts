@@ -54,8 +54,30 @@ test("A plan covers chat channels the everyone role can see and owns only the bi
     const plan = (item: never, bot = BITS) => lockdownPlanRow(item, SERVER, BOT_ID, [everyone], bot)
     assert.equal(plan(channel("1", ChannelType.Category)), undefined)
     assert.equal(plan(channel("1", ChannelType.PublicThread)), undefined)
-    for (const type of [ChannelType.Text, ChannelType.Announcement, ChannelType.Forum, ChannelType.Voice])
+    for (const type of [
+        ChannelType.Text,
+        ChannelType.Announcement,
+        ChannelType.Forum,
+        ChannelType.Media,
+        ChannelType.Voice,
+        ChannelType.Stage,
+    ])
         assert.equal(plan(channel("1", type))?.bits, BITS.toString())
+    // Stage and media channels plan a lock row with the bot's own posting allow preserved for restoration
+    assert.deepEqual(plan(channel("13", ChannelType.Stage)), {
+        channelId: "13",
+        everyone: { exists: false, allow: "0", deny: "0" },
+        botBefore: { exists: false, allow: "0", deny: "0" },
+        bits: BITS.toString(),
+        botSet: { allow: BITS.toString(), deny: "0" },
+    })
+    assert.deepEqual(plan(channel("16", ChannelType.Media)), {
+        channelId: "16",
+        everyone: { exists: false, allow: "0", deny: "0" },
+        botBefore: { exists: false, allow: "0", deny: "0" },
+        bits: BITS.toString(),
+        botSet: { allow: BITS.toString(), deny: "0" },
+    })
     // Fluxer lets a bot lift only what it holds, so a thread bit it lacks stays open
     assert.equal(
         plan(channel("1", ChannelType.Text), Permissions.ManageRoles)?.bits,

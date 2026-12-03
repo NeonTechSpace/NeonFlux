@@ -1,3 +1,4 @@
+import { publicationChannels } from "./catalog-options"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { SearchPicker } from "./search-picker"
@@ -10,7 +11,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
         props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
     const roleName = (id: string) => props.catalog?.roles.find((role) => role.id === id)?.name ?? `Role ${id}`
     const single = (value: unknown) => (typeof value === "string" && value ? [value] : [])
-    const channels = props.catalog?.channels.filter((channel) => channel.type !== 4) ?? []
+    const channels = publicationChannels(props.catalog)
     const roles = props.catalog?.roles.filter((role) => role.id !== props.remote.serverId) ?? []
     return (
         <div className="role-section">

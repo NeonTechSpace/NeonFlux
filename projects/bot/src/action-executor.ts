@@ -357,10 +357,10 @@ export function executeAction<E>(
             return { outcome: "uncertain" as const }
         }
         if (Exit.isSuccess(result) && grant.action === "ban" && grant.durationSeconds) {
-            const bans = yield* client.members
-                .fetchBans(serverId, { timeoutMs: 5000 })
+            const ban = yield* client.members
+                .fetchBan({ guildId: serverId, userId: grant.targetId! }, { timeoutMs: 5000 })
                 .pipe(Effect.catch(() => Effect.succeed(undefined)))
-            banExpiresAt = bans?.find((ban) => ban.userId === grant.targetId && ban.guildId === serverId)?.expiresAt
+            banExpiresAt = ban?.userId === grant.targetId && ban?.guildId === serverId ? ban.expiresAt : undefined
         }
         return {
             outcome,
@@ -394,8 +394,15 @@ export function observeAction(
             if (target && (action.action === "jail" || action.action === "unjail"))
                 observation.roleIds = [...target.roleIds]
             if (action.action === "ban" || action.action === "unban") {
-                const bans = yield* client.members.fetchBans(serverId, { timeoutMs: 5000 })
-                const ban = bans.find((item) => item.userId === action.targetId && item.guildId === serverId)
+                const ban = yield* client.members
+                    .fetchBan({ guildId: serverId, userId: action.targetId }, { timeoutMs: 5000 })
+                    .pipe(
+                        Effect.catch((error) =>
+                            errors.isNotFound(error, "ban") ? Effect.succeed(undefined) : Effect.fail(error),
+                        ),
+                    )
+                if (ban !== undefined && (ban.userId !== action.targetId || ban.guildId !== serverId))
+                    return yield* Effect.fail(new ActionExecutionError({ stage: "observation" }))
                 observation.banned = ban !== undefined
                 if (ban?.expiresAt !== undefined) observation.banExpiresAt = ban.expiresAt
             }

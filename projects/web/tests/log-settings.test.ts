@@ -275,11 +275,19 @@ test("Events use the names chat commands take and show their code", () => {
         "Voice channel joined",
         "Audit: Member unbanned",
         "Audit: Channel permission added",
+        "Audit: Stage instance created",
+        "Audit: Stage instance changed",
+        "Audit: Stage instance deleted",
     ])
         assert.ok(ui.getByRole("region", { name, hidden: true }))
     assert.ok(
         section(ui, "Audit: Member kicked").getByText(
             "An override here wins over Audit log entry and the Moderation group. Chat commands take this name or the code audit-entry:20",
+        ),
+    )
+    assert.ok(
+        section(ui, "Audit: Stage instance created").getByText(
+            "An override here wins over Audit log entry and the Server group. Chat commands take this name or the code audit-entry:83",
         ),
     )
 })

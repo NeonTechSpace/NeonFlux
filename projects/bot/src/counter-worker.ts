@@ -22,6 +22,7 @@ export const counterOffset = (serverId: string) => Number(BigInt(serverId) % Big
 /** Channels a counter can rename. A forum post or a thread is no lasting place for a count */
 export const counterChannel = (channel: { type: unknown } | undefined) =>
     channel?.type === ChannelType.Voice ||
+    channel?.type === ChannelType.Stage ||
     channel?.type === ChannelType.Category ||
     channel?.type === ChannelType.Text ||
     channel?.type === ChannelType.Announcement

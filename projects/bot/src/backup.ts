@@ -144,7 +144,9 @@ export function nativeBackupCreate(channel: BackupStructureObject): ChannelCreat
                   ? ChannelType.Text
                   : channel.type === "announcement"
                     ? ChannelType.Announcement
-                    : ChannelType.Voice,
+                    : channel.type === "stage"
+                      ? ChannelType.Stage
+                      : ChannelType.Voice,
         name: channel.name,
         parentId: channel.parentId,
         permissionOverwrites: channel.overwrites.map(bigint),
