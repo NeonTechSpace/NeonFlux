@@ -33,6 +33,7 @@ const permissions: readonly (readonly [key: string, bit: number, title: string])
     ["ManageRoles", 28, "Manage roles"],
     ["ManageWebhooks", 29, "Manage webhooks"],
     ["ManageExpressions", 30, "Manage emoji & stickers"],
+    ["RequestToSpeak", 32, "Request to speak"],
     ["ManageThreads", 34, "Manage threads"],
     ["CreatePublicThreads", 35, "Create public threads"],
     ["CreatePrivateThreads", 36, "Create private threads"],

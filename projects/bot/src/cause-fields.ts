@@ -42,6 +42,7 @@ type SdkError =
     | F.ShardConnectionError
     | F.SupervisorChildError
     | F.SupervisorError
+    | F.SupervisorIpcError
     | F.UserOperationError
     | F.VoiceError
     | F.WebhookOperationError
@@ -86,6 +87,7 @@ const sdkTags: Record<SdkField<"_tag">, true> = {
     ShardConnectionError: true,
     SupervisorChildError: true,
     SupervisorError: true,
+    SupervisorIpcError: true,
     UserOperationError: true,
     VoiceError: true,
     WebhookOperationError: true,
@@ -100,6 +102,7 @@ const sdkReasons: Record<SdkField<"reason">, true> = {
     disconnected: true,
     filter: true,
     handler: true,
+    handlerFailed: true,
     hash: true,
     id: true,
     indexing: true,
@@ -115,9 +118,11 @@ const sdkReasons: Record<SdkField<"reason">, true> = {
     options: true,
     overflow: true,
     pageLimit: true,
+    payloadTooLarge: true,
     permissionBits: true,
     protocol: true,
     rateLimit: true,
+    refused: true,
     rejected: true,
     reserved: true,
     resource: true,
