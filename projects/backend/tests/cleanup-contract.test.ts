@@ -15,7 +15,7 @@ import type {
     CleanupPageItem,
 } from "@neonflux/contracts/cleanup"
 import assert from "node:assert/strict"
-import nodeTest, { after, type TestContext } from "node:test"
+import nodeTest, { type TestContext } from "node:test"
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 import { readFileSync } from "node:fs"
@@ -30,9 +30,6 @@ import { createModerationStore } from "../../bot/src/moderation-store.ts"
 
 const test = (name: string, body: (t: TestContext) => Promise<void>) => void nodeTest(name, { timeout: 30000 }, body)
 const proofCalls = { http: 0, sdkReads: 0, sdkDeletes: 0 }
-after((t) =>
-    t.diagnostic(`Cleanup contract call totals ${JSON.stringify(proofCalls)}, zero real network or native deletions`),
-)
 const joinedAt = "2020-02-29T00:30:00.123456789+00:00"
 const owner: ModerationActor = {
     originServerId: "1",
@@ -54,6 +51,9 @@ async function fixture(t: TestContext) {
     const f = await adapterFixture(t, modules)
     t.after(() => {
         proofCalls.http += f.calls.length
+        t.diagnostic(
+            `Cleanup contract call totals ${JSON.stringify(proofCalls)}, zero real network or native deletions`,
+        )
     })
     const store = createCleanupStore(f.config),
         wrongStore = createCleanupStore(f.wrongConfig)

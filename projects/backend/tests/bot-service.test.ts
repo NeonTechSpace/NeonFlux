@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
-import { afterEach, beforeEach, test } from "node:test"
 import * as botService from "../convex/botService.ts"
 import { constantTimeEqual, deriveServiceKey } from "../convex/serviceKey.ts"
 import { BOT_FUNCTIONS, SERVICE_KEY_LABEL } from "@neonflux/contracts/service"
@@ -10,20 +9,13 @@ import { BOT_FUNCTIONS, SERVICE_KEY_LABEL } from "@neonflux/contracts/service"
 import { deriveServiceKey as deriveBotKey } from "../../bot/src/backend-http.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-service-key-secret-not-a-credential-00"
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET"] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_ID: "10", NEONFLUX_BOT_API_SECRET: secret },
 })
 
 const modules = {
@@ -106,8 +98,7 @@ test("A missing, short or padded secret answers 503 for every key, so the key ne
         key = await deriveServiceKey(secret)
     // Surrounding space is refused like the bot refuses it, so both sides always derive the key from the same text
     for (const configured of [undefined, "synthetic-short", ` ${secret}`, `${secret} `]) {
-        if (configured === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-        else process.env.NEONFLUX_BOT_API_SECRET = configured
+        setTestEnv({ NEONFLUX_BOT_API_SECRET: configured })
         for (const options of [{ key }, { key: "" }]) {
             const response = await botCall(t, "/general/get", { serverId: "10" }, options)
             assert.equal(response.status, 503)

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, test } from "node:test"
 import { CounterView, type CounterOperation } from "@neonflux/contracts/counters"
 import { Schema } from "effect"
 import { backupConfig } from "../convex/backupDomain.ts"
@@ -8,6 +7,7 @@ import { projectBackupConfig } from "../convex/backupProjections.ts"
 import { MEMBER_DATA_EXEMPT } from "../convex/memberData.ts"
 import { botCall } from "./bot-service.ts"
 import { convexBackend } from "./convex-backend.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))
@@ -16,18 +16,12 @@ const modules = Object.fromEntries([
     ["../convex/_generated/api.js", () => import("../convex/_generated/api.js")],
     ["../convex/_generated/server.js", () => import("../convex/_generated/server.js")],
 ])
-const prior = { ...process.env }
-beforeEach(() => {
-    Object.assign(process.env, {
+const test = scopedTest({
+    env: {
         NEONFLUX_SERVER_ID: "10",
         NEONFLUX_BOT_API_SECRET: "synthetic-counter-service-secret-0000000000",
-    })
-    delete process.env.NEONFLUX_SERVER_MODE
-})
-afterEach(() => {
-    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"])
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+        NEONFLUX_SERVER_MODE: undefined,
+    },
 })
 const actor = {
     originServerId: "10",

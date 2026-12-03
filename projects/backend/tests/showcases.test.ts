@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { ConvexError } from "convex/values"
 import { api, internal } from "../convex/_generated/api.js"
 import type { MemberContentContext } from "@neonflux/contracts/member-content"
@@ -16,6 +15,7 @@ import type {
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))
@@ -26,38 +26,35 @@ const modules = Object.fromEntries([
 ])
 const secret = "synthetic-showcase-secret-not-a-credential-000000"
 const scopeKeys = ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"] as const
-const prior = Object.fromEntries(scopeKeys.map((key) => [key, process.env[key]]))
 let now = 0
-beforeEach(() => {
-    now = 1700000000000
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => now)
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    process.env.FLUXER_CLIENT_ID = "30"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "20", username: "Synthetic member" },
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Member server", icon: null, owner_id: "99", permissions: "0" }])
-        throw new Error("Unexpected synthetic provider route")
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of scopeKeys) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+const test = scopedTest({
+    clearEnv: scopeKeys,
+    env: {
+        NEONFLUX_SERVER_MODE: "multi",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_BOT_API_SECRET: secret,
+    },
+    setup: (t) => {
+        now = 1700000000000
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => now)
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input)
+            if (url === "https://fluxer.app/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            if (url.endsWith("/v1/oauth2/@me"))
+                return Response.json({
+                    application: { id: "30" },
+                    scopes: ["identify", "guilds"],
+                    user: { id: "20", username: "Synthetic member" },
+                })
+            if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+                return Response.json([
+                    { id: "10", name: "Member server", icon: null, owner_id: "99", permissions: "0" },
+                ])
+            throw new Error("Unexpected synthetic provider route")
+        })
+    },
 })
 
 const manager: ModerationActor = {

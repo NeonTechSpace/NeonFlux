@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { adapterFixture } from "./adapter-fixture.ts"
+import { withTestEnv } from "./test-env.ts"
 import { createTwitchStore, TwitchStoreError } from "../../bot/src/twitch-store.ts"
 import { createPublishingStore } from "../../bot/src/publishing-store.ts"
 
@@ -13,9 +14,11 @@ const BROADCASTER_ID = "12345",
 
 test("Twitch alert adapter round trips management, a long title's alert and its publishing claim through the real HTTP boundary", async (t) => {
     const f = await adapterFixture(t, modules)
-    process.env.NEONFLUX_TWITCH_CLIENT_ID = "synthetic-client-id"
-    process.env.NEONFLUX_TWITCH_CLIENT_SECRET = "synthetic-client-secret"
-    process.env.NEONFLUX_WEBSUB_CALLBACK_BASE = "https://alerts.synthetic.invalid"
+    withTestEnv(t, {
+        NEONFLUX_TWITCH_CLIENT_ID: "synthetic-client-id",
+        NEONFLUX_TWITCH_CLIENT_SECRET: "synthetic-client-secret",
+        NEONFLUX_WEBSUB_CALLBACK_BASE: "https://alerts.synthetic.invalid",
+    })
     const store = createTwitchStore(f.config),
         publishing = createPublishingStore(f.config),
         run = (effect: unknown): Promise<any> => f.run(effect)

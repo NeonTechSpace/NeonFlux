@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import type { BackupContext } from "@neonflux/contracts/backup"
 import type { CleanupContext } from "@neonflux/contracts/cleanup"
 import type { TicketContext } from "@neonflux/contracts/tickets"
@@ -12,19 +11,18 @@ import { participationProtection } from "../convex/roleClaims.ts"
 import { ticketProtection } from "../convex/ticketStore.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { insertDocument } from "./schema-documents.ts"
+import { scopedTest } from "./test-env.ts"
 
 // A quarantine recovery whose timeout has ended no longer restricts its member, even before retention deletes it
 const start = Date.parse("2026-01-01T00:00:00Z"),
     deadline = start + 60000
 let now = start
-beforeEach(() => {
-    now = start
-    mock.method(Date, "now", () => now)
-    mock.timers.enable({ apis: ["setTimeout"] })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
+const test = scopedTest({
+    setup: (t) => {
+        now = start
+        t.mock.method(Date, "now", () => now)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+    },
 })
 
 const modules = Object.fromEntries([

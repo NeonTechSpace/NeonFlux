@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, mock, test } from "node:test"
+import type { TestContext } from "node:test"
 import {
     structureChanges,
     type StructureChannel,
@@ -12,6 +12,7 @@ import { STRUCTURE_APPLY_MS, STRUCTURE_INTERVAL_MS, STRUCTURE_MS, STRUCTURE_SETT
 import { structureMerge } from "../convex/structureDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),
@@ -23,22 +24,19 @@ const modules = {
     "../convex/_generated/server.js": () => import("../convex/_generated/server.js"),
 }
 const keys = ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"] as const
-const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 let now = Date.parse("2026-10-01T00:00:00Z")
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-structure-editor-secret-00000000"
-    mock.method(Date, "now", () => now)
-    mock.timers.enable({ apis: ["setTimeout"] })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_ID: "10", NEONFLUX_BOT_API_SECRET: "synthetic-structure-editor-secret-00000000" },
+    setup: (t) => {
+        currentTest = t
+        t.mock.method(Date, "now", () => now)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 
 const entry = (
@@ -351,7 +349,7 @@ test("A manager's read, closed threads and change notice run through the bot, wh
     const late = now
     await t.mutation(api.structure.request, args)
     now += STRUCTURE_MS
-    await t.finishAllScheduledFunctions(() => mock.timers.tick(STRUCTURE_MS))
+    await t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(STRUCTURE_MS))
     assert.deepEqual(
         [(await t.query(api.structure.view, args))?.state, (await t.query(api.structure.view, args))?.failure],
         ["failed", "unanswered"],
@@ -491,7 +489,7 @@ test("A claimed save the bot never confirms becomes uncertain and is recorded as
         }),
     )
     now += STRUCTURE_APPLY_MS + STRUCTURE_SETTLE_MS
-    await t.finishAllScheduledFunctions(() => mock.timers.tick(STRUCTURE_APPLY_MS + STRUCTURE_SETTLE_MS))
+    await t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(STRUCTURE_APPLY_MS + STRUCTURE_SETTLE_MS))
     const view = await t.query(api.structure.view, args)
     assert.deepEqual([view?.state, view?.failure], ["failed", "uncertain"])
     assert.deepEqual(

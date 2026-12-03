@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import type {
     ModerationActionContext,
     ModerationManageResult,
@@ -15,24 +14,21 @@ import { configurationNativeOperation } from "../convex/configurationNative.ts"
 import { applyModerationConfiguration } from "../convex/moderation.ts"
 import { cleanupRights, rightsView } from "../convex/rights.ts"
 import { readRecoveryInbox } from "../convex/recovery.ts"
+import { readTestEnv, scopedTest, setTestEnv } from "./test-env.ts"
 
-const prior = { ...process.env },
-    start = Date.parse("2026-01-01T00:00:00Z")
+const start = Date.parse("2026-01-01T00:00:00Z")
 let clock = start
-beforeEach(() => {
-    clock = start
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => clock)
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-rights-test-secret-not-a-credential"
-    delete process.env.NEONFLUX_SERVER_MODE
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"])
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+const test = scopedTest({
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        NEONFLUX_BOT_API_SECRET: "synthetic-rights-test-secret-not-a-credential",
+        NEONFLUX_SERVER_MODE: undefined,
+    },
+    setup: (t) => {
+        clock = start
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => clock)
+    },
 })
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))
@@ -78,7 +74,8 @@ function fixture() {
     const t = convexBackend(modules)
     let sequence = 1000
     const post = async <T>(path: string, body: unknown, expected = 200) => {
-        const bound = process.env.NEONFLUX_SERVER_MODE === "multi" ? (body as { serverId: string }).serverId : undefined
+        const bound =
+            readTestEnv("NEONFLUX_SERVER_MODE") === "multi" ? (body as { serverId: string }).serverId : undefined
         const response = await botCall(t, path, body, bound ? { serverId: bound } : {})
         const result = await response.json()
         assert.equal(response.status, expected, JSON.stringify(result))
@@ -556,8 +553,7 @@ test("A reversal's one read passes for its right and for nothing else", async ()
 })
 
 test("A right granted on one server is not honored on another, and evidence read from another server is refused", async () => {
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    delete process.env.NEONFLUX_SERVER_ID
+    setTestEnv({ NEONFLUX_SERVER_MODE: "multi", NEONFLUX_SERVER_ID: undefined })
     const { t, post, source } = fixture()
     await t.run(async (ctx) => {
         for (const serverId of ["10", "11"])

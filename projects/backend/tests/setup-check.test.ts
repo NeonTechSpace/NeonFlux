@@ -1,12 +1,12 @@
 import { DashboardOverviewSection } from "@neonflux/contracts/setup"
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import { tokenHash } from "../convex/dashboard.ts"
 import { SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "../convex/setupCheck.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { defaultAlertSettings } from "../convex/alertsDomain.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = {
     "../convex/setupCheck.ts": () => import("../convex/setupCheck.ts"),
@@ -16,22 +16,14 @@ const modules = {
     "../convex/_generated/server.js": () => import("../convex/_generated/server.js"),
 }
 const keys = ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"] as const
-const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 let now = Date.parse("2026-10-01T00:00:00Z")
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-setup-check-secret-000000000000"
-    mock.method(Date, "now", () => now)
-    mock.timers.enable({ apis: ["setTimeout"] })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_ID: "10", NEONFLUX_BOT_API_SECRET: "synthetic-setup-check-secret-000000000000" },
+    setup: (t) => {
+        t.mock.method(Date, "now", () => now)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+    },
 })
 const backend = () => convexBackend(modules)
 // A manager's dashboard session for server 10, as admission stores it
@@ -116,12 +108,12 @@ test("the bot can report a missing permission for every overview section, includ
     assert.deepEqual((await t.query(api.setupCheck.view, args))?.problems, problems)
 })
 
-test("a check the bot does not answer in time fails, and its late answer is dropped", async () => {
+test("a check the bot does not answer in time fails, and its late answer is dropped", async (tc) => {
     const t = backend(),
         args = await session(t)
     await t.mutation(api.setupCheck.request, args)
     now += SETUP_CHECK_MS
-    await t.finishAllScheduledFunctions(() => mock.timers.tick(SETUP_CHECK_MS))
+    await t.finishAllScheduledFunctions(() => tc.mock.timers.tick(SETUP_CHECK_MS))
     assert.equal((await t.query(api.setupCheck.view, args))?.state, "failed")
     assert.deepEqual(await (await botCall(t, "/setup/ready", { serverId: "10" })).json(), { queued: false })
     assert.deepEqual(await (await botCall(t, "/setup/record", { serverId: "10", problems: [problem] })).json(), {

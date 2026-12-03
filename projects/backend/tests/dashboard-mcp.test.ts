@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { test, beforeEach, afterEach, mock } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import {
     MCP_BLOCKED_FAMILIES,
@@ -10,6 +9,7 @@ import {
 import { cleanupMcpTokens } from "../convex/dashboardMcp.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = Object.fromEntries(
     [
@@ -34,40 +34,35 @@ const modules = Object.fromEntries(
     ]),
 )
 
-const prior = { ...process.env }
 let now = Date.parse("2026-02-01T00:00:00Z")
 const secret = "synthetic-dashboard-mcp-test-secret"
 
-beforeEach(() => {
-    now = Date.parse("2026-02-01T00:00:00Z")
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => now)
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.FLUXER_CLIENT_ID = "30"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    delete process.env.NEONFLUX_SERVER_MODE
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "20", username: "Manager", bot: false, system: false },
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
-        throw new Error(`Unexpected provider request: ${url}`)
-    })
-})
-
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"])
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+const test = scopedTest({
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_BOT_API_SECRET: secret,
+        NEONFLUX_SERVER_MODE: undefined,
+    },
+    setup: (t) => {
+        now = Date.parse("2026-02-01T00:00:00Z")
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => now)
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input)
+            if (url === "https://fluxer.app/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            if (url.endsWith("/v1/oauth2/@me"))
+                return Response.json({
+                    application: { id: "30" },
+                    scopes: ["identify", "guilds"],
+                    user: { id: "20", username: "Manager", bot: false, system: false },
+                })
+            if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+                return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
+            throw new Error(`Unexpected provider request: ${url}`)
+        })
+    },
 })
 
 const manager = {

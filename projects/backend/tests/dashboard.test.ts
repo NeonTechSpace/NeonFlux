@@ -1,10 +1,11 @@
 import { DashboardOverviewSection } from "@neonflux/contracts/setup"
 import assert from "node:assert/strict"
-import { test, beforeEach, afterEach, mock } from "node:test"
+import type { TestContext } from "node:test"
 import { ConvexError } from "convex/values"
 import { api, internal } from "../convex/_generated/api.js"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { cleanupDashboardSessions } from "../convex/dashboard.ts"
 import { RETENTION_PASSES } from "../convex/retention.ts"
@@ -25,58 +26,61 @@ const modules = {
     "../convex/_generated/api.js": () => import("../convex/_generated/api.js"),
     "../convex/_generated/server.js": () => import("../convex/_generated/server.js"),
 }
-const prior = { ...process.env }
+type FetchHandler = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 let permission = "32",
     userId = "20",
     clientId = "30"
-beforeEach(() => {
-    mock.timers.enable({ apis: ["setTimeout"] })
-    permission = "32"
-    userId = "20"
-    clientId = "30"
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.FLUXER_CLIENT_ID = "30"
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-dashboard-test-secret-000000000"
-    delete process.env.NEONFLUX_SERVER_MODE
-    delete process.env.NEONFLUX_SESSION_ENCRYPTION_KEY
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: { id: userId, username: "Test member", bot: false, system: false },
-            })
-        if (url.endsWith("/v1/guilds/10"))
-            return Response.json({
-                id: "10",
-                owner_id: "99",
-                channels: [{ id: "50", guild_id: "10", name: "general", type: 0 }],
-                roles: [{ id: "40", name: "Member", position: 1, hoist: true, hoist_position: 7 }],
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([
-                { id: "10", name: "Test server", icon: "a_icon1", owner_id: "99", permissions: permission },
-            ])
-        throw new Error("Unexpected synthetic provider route")
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of [
+const defaultFetch: FetchHandler = async (input, init) => {
+    const url = String(input)
+    if (url === "https://fluxer.app/.well-known/fluxer")
+        return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
+    if (url.endsWith("/v1/oauth2/@me"))
+        return Response.json({
+            application: { id: clientId },
+            scopes: ["identify", "guilds"],
+            user: { id: userId, username: "Test member", bot: false, system: false },
+        })
+    if (url.endsWith("/v1/guilds/10"))
+        return Response.json({
+            id: "10",
+            owner_id: "99",
+            channels: [{ id: "50", guild_id: "10", name: "general", type: 0 }],
+            roles: [{ id: "40", name: "Member", position: 1, hoist: true, hoist_position: 7 }],
+        })
+    if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+        return Response.json([
+            { id: "10", name: "Test server", icon: "a_icon1", owner_id: "99", permissions: permission },
+        ])
+    throw new Error("Unexpected synthetic provider route")
+}
+let activeFetch: FetchHandler = defaultFetch
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: [
         "NEONFLUX_SERVER_ID",
         "NEONFLUX_SERVER_MODE",
         "NEONFLUX_BOT_API_SECRET",
         "FLUXER_CLIENT_ID",
         "NEONFLUX_SESSION_ENCRYPTION_KEY",
-    ]) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+    ],
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_BOT_API_SECRET: "synthetic-dashboard-test-secret-000000000",
+    },
+    setup: (t) => {
+        currentTest = t
+        activeFetch = defaultFetch
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        permission = "32"
+        userId = "20"
+        clientId = "30"
+        t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => activeFetch(input, init))
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 const backend = () => convexBackend(modules)
 const installation = (t: ReturnType<typeof backend>, operation: "join" | "leave", serverId: string) =>
@@ -390,7 +394,7 @@ const cleanup = (t: ReturnType<typeof backend>) => t.run((ctx) => cleanupDashboa
 // The clock the backend reads, which a test moves forward
 function sessionClock() {
     const clock = { now: 1_800_000_000_000 }
-    mock.method(Date, "now", () => clock.now)
+    currentTest!.mock.method(Date, "now", () => clock.now)
     return Object.assign(clock, { start: clock.now })
 }
 test("A tab that returns after its read access ran out regains it with a Fluxer check", async () => {
@@ -461,9 +465,9 @@ test("Daily use keeps a session for 90 days from sign-in and no longer", async (
     await cleanup(t)
     assert.deepEqual(await sessionRows(t), [])
 })
-test("A sixth sign-in signs out the least recently used session instead of refusing", async () => {
+test("A sixth sign-in signs out the least recently used session instead of refusing", async (tc) => {
     let now = 1_800_000_000_000
-    mock.method(Date, "now", () => now)
+    tc.mock.method(Date, "now", () => now)
     const t = backend(),
         sessions = []
     for (let index = 0; index < 5; index++) {
@@ -491,7 +495,7 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
         "synthetic-rotated-token": "20",
         "synthetic-foreign-token": "21",
     }
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    activeFetch = async (input, init) => {
         const url = String(input)
         if (url === "https://fluxer.app/.well-known/fluxer")
             return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
@@ -506,7 +510,7 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
         if (url.endsWith("/v1/users/@me/guilds?limit=100"))
             return Response.json([{ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }])
         throw new Error("Unexpected synthetic provider route")
-    })
+    }
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
         token = () => t.run(async (ctx) => (await ctx.db.query("dashboardSessionSecrets").first())?.accessToken),
@@ -1073,8 +1077,7 @@ test("Custom responses match and render arguments with the current shared prefix
     if (evaluated.send) assert.deepEqual(evaluated.reply, { type: "text", text: "Hi friends" })
 })
 test("Hosted discovery redirects are bounded and never forward bearer credentials", async () => {
-    const originalFetch = globalThis.fetch
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    activeFetch = async (input, init) => {
         if (String(input) === "https://fluxer.app/.well-known/fluxer") {
             assert.equal(new Headers(init?.headers).has("Authorization"), false)
             return new Response(null, {
@@ -1088,8 +1091,8 @@ test("Hosted discovery redirects are bounded and never forward bearer credential
             return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
         }
         assert.equal(init?.redirect, "error")
-        return originalFetch(input, init)
-    })
+        return defaultFetch(input, init)
+    }
     assert.equal(
         (await backend().action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })).servers[0]!.id,
         "10",
@@ -1291,7 +1294,7 @@ test("Unknown dashboard delivery expires as uncertain and remains owned without 
             dashboardContext: context,
         },
     })
-    mock.method(Date, "now", () => grant!.dispatchExpiresAt + 10000)
+    currentTest!.mock.method(Date, "now", () => grant!.dispatchExpiresAt + 10000)
     const completed = await t.mutation(internal.dashboardMessages.complete, {
         request: { serverId: "10", jobId: queued.jobId },
     })
@@ -1305,18 +1308,15 @@ test("Unknown dashboard delivery expires as uncertain and remains owned without 
     assert.equal((await t.run((ctx) => ctx.db.query("publishingAttempts").collect()))[0]!.unresolved, true)
 })
 test("Multi-server sessions report their mode and only well-formed server icons, without storing icons", async () => {
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    const providerFetch = globalThis.fetch
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    activeFetch = async (input, init) =>
         String(input).endsWith("/v1/users/@me/guilds?limit=100")
             ? Response.json([
                   { id: "10", name: "Test server", icon: "../escape", owner_id: "99", permissions: "32" },
                   { id: "12", name: "Second server", icon: "b2", owner_id: "20", permissions: "0" },
                   { id: "13", name: "Unlisted", icon: null, owner_id: "20" },
               ])
-            : providerFetch(input, init),
-    )
+            : defaultFetch(input, init)
     const t = backend()
     for (const serverId of ["10", "12"]) assert.equal((await installation(t, "join", serverId)).status, 200)
     const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
@@ -1335,10 +1335,8 @@ test("Multi-server sessions report their mode and only well-formed server icons,
     ])
 })
 test("Multi-server dashboards list installed servers the user manages and drop removed servers", async () => {
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    const providerFetch = globalThis.fetch
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    activeFetch = async (input, init) =>
         String(input).endsWith("/v1/users/@me/guilds?limit=100")
             ? Response.json([
                   { id: "10", name: "Managed", icon: null, owner_id: "99", permissions: "32" },
@@ -1346,8 +1344,7 @@ test("Multi-server dashboards list installed servers the user manages and drop r
                   { id: "13", name: "Not installed", icon: null, owner_id: "20" },
                   { id: "14", name: "Member only", icon: null, owner_id: "99", permissions: "0" },
               ])
-            : providerFetch(input, init),
-    )
+            : defaultFetch(input, init)
     const t = backend()
     for (const serverId of ["10", "12", "14"]) assert.equal((await installation(t, "join", serverId)).status, 200)
     const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
@@ -1379,9 +1376,9 @@ test("Multi-server dashboards list installed servers the user manages and drop r
     assert.equal((await t.query(api.dashboardViews.general, args)).serverId, "12")
 })
 // Every dashboard query reads the session row, so a write to it reruns all of the session's live queries
-test("Renewals leave the session row alone until access changes or read access has run down by a minute", async () => {
+test("Renewals leave the session row alone until access changes or read access has run down by a minute", async (tc) => {
     let now = 1_800_000_000_000
-    mock.method(Date, "now", () => now)
+    tc.mock.method(Date, "now", () => now)
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
     const row = async () => (await t.run((ctx) => ctx.db.query("dashboardSessions").collect()))[0]!
@@ -1697,8 +1694,8 @@ test("a rules panel that holds back role grants needs setup while verification i
 })
 
 test("Discovery pins the provider API to https://api.fluxer.app and never sends tokens to rejected hosts or redirects", async () => {
-    let fetchHandler: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-    mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => fetchHandler(input, init))
+    let fetchHandler: FetchHandler
+    activeFetch = (input, init) => fetchHandler(input, init)
     const t = backend()
     const badEndpoints = [
         "http://api.fluxer.app",
@@ -1766,17 +1763,14 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
     const keyB = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
     const secretRows = (t: ReturnType<typeof backend>) =>
         t.run((ctx) => ctx.db.query("dashboardSessionSecrets").collect())
-    const providerFetch = globalThis.fetch
-    let customFetch: ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) | undefined
-    mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) =>
-        customFetch ? customFetch(input, init) : providerFetch(input, init),
-    )
+    let customFetch: FetchHandler | undefined
+    activeFetch = (input, init) => (customFetch ? customFetch(input, init) : defaultFetch(input, init))
     const t = backend()
 
     // Missing or malformed encryption key fails closed with 503
-    delete process.env.NEONFLUX_SESSION_ENCRYPTION_KEY
+    setTestEnv({ NEONFLUX_SESSION_ENCRYPTION_KEY: undefined })
     await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
-    process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = "not-64-hex-chars"
+    setTestEnv({ NEONFLUX_SESSION_ENCRYPTION_KEY: "not-64-hex-chars" })
     await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
 
     // A legacy plaintext row left on dashboardSessions migrates into encrypted dashboardSessionSecrets on read
@@ -1797,7 +1791,7 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
             lifetimeAt: Date.now() + 86_400_000,
         })
     })
-    process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = keyA
+    setTestEnv({ NEONFLUX_SESSION_ENCRYPTION_KEY: keyA })
     const migrated = await t.action(api.dashboard.refresh, { sessionToken: legacyToken })
     assert.equal(migrated.user.id, "20")
     assert.equal((await sessionRows(t))[0]!.accessToken, undefined)
@@ -1882,13 +1876,13 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: second.sessionToken }), status(401))
 
     // Wrong key fails with 401
-    process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = keyB
+    setTestEnv({ NEONFLUX_SESSION_ENCRYPTION_KEY: keyB })
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.sessionToken }), status(401))
 
     // Missing key or malformed key fails closed with 503 on refresh too
-    delete process.env.NEONFLUX_SESSION_ENCRYPTION_KEY
+    setTestEnv({ NEONFLUX_SESSION_ENCRYPTION_KEY: undefined })
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.sessionToken }), status(503))
-    process.env.NEONFLUX_SESSION_ENCRYPTION_KEY = "not-64-hex-chars"
+    setTestEnv({ NEONFLUX_SESSION_ENCRYPTION_KEY: "not-64-hex-chars" })
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.sessionToken }), status(503))
 })
 

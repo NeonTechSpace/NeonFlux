@@ -1,28 +1,24 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import type { TicketActionGrant, TicketActor, TicketChannelSnapshot, TicketContext } from "@neonflux/contracts/tickets"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { cleanupTickets, scheduleTicketPurges } from "../convex/ticketLifecycle.ts"
+import { scopedTest } from "./test-env.ts"
 // SendMessages, CreatePublicThreads, CreatePrivateThreads and SendMessagesInThreads
 const TICKET_CLOSE_PERMISSIONS = 2048n | (1n << 35n) | (1n << 36n) | (1n << 38n)
 
 const secret = "synthetic-tickets-secret-not-a-credential-0000"
-const oldServer = process.env.NEONFLUX_SERVER_ID,
-    oldSecret = process.env.NEONFLUX_BOT_API_SECRET
 let drainScheduled: (() => Promise<void>) | undefined
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    drainScheduled = undefined
-})
-afterEach(async () => {
-    await drainScheduled?.()
-    if (oldServer === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = oldServer
-    if (oldSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = oldSecret
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "1", NEONFLUX_BOT_API_SECRET: secret },
+    setup: () => {
+        drainScheduled = undefined
+    },
+    teardown: async () => {
+        await drainScheduled?.()
+    },
 })
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),

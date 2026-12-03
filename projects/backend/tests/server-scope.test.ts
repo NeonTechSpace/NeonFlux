@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, test } from "node:test"
 import { ConvexError } from "convex/values"
 import schema from "../convex/schema.ts"
 import { internal } from "../convex/_generated/api.js"
@@ -10,24 +9,16 @@ import { botCall } from "./bot-service.ts"
 import { requireOrigin } from "../convex/serverScope.ts"
 import { parseServerScope } from "@neonflux/contracts/service"
 import { backupExclusions } from "@neonflux/contracts/backup"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-multiserver-backend-secret-0000000000"
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET", "NEONFLUX_WEBSITE_URL"] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_MODE: "multi", NEONFLUX_BOT_API_SECRET: secret },
 })
 const configureServer = (serverId: string) => {
-    delete process.env.NEONFLUX_SERVER_MODE
-    process.env.NEONFLUX_SERVER_ID = serverId
+    setTestEnv({ NEONFLUX_SERVER_MODE: undefined, NEONFLUX_SERVER_ID: serverId })
 }
 
 const modules = {
@@ -114,7 +105,7 @@ test("Authenticated scope discovery names the mode, the single server only in si
     assert.equal(response.status, 200)
     assert.deepEqual(await response.json(), { scope: { mode: "multi" }, websiteUrl: null })
     configureServer("10")
-    process.env.NEONFLUX_WEBSITE_URL = " https://dashboard.synthetic.example "
+    setTestEnv({ NEONFLUX_WEBSITE_URL: " https://dashboard.synthetic.example " })
     assert.deepEqual(await (await botCall(t, "/service/scope", {})).json(), {
         scope: { mode: "single", serverIds: ["10"] },
         websiteUrl: "https://dashboard.synthetic.example",
@@ -131,13 +122,13 @@ test("Invalid scope or website settings answer 503 and log the variable to fix w
         ["NEONFLUX_WEBSITE_URL", "http://dashboard.synthetic.example/private-path"],
         ["NEONFLUX_SERVER_MODE", "synthetic-private-mode"],
     ] as const) {
-        process.env[name] = value
+        setTestEnv({ [name]: value })
         const response = await botCall(t, "/service/scope", {})
         assert.equal(response.status, 503)
         assert.deepEqual(await response.json(), { error: "Backend not configured" })
         assert.match(logged.at(-1)!, new RegExp(name))
         assert.ok(!logged.at(-1)!.includes(value))
-        delete process.env[name]
+        setTestEnv({ [name]: undefined })
     }
 })
 

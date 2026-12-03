@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import { parseUsageBudget, USAGE_DEFAULT_WARNING_SHARE } from "../convex/usage.ts"
 import type { ServiceUsage } from "@neonflux/contracts/service"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-usage-secret-not-a-credential-000000"
 const keys = [
@@ -13,17 +14,9 @@ const keys = [
     "NEONFLUX_MONTHLY_CALL_BUDGET",
     "NEONFLUX_BUDGET_WARNING_SHARE",
 ] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_MODE: "multi", NEONFLUX_BOT_API_SECRET: secret },
 })
 
 const modules = {
@@ -69,7 +62,7 @@ test("without a budget the guard stays normal while reports still add up", async
 })
 
 test("the guard warns once a month at the warning share, pauses at 90 percent and starts over in the next UTC month", async (tc) => {
-    process.env.NEONFLUX_MONTHLY_CALL_BUDGET = "1000"
+    setTestEnv({ NEONFLUX_MONTHLY_CALL_BUDGET: "1000" })
     const { report, set } = fixture(tc, "2026-10-31T23:00:00Z")
     assert.equal((await report(649)).body.state, "normal")
     assert.deepEqual((await report(1)).body, {
@@ -94,7 +87,7 @@ test("the guard warns once a month at the warning share, pauses at 90 percent an
         warn: false,
     })
     // Raising the budget resumes optional work at the next report
-    process.env.NEONFLUX_MONTHLY_CALL_BUDGET = "2000"
+    setTestEnv({ NEONFLUX_MONTHLY_CALL_BUDGET: "2000" })
     assert.deepEqual((await report(0)).body, {
         month: "2026-10",
         calls: 900,
@@ -103,8 +96,7 @@ test("the guard warns once a month at the warning share, pauses at 90 percent an
         warn: false,
     })
     set("2026-11-01T00:00:00Z")
-    process.env.NEONFLUX_MONTHLY_CALL_BUDGET = "100"
-    process.env.NEONFLUX_BUDGET_WARNING_SHARE = "0.6"
+    setTestEnv({ NEONFLUX_MONTHLY_CALL_BUDGET: "100", NEONFLUX_BUDGET_WARNING_SHARE: "0.6" })
     // A report that jumps straight past the pause share still carries the month's one warning
     assert.deepEqual((await report(95)).body, { month: "2026-11", calls: 95, budget: 100, state: "paused", warn: true })
 })
@@ -117,7 +109,7 @@ test("reports need the bot key and a whole count, and a malformed budget answers
     tc.mock.method(console, "error", (message: unknown) => {
         logged.push(String(message))
     })
-    process.env.NEONFLUX_MONTHLY_CALL_BUDGET = "1e6"
+    setTestEnv({ NEONFLUX_MONTHLY_CALL_BUDGET: "1e6" })
     const response = await report(1)
     assert.equal(response.status, 503)
     assert.equal((response.body as unknown as { code?: string }).code, "USAGE_BUDGET_INVALID")

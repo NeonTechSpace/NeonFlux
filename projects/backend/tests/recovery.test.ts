@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import { tokenHash } from "../convex/dashboard.ts"
 import { RecoverySource } from "@neonflux/contracts/setup"
@@ -8,6 +7,7 @@ import type { RecoveryInbox } from "../dashboard-contracts.js"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { insertDocument } from "./schema-documents.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = {
     "../convex/recovery.ts": () => import("../convex/recovery.ts"),
@@ -17,21 +17,14 @@ const modules = {
     "../convex/_generated/server.js": () => import("../convex/_generated/server.js"),
 }
 const keys = ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"] as const
-const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const now = Date.parse("2026-10-01T00:00:00Z"),
     hour = 3600000
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-recovery-secret-0000000000000000"
-    mock.method(Date, "now", () => now)
-})
-afterEach(() => {
-    mock.restoreAll()
-    for (const key of keys) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_ID: "10", NEONFLUX_BOT_API_SECRET: "synthetic-recovery-secret-0000000000000000" },
+    setup: (t) => {
+        t.mock.method(Date, "now", () => now)
+    },
 })
 const backend = () => convexBackend(modules)
 

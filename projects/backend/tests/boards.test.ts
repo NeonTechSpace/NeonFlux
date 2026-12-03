@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
+import type { TestContext } from "node:test"
 import { boardSourceId, type BoardCard } from "@neonflux/contracts/boards"
 import { renderBoardCard, withBoardCount } from "../convex/boardsDomain.ts"
 import { cleanupBoards } from "../convex/boardsStore.ts"
@@ -10,10 +10,10 @@ import { defaultSettings } from "../convex/moderationDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { insertDocument } from "./schema-documents.ts"
+import { scopedTest } from "./test-env.ts"
 
 const keys = ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"] as const
-const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]])),
-    start = Date.parse("2026-10-01T12:00:00Z"),
+const start = Date.parse("2026-10-01T12:00:00Z"),
     MINUTE = 60000,
     DAY = 86400000,
     SOURCE = "60",
@@ -27,22 +27,22 @@ const modules = Object.fromEntries([
     ["../convex/_generated/server.js", () => import("../convex/_generated/server.js")],
 ])
 let clock = start
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    Object.assign(process.env, {
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: keys,
+    env: {
         NEONFLUX_SERVER_ID: "10",
         NEONFLUX_BOT_API_SECRET: "synthetic-boards-service-secret-000000000000000",
-    })
-    clock = start
-    mock.method(Date, "now", () => clock)
-    mock.timers.enable({ apis: ["setTimeout"] })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys)
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+    },
+    setup: (t) => {
+        currentTest = t
+        clock = start
+        t.mock.method(Date, "now", () => clock)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 const actor = {
     originServerId: "10",
@@ -477,7 +477,7 @@ test("A withdrawn post is queued for removal and takes its text with it", async 
 /** Runs what a mutation scheduled to run at once */
 const scheduled = async (f: ReturnType<typeof fixture>) => {
     for (let round = 0; round < 4; round++) {
-        mock.timers.tick(0)
+        currentTest!.mock.timers.tick(0)
         await f.t.finishInProgressScheduledFunctions()
         await new Promise((done) => setImmediate(done))
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
+import type { TestContext } from "node:test"
 import { ConvexError } from "convex/values"
 import { api, internal } from "../convex/_generated/api.js"
 import {
@@ -17,6 +17,7 @@ import type { RolesGrant } from "@neonflux/contracts/roles"
 import type { ModerationActor, RolesMemberContext, RolesRoleSnapshot } from "@neonflux/contracts/shared"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))
@@ -27,50 +28,50 @@ const modules = Object.fromEntries([
 ])
 const secret = "synthetic-rolepicker-secret-not-a-credential-0000"
 const scopeKeys = ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"] as const
-const prior = Object.fromEntries(scopeKeys.map((key) => [key, process.env[key]]))
 const MINUTE = 60000
 let now = 0,
     guilds: Array<Record<string, unknown>> = [],
     providerUrls: string[] = []
-beforeEach(() => {
-    providerUrls = []
-    now = 1700000000000
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => now)
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    process.env.FLUXER_CLIENT_ID = "30"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    guilds = [
-        { id: "10", name: "Member server", icon: null, owner_id: "99", permissions: "0" },
-        { id: "11", name: "Picker off", icon: null, owner_id: "99", permissions: "0" },
-        { id: "12", name: "Not installed", icon: null, owner_id: "99", permissions: "0" },
-        { id: "13", name: "Managed", icon: null, owner_id: "99", permissions: "32" },
-    ]
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        providerUrls.push(url)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "20", username: "Synthetic member" },
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100")) return Response.json(guilds)
-        // Member role picker reads never send the member's token to a guild route
-        throw new Error("Unexpected synthetic provider route")
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of scopeKeys) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: scopeKeys,
+    env: {
+        NEONFLUX_SERVER_MODE: "multi",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_BOT_API_SECRET: secret,
+    },
+    setup: (t) => {
+        currentTest = t
+        providerUrls = []
+        now = 1700000000000
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => now)
+        guilds = [
+            { id: "10", name: "Member server", icon: null, owner_id: "99", permissions: "0" },
+            { id: "11", name: "Picker off", icon: null, owner_id: "99", permissions: "0" },
+            { id: "12", name: "Not installed", icon: null, owner_id: "99", permissions: "0" },
+            { id: "13", name: "Managed", icon: null, owner_id: "99", permissions: "32" },
+        ]
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input)
+            providerUrls.push(url)
+            if (url === "https://fluxer.app/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
+            if (url.endsWith("/v1/oauth2/@me"))
+                return Response.json({
+                    application: { id: "30" },
+                    scopes: ["identify", "guilds"],
+                    user: { id: "20", username: "Synthetic member" },
+                })
+            if (url.endsWith("/v1/users/@me/guilds?limit=100")) return Response.json(guilds)
+            // Member role picker reads never send the member's token to a guild route
+            throw new Error("Unexpected synthetic provider route")
+        })
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 
 const owner = (serverId = "10"): ModerationActor => ({
@@ -724,7 +725,7 @@ test("Lookups store role IDs and menu role names for ten minutes, and requests k
         await f.t.action(api.dashboard.refresh, { sessionToken })
     }
     assert.equal((await f.view(sessionToken)).snapshot, null)
-    await f.t.finishAllScheduledFunctions(() => mock.timers.tick(MINUTE))
+    await f.t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(MINUTE))
     assert.deepEqual(await f.t.run((ctx) => ctx.db.query("rolePickerSnapshots").collect()), [])
     const job = (await f.t.run((ctx) => ctx.db.query("dashboardConfigurationJobs").collect()))[0]!
     assert.deepEqual(Object.keys(job).sort(), [
@@ -752,7 +753,7 @@ test("Lookups store role IDs and menu role names for ten minutes, and requests k
     now += 2 * MINUTE
     // An expired request wakes nothing, as the bot's ready route would skip it
     assert.deepEqual([await f.dueDashboard(), (await f.http("/rolepicker/ready", {})).jobs], [[], []])
-    await f.t.finishAllScheduledFunctions(() => mock.timers.tick(MINUTE))
+    await f.t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(MINUTE))
     const expired = (await f.t.run((ctx) => ctx.db.get(late.jobId as never))) as { state: string; error: string }
     assert.deepEqual(
         [expired.state, expired.error],

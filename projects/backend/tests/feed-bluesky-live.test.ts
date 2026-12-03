@@ -2,11 +2,12 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { blueskyConnection } from "../convex/feedBluesky.ts"
 import { renderFeedPost, feedAuthorName, feedProfileUrl, planFeedRead } from "../convex/feedDomain.ts"
+import { readTestEnv } from "./test-env.ts"
 
 // Reads the real public Bluesky API, so it runs only when asked: NEONFLUX_FEED_LIVE=1 node --test tests/feed-bluesky-live.test.ts
 // NEONFLUX_FEED_HANDLE picks another account than Bluesky's own. The aggregate check skips it and needs no network
-const live = process.env.NEONFLUX_FEED_LIVE === "1"
-const handle = process.env.NEONFLUX_FEED_HANDLE ?? "bsky.app"
+const live = readTestEnv("NEONFLUX_FEED_LIVE") === "1"
+const handle = readTestEnv("NEONFLUX_FEED_HANDLE") ?? "bsky.app"
 
 test(
     "A real Bluesky handle resolves, its feed reads, selection runs and one post renders",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
-import { test, beforeEach, afterEach, mock } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import { convexBackend } from "./convex-backend.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = {
     "../convex/dashboard.ts": () => import("../convex/dashboard.ts"),
@@ -9,44 +9,39 @@ const modules = {
     "../convex/_generated/api.js": () => import("../convex/_generated/api.js"),
     "../convex/_generated/server.js": () => import("../convex/_generated/server.js"),
 }
-const prior = { ...process.env }
 const DAY = 86400000
 // 2026-10-09T15:30:00Z
 const now = Date.UTC(2026, 9, 9, 15, 30),
     today = Date.UTC(2026, 9, 9)
 let permission = "32"
-beforeEach(() => {
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => now)
-    permission = "32"
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.FLUXER_CLIENT_ID = "30"
-    delete process.env.NEONFLUX_SERVER_MODE
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "20", username: "Test member", bot: false, system: false },
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([
-                { id: "10", name: "Test server", icon: null, owner_id: "99", permissions: permission },
-            ])
-        throw new Error("Unexpected synthetic provider route")
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "FLUXER_CLIENT_ID"]) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+const test = scopedTest({
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_SERVER_MODE: undefined,
+    },
+    setup: (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => now)
+        permission = "32"
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input)
+            if (url === "https://fluxer.app/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
+            if (url.endsWith("/v1/oauth2/@me"))
+                return Response.json({
+                    application: { id: "30" },
+                    scopes: ["identify", "guilds"],
+                    user: { id: "20", username: "Test member", bot: false, system: false },
+                })
+            if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+                return Response.json([
+                    { id: "10", name: "Test server", icon: null, owner_id: "99", permissions: permission },
+                ])
+            throw new Error("Unexpected synthetic provider route")
+        })
+    },
 })
 const backend = () => convexBackend(modules)
 

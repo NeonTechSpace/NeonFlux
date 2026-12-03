@@ -1,26 +1,23 @@
 import assert from "node:assert/strict"
-import { beforeEach, afterEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import { cleanupGreetings } from "../convex/greetingLifecycle.ts"
 import { retentionPass } from "../convex/retentionStore.ts"
 import type { GreetingsGrant, GreetingsMemberContext } from "@neonflux/contracts/greetings"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { renderGreeting } from "../convex/greetingsDomain.ts"
-const secret = "synthetic-greetings-secret-not-a-credential-0000",
-    oldServer = process.env.NEONFLUX_SERVER_ID,
-    oldSecret = process.env.NEONFLUX_BOT_API_SECRET
+import { scopedTest } from "./test-env.ts"
+
+const secret = "synthetic-greetings-secret-not-a-credential-0000"
 let drainScheduled: (() => Promise<void>) | undefined
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    drainScheduled = undefined
-})
-afterEach(async () => {
-    await drainScheduled?.()
-    if (oldServer === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = oldServer
-    if (oldSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = oldSecret
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "1", NEONFLUX_BOT_API_SECRET: secret },
+    setup: () => {
+        drainScheduled = undefined
+    },
+    teardown: async () => {
+        await drainScheduled?.()
+    },
 })
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),

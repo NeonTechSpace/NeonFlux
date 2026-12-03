@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
+import type { TestContext } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import { blueskyFeedAnswer, blueskyItemPosted } from "../convex/feedBluesky.ts"
 import {
@@ -20,6 +20,7 @@ import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { insertDocument } from "./schema-documents.ts"
 import { MEMBER_DATA_EXEMPT } from "../convex/memberData.ts"
+import { readTestEnv, scopedTest, setTestEnv } from "./test-env.ts"
 
 const keys = [
     "NEONFLUX_SERVER_ID",
@@ -30,8 +31,7 @@ const keys = [
     "NEONFLUX_FEED_SOURCE_LIMIT",
     "NEONFLUX_MONTHLY_CALL_BUDGET",
 ] as const
-const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]])),
-    start = Date.parse("2026-10-01T12:00:00Z"),
+const start = Date.parse("2026-10-01T12:00:00Z"),
     MINUTE = 60000,
     HOUR = 60 * MINUTE,
     DID = "did:plc:syntheticaaaaaaaaaaaaaaa",
@@ -71,36 +71,36 @@ const entry = (n: number, fields: Record<string, unknown> = {}, publishedAt = cl
 const posts = (...list: unknown[]) => {
     feed = () => Response.json({ feed: list })
 }
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    Object.assign(process.env, {
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: keys,
+    env: {
         NEONFLUX_SERVER_ID: "10",
         NEONFLUX_BOT_API_SECRET: "synthetic-feed-service-secret-0000000000000000",
-    })
-    clock = start
-    requests = []
-    profile = () => Response.json({ did: DID, handle: HANDLE, displayName: "Synthetic News" })
-    feed = () => Response.json({ feed: [] })
-    timeline = () => Response.json({ meta: { result_count: 0 } })
-    user = () => Response.json({ data: { id: X_ID, username: "synthetic", name: "Synthetic" } })
-    mock.method(Date, "now", () => clock)
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-        const url = String(input)
-        requests.push(url)
-        if (url.includes("app.bsky.actor.getProfile")) return typeof profile === "function" ? profile() : profile
-        if (url.includes("app.bsky.feed.getAuthorFeed")) return feed()
-        if (url.includes("/tweets")) return timeline()
-        if (url.startsWith("https://api.x.com/2/users/")) return user()
-        throw new Error(`Unexpected request ${url}`)
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys)
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+    },
+    setup: (t) => {
+        currentTest = t
+        clock = start
+        requests = []
+        profile = () => Response.json({ did: DID, handle: HANDLE, displayName: "Synthetic News" })
+        feed = () => Response.json({ feed: [] })
+        timeline = () => Response.json({ meta: { result_count: 0 } })
+        user = () => Response.json({ data: { id: X_ID, username: "synthetic", name: "Synthetic" } })
+        t.mock.method(Date, "now", () => clock)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input)
+            requests.push(url)
+            if (url.includes("app.bsky.actor.getProfile")) return typeof profile === "function" ? profile() : profile
+            if (url.includes("app.bsky.feed.getAuthorFeed")) return feed()
+            if (url.includes("/tweets")) return timeline()
+            if (url.startsWith("https://api.x.com/2/users/")) return user()
+            throw new Error(`Unexpected request ${url}`)
+        })
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 const actor = {
     originServerId: "10",
@@ -132,20 +132,20 @@ function fixture() {
                 operation,
             },
             expected,
-            process.env.NEONFLUX_SERVER_MODE === "multi" ? serverId : undefined,
+            readTestEnv("NEONFLUX_SERVER_MODE") === "multi" ? serverId : undefined,
         )
     const query = () => call("/feed/query", { serverId: "10" })
     // Runs what is due at the current time, including what those runs schedule at once
     const settle = async () => {
         for (let round = 0; round < 8; round++) {
-            mock.timers.tick(0)
+            currentTest!.mock.timers.tick(0)
             await t.finishInProgressScheduledFunctions()
             await new Promise((resolve) => setImmediate(resolve))
         }
     }
     const advance = async (ms: number) => {
         clock += ms
-        mock.timers.tick(ms)
+        currentTest!.mock.timers.tick(ms)
         await settle()
     }
     const rows = () => t.run((ctx) => ctx.db.query("feedDeliveries").collect())
@@ -258,8 +258,7 @@ test("A burst after an outage posts only the newest five", async () => {
 })
 test("A second server gets only posts newer than its own follow, from the one shared source", async () => {
     const f = await following()
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     await f.t.run(async (ctx) => {
         for (const serverId of ["10", "11"])
             await ctx.db.insert("serverInstallations", { serverId, status: "active", joinedAt: start })
@@ -334,10 +333,10 @@ test("A 429 waits at least as long as the service asks, and stops the tick's oth
     await f.advance(6 * HOUR)
     assert.equal(requests.length, seen)
 })
-test("A shape change shows at once in status and recovery, logs a warning naming no content and moves nothing", async () => {
+test("A shape change shows at once in status and recovery, logs a warning naming no content and moves nothing", async (tc) => {
     const f = await following()
     const warnings: string[] = []
-    mock.method(console, "warn", (message: string) => warnings.push(message))
+    tc.mock.method(console, "warn", (message: string) => warnings.push(message))
     posts({ post: { uri: 5 } })
     await f.advance(POLL)
     const row = await f.source()
@@ -433,13 +432,13 @@ test("Following an account another server follows under an old handle merges int
 })
 test("While the bill guard pauses optional work polling waits, and resumes afterwards", async () => {
     const f = await following()
-    process.env.NEONFLUX_MONTHLY_CALL_BUDGET = "100"
+    setTestEnv({ NEONFLUX_MONTHLY_CALL_BUDGET: "100" })
     await f.t.run((ctx) => ctx.db.insert("usageMonths", { month: "2026-10", calls: 95, warned: true }))
     const seen = requests.length
     await f.advance(POLL)
     await f.advance(3 * HOUR)
     assert.equal(requests.length, seen)
-    delete process.env.NEONFLUX_MONTHLY_CALL_BUDGET
+    setTestEnv({ NEONFLUX_MONTHLY_CALL_BUDGET: undefined })
     await f.advance(HOUR)
     assert.ok(requests.length > seen)
 })
@@ -449,8 +448,7 @@ test("X refuses an add without a key, and its monthly cap pauses X polling, show
         f.manage({ type: "add", provider: "x", accountId: "pending:synthetic", channelId: "51" }, expected)
     await addX(503)
     assert.equal((await f.query()).xConfigured, false)
-    process.env.NEONFLUX_X_BEARER_TOKEN = "synthetic-x-token"
-    process.env.NEONFLUX_X_MONTHLY_POST_READS = "14"
+    setTestEnv({ NEONFLUX_X_BEARER_TOKEN: "synthetic-x-token", NEONFLUX_X_MONTHLY_POST_READS: "14" })
     await addX()
     await f.advance(MINUTE)
     assert.equal((await f.source(X_ID, "x"))?.handle, "synthetic")
@@ -478,7 +476,7 @@ test("X refuses an add without a key, and its monthly cap pauses X polling, show
 })
 test("X polling baselines on its first post, sends since_id afterwards and counts what it reads", async () => {
     const f = fixture()
-    process.env.NEONFLUX_X_BEARER_TOKEN = "synthetic-x-token"
+    setTestEnv({ NEONFLUX_X_BEARER_TOKEN: "synthetic-x-token" })
     await f.manage({ type: "add", provider: "x", accountId: "pending:synthetic", channelId: "51" })
     await f.settle()
     const tweet = (id: string) => ({
@@ -503,7 +501,7 @@ test("X polling baselines on its first post, sends since_id afterwards and count
 })
 test("The deployment's source limit refuses a new account and leaves following one fine", async () => {
     const f = await following()
-    process.env.NEONFLUX_FEED_SOURCE_LIMIT = "1"
+    setTestEnv({ NEONFLUX_FEED_SOURCE_LIMIT: "1" })
     await f.add({ accountId: "pending:second.example.test" }, 507)
     await f.add({ channelId: "52" })
     assert.equal((await f.t.run((ctx) => ctx.db.query("feedSources").collect())).length, 1)
@@ -608,8 +606,7 @@ test("A chain whose scheduled tick was lost restarts from the retention pass, an
 
 test("A source no server wants is not read, forgets its newest post, and comes back with a first read that posts nothing", async () => {
     const f = await following()
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     await f.t.run(async (ctx) => {
         await ctx.db.insert("serverInstallations", { serverId: "10", status: "removed", joinedAt: start })
     })
@@ -644,8 +641,7 @@ test("A follow that is off stops the reads of a source only it wanted", async ()
 })
 test("A long list of follows nobody receives spends no reads, whether they are off or on removed servers", async () => {
     const f = await following()
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     const follows = (enabled: boolean) =>
         f.t.run(async (ctx) => {
             const own = await ctx.db.query("feedSubscriptions").first()
@@ -684,8 +680,7 @@ test("A long list of follows nobody receives spends no reads, whether they are o
 })
 test("A served server past the first 100 removed ones still gets its posts read", async () => {
     const f = await following()
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     await f.t.run(async (ctx) => {
         await ctx.db.insert("serverInstallations", { serverId: "9999", status: "active", joinedAt: start })
         for (const serverId of [...Array.from({ length: 150 }, (_, index) => String(1000 + index)), "9999"])
@@ -714,8 +709,7 @@ test("A staff member's ID on a follow has a stated member data exemption", () =>
 })
 test("Overlapping ticks cannot spend the same X reads, and record settles the reservation", async () => {
     const f = fixture()
-    process.env.NEONFLUX_X_BEARER_TOKEN = "synthetic-x-token"
-    process.env.NEONFLUX_X_MONTHLY_POST_READS = "12"
+    setTestEnv({ NEONFLUX_X_BEARER_TOKEN: "synthetic-x-token", NEONFLUX_X_MONTHLY_POST_READS: "12" })
     const insert = (accountId: string, dueAt: number) =>
         f.t.run(async (ctx) => {
             await ctx.db.insert("feedSources", {
@@ -757,7 +751,7 @@ test("Overlapping ticks cannot spend the same X reads, and record settles the re
 })
 test("A billed answer whose shape changed still counts against the cap", async () => {
     const f = fixture()
-    process.env.NEONFLUX_X_BEARER_TOKEN = "synthetic-x-token"
+    setTestEnv({ NEONFLUX_X_BEARER_TOKEN: "synthetic-x-token" })
     await f.manage({ type: "add", provider: "x", accountId: "pending:synthetic", channelId: "51" })
     await f.settle()
     timeline = () => Response.json({ data: [{ id: "broken" }, { id: "broken too" }], meta: { result_count: 2 } })
@@ -822,8 +816,7 @@ test("A publishing claim for a post older than a new follow closes without a sen
 })
 test("Moving 100 or more pending followers keeps the source count right", async () => {
     const f = fixture()
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     await f.t.run((ctx) => ctx.db.insert("serverInstallations", { serverId: "10", status: "active", joinedAt: start }))
     await f.add()
     await f.t.run(async (ctx) => {
@@ -846,7 +839,7 @@ test("Moving 100 or more pending followers keeps the source count right", async 
 })
 test("Removing the last follow while the bill guard pauses polling still ends the chain", async () => {
     const f = await following()
-    process.env.NEONFLUX_MONTHLY_CALL_BUDGET = "100"
+    setTestEnv({ NEONFLUX_MONTHLY_CALL_BUDGET: "100" })
     await f.t.run((ctx) => ctx.db.insert("usageMonths", { month: "2026-10", calls: 95, warned: true }))
     await f.manage({ type: "remove", provider: "bluesky", accountId: DID })
     await f.advance(HOUR)

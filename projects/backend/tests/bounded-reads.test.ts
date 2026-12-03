@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import type { MutationCtx } from "../convex/_generated/server.js"
 import { internal } from "../convex/_generated/api.js"
 import { backupOriginRow, backupSetRetention } from "../convex/backupStore.ts"
@@ -11,18 +11,17 @@ import { countActiveTickets } from "../convex/ticketStore.ts"
 import type { LevelingQueryResult } from "@neonflux/contracts/leveling"
 import { convexBackend } from "./convex-backend.ts"
 import { countedProfile, insertDocument } from "./schema-documents.ts"
+import { scopedTest, withTestEnv } from "./test-env.ts"
 
 // Each test seeds a large table and measures one bounded read with the transaction metrics Convex enforces its limits by
 const start = Date.parse("2026-01-01T00:00:00Z")
 let now = start
-beforeEach(() => {
-    now = start
-    mock.method(Date, "now", () => now)
-    mock.timers.enable({ apis: ["setTimeout"] })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
+const test = scopedTest({
+    setup: (t) => {
+        now = start
+        t.mock.method(Date, "now", () => now)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+    },
 })
 
 const modules = Object.fromEntries([
@@ -36,15 +35,7 @@ const backend = () => convexBackend(modules)
 type Backend = ReturnType<typeof backend>
 // Service functions check the configured server, here single mode for server 10
 function serveSingle(t: TestContext) {
-    const scope = process.env.NEONFLUX_SERVER_ID,
-        mode = process.env.NEONFLUX_SERVER_MODE
-    process.env.NEONFLUX_SERVER_ID = "10"
-    delete process.env.NEONFLUX_SERVER_MODE
-    t.after(() => {
-        if (scope === undefined) delete process.env.NEONFLUX_SERVER_ID
-        else process.env.NEONFLUX_SERVER_ID = scope
-        if (mode !== undefined) process.env.NEONFLUX_SERVER_MODE = mode
-    })
+    withTestEnv(t, { NEONFLUX_SERVER_ID: "10", NEONFLUX_SERVER_MODE: undefined })
 }
 // Runs fn in one transaction and returns its value with the documents and bytes it read
 const measure = (t: Backend, fn: (ctx: MutationCtx) => Promise<unknown>) =>

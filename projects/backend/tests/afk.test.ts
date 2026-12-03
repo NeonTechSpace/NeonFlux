@@ -1,13 +1,11 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
 const serverId = "10"
 const secret = "synthetic-neonflux-test-secret-000000000000"
-const originalServerId = process.env.NEONFLUX_SERVER_ID
-const originalSecret = process.env.NEONFLUX_BOT_API_SECRET
 
 const modules = {
     "../convex/afk.ts": () => import("../convex/afk.ts"),
@@ -36,16 +34,8 @@ async function statuses(t: Backend) {
     return t.run((ctx) => ctx.db.query("afkStatuses").collect())
 }
 
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = serverId
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-
-afterEach(() => {
-    if (originalServerId === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = originalServerId
-    if (originalSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = originalSecret
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: serverId, NEONFLUX_BOT_API_SECRET: secret },
 })
 
 test("Rejects values JSON cannot carry, oversized and non-object requests", async () => {

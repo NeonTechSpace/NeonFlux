@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
+import type { TestContext } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import type { TableNames } from "../convex/_generated/dataModel.js"
 import {
@@ -13,27 +13,25 @@ import {
 import { convexBackend } from "./convex-backend.ts"
 import { hasServerId, insertDocument, serverIndexes, tableNames } from "./schema-documents.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-purge-backend-secret-00000000000000000"
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET"] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const removedAt = Date.parse("2026-01-01T00:00:00Z")
 let now = removedAt
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    now = removedAt
-    mock.method(Date, "now", () => now)
-    mock.timers.enable({ apis: ["setTimeout"] })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_MODE: "multi", NEONFLUX_BOT_API_SECRET: secret },
+    setup: (t) => {
+        currentTest = t
+        now = removedAt
+        t.mock.method(Date, "now", () => now)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 
 const modules = Object.fromEntries([
@@ -50,7 +48,7 @@ const installation = (t: Backend, operation: "join" | "leave", serverId: string)
 // Runs the cron entry point, then every continuation it schedules
 async function purge(t: Backend, drain = true) {
     await t.mutation(internal.installationsPurge.purge, {})
-    if (drain) await t.finishAllScheduledFunctions(() => mock.timers.tick(0))
+    if (drain) await t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(0))
 }
 // Rows owned by each server in every table, including children owned through their parent
 const owned = (t: Backend) =>
@@ -171,14 +169,14 @@ test("A purge continues across bounded batches, holds its lease and stops when t
     // The hourly cron finds the purge running and leaves it to its continuation
     await t.mutation(internal.installationsPurge.purge, {})
     assert.equal(await left(t), rows - PURGE_ROWS_PER_TABLE)
-    await t.finishAllScheduledFunctions(() => mock.timers.tick(0))
+    await t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(0))
     assert.equal(await left(t), 0)
     assert.deepEqual(await t.run((ctx) => ctx.db.query("serverInstallations").collect()), [])
 
     const rejoined = await seeded()
     await purge(rejoined, false)
     assert.equal((await installation(rejoined, "join", "10")).status, 200)
-    await rejoined.finishAllScheduledFunctions(() => mock.timers.tick(0))
+    await rejoined.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(0))
     assert.equal(await left(rejoined), rows - PURGE_ROWS_PER_TABLE)
     assert.deepEqual(
         (await rejoined.run((ctx) => ctx.db.query("serverInstallations").collect())).map((row) => [
@@ -198,8 +196,7 @@ test("A purge continues across bounded batches, holds its lease and stops when t
 })
 
 test("Single mode never purges", async () => {
-    delete process.env.NEONFLUX_SERVER_MODE
-    process.env.NEONFLUX_SERVER_ID = "20"
+    setTestEnv({ NEONFLUX_SERVER_MODE: undefined, NEONFLUX_SERVER_ID: "20" })
     const t = backend()
     await t.run(async (ctx) => {
         await ctx.db.insert("serverInstallations", {

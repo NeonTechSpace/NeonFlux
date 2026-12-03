@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import type { PublishingDraft, PublishingManageResult, PublishingQueryResult } from "@neonflux/contracts/publishing"
 import type { PublishingGrant, PublishingPost } from "@neonflux/contracts/publishing-base"
 import type { ModerationActor } from "@neonflux/contracts/shared"
@@ -8,19 +8,11 @@ import { retentionPass } from "../convex/retentionStore.ts"
 import { canonicalPublishingContent, publishingContent, PUBLISHING_DAY } from "../convex/publishingDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
-const oldServer = process.env.NEONFLUX_SERVER_ID,
-    oldSecret = process.env.NEONFLUX_BOT_API_SECRET
 const secret = "synthetic-publishing-secret-not-a-real-key-000"
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    if (oldServer === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = oldServer
-    if (oldSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = oldSecret
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "1", NEONFLUX_BOT_API_SECRET: secret },
 })
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),
@@ -263,7 +255,7 @@ test("Publishing authenticates before private input, rejects cross-server input 
         ),
     )
     await status(await f.http("manage", { serverId: "1", body: "x".repeat(65537) }), 413)
-    process.env.NEONFLUX_BOT_API_SECRET = "short"
+    setTestEnv({ NEONFLUX_BOT_API_SECRET: "short" })
     await status(await f.http("query", {}), 503)
 })
 test("Publishing read-only defaults do not create state and management rejects inherited or unknown fields", async (ctx) => {

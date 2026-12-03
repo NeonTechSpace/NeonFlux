@@ -10,7 +10,7 @@ import { EventsOccurrence, eventsReminderMaxMinutes } from "@neonflux/contracts/
 import { CIVIL_RANGE_REASON } from "@neonflux/contracts/civil"
 import assert from "node:assert/strict"
 import { Schema } from "effect"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import { makeFunctionReference } from "convex/server"
 import { cleanupEvents } from "../convex/eventsCleanup.ts"
 import { retentionPass } from "../convex/retentionStore.ts"
@@ -18,19 +18,11 @@ import { validateEventCalendar, EVENTS_DAY } from "../convex/eventsDomain.ts"
 import { resolveCivilInstant } from "../convex/civilDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
-const oldServer = process.env.NEONFLUX_SERVER_ID,
-    oldSecret = process.env.NEONFLUX_BOT_API_SECRET
 const secret = "synthetic-events-secret-not-a-credential-000"
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    if (oldServer === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = oldServer
-    if (oldSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = oldSecret
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "1", NEONFLUX_BOT_API_SECRET: secret },
 })
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),

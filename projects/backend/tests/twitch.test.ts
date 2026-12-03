@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
+import type { TestContext } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import { cleanupTwitch } from "../convex/twitchStore.ts"
 import { twitchConfig, renderTwitchAlert } from "../convex/twitchDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { readTestEnv, scopedTest, setTestEnv } from "./test-env.ts"
 
 const keys = [
     "NEONFLUX_SERVER_ID",
@@ -16,8 +17,7 @@ const keys = [
     "NEONFLUX_TWITCH_CLIENT_SECRET",
     "NEONFLUX_WEBSUB_CALLBACK_BASE",
 ] as const
-const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]])),
-    start = Date.parse("2026-10-01T00:00:00Z"),
+const start = Date.parse("2026-10-01T00:00:00Z"),
     day = 86400000
 let clock = start,
     unknown = false,
@@ -33,68 +33,69 @@ const modules = Object.fromEntries([
     ["../convex/_generated/api.js", () => import("../convex/_generated/api.js")],
     ["../convex/_generated/server.js", () => import("../convex/_generated/server.js")],
 ])
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    Object.assign(process.env, {
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: keys,
+    env: {
         NEONFLUX_SERVER_ID: "10",
         NEONFLUX_BOT_API_SECRET: "synthetic-twitch-service-secret-000000000000",
         NEONFLUX_TWITCH_CLIENT_ID: "synthetic-client",
         NEONFLUX_TWITCH_CLIENT_SECRET: "synthetic-secret",
         NEONFLUX_WEBSUB_CALLBACK_BASE: "https://alerts.example.test",
-    })
-    clock = start
-    unknown = false
-    metadataFails = false
-    requestStatus = 202
-    listFails = false
-    remote = []
-    requests = []
-    mock.method(Date, "now", () => clock)
-    mock.method(Math, "random", () => 0.5)
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input),
-            method = init?.method ?? "GET"
-        assert.ok(init?.signal instanceof AbortSignal)
-        const body =
-            typeof init?.body === "string" && init.body.startsWith("{")
-                ? (JSON.parse(init.body) as Record<string, unknown>)
-                : undefined
-        requests.push({ url, method, ...(body ? { body } : {}) })
-        if (url === "https://id.twitch.tv/oauth2/token") return Response.json({ access_token: "synthetic-app-token" })
-        assert.ok(url.startsWith("https://api.twitch.tv/helix/"))
-        assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer synthetic-app-token")
-        if (url.includes("users?"))
-            return Response.json({
-                data: unknown ? [] : [{ id: "12345", login: "synthetic", display_name: "Synthetic" }],
-            })
-        if (url.includes("streams?"))
-            return metadataFails
-                ? new Response(null, { status: 503 })
-                : Response.json({
-                      data: [
-                          {
-                              id: "9001",
-                              type: "live",
-                              title: "@everyone Synthetic stream",
-                              game_name: "Synthetic Game",
-                              thumbnail_url: "https://images.example.test/{width}x{height}.jpg",
-                          },
-                      ],
-                  })
-        if (method === "DELETE") return new Response(null, { status: 204 })
-        if (method === "GET" && url.includes("status=enabled"))
-            return listFails ? new Response(null, { status: 503 }) : Response.json({ data: remote, pagination: {} })
-        if (method === "GET") return Response.json({ data: [] })
-        return Response.json({ data: [{ id: "synthetic-subscription" }] }, { status: requestStatus })
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys)
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+    },
+    setup: (t) => {
+        currentTest = t
+        clock = start
+        unknown = false
+        metadataFails = false
+        requestStatus = 202
+        listFails = false
+        remote = []
+        requests = []
+        t.mock.method(Date, "now", () => clock)
+        t.mock.method(Math, "random", () => 0.5)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input),
+                method = init?.method ?? "GET"
+            assert.ok(init?.signal instanceof AbortSignal)
+            const body =
+                typeof init?.body === "string" && init.body.startsWith("{")
+                    ? (JSON.parse(init.body) as Record<string, unknown>)
+                    : undefined
+            requests.push({ url, method, ...(body ? { body } : {}) })
+            if (url === "https://id.twitch.tv/oauth2/token")
+                return Response.json({ access_token: "synthetic-app-token" })
+            assert.ok(url.startsWith("https://api.twitch.tv/helix/"))
+            assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer synthetic-app-token")
+            if (url.includes("users?"))
+                return Response.json({
+                    data: unknown ? [] : [{ id: "12345", login: "synthetic", display_name: "Synthetic" }],
+                })
+            if (url.includes("streams?"))
+                return metadataFails
+                    ? new Response(null, { status: 503 })
+                    : Response.json({
+                          data: [
+                              {
+                                  id: "9001",
+                                  type: "live",
+                                  title: "@everyone Synthetic stream",
+                                  game_name: "Synthetic Game",
+                                  thumbnail_url: "https://images.example.test/{width}x{height}.jpg",
+                              },
+                          ],
+                      })
+            if (method === "DELETE") return new Response(null, { status: 204 })
+            if (method === "GET" && url.includes("status=enabled"))
+                return listFails ? new Response(null, { status: 503 }) : Response.json({ data: remote, pagination: {} })
+            if (method === "GET") return Response.json({ data: [] })
+            return Response.json({ data: [{ id: "synthetic-subscription" }] }, { status: requestStatus })
+        })
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 const actor = {
     originServerId: "10",
@@ -112,7 +113,7 @@ function fixture() {
                 t,
                 path,
                 body,
-                process.env.NEONFLUX_SERVER_MODE === "multi" ? { serverId: "10" } : {},
+                readTestEnv("NEONFLUX_SERVER_MODE") === "multi" ? { serverId: "10" } : {},
             ),
             result = await response.json()
         assert.equal(response.status, expected, JSON.stringify(result))
@@ -135,7 +136,7 @@ function fixture() {
         )
     const query = () => call("/twitch/query", { serverId: "10" }),
         work = (operation: unknown, expected = 200) => call("/twitch/work", { serverId: "10", operation }, expected)
-    const settle = () => t.finishAllScheduledFunctions(() => mock.timers.tick(0))
+    const settle = () => t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(0))
     const source = (id = "12345") =>
         t.run((ctx) =>
             ctx.db
@@ -241,8 +242,7 @@ test("Wrong, missing, stale and tampered signatures and oversized bodies write n
 })
 test("Duplicate deliveries fan out once, optional metadata fails open, and renames retain broadcaster identity", async () => {
     const f = await subscribed()
-    delete process.env.NEONFLUX_SERVER_ID
-    process.env.NEONFLUX_SERVER_MODE = "multi"
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     await f.t.run(async (ctx) => {
         for (const serverId of ["10", "11"])
             await ctx.db.insert("serverInstallations", { serverId, status: "active", joinedAt: start })
@@ -290,11 +290,11 @@ test("Unknown logins reach status and recovery, and both credentials are require
     assert.equal(row.status.retrying, false)
     assert.match(JSON.stringify(await f.call("/recovery/list", { serverId: "10" })), /does not exist/)
     for (const key of ["NEONFLUX_TWITCH_CLIENT_ID", "NEONFLUX_TWITCH_CLIENT_SECRET"] as const) {
-        const value = process.env[key]
-        delete process.env[key]
+        const value = readTestEnv(key)
+        setTestEnv({ [key]: undefined })
         await f.manage({ type: "add", twitchChannelId: "synthetic", channelId: "50" }, 503)
         assert.equal((await f.query()).configured, false)
-        process.env[key] = value
+        setTestEnv({ [key]: value })
     }
     await f.manage({ type: "remove", twitchChannelId: "missing" })
     await f.settle()
@@ -470,7 +470,7 @@ test("Management enforces permissions and ten follows, and queued alerts drop af
 })
 test("Invalid callback origins disable adds and placeholder tests link the streamer", () => {
     assert.ok(twitchConfig())
-    process.env.NEONFLUX_WEBSUB_CALLBACK_BASE = "https://alerts.example.test/path"
+    setTestEnv({ NEONFLUX_WEBSUB_CALLBACK_BASE: "https://alerts.example.test/path" })
     assert.equal(twitchConfig(), null)
     const alert = renderTwitchAlert("synthetic", undefined, "Synthetic", true)
     assert.equal(alert.content.embed?.url, "https://www.twitch.tv/synthetic")

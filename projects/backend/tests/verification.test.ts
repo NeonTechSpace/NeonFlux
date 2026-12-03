@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import { defaultRolesSettings } from "../convex/rolesDomain.ts"
 import { verificationHash } from "../convex/captchaDomain.ts"
@@ -8,33 +8,17 @@ import { motionChallenge, sparkRoute, MOTION_CAPTCHA_INSTRUCTION } from "../conv
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { turnstileHostnames } from "../convex/turnstile.ts"
+import { readTestEnv, scopedTest, setTestEnv } from "./test-env.ts"
 
-const old = {
-    server: process.env.NEONFLUX_SERVER_ID,
-    secret: process.env.NEONFLUX_BOT_API_SECRET,
-    client: process.env.FLUXER_CLIENT_ID,
-    turnstile: process.env.TURNSTILE_SECRET_KEY,
-    hostnames: process.env.TURNSTILE_HOSTNAMES,
-}
 const secret = "synthetic-verification-service-secret-not-real-000"
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    process.env.FLUXER_CLIENT_ID = "123"
-    process.env.TURNSTILE_SECRET_KEY = "synthetic-turnstile-secret-not-real"
-    process.env.TURNSTILE_HOSTNAMES = "localhost, synthetic.example.invalid"
-})
-afterEach(() => {
-    for (const [key, value] of Object.entries({
-        NEONFLUX_SERVER_ID: old.server,
-        NEONFLUX_BOT_API_SECRET: old.secret,
-        FLUXER_CLIENT_ID: old.client,
-        TURNSTILE_SECRET_KEY: old.turnstile,
-        TURNSTILE_HOSTNAMES: old.hostnames,
-    })) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-    }
+const test = scopedTest({
+    env: {
+        NEONFLUX_SERVER_ID: "1",
+        NEONFLUX_BOT_API_SECRET: secret,
+        FLUXER_CLIENT_ID: "123",
+        TURNSTILE_SECRET_KEY: "synthetic-turnstile-secret-not-real",
+        TURNSTILE_HOSTNAMES: "localhost, synthetic.example.invalid",
+    },
 })
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),
@@ -231,18 +215,12 @@ async function fixture(test: TestContext) {
 }
 
 test("Turnstile hostnames default to the website origin's host, and an explicit list must hold bare hostnames", (test) => {
-    const website = process.env.NEONFLUX_WEBSITE_URL
-    test.after(() => {
-        if (website === undefined) delete process.env.NEONFLUX_WEBSITE_URL
-        else process.env.NEONFLUX_WEBSITE_URL = website
-    })
     test.mock.method(console, "error", () => {})
     assert.deepEqual(turnstileHostnames(), ["localhost", "synthetic.example.invalid"])
-    delete process.env.TURNSTILE_HOSTNAMES
-    delete process.env.NEONFLUX_WEBSITE_URL
+    setTestEnv({ TURNSTILE_HOSTNAMES: undefined, NEONFLUX_WEBSITE_URL: undefined })
     // No website and no list leaves verification starts unavailable rather than open to localhost
     assert.deepEqual(turnstileHostnames(), [])
-    process.env.NEONFLUX_WEBSITE_URL = "https://dashboard.synthetic.example"
+    setTestEnv({ NEONFLUX_WEBSITE_URL: "https://dashboard.synthetic.example" })
     assert.deepEqual(turnstileHostnames(), ["dashboard.synthetic.example"])
     for (const listed of [
         "https://dashboard.synthetic.example",
@@ -250,7 +228,7 @@ test("Turnstile hostnames default to the website origin's host, and an explicit 
         "dashboard.synthetic.example/verify",
         "Dashboard.Synthetic.Example",
     ]) {
-        process.env.TURNSTILE_HOSTNAMES = listed
+        setTestEnv({ TURNSTILE_HOSTNAMES: listed })
         assert.throws(() => turnstileHostnames())
     }
 })
@@ -837,12 +815,12 @@ test("public start requires a bounded Turnstile token and configured server cred
     for (const token of ["", " ", "x".repeat(2049)])
         await assert.rejects(f.start(token), /Complete the Turnstile verification/)
     for (const key of ["TURNSTILE_SECRET_KEY", "TURNSTILE_HOSTNAMES"]) {
-        const previous = process.env[key]
-        delete process.env[key]
+        const previous = readTestEnv(key)
+        setTestEnv({ [key]: undefined })
         await assert.rejects(f.start(), /Turnstile verification unavailable/)
-        process.env[key] = previous
+        setTestEnv({ [key]: previous })
     }
-    process.env.TURNSTILE_HOSTNAMES = " , "
+    setTestEnv({ TURNSTILE_HOSTNAMES: " , " })
     await assert.rejects(f.start(), /Turnstile verification unavailable/)
     assert.equal(f.turnstileCalls(), 0)
     const row = (await f.privateRow())!

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import {
     cleanupEditingPresence,
@@ -8,6 +7,7 @@ import {
     PRESENCE_TTL_MS,
 } from "../convex/dashboardPresence.ts"
 import { convexBackend } from "./convex-backend.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = Object.fromEntries(
     ["dashboard", "dashboardPresence", "retention", "workSignal", "_generated/api", "_generated/server"].map((name) => [
@@ -16,39 +16,34 @@ const modules = Object.fromEntries(
     ]),
 )
 
-const prior = { ...process.env }
 const baseNow = Date.parse("2026-01-01T00:00:00Z")
 let clock = baseNow
 
-beforeEach(() => {
-    clock = baseNow
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => clock)
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.FLUXER_CLIENT_ID = "30"
-    delete process.env.NEONFLUX_SERVER_MODE
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "20", username: "Alice", bot: false, system: false },
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
-        throw new Error(`Unexpected synthetic provider request: ${url}`)
-    })
-})
-
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "FLUXER_CLIENT_ID"])
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+const test = scopedTest({
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_SERVER_MODE: undefined,
+    },
+    setup: (t) => {
+        clock = baseNow
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => clock)
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input)
+            if (url === "https://fluxer.app/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            if (url.endsWith("/v1/oauth2/@me"))
+                return Response.json({
+                    application: { id: "30" },
+                    scopes: ["identify", "guilds"],
+                    user: { id: "20", username: "Alice", bot: false, system: false },
+                })
+            if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+                return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
+            throw new Error(`Unexpected synthetic provider request: ${url}`)
+        })
+    },
 })
 
 const tabUuid = (n: number) => `00000000-0000-4000-a000-${String(n).padStart(12, "0")}`

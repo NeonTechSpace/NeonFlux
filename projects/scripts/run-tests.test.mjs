@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { isPureNodeTest, isSafeToShard, planTestBatches, shardGroupOf } from "./run-tests.mjs"
+import { extractTimings, isPureNodeTest, isSafeToShard, planTestBatches, shardGroupOf } from "./run-tests.mjs"
 
 test("isSafeToShard and shardGroupOf keep stateful, global-timer and custom-hook test files isolated", () => {
     assert.equal(isSafeToShard('import test from "node:test"\ntest("pure", () => {})\n'), true)
@@ -15,11 +15,31 @@ test("isSafeToShard and shardGroupOf keep stateful, global-timer and custom-hook
     assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\n'), "adapter")
     assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\nprocess.env.X = "1"\n'), null)
     assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\nafter(() => {})\n'), null)
-    // Bare process-global mock.timers stays isolated while TestContext-scoped <ctx>.mock.timers resets per test
+    // Bare process-global mock.* stays isolated while TestContext-scoped <ctx>.mock.* resets per test
     assert.equal(isSafeToShard("mock.timers.enable()\n"), false)
+    assert.equal(isSafeToShard('mock.method(Date, "now", () => 0)\n'), false)
+    assert.equal(isSafeToShard("mock.restoreAll()\n"), false)
     assert.equal(isSafeToShard("t.mock.timers.enable()\n"), true)
+    assert.equal(isSafeToShard('t.mock.method(Date, "now", () => 0)\n'), true)
     assert.equal(isSafeToShard("context.mock.timers.enable()\n"), true)
     assert.equal(isSafeToShard("globalThis.fetch = async () => new Response()\n"), false)
+    assert.equal(isSafeToShard("fetch = async () => new Response()\n"), false)
+    assert.equal(isSafeToShard("const fetch = respond()\n"), true)
+    assert.equal(isSafeToShard('import { createServer } from "node:http"\n'), false)
+    // Scoped test-env helpers shard cleanly when setTestEnv is paired with scopedTest, and stay isolated otherwise
+    assert.equal(
+        isSafeToShard(
+            'import { scopedTest, setTestEnv } from "./test-env.ts"\nconst test = scopedTest({ env: { A: "1" } })\ntest("x", () => { setTestEnv({ A: "2" }) })\n',
+        ),
+        true,
+    )
+    assert.equal(isSafeToShard('import { setTestEnv } from "./test-env.ts"\nsetTestEnv({ A: "2" })\n'), false)
+    assert.equal(
+        isSafeToShard(
+            'import { withTestEnv } from "./test-env.ts"\ntest("x", (t) => { withTestEnv(t, { A: "1" }) })\n',
+        ),
+        true,
+    )
 
     // tsx JSDOM tests with standard idempotent cleanup() can shard, while custom hooks or local dom refs stay isolated
     const standardJsdom = [
@@ -144,6 +164,55 @@ test("planTestBatches shards clean adapter-fixture contract tests in a dedicated
     )
     // Contract test with process.env mutation remains isolated
     assert.ok(batches.some((batch) => batch.kind === "isolated" && batch.files.includes("tests/env-contract.test.ts")))
+    // Every file runs exactly once
+    assert.deepEqual(
+        batches.flatMap((batch) => batch.files).sort((a, b) => a.localeCompare(b)),
+        Object.keys(sources).sort((a, b) => a.localeCompare(b)),
+    )
+})
+
+test("extractTimings parses and strips timing trailer lines while preserving normal output", () => {
+    const raw = [
+        "✔ sample test (12ms)",
+        '__NEONFLUX_TIMINGS__ {"/workspace/pkg/tests/a.test.ts":1234.6,"/workspace/pkg/tests/b.test.ts":3}',
+        "ℹ pass 1",
+    ].join("\n")
+    const parsed = extractTimings(raw, "/workspace/pkg")
+    assert.equal(parsed.output, "✔ sample test (12ms)\nℹ pass 1")
+    assert.deepEqual(parsed.timings, {
+        "tests/a.test.ts": 1235,
+        "tests/b.test.ts": 10,
+    })
+})
+
+test("planTestBatches isolates heavy shardable files using cached timings and balances remaining shards by duration", () => {
+    const sources = Object.fromEntries(
+        Array.from({ length: 9 }, (_, i) => [
+            `tests/f${i}.test.ts`,
+            'import test from "node:test"\ntest("x", () => {})\n',
+        ]),
+    )
+    const timings = {
+        "tests/f0.test.ts": 24_000, // heavy -> promoted to isolated at the front
+        "tests/f1.test.ts": 3_000,
+        "tests/f2.test.ts": 3_000,
+        "tests/f3.test.ts": 2_000,
+        "tests/f4.test.ts": 2_000,
+        "tests/f5.test.ts": 1_000,
+        "tests/f6.test.ts": 1_000,
+        "tests/f7.test.ts": 1_000,
+        "tests/f8.test.ts": 1_000,
+    }
+    const batches = planTestBatches(Object.keys(sources), {
+        shard: true,
+        workers: 4,
+        timings,
+        sizeOf: () => 1000,
+        readSource: (file) => sources[file] ?? "",
+    })
+    assert.deepEqual(batches[0], { kind: "isolated", runner: "node", files: ["tests/f0.test.ts"] })
+    const shards = batches.filter((batch) => batch.kind === "shard")
+    assert.equal(shards.length, 2)
     // Every file runs exactly once
     assert.deepEqual(
         batches.flatMap((batch) => batch.files).sort((a, b) => a.localeCompare(b)),

@@ -1,31 +1,27 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import type { AntiNukeIncidentsResult, AntiNukeOpenResult, AntiNukeResult } from "@neonflux/contracts/anti-nuke"
 import { ANTI_NUKE_DEFAULT_LIMITS, defaultAntiNukeSettings } from "@neonflux/contracts/anti-nuke"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 import { readRecoveryInbox } from "../convex/recovery.ts"
 import { readSetupSections } from "../convex/setupCheck.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 
-const prior = { ...process.env },
-    start = Date.parse("2026-01-01T00:00:00Z")
+const start = Date.parse("2026-01-01T00:00:00Z")
 let clock = start
-beforeEach(() => {
-    clock = start
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => clock)
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-anti-nuke-test-secret-not-a-credential"
-    delete process.env.NEONFLUX_SERVER_MODE
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"])
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+const test = scopedTest({
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        NEONFLUX_BOT_API_SECRET: "synthetic-anti-nuke-test-secret-not-a-credential",
+        NEONFLUX_SERVER_MODE: undefined,
+    },
+    setup: (t) => {
+        clock = start
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => clock)
+    },
 })
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))

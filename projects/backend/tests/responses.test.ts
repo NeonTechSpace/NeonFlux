@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test } from "node:test"
 import type { TestContext } from "node:test"
 import type {
     ResponseDefinition,
@@ -13,11 +12,10 @@ import { internal } from "../convex/_generated/api.js"
 import { CLEANUP_BATCH, RECEIPT_RETENTION } from "../convex/responseDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const serverId = "10"
 const secret = "synthetic-response-api-secret-0000000000000"
-const originalServer = process.env.NEONFLUX_SERVER_ID
-const originalSecret = process.env.NEONFLUX_BOT_API_SECRET
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),
     "../convex/botService.ts": () => import("../convex/botService.ts"),
@@ -27,15 +25,8 @@ const modules = {
     "../convex/_generated/server.js": () => import("../convex/_generated/server.js"),
 }
 
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = serverId
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    if (originalServer === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = originalServer
-    if (originalSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = originalSecret
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: serverId, NEONFLUX_BOT_API_SECRET: secret },
 })
 
 function fixture(ctx: TestContext) {
@@ -125,7 +116,7 @@ test("All response routes authenticate before body parsing and hide invalid conf
         assert.equal(denied.status, 403)
         assert.deepEqual(await denied.json(), { error: "Server not allowed", code: "NEONFLUX_SCOPE_DENIED" })
     }
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-short"
+    setTestEnv({ NEONFLUX_BOT_API_SECRET: "synthetic-short" })
     await error(await f.post("/responses/manage", null), 503, "Backend not configured")
 })
 

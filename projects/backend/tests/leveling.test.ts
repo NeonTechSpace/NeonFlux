@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import { Schema } from "effect"
 import {
     LevelingQueryResult,
@@ -16,19 +16,15 @@ import { retentionPass } from "../convex/retentionStore.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { countedProfile } from "./schema-documents.ts"
+import { scopedTest } from "./test-env.ts"
 
-const oldServer = process.env.NEONFLUX_SERVER_ID,
-    oldSecret = process.env.NEONFLUX_BOT_API_SECRET
 const secret = "synthetic-leveling-secret-not-a-credential-000"
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    if (oldServer === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = oldServer
-    if (oldSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = oldSecret
+let dateMock: { mock: { restore(): void } } | undefined
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "1", NEONFLUX_BOT_API_SECRET: secret },
+    teardown: () => {
+        dateMock = undefined
+    },
 })
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),
@@ -87,7 +83,8 @@ async function status(response: Response, expected: number) {
 function fixture(t: TestContext) {
     let now = 1700000000000,
         sequence = 1000
-    t.mock.method(Date, "now", () => now)
+    dateMock?.mock.restore()
+    dateMock = t.mock.method(Date, "now", () => now)
     const db = convexBackend(modules)
     const source = () => ({ serverId: "1", messageId: String(++sequence), createdAt: now })
     const http = (path: string, body: unknown, auth = true) => botCall(db, path, body, auth ? {} : { secret: null })

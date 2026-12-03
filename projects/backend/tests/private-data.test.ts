@@ -1,50 +1,45 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { api, internal } from "../convex/_generated/api.js"
 import type { DashboardPrivateResult, DashboardPrivateView } from "../dashboard-contracts.js"
 import { PRIVATE_ACCESS_MS, PRIVATE_CHECK_INTERVAL_MS, PRIVATE_CHECK_MS } from "../convex/privateData.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const start = Date.parse("2026-01-01T00:00:00Z")
 let now = start
 // The signed-in user 20 manages server 10 unless a test makes them an ordinary member. The owner is 99
 let permissions = "32"
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.FLUXER_CLIENT_ID = "30"
-    process.env.NEONFLUX_BOT_API_SECRET = "synthetic-private-data-secret-0000000000000000"
-    now = start
-    permissions = "32"
-    mock.method(Date, "now", () => now)
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "20", username: "Viewer", bot: false, system: false },
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions }])
-        throw new Error("Unexpected synthetic provider request")
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_BOT_API_SECRET: "synthetic-private-data-secret-0000000000000000",
+    },
+    setup: (t) => {
+        now = start
+        permissions = "32"
+        t.mock.method(Date, "now", () => now)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input)
+            if (url === "https://fluxer.app/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            if (url.endsWith("/v1/oauth2/@me"))
+                return Response.json({
+                    application: { id: "30" },
+                    scopes: ["identify", "guilds"],
+                    user: { id: "20", username: "Viewer", bot: false, system: false },
+                })
+            if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+                return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions }])
+            throw new Error("Unexpected synthetic provider request")
+        })
+    },
 })
 
 const modules = Object.fromEntries([
@@ -235,12 +230,12 @@ test("The owner always passes, even without a private data role, and a viewer wi
     assert.deepEqual(await view(), { status: "refused" })
 })
 
-test("A check the bot does not answer in time fails, its late answer is dropped and its row is deleted when its window ends", async () => {
+test("A check the bot does not answer in time fails, its late answer is dropped and its row is deleted when its window ends", async (tc) => {
     const { t, args, view, record } = await fixture()
     await setRole(t, "40")
     await view()
     now += PRIVATE_CHECK_MS
-    await t.finishAllScheduledFunctions(() => mock.timers.tick(PRIVATE_CHECK_MS))
+    await t.finishAllScheduledFunctions(() => tc.mock.timers.tick(PRIVATE_CHECK_MS))
     assert.deepEqual((await t.query(api.privateData.access, args)).check, { state: "failed", requestedAt: start })
     assert.deepEqual(await record(member(["40"])), { recorded: false })
     // A new check may start at once, since the failed one is older than the interval

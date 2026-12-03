@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import type { RolesEvaluateResult, RolesGrant } from "@neonflux/contracts/roles"
 import type { ModerationActor, RolesMemberContext } from "@neonflux/contracts/shared"
@@ -8,6 +7,7 @@ import type { TemporaryRoleGrant } from "@neonflux/contracts/temporary-roles"
 import { wakeTemporaryGrants } from "../convex/temporaryRolesStore.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))
@@ -18,42 +18,37 @@ const modules = Object.fromEntries([
 ])
 const secret = "synthetic-temporary-roles-secret-not-a-credential"
 const scopeKeys = ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"] as const
-const prior = Object.fromEntries(scopeKeys.map((key) => [key, process.env[key]]))
 const MINUTE = 60000,
     DAY = 86400000,
     joinedAt = "2023-11-14T22:13:19.000Z",
     rejoinedAt = "2023-12-01T10:00:00.000Z"
 let now = 0
-beforeEach(() => {
-    now = 1700000000000
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => now)
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.FLUXER_CLIENT_ID = "30"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    delete process.env.NEONFLUX_SERVER_MODE
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
-        if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "21", username: "Synthetic manager", bot: false, system: false },
-            })
-        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
-        throw new Error("Unexpected synthetic provider request")
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of scopeKeys) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+const test = scopedTest({
+    clearEnv: scopeKeys,
+    env: {
+        NEONFLUX_SERVER_ID: "10",
+        FLUXER_CLIENT_ID: "30",
+        NEONFLUX_BOT_API_SECRET: secret,
+    },
+    setup: (t) => {
+        now = 1700000000000
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => now)
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input)
+            if (url === "https://fluxer.app/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            if (url.endsWith("/v1/oauth2/@me"))
+                return Response.json({
+                    application: { id: "30" },
+                    scopes: ["identify", "guilds"],
+                    user: { id: "21", username: "Synthetic manager", bot: false, system: false },
+                })
+            if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+                return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
+            throw new Error("Unexpected synthetic provider request")
+        })
+    },
 })
 
 // The staff member holds Manage roles. Roles 40 to 43 are ordinary roles below NeonFlux and the staff member

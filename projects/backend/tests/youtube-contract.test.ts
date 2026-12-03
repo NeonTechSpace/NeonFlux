@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { adapterFixture } from "./adapter-fixture.ts"
+import { withTestEnv } from "./test-env.ts"
 import { createYoutubeStore, YoutubeStoreError } from "../../bot/src/youtube-store.ts"
 import { createPublishingStore } from "../../bot/src/publishing-store.ts"
 
@@ -13,8 +14,10 @@ const UC = `UC${"a".repeat(22)}`,
 
 test("YouTube alert adapter round trips management, a long title's alert and its publishing claim through the real HTTP boundary", async (t) => {
     const f = await adapterFixture(t, modules)
-    process.env.NEONFLUX_WEBSUB_HUB_URL = "https://hub.synthetic.invalid/subscribe"
-    process.env.NEONFLUX_WEBSUB_CALLBACK_BASE = "https://alerts.synthetic.invalid"
+    withTestEnv(t, {
+        NEONFLUX_WEBSUB_HUB_URL: "https://hub.synthetic.invalid/subscribe",
+        NEONFLUX_WEBSUB_CALLBACK_BASE: "https://alerts.synthetic.invalid",
+    })
     const store = createYoutubeStore(f.config),
         publishing = createPublishingStore(f.config),
         run = (effect: unknown): Promise<any> => f.run(effect)

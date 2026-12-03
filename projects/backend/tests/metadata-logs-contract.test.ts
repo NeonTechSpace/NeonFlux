@@ -19,7 +19,7 @@ import type {
     MetadataLogsWorkRequest,
 } from "@neonflux/contracts/metadata-logs"
 import assert from "node:assert/strict"
-import nodeTest, { after, type TestContext } from "node:test"
+import nodeTest, { type TestContext } from "node:test"
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 import { readFileSync } from "node:fs"
@@ -32,9 +32,6 @@ import { botCall } from "./bot-service.ts"
 
 const test = (name: string, body: (t: TestContext) => Promise<void>) => void nodeTest(name, { timeout: 30000 }, body)
 const proofCalls = { http: 0, sdkReads: 0, sdkSends: 0, gatewayCounts: 0 }
-after((t) =>
-    t.diagnostic(`Metadata contract call totals ${JSON.stringify(proofCalls)}, zero real network or provider writes`),
-)
 const routes = ["/metadata-logs/admit", "/metadata-logs/manage", "/metadata-logs/query", "/metadata-logs/work"]
 const lifecycle = { grantMs: 120000, settleMs: 10000 }
 const modules = {
@@ -74,6 +71,9 @@ async function fixture(t: TestContext) {
     const f = await adapterFixture(t, modules)
     t.after(() => {
         proofCalls.http += f.calls.length
+        t.diagnostic(
+            `Metadata contract call totals ${JSON.stringify(proofCalls)}, zero real network or provider writes`,
+        )
     })
     const { createMetadataLogsStore, MetadataLogsStoreError } = await import("../../bot/src/metadata-log-store.ts")
     const store = createMetadataLogsStore(f.config),

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import type { TableNames } from "../convex/_generated/dataModel.js"
 import type { MutationCtx } from "../convex/_generated/server.js"
@@ -15,19 +14,18 @@ import { cleanupLeveling } from "../convex/levelingCleanup.ts"
 import { retentionPass } from "../convex/retentionStore.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { fieldNames, insertDocument, serverIndexes, tableNames } from "./schema-documents.ts"
+import { scopedTest } from "./test-env.ts"
 
 const start = Date.parse("2026-01-01T00:00:00Z")
 let now = start
 // Scheduled functions fire only when a test advances the fake timers, which these tests never do. Each test runs the
 // chain's scheduled runs itself, one step at a time, so no open-ended chain can run
-beforeEach(() => {
-    now = start
-    mock.method(Date, "now", () => now)
-    mock.timers.enable({ apis: ["setTimeout"] })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
+const test = scopedTest({
+    setup: (t) => {
+        now = start
+        t.mock.method(Date, "now", () => now)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+    },
 })
 
 const modules = Object.fromEntries([

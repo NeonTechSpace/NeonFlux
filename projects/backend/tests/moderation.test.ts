@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test } from "node:test"
 import type { TestContext } from "node:test"
 import { cleanupModeration } from "../convex/moderation.ts"
 import { blockingContentRule } from "../convex/protection.ts"
@@ -17,19 +16,11 @@ import { BATCH, CORRECTION_BATCH, DAY, KEEP, wordMatches, foldWords } from "../c
 import { memberDataExport } from "../convex/memberData.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
-const originalServer = process.env.NEONFLUX_SERVER_ID
-const originalSecret = process.env.NEONFLUX_BOT_API_SECRET
 const secret = "synthetic-moderation-secret-not-a-real-key-0000"
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    if (originalServer === undefined) delete process.env.NEONFLUX_SERVER_ID
-    else process.env.NEONFLUX_SERVER_ID = originalServer
-    if (originalSecret === undefined) delete process.env.NEONFLUX_BOT_API_SECRET
-    else process.env.NEONFLUX_BOT_API_SECRET = originalSecret
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "1", NEONFLUX_BOT_API_SECRET: secret },
 })
 const modules = {
     "../convex/schema.ts": () => import("../convex/schema.ts"),
@@ -207,7 +198,7 @@ test("All moderation and appeals routes authenticate before input and preserve s
         await status(await f.post(path, { serverId: "2" }), 403)
     }
     await status(await f.post("/moderation/manage", { serverId: "1", content: "x".repeat(65537) }), 413)
-    process.env.NEONFLUX_BOT_API_SECRET = "short"
+    setTestEnv({ NEONFLUX_BOT_API_SECRET: "short" })
     await status(await f.post("/moderation/manage", {}), 503)
 })
 test("Configuration defaults are disabled and dry-run and reject unknown or inherited patch fields", async (ctx) => {

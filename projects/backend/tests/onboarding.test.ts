@@ -1,26 +1,21 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import type { OnboardingStep } from "@neonflux/contracts/onboarding"
 import { withChecklist } from "../convex/onboarding.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
-const secret = "synthetic-onboarding-secret-not-a-credential-000",
-    prior = { server: process.env.NEONFLUX_SERVER_ID, secret: process.env.NEONFLUX_BOT_API_SECRET }
+const secret = "synthetic-onboarding-secret-not-a-credential-000"
 let drain: (() => Promise<void>) | undefined
-beforeEach(() => {
-    process.env.NEONFLUX_SERVER_ID = "1"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    drain = undefined
-})
-afterEach(async () => {
-    await drain?.()
-    for (const [key, value] of [
-        ["NEONFLUX_SERVER_ID", prior.server],
-        ["NEONFLUX_BOT_API_SECRET", prior.secret],
-    ] as const)
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "1", NEONFLUX_BOT_API_SECRET: secret },
+    setup: () => {
+        drain = undefined
+    },
+    teardown: async () => {
+        await drain?.()
+    },
 })
 const modules = Object.fromEntries(
     [

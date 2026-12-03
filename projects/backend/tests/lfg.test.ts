@@ -1,26 +1,18 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest } from "./test-env.ts"
 
-const prior = { ...process.env },
-    now = Date.parse("2026-01-01T00:00:00Z"),
+const now = Date.parse("2026-01-01T00:00:00Z"),
     secret = "synthetic-lfg-test-secret-not-a-credential-00000"
 let clock = now
-beforeEach(() => {
-    clock = now
-    mock.timers.enable({ apis: ["setTimeout"] })
-    mock.method(Date, "now", () => clock)
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    delete process.env.NEONFLUX_SERVER_MODE
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of ["NEONFLUX_SERVER_ID", "NEONFLUX_SERVER_MODE", "NEONFLUX_BOT_API_SECRET"])
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
+const test = scopedTest({
+    env: { NEONFLUX_SERVER_ID: "10", NEONFLUX_BOT_API_SECRET: secret, NEONFLUX_SERVER_MODE: undefined },
+    setup: (t) => {
+        clock = now
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        t.mock.method(Date, "now", () => clock)
+    },
 })
 const modules = Object.fromEntries(
     ["lfg", "voice", "botService", "_generated/api", "_generated/server"].map((name) => [

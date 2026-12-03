@@ -140,7 +140,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
     const webBuildWeight = cap(safeBudget >= 4 ? 2 : 1)
     const backendWorkers = userTestConcurrency
         ? cap(userTestConcurrency)
-        : cap(safeBudget >= 10 ? Math.min(8, Math.max(6, safeBudget - 6)) : Math.max(1, Math.floor(safeBudget / 2)))
+        : cap(safeBudget >= 10 ? Math.min(8, Math.max(5, safeBudget - 7)) : Math.max(1, Math.floor(safeBudget / 2)))
     const botWorkers = userTestConcurrency
         ? cap(userTestConcurrency)
         : cap(safeBudget >= 16 ? 4 : safeBudget >= 10 ? 3 : Math.max(1, Math.floor(safeBudget / 3)))
@@ -150,7 +150,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
     const botTypecheckWeight = userTscThreads ? cap(userTscThreads) : cap(safeBudget >= 6 ? 2 : 1)
 
     return [
-        // Critical builders and heavy test/lint streams start immediately at t=0 within the polite host budget
+        // Critical builders and longest test/lint streams start immediately at t=0 within the polite host budget
         {
             name: "web:build",
             cwd: webDir,
@@ -158,7 +158,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             args: ["build"],
             env,
             weight: webBuildWeight,
-            priority: 100,
+            priority: 97,
             after: [],
             shell: process.platform === "win32",
         },
@@ -183,7 +183,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: testStepEnv(backendWorkers),
             weight: backendWorkers,
             ...(userTestConcurrency ? {} : { maxWeight: cap(10), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
-            priority: 99,
+            priority: 100,
             after: [],
         },
         {
@@ -194,7 +194,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: testStepEnv(botWorkers),
             weight: botWorkers,
             ...(userTestConcurrency ? {} : { maxWeight: cap(10), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
-            priority: 96,
+            priority: 95,
             after: [],
         },
         // Bot and workspace lint partitions need no generated web route tree and start at t=0 in parallel
@@ -217,7 +217,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: lintStepEnv(lintBaseWeight),
             weight: lintBaseWeight,
             ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
-            priority: 97,
+            priority: 94,
             after: [],
         },
         // Heavy typecheck expands Go compiler threads up to 6 when tokens are free
@@ -236,7 +236,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: tscStepEnv(Math.max(tscBaseThreads, botTypecheckWeight)),
             weight: botTypecheckWeight,
             ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
-            priority: 95,
+            priority: 93,
             after: [],
         },
         // Only web lint reads routeTree.gen.ts from web:build
@@ -248,7 +248,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: lintStepEnv(lintWebWeight),
             weight: lintWebWeight,
             ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
-            priority: 94,
+            priority: 92,
             after: ["web:build"],
         },
         {
@@ -266,10 +266,10 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: tscEnv,
             weight: cap(1),
             ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
-            priority: 93,
+            priority: 96,
             after: [],
         },
-        // Sharded + native web test suite (47 files) scales workers when spare tokens are available
+        // Sharded + native web test suite (47 files) starts at t=0 and scales workers when spare tokens open up
         {
             name: "web:test",
             cwd: webDir,
@@ -286,7 +286,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: testStepEnv(webWorkers),
             weight: webWorkers,
             ...(userTestConcurrency ? {} : { maxWeight: cap(6), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
-            priority: 92,
+            priority: 99,
             after: [],
         },
         {

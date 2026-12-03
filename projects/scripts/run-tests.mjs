@@ -2,24 +2,113 @@
 // optional native Node execution for pure-TS files in tsx suites, and static-checked worker sharding for clean files
 // so independent files reuse one Node/Effect/JSDOM runtime without sharing stateful hooks or globals
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { basename, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { basename, dirname, join, relative, resolve } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { testWorkers } from "./workers.mjs"
 
-// Bare mock.timers (imported from node:test) mutates process-wide timers, while <ctx>.mock.timers resets per test.
-// Only backend/tests/backup-fixture.ts mutates process.env via installBackupEnv, while bot/tests/backup-fixture.ts is
-// pure. adapter-fixture.ts sets one shared synthetic environment and restores per-test mocks via t.after, so clean
-// adapter contract files shard together in a dedicated pool isolated from non-adapter tests
+const TIMINGS_KEY = Symbol.for("neonflux.testTimings")
+const TIMINGS_PREFIX = "__NEONFLUX_TIMINGS__ "
+const DEFAULT_HEAVY_ISOLATED_MS = 10_000
+const TARGET_SHARD_MS = 12_000
+
+/** Dual-mode node:test reporter that emits per-file duration totals for run-tests.mjs scheduling */
+export default async function* timingReporter(source) {
+    const totals = Object.create(null)
+    for await (const event of source) {
+        if (
+            (event.type === "test:pass" || event.type === "test:fail") &&
+            event.data.nesting === 0 &&
+            event.data.file &&
+            !event.data.file.endsWith("/test-env.ts") &&
+            !event.data.file.endsWith("\\test-env.ts")
+        ) {
+            totals[event.data.file] = (totals[event.data.file] ?? 0) + (event.data.details?.duration_ms ?? 0)
+        }
+    }
+    const scoped = globalThis[TIMINGS_KEY]
+    if (scoped && typeof scoped === "object") {
+        for (const [file, ms] of Object.entries(scoped)) {
+            if (typeof ms === "number" && Number.isFinite(ms)) totals[file] = (totals[file] ?? 0) + ms
+        }
+    }
+    yield `${TIMINGS_PREFIX}${JSON.stringify(totals)}\n`
+}
+
+function normalizeFileKey(file, cwd) {
+    const rel = relative(cwd, resolve(cwd, file))
+    return rel.replaceAll("\\", "/")
+}
+
+/** Extracts and strips __NEONFLUX_TIMINGS__ lines from child output */
+export function extractTimings(rawOutput, cwd = process.cwd()) {
+    const timings = Object.create(null)
+    const kept = []
+    for (const line of rawOutput.split("\n")) {
+        const trimmed = line.replace(/\r$/, "")
+        if (trimmed.startsWith(TIMINGS_PREFIX)) {
+            try {
+                const parsed = JSON.parse(trimmed.slice(TIMINGS_PREFIX.length))
+                if (parsed && typeof parsed === "object") {
+                    for (const [file, ms] of Object.entries(parsed)) {
+                        if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0) {
+                            timings[normalizeFileKey(file, cwd)] = Math.max(10, Math.round(ms))
+                        }
+                    }
+                }
+            } catch {
+                // Ignore malformed timing trailer
+            }
+            continue
+        }
+        kept.push(line)
+    }
+    return { output: kept.join("\n"), timings: { ...timings } }
+}
+
+function readTimingsCache(cachePath) {
+    try {
+        const parsed = JSON.parse(readFileSync(cachePath, "utf8"))
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+        const clean = Object.create(null)
+        for (const [key, value] of Object.entries(parsed)) {
+            if (typeof value === "number" && Number.isFinite(value) && value > 0) clean[key] = value
+        }
+        return clean
+    } catch {
+        return {}
+    }
+}
+
+function writeTimingsCache(cachePath, updates) {
+    if (Object.keys(updates).length === 0) return
+    try {
+        mkdirSync(dirname(cachePath), { recursive: true })
+        const merged = { ...readTimingsCache(cachePath), ...updates }
+        const tmp = `${cachePath}.${process.pid}.tmp`
+        writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, "utf8")
+        renameSync(tmp, cachePath)
+    } catch {
+        // Timing cache is purely an optimization and must never fail tests
+    }
+}
+
+// Bare mock.* (imported from node:test) mutates process-wide timers or methods, while <ctx>.mock.* resets per test.
+// Local node:http/https servers leave undici keep-alive sockets and timers on the shared event loop that can race with
+// another file's fake timers. Only backend/tests/backup-fixture.ts mutates process.env via installBackupEnv, while
+// bot/tests/backup-fixture.ts is pure. adapter-fixture.ts sets one shared synthetic environment and restores per-test
+// mocks via t.after, so clean adapter contract files shard together in a dedicated pool isolated from non-adapter
+// tests. test-env.ts helpers (scopedTest, withTestEnv, setTestEnv) snapshot and restore process.env and per-test mocks
+// within each TestContext
 const nodeStatefulPattern =
-    /\b(?:process\.env|globalThis\.|process\.exit|process\.on|setInterval|installBackupEnv|installEnv)\b|(?<![.\w$])mock\.timers\b|Object\.defineProperty\(\s*global(?:This)?\b|\b(?:spawn|execFile)(?:Sync)?\s*\(|^\s*(?:before|after|beforeEach|afterEach)\s*\(|\bfetch\s*=/m
+    /\b(?:process\.env|globalThis\.|process\.exit|process\.on|setInterval|installBackupEnv|installEnv)\b|(?<![.\w$])mock\.(?:timers|method|getter|setter|restoreAll)\b|Object\.defineProperty\(\s*global(?:This)?\b|\b(?:spawn|execFile)(?:Sync)?\s*\(|["']node:https?["']|^\s*(?:before|after|beforeEach|afterEach)\s*\(|(?<!\b(?:const|let|var)\s+)\bfetch\s*=/m
 
 const adapterFixturePattern = /\badapterFixture\b|adapter-fixture/
 
 const tsxOnlyPattern = /\.tsx["']|\bJSDOM\b|@testing-library\/|\bregisterHooks\b|\bjsx\b/
 
 const tsxStatefulPattern =
-    /\b(?:process\.env|registerHooks|localStorage|sessionStorage)\b|(?<![.\w$])mock\.timers\b|delete\s+window\.|Object\.defineProperty\(\s*window\b/
+    /\b(?:process\.env|registerHooks|localStorage|sessionStorage)\b|(?<![.\w$])mock\.(?:timers|method|getter|setter|restoreAll)\b|delete\s+window\.|Object\.defineProperty\(\s*window\b/
 
 /** Pure .ts tests in a tsx package need no JSX loader or JSDOM and run directly on native Node 26 */
 export function isPureNodeTest(source) {
@@ -33,6 +122,7 @@ export function isPureNodeTest(source) {
 export function shardGroupOf(source, { useTsx = false } = {}) {
     if (!useTsx) {
         if (nodeStatefulPattern.test(source)) return null
+        if (/\bsetTestEnv\s*\(/.test(source) && !/\bscopedTest\s*\(/.test(source)) return null
         return adapterFixturePattern.test(source) ? "adapter" : "default"
     }
     if (tsxStatefulPattern.test(source)) return null
@@ -90,6 +180,8 @@ export function planTestBatches(
         isolate = [],
         priority = [],
         exclude = [],
+        timings = {},
+        heavyIsolatedMs = DEFAULT_HEAVY_ISOLATED_MS,
         sizeOf = (file) => {
             try {
                 return statSync(file).size
@@ -110,8 +202,26 @@ export function planTestBatches(
     const isolateSet = new Set(isolate)
     const prioritySet = new Set(priority)
     const included = files.filter((file) => !matchesName(file, excludeSet))
+    const timingOf = (file) => {
+        const direct = timings[file] ?? timings[basename(file)]
+        return typeof direct === "number" && Number.isFinite(direct) && direct > 0 ? direct : undefined
+    }
+    const ratios = []
+    for (const file of included) {
+        const ms = timingOf(file)
+        const bytes = sizeOf(file)
+        if (ms !== undefined && bytes > 0) ratios.push(ms / bytes)
+    }
+    const hasTimings = included.some((file) => timingOf(file) !== undefined)
+    ratios.sort((a, b) => a - b)
+    const medianMsPerByte = ratios.length > 0 ? ratios[Math.floor(ratios.length / 2)] : 0.05
+    const weightOf = (file) => {
+        if (!hasTimings) return sizeOf(file)
+        const ms = timingOf(file)
+        return ms !== undefined ? ms : Math.max(10, Math.round(sizeOf(file) * medianMsPerByte))
+    }
     const rank = (file) => (matchesName(file, prioritySet) ? 1 : 0)
-    const compareFiles = (a, b) => rank(b) - rank(a) || sizeOf(b) - sizeOf(a) || a.localeCompare(b)
+    const compareFiles = (a, b) => rank(b) - rank(a) || weightOf(b) - weightOf(a) || a.localeCompare(b)
 
     if (!shard && !autoNative) {
         const sorted = [...included].sort(compareFiles)
@@ -128,8 +238,10 @@ export function planTestBatches(
             nativeFiles.push(file)
             continue
         }
+        const knownMs = timingOf(file)
+        const isHeavyFile = knownMs !== undefined && knownMs >= heavyIsolatedMs
         const pool =
-            !shard || matchesName(file, isolateSet) || matchesName(file, prioritySet)
+            !shard || matchesName(file, isolateSet) || matchesName(file, prioritySet) || isHeavyFile
                 ? null
                 : shardGroupOf(source, { useTsx })
         if (!pool) {
@@ -150,7 +262,7 @@ export function planTestBatches(
     const regularBatches = []
 
     for (const file of isolatedFiles) {
-        const item = { kind: "isolated", runner, files: [file], weight: sizeOf(file) }
+        const item = { kind: "isolated", runner, files: [file], weight: weightOf(file) }
         if (matchesName(file, prioritySet)) priorityBatches.push(item)
         else regularBatches.push(item)
     }
@@ -159,18 +271,32 @@ export function planTestBatches(
     // non-adapter shards and every shard finishes near the same time
     for (const poolFiles of shardPools.values()) {
         if (poolFiles.length === 0) continue
-        const shardCount = Math.min(Math.max(1, workers), Math.max(1, Math.ceil(poolFiles.length / 4)))
-        const buckets = Array.from({ length: shardCount }, () => ({ bytes: 0, files: [] }))
+        const maxByFiles = Math.max(1, Math.ceil(poolFiles.length / 4))
+        let shardCount
+        if (hasTimings) {
+            const poolWeight = poolFiles.reduce((sum, file) => sum + weightOf(file), 0)
+            const desired = Math.max(1, Math.ceil(poolWeight / TARGET_SHARD_MS))
+            shardCount = Math.min(
+                Math.max(1, workers * 2),
+                maxByFiles,
+                Math.max(Math.min(Math.max(1, workers), maxByFiles), desired),
+            )
+        } else if (poolFiles.length > workers * 6) {
+            shardCount = Math.min(Math.max(1, workers * 2), Math.max(1, Math.ceil(poolFiles.length / 5)))
+        } else {
+            shardCount = Math.min(Math.max(1, workers), maxByFiles)
+        }
+        const buckets = Array.from({ length: shardCount }, () => ({ weight: 0, files: [] }))
         for (const file of poolFiles) {
-            buckets.sort((a, b) => a.bytes - b.bytes)
+            buckets.sort((a, b) => a.weight - b.weight)
             buckets[0].files.push(file)
-            buckets[0].bytes += sizeOf(file)
+            buckets[0].weight += weightOf(file)
         }
         for (const bucket of buckets) {
             if (bucket.files.length === 1) {
-                regularBatches.push({ kind: "isolated", runner, files: bucket.files, weight: bucket.bytes })
+                regularBatches.push({ kind: "isolated", runner, files: bucket.files, weight: bucket.weight })
             } else if (bucket.files.length > 1) {
-                regularBatches.push({ kind: "shard", runner, files: bucket.files, weight: bucket.bytes })
+                regularBatches.push({ kind: "shard", runner, files: bucket.files, weight: bucket.weight })
             }
         }
     }
@@ -228,10 +354,13 @@ async function main() {
     const cli = parseCli(process.argv.slice(2))
     const expanded = expandFileArgs(cli.files)
     const workers = testWorkers()
+    const cwd = process.cwd()
     const tsxName = process.platform === "win32" ? "tsx.cmd" : "tsx"
-    const localTsx = join(process.cwd(), "node_modules", ".bin", tsxName)
+    const localTsx = join(cwd, "node_modules", ".bin", tsxName)
     const tsxCommand = existsSync(localTsx) ? localTsx : tsxName
     const commandFor = (runner) => (runner === "tsx" ? tsxCommand : process.execPath)
+    const timingsCachePath = join(cwd, "node_modules", ".cache", "neonflux-test-timings.json")
+    const cachedTimings = readTimingsCache(timingsCachePath)
 
     const batches = planTestBatches(expanded, {
         useTsx: cli.useTsx,
@@ -241,6 +370,7 @@ async function main() {
         isolate: cli.isolate,
         priority: cli.priority,
         exclude: cli.exclude,
+        timings: cachedTimings,
     })
 
     if (batches.length === 0) process.exit(0)
@@ -256,27 +386,54 @@ async function main() {
         process.exit(result.status ?? 1)
     }
 
+    const hasCustomReporter = cli.flags.some((flag) => flag.startsWith("--test-reporter"))
+    const reporterFlags = hasCustomReporter
+        ? []
+        : [
+              "--test-reporter=spec",
+              "--test-reporter-destination=stdout",
+              `--test-reporter=${pathToFileURL(fileURLToPath(import.meta.url)).href}`,
+              "--test-reporter-destination=stdout",
+          ]
     const queue = [...batches]
     const failures = []
+    const observedTimings = Object.create(null)
     const worker = async () => {
         while (queue.length > 0) {
             const batch = queue.shift()
             if (!batch) return
             const args =
                 batch.kind === "shard"
-                    ? ["--test", "--test-isolation=none", "--test-concurrency=1", ...cli.flags, ...batch.files]
+                    ? [
+                          "--test",
+                          "--test-isolation=none",
+                          "--test-concurrency=1",
+                          ...reporterFlags,
+                          ...cli.flags,
+                          ...batch.files,
+                      ]
                     : batch.kind === "native"
                       ? [
                             "--test",
                             `--test-concurrency=${Math.min(2, workers, batch.files.length)}`,
+                            ...reporterFlags,
                             ...cli.flags,
                             ...batch.files,
                         ]
                       : ["--test", ...cli.flags, ...batch.files]
-            const result = await runChild(commandFor(batch.runner), args, {
+            const startedAt = performance.now()
+            const rawResult = await runChild(commandFor(batch.runner), args, {
                 shell: batch.runner === "tsx" && process.platform === "win32",
             })
-            if (result.code !== 0) failures.push({ batch, ...result })
+            const elapsedMs = Math.max(10, Math.round(performance.now() - startedAt))
+            const { output, timings } = extractTimings(rawResult.output, cwd)
+            if (rawResult.code !== 0) {
+                failures.push({ batch, code: rawResult.code, output })
+            } else if (batch.files.length === 1) {
+                observedTimings[normalizeFileKey(batch.files[0], cwd)] = elapsedMs
+            } else {
+                Object.assign(observedTimings, timings)
+            }
         }
     }
 
@@ -285,6 +442,7 @@ async function main() {
         process.stderr.write(`\n--- Failed test batch (${failure.batch.files.join(", ")}) ---\n${failure.output}`)
     }
     if (failures.length > 0) process.exit(1)
+    writeTimingsCache(timingsCachePath, observedTimings)
     const count = batches.reduce((sum, batch) => sum + batch.files.length, 0)
     console.log(`Passed ${count} test files across ${batches.length} batches`)
 }

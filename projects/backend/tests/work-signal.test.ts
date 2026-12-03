@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, test, type TestContext } from "node:test"
+import type { TestContext } from "node:test"
 import { makeFunctionReference } from "convex/server"
 import { tokenHash } from "../convex/dashboard.ts"
 import { LEVELING_DEFER } from "../convex/levelingDomain.ts"
@@ -9,20 +9,13 @@ import type { ServiceWork } from "@neonflux/contracts/service"
 import { convexBackend, type Backend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { insertDocument } from "./schema-documents.ts"
+import { scopedTest } from "./test-env.ts"
 
 const secret = "synthetic-work-signal-secret-not-a-credential-0"
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET"] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_ID: "10", NEONFLUX_BOT_API_SECRET: secret },
 })
 
 const modules = Object.fromEntries([

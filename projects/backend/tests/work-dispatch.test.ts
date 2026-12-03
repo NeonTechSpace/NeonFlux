@@ -1,26 +1,18 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, test } from "node:test"
 import type { ServiceWork, ServiceWorkKind } from "@neonflux/contracts/service"
 import { defaultRolesSettings } from "../convex/rolesDomain.ts"
 import { WORK_KINDS, WORK_ROWS_PER_SOURCE, WORK_SERVERS_PER_KIND, rowDueAt } from "../convex/workDispatch.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { insertDocument } from "./schema-documents.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-dispatch-backend-secret-0000000000000"
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET"] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_MODE = "multi"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-})
-afterEach(() => {
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_MODE: "multi", NEONFLUX_BOT_API_SECRET: secret },
 })
 
 const modules = Object.fromEntries([
@@ -207,8 +199,7 @@ test("Each worker kind reports exactly the active servers its worker would find 
     })
 
     // Single mode reports only its configured server
-    delete process.env.NEONFLUX_SERVER_MODE
-    process.env.NEONFLUX_SERVER_ID = "10"
+    setTestEnv({ NEONFLUX_SERVER_MODE: undefined, NEONFLUX_SERVER_ID: "10" })
     assert.deepEqual(await work(t), {
         kinds: only(Object.fromEntries(WORK_KINDS.map((kind) => [kind, ["10"]]))),
         dashboard: { "10": ["configuration", "roles"] },

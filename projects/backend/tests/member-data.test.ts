@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
 import schema from "../convex/schema.ts"
 import type { TableNames } from "../convex/_generated/dataModel.js"
 import type {
@@ -18,24 +17,18 @@ import { insertDocument, serverIndexes, tableNames } from "./schema-documents.ts
 import { botCall } from "./bot-service.ts"
 import { admitMetadata, metadataState, removeMetadataRecord } from "../convex/metadataLogsStore.ts"
 import type { MetadataLogsEvent } from "@neonflux/contracts/metadata-logs"
+import { scopedTest } from "./test-env.ts"
 
 const secret = "synthetic-member-data-secret-0000000000000000000"
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET"] as const
-const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const now = Date.parse("2026-01-01T00:00:00Z"),
     DAY = 86400000
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    process.env.NEONFLUX_SERVER_ID = "10"
-    process.env.NEONFLUX_BOT_API_SECRET = secret
-    mock.method(Date, "now", () => now)
-})
-afterEach(() => {
-    mock.restoreAll()
-    for (const key of keys) {
-        if (original[key] === undefined) delete process.env[key]
-        else process.env[key] = original[key]
-    }
+const test = scopedTest({
+    clearEnv: keys,
+    env: { NEONFLUX_SERVER_ID: "10", NEONFLUX_BOT_API_SECRET: secret },
+    setup: (t) => {
+        t.mock.method(Date, "now", () => now)
+    },
 })
 
 const modules = Object.fromEntries([

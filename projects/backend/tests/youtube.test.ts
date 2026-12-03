@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import { readdirSync } from "node:fs"
-import { afterEach, beforeEach, mock, test } from "node:test"
+import type { TestContext } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import {
     hubBackoff,
@@ -17,6 +17,7 @@ import {
 import { cleanupYoutube } from "../convex/youtubeStore.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const keys = [
     "NEONFLUX_SERVER_ID",
@@ -25,7 +26,6 @@ const keys = [
     "NEONFLUX_WEBSUB_HUB_URL",
     "NEONFLUX_WEBSUB_CALLBACK_BASE",
 ] as const
-const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const start = Date.parse("2026-10-01T00:00:00Z"),
     minute = 60000,
     day = 86400000
@@ -40,42 +40,41 @@ let hubCalls: HubCall[] = [],
     hubStatus = 202,
     feedCalls: string[] = [],
     feedAnswer: (signal: AbortSignal) => Response = () => new Response(null, { status: 404 })
-beforeEach(() => {
-    for (const key of keys) delete process.env[key]
-    Object.assign(process.env, {
+let currentTest: TestContext | undefined
+const test = scopedTest({
+    clearEnv: keys,
+    env: {
         NEONFLUX_SERVER_ID: "10",
         NEONFLUX_BOT_API_SECRET: "synthetic-youtube-secret-not-a-credential-00",
         NEONFLUX_WEBSUB_HUB_URL: hubUrl,
         NEONFLUX_WEBSUB_CALLBACK_BASE: base,
-    })
-    clock = start
-    random = 0.5
-    hubCalls = []
-    hubStatus = 202
-    feedCalls = []
-    feedAnswer = () => new Response(null, { status: 404 })
-    mock.method(Date, "now", () => clock)
-    mock.method(Math, "random", () => random)
-    mock.timers.enable({ apis: ["setTimeout"] })
-    // The only network a test sees is this synthetic hub and a synthetic public feed, which answers 404 unless a test gives it a body
-    mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input).startsWith("https://www.youtube.com/feeds/videos.xml?")) {
-            assert.ok(init?.signal instanceof AbortSignal)
-            feedCalls.push(String(input))
-            return feedAnswer(init!.signal!)
-        }
-        assert.equal(String(input), hubUrl)
-        hubCalls.push(Object.fromEntries(new URLSearchParams(String(init?.body))))
-        return new Response(null, { status: hubStatus })
-    })
-})
-afterEach(() => {
-    mock.restoreAll()
-    mock.timers.reset()
-    for (const key of keys) {
-        if (prior[key] === undefined) delete process.env[key]
-        else process.env[key] = prior[key]
-    }
+    },
+    setup: (t) => {
+        currentTest = t
+        clock = start
+        random = 0.5
+        hubCalls = []
+        hubStatus = 202
+        feedCalls = []
+        feedAnswer = () => new Response(null, { status: 404 })
+        t.mock.method(Date, "now", () => clock)
+        t.mock.method(Math, "random", () => random)
+        t.mock.timers.enable({ apis: ["setTimeout"] })
+        // The only network a test sees is this synthetic hub and a synthetic public feed, which answers 404 unless a test gives it a body
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            if (String(input).startsWith("https://www.youtube.com/feeds/videos.xml?")) {
+                assert.ok(init?.signal instanceof AbortSignal)
+                feedCalls.push(String(input))
+                return feedAnswer(init!.signal!)
+            }
+            assert.equal(String(input), hubUrl)
+            hubCalls.push(Object.fromEntries(new URLSearchParams(String(init?.body))))
+            return new Response(null, { status: hubStatus })
+        })
+    },
+    teardown: () => {
+        currentTest = undefined
+    },
 })
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))
@@ -137,7 +136,7 @@ async function fixture() {
             expected,
         )
     const work = (operation: unknown, expected = 200) => call("/youtube/work", { serverId: "10", operation }, expected)
-    const settle = () => t.finishAllScheduledFunctions(() => mock.timers.tick(0))
+    const settle = () => t.finishAllScheduledFunctions(() => currentTest!.mock.timers.tick(0))
     const source = (id = UC) =>
         t.run((ctx) =>
             ctx.db
@@ -547,7 +546,7 @@ test("A server follows at most ten channels, managers only, and only once the de
         [entries.length, entries[0]!.feature, entries[0]!.setting],
         [10, "youtube", `add UC${"0".padStart(22, "c")}`],
     )
-    delete process.env.NEONFLUX_WEBSUB_CALLBACK_BASE
+    setTestEnv({ NEONFLUX_WEBSUB_CALLBACK_BASE: undefined })
     await f.manage({ type: "remove", youtubeChannelId: `UC${"0".padStart(22, "c")}` })
     await f.manage({ type: "add", youtubeChannelId: UC, channelId: "50" }, 503)
     assert.equal((await f.call("/youtube/query", { serverId: "10" })).configured, false)
@@ -568,23 +567,15 @@ test("Audit details of following and stopping a channel never hold its hub secre
 })
 
 test("The callback origin comes from the deployment's own site URL, and an override must be an origin without a path", () => {
-    const prior = process.env.CONVEX_SITE_URL
-    try {
-        delete process.env.NEONFLUX_WEBSUB_CALLBACK_BASE
-        process.env.CONVEX_SITE_URL = "https://synthetic-test.convex.site"
-        assert.deepEqual(websubConfig(), { hubUrl, callbackOrigin: "https://synthetic-test.convex.site" })
-        process.env.NEONFLUX_WEBSUB_CALLBACK_BASE = "https://alerts.example.test/"
-        assert.equal(websubConfig()?.callbackOrigin, "https://alerts.example.test")
-        // A path would miss the root route, so it turns alerts off instead of falling back
-        process.env.NEONFLUX_WEBSUB_CALLBACK_BASE = "https://alerts.example.test/hooks"
-        assert.equal(websubConfig(), null)
-        delete process.env.NEONFLUX_WEBSUB_CALLBACK_BASE
-        process.env.CONVEX_SITE_URL = "http://127.0.0.1:3211"
-        assert.equal(websubConfig(), null)
-    } finally {
-        if (prior === undefined) delete process.env.CONVEX_SITE_URL
-        else process.env.CONVEX_SITE_URL = prior
-    }
+    setTestEnv({ NEONFLUX_WEBSUB_CALLBACK_BASE: undefined, CONVEX_SITE_URL: "https://synthetic-test.convex.site" })
+    assert.deepEqual(websubConfig(), { hubUrl, callbackOrigin: "https://synthetic-test.convex.site" })
+    setTestEnv({ NEONFLUX_WEBSUB_CALLBACK_BASE: "https://alerts.example.test/" })
+    assert.equal(websubConfig()?.callbackOrigin, "https://alerts.example.test")
+    // A path would miss the root route, so it turns alerts off instead of falling back
+    setTestEnv({ NEONFLUX_WEBSUB_CALLBACK_BASE: "https://alerts.example.test/hooks" })
+    assert.equal(websubConfig(), null)
+    setTestEnv({ NEONFLUX_WEBSUB_CALLBACK_BASE: undefined, CONVEX_SITE_URL: "http://127.0.0.1:3211" })
+    assert.equal(websubConfig(), null)
 })
 
 test("A notification body is read only up to its limit, also without a length header", async () => {
@@ -744,9 +735,9 @@ test("A feed read that fails or runs long keeps the ID without another try, and 
     // A feed that never answers is cut off at exactly 5 seconds
     let deadline: number | undefined
     feedAnswer = (signal) => {
-        mock.timers.tick(YOUTUBE_FEED_TIMEOUT_MS - 1)
+        currentTest!.mock.timers.tick(YOUTUBE_FEED_TIMEOUT_MS - 1)
         const early = signal.aborted
-        mock.timers.tick(1)
+        currentTest!.mock.timers.tick(1)
         deadline = !early && signal.aborted ? YOUTUBE_FEED_TIMEOUT_MS : undefined
         throw signal.reason ?? new Error("The feed read has no deadline")
     }
@@ -802,9 +793,9 @@ test("A feed read that fails or runs long keeps the ID without another try, and 
     assert.ok(pulled < 10, `${pulled} chunks of about 16 KiB were read`)
 })
 
-test("A rejected or unreadable notification leaves one log line with the channel ID, never the secret", async () => {
+test("A rejected or unreadable notification leaves one log line with the channel ID, never the secret", async (tc) => {
     const f = await subscribed(),
-        warn = mock.method(console, "warn", () => undefined),
+        warn = tc.mock.method(console, "warn", () => undefined),
         secret = (await f.source())!.secret!
     const upload = feed(entry(video("upload"), "Upload", start))
     assert.equal(await f.notify(upload, { secret: "a-different-secret" }), 403)
