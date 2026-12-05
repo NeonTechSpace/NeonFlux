@@ -1509,7 +1509,7 @@ A sticky message keeps one bot message at the bottom of a channel. After members
 
 ### Dashboard link in the server sidebar
 
-Fluxer link channels open an external address from the server sidebar. NeonFlux can keep one that opens the server's own dashboard page, `<website>/servers/<server ID>`, where `<website>` is `NEONFLUX_WEBSITE_URL`
+Fluxer link channels open an external address from the server sidebar. NeonFlux can keep one that opens the server's own dashboard page, `<website>` in single mode or `<website>/servers/<server ID>` in multi mode, where `<website>` is `NEONFLUX_WEBSITE_URL`
 
 | Command                               | Behavior                                                                                                    |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |

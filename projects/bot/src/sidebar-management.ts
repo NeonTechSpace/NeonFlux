@@ -19,7 +19,8 @@ import { parseSidebarCommand, sidebarHelp } from "./sidebar-command.ts"
 import { SidebarStoreError, type SidebarStore } from "./sidebar-store.ts"
 
 /** The server's own dashboard page, which the link channel opens */
-const dashboardLinkUrl = (websiteUrl: string, serverId: string) => new URL(`/servers/${serverId}`, websiteUrl).href
+const dashboardLinkUrl = (websiteUrl: string, serverId: string, multi = false) =>
+    multi ? new URL(`/servers/${serverId}`, websiteUrl).href : new URL(websiteUrl).origin
 const missingWebsite =
     "Set NEONFLUX_WEBSITE_URL in the Convex deployment first and restart the bot, so the link has a dashboard address"
 export class SidebarHandlingError extends Data.TaggedError("SidebarHandlingError")<{ readonly stage: "website" }> {}
@@ -39,20 +40,34 @@ function describe(error: unknown) {
 }
 
 /** Creates the link channel. The caller records it and deletes it again when recording fails */
-const createLink = (client: Client, serverId: string, websiteUrl: string, name: string, categoryId: string | null) =>
+const createLink = (
+    client: Client,
+    serverId: string,
+    websiteUrl: string,
+    name: string,
+    categoryId: string | null,
+    multi = false,
+) =>
     client.channels.create(
         serverId,
-        { type: ChannelType.Link, name, url: dashboardLinkUrl(websiteUrl, serverId), parentId: categoryId },
+        { type: ChannelType.Link, name, url: dashboardLinkUrl(websiteUrl, serverId, multi), parentId: categoryId },
         { auditReason: "NeonFlux dashboard link" },
     )
 const undoLink = (client: Client, channelId: string) =>
     client.channels
         .delete(channelId, { auditReason: "NeonFlux dashboard link could not be saved" })
         .pipe(Effect.catch(() => Effect.void))
-const renameLink = (client: Client, serverId: string, websiteUrl: string, channelId: string, name: string) =>
+const renameLink = (
+    client: Client,
+    serverId: string,
+    websiteUrl: string,
+    channelId: string,
+    name: string,
+    multi = false,
+) =>
     client.channels.edit(
         channelId,
-        { name, url: dashboardLinkUrl(websiteUrl, serverId) },
+        { name, url: dashboardLinkUrl(websiteUrl, serverId, multi) },
         { auditReason: "NeonFlux dashboard link" },
     )
 /** Deletes the recorded channel when it is still a link channel of this server. A channel that is already gone counts as removed */
@@ -84,7 +99,8 @@ export function handleSidebarCommand(
     const reply = (content: string) => replyText(context, withPrefix(content, prefix))
     return Effect.gen(function* () {
         const { message, client } = context,
-            serverId = config.serverId
+            serverId = config.serverId,
+            multi = config.scope?.mode === "multi"
         if (message.guildId !== serverId) return
         if (!store) {
             yield* reply(notSetUp("Dashboard link"))
@@ -142,7 +158,7 @@ export function handleSidebarCommand(
                           [
                               "Opens",
                               config.websiteUrl
-                                  ? dashboardLinkUrl(config.websiteUrl, serverId)
+                                  ? dashboardLinkUrl(config.websiteUrl, serverId, multi)
                                   : "This server's dashboard",
                           ],
                       ],
@@ -169,7 +185,7 @@ export function handleSidebarCommand(
                 yield* reply("This server has no dashboard link. Add one with !sidebar add")
                 return
             }
-            yield* renameLink(client, serverId, config.websiteUrl, link.channelId, command.name)
+            yield* renameLink(client, serverId, config.websiteUrl, link.channelId, command.name, multi)
             yield* manage({ type: "set", name: command.name })
             yield* reply(`Dashboard link ${format.channelMention(link.channelId)} renamed to ${command.name}`)
             return
@@ -184,12 +200,12 @@ export function handleSidebarCommand(
             yield* reply("Choose a category ID from this server")
             return
         }
-        const created = yield* createLink(client, serverId, config.websiteUrl, command.name, command.categoryId)
+        const created = yield* createLink(client, serverId, config.websiteUrl, command.name, command.categoryId, multi)
         yield* manage({ type: "add", channelId: created.id, name: command.name }).pipe(
             Effect.tapError(() => undoLink(client, created.id)),
         )
         yield* reply(
-            `Dashboard link ${format.channelMention(created.id)} created. It opens ${dashboardLinkUrl(config.websiteUrl, serverId)} from the server sidebar`,
+            `Dashboard link ${format.channelMention(created.id)} created. It opens ${dashboardLinkUrl(config.websiteUrl, serverId, multi)} from the server sidebar`,
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error))),
@@ -216,18 +232,19 @@ export function prepareSidebarDashboardJob(
     return Effect.gen(function* () {
         if (job.family !== "sidebar") return undefined
         const op = job.operation,
-            serverId = config.serverId
+            serverId = config.serverId,
+            multi = config.scope?.mode === "multi"
         if (op.type !== "remove" && !config.websiteUrl)
             return yield* Effect.fail(new SidebarHandlingError({ stage: "website" }))
         if (op.type === "add") {
-            const created = yield* createLink(client, serverId, config.websiteUrl!, op.name, op.categoryId)
+            const created = yield* createLink(client, serverId, config.websiteUrl!, op.name, op.categoryId, multi)
             return {
                 context: { originServerId: serverId, channelId: created.id } satisfies SidebarDashboardContext,
                 undo: undoLink(client, created.id),
             }
         }
         if (linkChannelId && op.type === "set")
-            yield* renameLink(client, serverId, config.websiteUrl!, linkChannelId, op.name)
+            yield* renameLink(client, serverId, config.websiteUrl!, linkChannelId, op.name, multi)
         if (linkChannelId && op.type === "remove") yield* deleteLink(client, serverId, linkChannelId)
         return { undo: Effect.void }
     })

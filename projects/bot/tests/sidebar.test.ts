@@ -140,7 +140,7 @@ function run(
 test("a manager creates a link channel that opens the server's dashboard page, renames it and removes it", async () => {
     await run(websiteUrl, (bot, native, memory) =>
         Effect.gen(function* () {
-            const page = `${websiteUrl}/servers/${bot.fixtures.ids.guild}`
+            const page = websiteUrl
             yield* say(bot, memberId, "!sidebar add")
             yield* bot.idle()
             assert.equal(native.create.requests().length, 0)
@@ -282,6 +282,17 @@ test("a dashboard add creates the link channel before the backend records it and
             yield* pass()
             assert.equal(native.create.requests().length, 2)
             assert.equal(native.deleted().length, 1)
+            assert.equal((native.create.requests()[1]!.body as { url?: string }).url, websiteUrl)
+            // Multi mode includes /servers/<id> in the sidebar link channel URL
+            const multiConfig = { ...config, scope: { mode: "multi" as const } }
+            yield* processDashboardConfigurationPass(
+                multiConfig,
+                bot.client as unknown as Parameters<typeof processDashboardConfigurationPass>[1],
+            )
+            assert.equal(
+                (native.create.requests()[2]!.body as { url?: string }).url,
+                `${websiteUrl}/servers/${f.ids.guild}`,
+            )
         }),
     )
 })

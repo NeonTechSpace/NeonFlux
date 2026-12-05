@@ -112,7 +112,7 @@ export function handleVoiceCommand(
             return
         }
         if (command.type === "help") {
-            const page = voiceRoomPage(config.websiteUrl, config.serverId)
+            const page = voiceRoomPage(config.websiteUrl, config.serverId, config.scope?.mode === "multi")
             yield* reply(page ? `${voiceHelp}\nControl your room on the website: ${page}` : voiceHelp)
             return
         }

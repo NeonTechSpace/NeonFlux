@@ -1245,7 +1245,9 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
         voice,
         setup,
     } = stores
-    const voiceRooms = voice ? createVoiceRuntime(voice, config.serverId, config.websiteUrl) : undefined
+    const voiceRooms = voice
+        ? createVoiceRuntime(voice, config.serverId, config.websiteUrl, config.scope?.mode === "multi")
+        : undefined
     const stickyMessages = stores.sticky
         ? createStickyRuntime(stores.sticky, config.serverId, optional("sticky"))
         : undefined

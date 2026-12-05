@@ -46,12 +46,17 @@ import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts
 
 const token = Redacted.make("synthetic-voice-test-token")
 
-test("voiceRoomPage builds a clean server section path and omits the link when no website is configured", () => {
+test("voiceRoomPage omits the server ID in single mode, includes it in multi mode, and omits the link when no website is configured", () => {
     assert.equal(
         voiceRoomPage("https://dashboard.synthetic.invalid", "1576912625952882688"),
+        "https://dashboard.synthetic.invalid/voice",
+    )
+    assert.equal(
+        voiceRoomPage("https://dashboard.synthetic.invalid", "1576912625952882688", true),
         "https://dashboard.synthetic.invalid/servers/1576912625952882688/voice",
     )
     assert.equal(voiceRoomPage(undefined, "1576912625952882688"), undefined)
+    assert.equal(voiceRoomPage(undefined, "1576912625952882688", true), undefined)
 })
 const generatorId = "5001",
     categoryId = "5002",

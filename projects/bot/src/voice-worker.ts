@@ -91,7 +91,7 @@ export const voiceRuntimes = new Map<string, VoiceRuntime>()
  * a fresh voice snapshot, and nothing is deleted while it is unsynced. A resume replays the missed events, so it keeps the tracker
  * and a due deletion only waits for the shard to be connected. Timers live in memory, so idle servers make no backend calls
  */
-export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteUrl?: string) {
+export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteUrl?: string, multi = false) {
     const generators = new Map<string, VoiceGenerator>(),
         rooms = new Map<string, VoiceRoom>()
     // Which room each controls card belongs to, so a reaction on any other message costs no read at all. It fills with the rooms when they load,
@@ -266,7 +266,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                 native,
                 serverId,
                 channelId,
-                voiceRoomPage(websiteUrl, serverId),
+                voiceRoomPage(websiteUrl, serverId, multi),
             )
             // In memory before the reactions, so a member who reacts at once is heard
             panels.set(messageId, channelId)
