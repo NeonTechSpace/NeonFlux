@@ -27,20 +27,22 @@ export const twitchHelp = [
     "Alerts arrive only when the streamer starts their next live stream",
 ].join("\n")
 
-/** A login or a Twitch channel link, normalized to lowercase */
+/** A login, @login or Twitch channel link, normalized to lowercase */
 export function twitchChannelArgument(value: string): { twitchChannelId: string } | { error: string } | undefined {
+    if (/^<[@#]/.test(value)) return undefined
     const text = value.replace(/^<(.+)>$/, "$1").toLowerCase()
     const link = twitchLink(text)
     if (link?.twitchChannelId) return { twitchChannelId: twitchLoginKey(link.twitchChannelId) }
-    if (isTwitchChannelId(text)) return { twitchChannelId: twitchLoginKey(text) }
+    const login = /^@[a-z0-9_]{1,25}$/.test(text) ? text.slice(1) : text
+    if (isTwitchChannelId(login)) return { twitchChannelId: twitchLoginKey(login) }
     return link || /^https?:\/\//i.test(text) ? { error: channelIdHint } : undefined
 }
 
 const syntax = { error: "Check the twitch command syntax. Use !twitch help" }
-/** A channel ID or link, or a followed channel's name, which may have spaces. An ID or a mention among other words is a syntax error */
+/** A channel ID or link, or a followed channel's name, which may have spaces. A link or mention among other words is a syntax error */
 function twitchTarget(words: readonly string[]): TwitchTarget | { error: string } {
-    const parsed = words.map(twitchChannelArgument)
-    if (words.length === 1 && parsed[0]) return parsed[0]
+    const parsed = words.length === 1 ? twitchChannelArgument(words[0]!) : undefined
+    if (parsed) return parsed
     return words.some((word) => /^<[@#]|https?:|twitch\.tv/i.test(word)) ? syntax : { name: words.join(" ") }
 }
 

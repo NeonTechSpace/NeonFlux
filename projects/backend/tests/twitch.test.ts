@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto"
 import { readdirSync } from "node:fs"
 import type { TestContext } from "node:test"
 import { internal } from "../convex/_generated/api.js"
+import { PURGE_AFTER_MS } from "../convex/installationsPurge.ts"
 import { cleanupTwitch } from "../convex/twitchStore.ts"
 import { twitchConfig, renderTwitchAlert } from "../convex/twitchDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
@@ -24,8 +25,14 @@ let clock = start,
     metadataFails = false,
     requestStatus = 202,
     listFails = false,
-    remote: { id: string; transport: { callback: string } }[] = []
+    remote: {
+        id: string
+        type?: string
+        version?: string
+        transport?: { method?: string; callback?: string; session_id?: string }
+    }[] = []
 let requests: { url: string; method: string; body?: Record<string, unknown> }[] = []
+let fetchOverride: ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) | undefined
 const modules = Object.fromEntries([
     ...readdirSync(new URL("../convex/", import.meta.url))
         .filter((name) => name.endsWith(".ts"))
@@ -52,10 +59,12 @@ const test = scopedTest({
         listFails = false
         remote = []
         requests = []
+        fetchOverride = undefined
         t.mock.method(Date, "now", () => clock)
         t.mock.method(Math, "random", () => 0.5)
         t.mock.timers.enable({ apis: ["setTimeout"] })
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            if (fetchOverride) return fetchOverride(input, init)
             const url = String(input),
                 method = init?.method ?? "GET"
             assert.ok(init?.signal instanceof AbortSignal)
@@ -323,13 +332,22 @@ test("Revocations record reasons, retry delivery failures and stop for removed u
         assert.match(JSON.stringify(await f.call("/recovery/list", { serverId: "10" })), new RegExp(reason))
     }
     const before = requests.length
-    clock = (await f.source())!.dueAt
+    const retryDueAt = (await f.source())!.dueAt
+    assert.ok(retryDueAt !== undefined)
+    clock = retryDueAt
     await f.t.mutation(internal.twitchHub.leases, {})
     await f.settle()
     assert.ok(requests.slice(before).some((item) => item.method === "POST" && item.body))
 })
 test("The last unfollow and a purged follower delete the remote subscription", async () => {
     const f = await subscribed()
+    assert.equal((await f.source())!.dueAt, undefined)
+    // An idle hourly sweep makes zero writes to verified sources
+    const idleWrites = await f.t.run(async (ctx) => {
+        await ctx.runMutation(internal.twitchHub.leases, {})
+        return (await ctx.meta.getTransactionMetrics()).documentsWritten.used
+    })
+    assert.equal(idleWrites, 0)
     await f.manage({ type: "remove", twitchChannelId: "12345" })
     await f.settle()
     assert.ok(requests.some((item) => item.method === "DELETE"))
@@ -337,23 +355,45 @@ test("The last unfollow and a purged follower delete the remote subscription", a
     await f.manage({ type: "add", twitchChannelId: "synthetic", channelId: "50" })
     await f.settle()
     await f.confirm()
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     await f.t.run(async (ctx) => {
-        for (const row of await ctx.db.query("twitchSubscriptions").collect()) await ctx.db.delete(row._id)
+        await ctx.db.insert("serverInstallations", {
+            serverId: "10",
+            status: "removed",
+            joinedAt: start,
+            removedAt: clock,
+        })
     })
-    clock += 3600000
-    await f.t.mutation(internal.twitchHub.leases, {})
+    const deletesBeforePurge = requests.filter((item) => item.method === "DELETE").length
+    clock += PURGE_AFTER_MS
+    await f.t.mutation(internal.installationsPurge.purge, {})
     await f.settle()
+    assert.equal(requests.filter((item) => item.method === "DELETE").length, deletesBeforePurge + 1)
     assert.equal(await f.source(), null)
 })
-test("A subscription Twitch stopped without a revocation is found by the hourly check and made again", async () => {
+test("A subscription Twitch stopped without a revocation is found by the audit check and made again", async () => {
     const f = fixture()
     await f.manage({ type: "add", twitchChannelId: "synthetic", channelId: "50" })
     await f.settle()
     await f.confirm()
-    // Twitch still lists it, under this callback, so nothing changes
+    // Twitch still lists it under this callback, alongside WebSocket and non-stream.online subs, so nothing changes
     remote = [
         {
+            id: "ws-sub",
+            type: "stream.online",
+            version: "1",
+            transport: { method: "websocket", session_id: "synthetic-session" },
+        },
+        {
+            id: "other-type",
+            type: "stream.offline",
+            version: "1",
+            transport: { callback: "https://alerts.example.test/eventsub/twitch?channel=12345" },
+        },
+        {
             id: (await f.source())!.subscriptionId!,
+            type: "stream.online",
+            version: "1",
             transport: { callback: "https://alerts.example.test/eventsub/twitch?channel=12345" },
         },
     ]
@@ -369,6 +409,8 @@ test("A subscription Twitch stopped without a revocation is found by the hourly 
     remote = [
         {
             id: (await f.source())!.subscriptionId!,
+            type: "stream.online",
+            version: "1",
             transport: { callback: "https://other.example.test/eventsub/twitch?channel=12345" },
         },
     ]
@@ -382,6 +424,15 @@ test("A subscription Twitch stopped without a revocation is found by the hourly 
 })
 test("No verified source makes no request to Twitch", async () => {
     const f = fixture()
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("twitchSources", {
+            twitchChannelId: "99999",
+            mode: "subscribe",
+            failures: 1,
+            stopped: true,
+            createdAt: clock,
+        })
+    })
     await f.t.action(internal.twitchHub.audit, {})
     assert.deepEqual(requests, [])
 })
@@ -429,7 +480,7 @@ test("Failed requests back off and unknown publishing outcomes survive retention
     const failed = (await f.source())!
     assert.ok(failed.lastError)
     assert.equal(failed.dueAt, clock + 45000)
-    clock = failed.dueAt
+    clock = failed.dueAt!
     requestStatus = 202
     await f.t.mutation(internal.twitchHub.leases, {})
     await f.settle()
@@ -509,4 +560,355 @@ test("A replacement challenge before the create response is accepted with the ex
         subscriptionId: "replacement",
     })
     assert.deepEqual([(await f.source())!.secret, (await f.source())!.verifiedAt], [secret, clock])
+    // A late timeout error after verification never overwrites lastError or schedules a retry
+    await f.t.mutation(internal.twitchHub.requested, {
+        twitchChannelId: "12345",
+        mode: "subscribe",
+        stopped: false,
+        error: "Twitch could not be reached",
+    })
+    const verified = (await f.source())!
+    assert.equal(verified.lastError, undefined)
+    assert.equal(verified.dueAt, undefined)
+})
+
+test("App access tokens are cached across actions when expires_in is present and refreshed once on 401", async () => {
+    setTestEnv({ NEONFLUX_TWITCH_CLIENT_ID: "synthetic-cached-client" })
+    let tokenCounter = 0,
+        rejectFirstAudit = false
+    const seenTokens: string[] = []
+    fetchOverride = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input),
+            method = init?.method ?? "GET"
+        assert.ok(init?.signal instanceof AbortSignal)
+        if (url === "https://id.twitch.tv/oauth2/token") {
+            tokenCounter++
+            return Response.json({ access_token: `cached-token-${tokenCounter}`, expires_in: 3600 })
+        }
+        const auth = (init?.headers as Record<string, string>).Authorization
+        assert.ok(auth)
+        seenTokens.push(auth)
+        if (url.includes("users?"))
+            return Response.json({ data: [{ id: "12345", login: "synthetic", display_name: "Synthetic" }] })
+        if (method === "POST") return Response.json({ data: [{ id: "synthetic-subscription" }] }, { status: 202 })
+        if (url.includes("status=enabled")) {
+            if (rejectFirstAudit && auth === "Bearer cached-token-1") {
+                rejectFirstAudit = false
+                return new Response(null, { status: 401 })
+            }
+            return Response.json({
+                data: [
+                    {
+                        id: "synthetic-subscription",
+                        type: "stream.online",
+                        version: "1",
+                        status: "enabled",
+                        condition: { broadcaster_user_id: "12345" },
+                        transport: { callback: "https://alerts.example.test/eventsub/twitch?channel=12345" },
+                    },
+                ],
+                pagination: {},
+            })
+        }
+        return Response.json({ data: [] })
+    }
+    const f = fixture()
+    await f.manage({ type: "add", twitchChannelId: "synthetic", channelId: "50" })
+    await f.settle()
+    await f.confirm()
+    // First add resolved user and created subscription using one cached token
+    assert.equal(tokenCounter, 1)
+    assert.ok(seenTokens.length >= 2 && seenTokens.every((value) => value === "Bearer cached-token-1"))
+    // Audit reuses the same cached token without minting a second one
+    await f.t.action(internal.twitchHub.audit, {})
+    assert.equal(tokenCounter, 1)
+    // A 401 from Helix invalidates the cache, mints a fresh token and retries the Helix request once
+    rejectFirstAudit = true
+    await f.t.action(internal.twitchHub.audit, {})
+    assert.equal(tokenCounter, 2)
+    assert.equal(seenTokens.at(-1), "Bearer cached-token-2")
+    assert.ok((await f.source())!.verifiedAt !== undefined)
+    // Advancing past the safety margin forces a fresh token
+    clock += 3301 * 1000
+    await f.t.action(internal.twitchHub.audit, {})
+    assert.equal(tokenCounter, 3)
+    assert.equal(seenTokens.at(-1), "Bearer cached-token-3")
+})
+
+test("Pending numeric keys resolve, test, update and remove an already-followed broadcaster ID without duplicates", async () => {
+    const f = await subscribed()
+    await f.work({ type: "blocked", twitchChannelId: "12345", channelId: "50", reason: "channel" })
+    assert.equal((await f.query()).subscriptions[0].enabled, false)
+    // Test alert accepts pending:<broadcasterId>
+    const sampled = await f.call("/twitch/query", { serverId: "10", sample: "pending:12345" })
+    assert.equal(sampled.sample.channelId, "50")
+    // Re-adding via pending:<broadcasterId> moves and re-enables the existing follow instead of creating a duplicate
+    await f.manage({ type: "add", twitchChannelId: "pending:12345", channelId: "52" })
+    await f.settle()
+    const afterAdd = (await f.query()).subscriptions
+    assert.equal(afterAdd.length, 1)
+    assert.deepEqual([afterAdd[0].twitchChannelId, afterAdd[0].channelId, afterAdd[0].enabled], ["12345", "52", true])
+    assert.equal(await f.source("pending:12345"), null)
+    // Removing via pending:<broadcasterId> deletes the existing follow cleanly
+    await f.manage({ type: "remove", twitchChannelId: "pending:12345" })
+    await f.settle()
+    assert.equal((await f.query()).subscriptions.length, 0)
+    assert.equal(await f.source("12345"), null)
+})
+
+test("Fresh adds skip extra list reads, 409 cleans stale callbacks, and 429 distinguishes rate limits from quota", async () => {
+    const f = fixture()
+    // Fresh add skips GET eventsub/subscriptions?user_id=
+    await f.manage({ type: "add", twitchChannelId: "synthetic", channelId: "50" })
+    await f.settle()
+    assert.equal(
+        requests.filter((item) => item.method === "GET" && item.url.includes("eventsub/subscriptions?user_id=")).length,
+        0,
+    )
+    // 409 Conflict lists and deletes stale matching callback subscription, then retries POST once
+    await f.manage({ type: "remove", twitchChannelId: "12345" })
+    await f.settle()
+    let conflictOnce = true
+    const conflictCalls: string[] = []
+    fetchOverride = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input),
+            method = init?.method ?? "GET"
+        assert.ok(init?.signal instanceof AbortSignal)
+        conflictCalls.push(`${method} ${url}`)
+        if (url === "https://id.twitch.tv/oauth2/token") return Response.json({ access_token: "synthetic-app-token" })
+        if (url.includes("users?"))
+            return Response.json({ data: [{ id: "12345", login: "synthetic", display_name: "Synthetic" }] })
+        if (method === "POST" && conflictOnce) {
+            conflictOnce = false
+            return new Response(null, { status: 409 })
+        }
+        if (method === "GET" && url.includes("eventsub/subscriptions?user_id=12345"))
+            return Response.json({
+                data: [
+                    {
+                        id: "stale-sub",
+                        type: "stream.online",
+                        version: "1",
+                        status: "enabled",
+                        condition: { broadcaster_user_id: "12345" },
+                        transport: { callback: "https://alerts.example.test/eventsub/twitch?channel=12345" },
+                    },
+                ],
+            })
+        if (method === "DELETE") return new Response(null, { status: 204 })
+        return Response.json({ data: [{ id: "recovered-sub" }] }, { status: 202 })
+    }
+    await f.manage({ type: "add", twitchChannelId: "synthetic", channelId: "50" })
+    await f.settle()
+    assert.equal((await f.source())!.subscriptionId, "recovered-sub")
+    assert.ok(conflictCalls.some((entry) => entry.startsWith("DELETE ") && entry.includes("id=stale-sub")))
+    assert.equal(conflictCalls.filter((entry) => entry.startsWith("POST https://api.twitch.tv/helix/")).length, 2)
+
+    // Transient 429 honors Ratelimit-Reset and stays retryable; quota 429 stops retrying
+    await f.manage({ type: "remove", twitchChannelId: "12345" })
+    await f.settle()
+    let mode429: "rate" | "quota" = "rate"
+    fetchOverride = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input),
+            method = init?.method ?? "GET"
+        assert.ok(init?.signal instanceof AbortSignal)
+        if (url === "https://id.twitch.tv/oauth2/token") return Response.json({ access_token: "synthetic-app-token" })
+        if (url.includes("users?"))
+            return Response.json({ data: [{ id: "12345", login: "synthetic", display_name: "Synthetic" }] })
+        if (method === "POST")
+            return mode429 === "rate"
+                ? new Response(null, {
+                      status: 429,
+                      headers: {
+                          "Ratelimit-Remaining": "0",
+                          "Ratelimit-Reset": String(Math.floor(clock / 1000) + 20),
+                      },
+                  })
+                : new Response(null, { status: 429, headers: { "Ratelimit-Remaining": "799" } })
+        return Response.json({ data: [] })
+    }
+    await f.manage({ type: "add", twitchChannelId: "synthetic", channelId: "50" })
+    await f.settle()
+    const rateLimited = (await f.source())!
+    assert.equal(rateLimited.lastError, "Twitch rate limit reached")
+    assert.equal(rateLimited.stopped, false)
+    assert.equal(rateLimited.dueAt, clock + 20000)
+
+    mode429 = "quota"
+    clock = rateLimited.dueAt!
+    await f.t.mutation(internal.twitchHub.leases, {})
+    await f.settle()
+    const quotaHit = (await f.source())!
+    assert.equal(quotaHit.lastError, "Twitch subscription limit reached")
+    assert.equal(quotaHit.stopped, true)
+    assert.equal(quotaHit.dueAt, undefined)
+})
+
+test("Enrich tags thumbnails with stream ID, falls back to channels on empty streams, and list skips past stale alerts", async () => {
+    const f = await subscribed()
+    // First stream has full /helix/streams response and gets ?stream=9001 cache-buster
+    await f.notify()
+    await f.settle()
+    const firstDelivery = (await f.deliveries()).find((row) => row.streamId === "9001")!
+    assert.equal(firstDelivery.thumbnail, "https://images.example.test/1280x720.jpg?stream=9001")
+
+    // Second stream hits empty /helix/streams and falls back to /helix/channels for title and game
+    fetchOverride = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        assert.ok(init?.signal instanceof AbortSignal)
+        if (url === "https://id.twitch.tv/oauth2/token") return Response.json({ access_token: "synthetic-app-token" })
+        if (url.includes("streams?")) return Response.json({ data: [] })
+        if (url.includes("channels?broadcaster_id=12345"))
+            return Response.json({ data: [{ title: "Fallback Title", game_name: "Fallback Game" }] })
+        return Response.json({ data: [] })
+    }
+    await f.notify("notification", { subscription: f.subscription, event: { ...f.event, id: "9002" } })
+    await f.settle()
+    const fallbackDelivery = (await f.deliveries()).find((row) => row.streamId === "9002")!
+    assert.equal(fallbackDelivery.title, "Fallback Title")
+    assert.equal(fallbackDelivery.game, "Fallback Game")
+    assert.equal(fallbackDelivery.thumbnail, undefined)
+
+    // Work list skips past a full batch of stale alerts to return valid alerts queued behind them
+    await f.t.run(async (ctx) => {
+        for (let index = 0; index < 12; index++)
+            await ctx.db.insert("twitchDeliveries", {
+                serverId: "10",
+                twitchChannelId: "12345",
+                streamId: `stale-${index}`,
+                title: "Old stream",
+                state: "queued",
+                nextCheckAt: clock - 100000 + index,
+                createdAt: clock - 86400000,
+                expiresAt: clock + 86400000,
+            })
+    })
+    const listed = await f.work({ type: "list" })
+    assert.deepEqual(
+        listed.deliveries.map((item: { streamId: string }) => item.streamId),
+        ["9001", "9002"],
+    )
+})
+
+test("Webhook retries write nothing, recycled logins clear collisions, and manual retry kicks backoff after one minute", async () => {
+    const f = await subscribed()
+    // Duplicate verification challenge writes nothing
+    const confirmWrites = await f.t.run(async (ctx) => {
+        const payload = JSON.stringify({ subscription: f.subscription, challenge: "synthetic-challenge" }),
+            timestamp = new Date(clock).toISOString(),
+            messageId = "dup-verify",
+            secret = (await ctx.db.query("twitchSources").first())!.secret!
+        const signature = `sha256=${createHmac("sha256", secret)
+            .update(messageId + timestamp + payload)
+            .digest("hex")}`
+        const result = await ctx.runMutation(internal.twitchHub.notify, {
+            twitchChannelId: "12345",
+            signature,
+            messageId,
+            timestamp,
+            messageType: "webhook_callback_verification",
+            body: new TextEncoder().encode(payload).buffer,
+        })
+        assert.equal(result.status, 200)
+        return (await ctx.meta.getTransactionMetrics()).documentsWritten.used
+    })
+    assert.equal(confirmWrites, 0)
+
+    // Recycled login collision is cleared when notification updates login on broadcaster 12345
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("twitchSources", {
+            twitchChannelId: "99999",
+            login: "recycled",
+            mode: "subscribe",
+            failures: 0,
+            createdAt: start,
+        })
+    })
+    await f.notify("notification", {
+        subscription: f.subscription,
+        event: { ...f.event, id: "9010", broadcaster_user_login: "recycled", broadcaster_user_name: "Recycled" },
+    })
+    assert.equal((await f.source("99999"))!.login, undefined)
+    assert.equal((await f.source("12345"))!.login, "recycled")
+
+    // Duplicate notification writes nothing
+    const dupNotifyWrites = await f.t.run(async (ctx) => {
+        const payload = JSON.stringify({
+                subscription: f.subscription,
+                event: {
+                    ...f.event,
+                    id: "9010",
+                    broadcaster_user_login: "recycled",
+                    broadcaster_user_name: "Recycled",
+                },
+            }),
+            timestamp = new Date(clock).toISOString(),
+            messageId = "dup-notify",
+            secret = (await ctx.db
+                .query("twitchSources")
+                .withIndex("by_channel", (q) => q.eq("twitchChannelId", "12345"))
+                .unique())!.secret!
+        const signature = `sha256=${createHmac("sha256", secret)
+            .update(messageId + timestamp + payload)
+            .digest("hex")}`
+        const result = await ctx.runMutation(internal.twitchHub.notify, {
+            twitchChannelId: "12345",
+            signature,
+            messageId,
+            timestamp,
+            messageType: "notification",
+            body: new TextEncoder().encode(payload).buffer,
+        })
+        assert.equal(result.status, 204)
+        return (await ctx.meta.getTransactionMetrics()).documentsWritten.used
+    })
+    assert.equal(dupNotifyWrites, 0)
+
+    // Duplicate revocation writes nothing and schedules no extra retry
+    await f.notify("revocation", { subscription: { ...f.subscription, status: "notification_failures_exceeded" } })
+    const dupRevokeWrites = await f.t.run(async (ctx) => {
+        const payload = JSON.stringify({
+                subscription: { ...f.subscription, status: "notification_failures_exceeded" },
+            }),
+            timestamp = new Date(clock).toISOString(),
+            messageId = "dup-revoke",
+            secret = (await ctx.db
+                .query("twitchSources")
+                .withIndex("by_channel", (q) => q.eq("twitchChannelId", "12345"))
+                .unique())!.secret!
+        const signature = `sha256=${createHmac("sha256", secret)
+            .update(messageId + timestamp + payload)
+            .digest("hex")}`
+        const result = await ctx.runMutation(internal.twitchHub.notify, {
+            twitchChannelId: "12345",
+            signature,
+            messageId,
+            timestamp,
+            messageType: "revocation",
+            body: new TextEncoder().encode(payload).buffer,
+        })
+        assert.equal(result.status, 204)
+        return (await ctx.meta.getTransactionMetrics()).documentsWritten.used
+    })
+    assert.equal(dupRevokeWrites, 0)
+
+    // Manual re-add kicks a stuck backoff source after one minute
+    await f.t.run(async (ctx) => {
+        const row = (await ctx.db
+            .query("twitchSources")
+            .withIndex("by_channel", (q) => q.eq("twitchChannelId", "12345"))
+            .unique())!
+        await ctx.db.patch(row._id, {
+            verifiedAt: undefined,
+            lastError: "Temporary error",
+            stopped: false,
+            requestedAt: clock,
+            dueAt: clock + 3600000,
+        })
+    })
+    clock += 60000
+    await f.manage({ type: "add", twitchChannelId: "12345", channelId: "50" })
+    const kicked = (await f.source("12345"))!
+    assert.equal(kicked.dueAt, clock)
+    assert.equal(kicked.lastError, undefined)
 })

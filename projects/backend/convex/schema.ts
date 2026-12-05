@@ -2465,7 +2465,7 @@ export default defineSchema({
         stopped: v.optional(v.boolean()),
         title: v.optional(v.string()),
 
-        dueAt: v.number(),
+        dueAt: v.optional(v.number()),
         failures: v.number(),
         requestedAt: v.optional(v.number()),
         verifiedAt: v.optional(v.number()),
@@ -2476,7 +2476,8 @@ export default defineSchema({
     })
         .index("by_channel", ["twitchChannelId"])
         .index("by_login", ["login"])
-        .index("by_due", ["dueAt"]),
+        .index("by_due", ["dueAt"])
+        .index("by_verified", ["mode", "verifiedAt"]),
     // Streams seen in notifications, so a repeated or updated entry posts nothing. Kept 30 days after the last notification that named them
     twitchStreams: defineTable({
         streamId: v.string(),

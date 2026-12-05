@@ -212,3 +212,112 @@ test("Single mode never purges", async () => {
     assert.equal((await t.run((ctx) => ctx.db.query("afkStatuses").collect())).length, 1)
     assert.equal((await t.run((ctx) => ctx.db.query("serverInstallations").collect())).length, 1)
 })
+
+test("Purging a source's last follower unfollows shared Twitch, YouTube and feed sources immediately", async () => {
+    const t = backend()
+    await t.run(async (ctx) => {
+        await ctx.db.insert("serverInstallations", {
+            serverId: "10",
+            status: "removed",
+            joinedAt: removedAt - 1000,
+            removedAt,
+        })
+        await ctx.db.insert("twitchSources", {
+            twitchChannelId: "12345",
+            login: "synthetic",
+            mode: "subscribe",
+            subscriptionId: "sub-1",
+            verifiedAt: removedAt,
+            failures: 0,
+            createdAt: removedAt,
+        })
+        await ctx.db.insert("twitchSubscriptions", {
+            serverId: "10",
+            twitchChannelId: "12345",
+            channelId: "50",
+            enabled: true,
+            createdAt: removedAt,
+            updatedAt: removedAt,
+            updatedBy: "20",
+        })
+        await ctx.db.insert("twitchSources", {
+            twitchChannelId: "pending:999",
+            login: "999",
+            mode: "subscribe",
+            dueAt: removedAt,
+            failures: 0,
+            createdAt: removedAt,
+        })
+        await ctx.db.insert("twitchSubscriptions", {
+            serverId: "10",
+            twitchChannelId: "pending:999",
+            channelId: "50",
+            enabled: true,
+            createdAt: removedAt,
+            updatedAt: removedAt,
+            updatedBy: "20",
+        })
+        await ctx.db.insert("youtubeSources", {
+            youtubeChannelId: "UCsynthetic00000000000001",
+            mode: "subscribe",
+            dueAt: removedAt + PURGE_AFTER_MS + 86400000,
+            leaseExpiresAt: removedAt + PURGE_AFTER_MS + 86400000,
+            failures: 0,
+            createdAt: removedAt,
+        })
+        await ctx.db.insert("youtubeSubscriptions", {
+            serverId: "10",
+            youtubeChannelId: "UCsynthetic00000000000001",
+            channelId: "50",
+            enabled: true,
+            createdAt: removedAt,
+            updatedAt: removedAt,
+            updatedBy: "20",
+        })
+        await ctx.db.insert("feedPoller", {
+            generation: 1,
+            sourceCount: 1,
+            xMonth: "2026-01",
+            xReads: 0,
+        })
+        await ctx.db.insert("feedSources", {
+            provider: "bluesky",
+            accountId: "did:plc:synthetic",
+            handle: "synthetic.bsky.social",
+            dueAt: removedAt,
+            failures: 0,
+            createdAt: removedAt,
+        })
+        await ctx.db.insert("feedSubscriptions", {
+            serverId: "10",
+            provider: "bluesky",
+            accountId: "did:plc:synthetic",
+            channelId: "50",
+            enabled: true,
+            createdAt: removedAt,
+            updatedAt: removedAt,
+            updatedBy: "20",
+        })
+    })
+    now = removedAt + PURGE_AFTER_MS
+    await purge(t, false)
+    const state = await t.run(async (ctx) => ({
+        twitchSources: await ctx.db.query("twitchSources").collect(),
+        youtubeSources: await ctx.db.query("youtubeSources").collect(),
+        feedSources: await ctx.db.query("feedSources").collect(),
+        poller: await ctx.db.query("feedPoller").first(),
+        scheduled: (await ctx.db.system.query("_scheduled_functions").collect()).map((job) => job.name),
+    }))
+    assert.deepEqual(
+        state.twitchSources.map((row) => [row.twitchChannelId, row.mode, row.dueAt]),
+        [["12345", "unsubscribe", now]],
+    )
+    assert.deepEqual(
+        state.youtubeSources.map((row) => [row.youtubeChannelId, row.mode, row.dueAt]),
+        [["UCsynthetic00000000000001", "unsubscribe", now]],
+    )
+    assert.deepEqual(state.feedSources, [])
+    assert.equal(state.poller!.sourceCount, 0)
+    assert.ok(state.scheduled.some((name) => name.includes("twitchHub")))
+    assert.ok(state.scheduled.some((name) => name.includes("youtubeHub")))
+})

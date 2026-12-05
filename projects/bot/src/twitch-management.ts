@@ -39,13 +39,15 @@ export const twitchName = (row: Pick<TwitchSubscription, "twitchChannelId" | "st
 const typed = (row: TwitchSubscription) => row.status.login ?? row.twitchChannelId
 const fold = (name: string) => name.toLowerCase().replace(/\s+/g, " ").trim()
 /** The followed channels a command names. Only a name can match several */
-const matching = (rows: readonly TwitchSubscription[], target: TwitchTarget) =>
-    rows.filter((row) =>
-        "name" in target
-            ? row.status.title !== undefined && fold(row.status.title) === fold(target.name)
-            : row.twitchChannelId === target.twitchChannelId ||
-              row.status.login === target.twitchChannelId.replace(/^pending:/, ""),
-    )
+function matching(rows: readonly TwitchSubscription[], target: TwitchTarget) {
+    if ("name" in target)
+        return rows.filter((row) => row.status.title !== undefined && fold(row.status.title) === fold(target.name))
+    const bare = target.twitchChannelId.replace(/^pending:/, "")
+    const exact = rows.filter((row) => row.twitchChannelId === target.twitchChannelId || row.status.login === bare)
+    return exact.length || !target.twitchChannelId.startsWith("pending:")
+        ? exact
+        : rows.filter((row) => row.twitchChannelId === bare)
+}
 
 /** Every followed channel on one line, with one hint for those whose alerts are off. A server follows at most 10, so it needs no pages */
 export function twitchChannels(view: TwitchView, prefix: string): Card {

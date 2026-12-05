@@ -36,7 +36,19 @@ const sent = (request: { path: string; body?: unknown }) => ({
 })
 
 test("Commands accept a Twitch login or link and show help and status", () => {
-    for (const input of [LOGIN, `https://www.twitch.tv/${LOGIN}`, `<twitch.tv/${LOGIN}>`])
+    for (const input of [
+        LOGIN,
+        `@${LOGIN}`,
+        `@${LOGIN.toUpperCase()}`,
+        `https://www.twitch.tv/${LOGIN}`,
+        `https://m.twitch.tv/${LOGIN}`,
+        `<m.twitch.tv/${LOGIN}>`,
+        `https://www.twitch.tv/${LOGIN}/about`,
+        `https://m.twitch.tv/${LOGIN}/Home/`,
+        `https://twitch.tv/${LOGIN}/schedule`,
+        `https://twitch.tv/${LOGIN}/VIDEOS`,
+        `<twitch.tv/${LOGIN}>`,
+    ])
         assert.deepEqual(parseTwitchCommand(["add", input, "<#5001>"]), {
             type: "add",
             target: { twitchChannelId: LOGIN },
@@ -44,13 +56,76 @@ test("Commands accept a Twitch login or link and show help and status", () => {
         })
     assert.deepEqual(parseTwitchCommand([]), { type: "status" })
     assert.deepEqual(parseTwitchCommand(["help"]), { type: "help" })
-    assert.ok("error" in parseTwitchCommand(["add", "https://example.test/person", "<#5001>"]))
-    assert.deepEqual(parseTwitchCommand(["add", "12345", "<#5001>"]), {
-        type: "add",
-        target: { twitchChannelId: "pending:12345" },
-        channelId: "5001",
+    assert.deepEqual(parseTwitchCommand(["status", "Synthetic", "Channel"]), {
+        type: "status",
+        target: { name: "Synthetic Channel" },
     })
+    for (const invalid of [
+        "https://example.test/person",
+        `https://twitch.tv/${LOGIN}/videos/123456`,
+        "https://twitch.tv/videos/123456",
+        `https://twitch.tv/${LOGIN}/clip/ExampleClip`,
+        "https://twitch.tv/clip/ExampleClip",
+        "<@12345>",
+        "<@!12345>",
+        "<#5001>",
+    ])
+        assert.ok("error" in parseTwitchCommand(["add", invalid, "<#5001>"]), invalid)
+    assert.ok("error" in parseTwitchCommand(["status", "<@12345>"]))
+    for (const numeric of ["12345", "@12345"])
+        assert.deepEqual(parseTwitchCommand(["add", numeric, "<#5001>"]), {
+            type: "add",
+            target: { twitchChannelId: "pending:12345" },
+            channelId: "5001",
+        })
     assert.match(twitchHelp, /next live stream/)
+})
+
+test("Status by numeric broadcaster ID matches a followed channel while preferring an exact login", async () => {
+    const f = createFixtures()
+    const rows: TwitchSubscription[] = [
+        {
+            twitchChannelId: "12345",
+            channelId: f.ids.channel,
+            enabled: true,
+            createdAt: now,
+            status: { title: "Synthetic", login: LOGIN, connected: true },
+        },
+    ]
+    const store: TwitchStore = {
+        work: () => Effect.die("Unexpected work"),
+        manage: () => Effect.die("Unexpected management"),
+        query: () => Effect.succeed({ configured: true, subscriptions: [...rows] }),
+    }
+    await controlled(
+        Effect.gen(function* () {
+            yield* TestClock.adjust(`${now} millis`)
+            const bot = yield* createTestBot(
+                createBotOptions(
+                    { token: Redacted.make("synthetic-twitch-token"), serverId: f.ids.guild },
+                    { twitch: store },
+                ),
+            )
+            const p = platform(bot, { actorOwner: false, actorPermissions: Permissions.ManageGuild })
+            yield* bot.ready()
+            const say = (content: string) =>
+                bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content })).pipe(Effect.andThen(bot.idle()))
+            yield* say("!twitch status 12345")
+            const first = p.replies.requests()[0]!.body as { embeds?: Array<{ title?: string }> }
+            assert.equal(first.embeds?.[0]?.title, "Synthetic")
+            // An exact numeric login takes precedence over another channel's numeric broadcaster ID
+            rows.push({
+                twitchChannelId: "99999",
+                channelId: f.ids.channel,
+                enabled: true,
+                createdAt: now,
+                status: { title: "Numeric Login", login: "12345", connected: true },
+            })
+            yield* say("!twitch status 12345")
+            const second = p.replies.requests()[1]!.body as { embeds?: Array<{ title?: string }> }
+            assert.equal(second.embeds?.[0]?.title, "Numeric Login")
+        }),
+    )
 })
 
 test("Managers add, inspect, test and remove streamers while other members cannot manage alerts", async () => {

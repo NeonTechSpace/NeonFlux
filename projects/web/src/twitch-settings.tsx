@@ -17,10 +17,12 @@ import { localTime } from "./time"
 // Text, announcement and forum channels. In a forum each alert becomes its own post
 const alertChannels = (catalog?: DashboardCatalog) =>
     catalog?.channels.filter((channel) => [0, 5, 15].includes(channel.type)) ?? []
-/** Parse the login, with the same numeric-login distinction as chat */
+/** Parse a login, @login or Twitch link, with the same numeric-login distinction as chat */
 function twitchChannelValue(value: string | boolean | undefined) {
-    const text = typeof value === "string" ? value.trim() : ""
-    const id = isTwitchChannelId(text.toLowerCase()) ? text.toLowerCase() : twitchLink(text)?.twitchChannelId
+    const text = typeof value === "string" ? value.trim() : "",
+        lower = text.toLowerCase(),
+        login = /^@[a-z0-9_]{1,25}$/.test(lower) ? lower.slice(1) : lower
+    const id = isTwitchChannelId(login) ? login : twitchLink(text)?.twitchChannelId
     if (!id) throw new FormInputError(TWITCH_CHANNEL_ID_HINT)
     return twitchLoginKey(id)
 }
@@ -33,6 +35,8 @@ const name = (row: TwitchSubscription) =>
     row.status.title
         ? `${row.status.title} (${row.status.login ?? row.twitchChannelId})`
         : (row.status.login ?? row.twitchChannelId)
+const stateLabel = (row: TwitchSubscription) =>
+    !row.enabled ? "Off" : row.status.retrying === false ? "On · stopped" : row.status.hubError ? "On · error" : "On"
 const problems = {
     channel:
         "Off: Its alert channel is gone or cannot hold alerts. Choose a text, announcement or forum channel below to turn the alerts back on",
@@ -74,12 +78,19 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
         <div className="role-section">
             <section className="panel">
                 <h2>Twitch alerts</h2>
-                <p>
-                    Follow up to ten Twitch streamers by login or twitch.tv link. Only new live streams are announced,
-                    through Twitch's push notifications
+                <p className="muted">
+                    Twitch channels {saved.length}/{TWITCH_LIMIT}. NeonFlux posts each new live stream of a followed
+                    channel with its title, game, thumbnail and a link to Twitch. It hears about live streams through
+                    Twitch's notifications, so streams started before a channel was added are not posted. The chat
+                    command !twitch changes the same settings
                 </p>
-                {!data.configured && <p className="muted">The bot operator has not set up Twitch alerts yet</p>}
+                {!data.configured && (
+                    <p className="notice" role="status">
+                        The bot operator has not set up Twitch alerts yet, so channels cannot be added
+                    </p>
+                )}
                 <p className="field-help">
+                    Alerts show content from Twitch. See{" "}
                     <a
                         href="https://www.twitch.tv/p/en/legal/terms-of-service/"
                         target="_blank"
@@ -102,7 +113,7 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                 return (
                     <details key={row.twitchChannelId}>
                         <summary>
-                            {name(row)} in {nameOf(row.channelId)}: {row.enabled ? "On" : "Off"}
+                            {name(row)} in {nameOf(row.channelId)}: {stateLabel(row)}
                         </summary>
                         <div className="role-section">
                             <section className="panel" aria-label={`Status of ${name(row)}`}>
@@ -147,9 +158,9 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                                 {...card}
                                 draftKey={`twitch:${row.twitchChannelId}`}
                                 title={`Alert channel for ${name(row)}`}
-                                description="Saving moves the alerts and turns them back on if NeonFlux turned them off"
+                                description="Saving moves the alerts and turns them back on or retries a stopped subscription"
                                 submitLabel="Save channel"
-                                submitUnchanged={!row.enabled}
+                                submitUnchanged={!row.enabled || row.status.retrying === false}
                                 snapshot={{ revision, values: { channelId: row.channelId } }}
                                 operation={(values) => ({
                                     type: "add",

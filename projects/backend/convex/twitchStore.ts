@@ -89,7 +89,12 @@ export async function twitchView(ctx: Read, serverId: string): Promise<TwitchVie
 // Unresolved logins become numeric broadcaster IDs in the scheduled EventSub action
 export async function followTwitchSource(ctx: MutationCtx, twitchChannelId: string, now: number) {
     const source = await twitchSource(ctx, twitchChannelId)
-    if (source?.mode === "subscribe" && !source.stopped) return
+    if (
+        source?.mode === "subscribe" &&
+        !source.stopped &&
+        !(source.verifiedAt === undefined && source.lastError && now - (source.requestedAt ?? 0) >= 60000)
+    )
+        return
     if (source)
         await ctx.db.patch(source._id, {
             mode: "subscribe",
@@ -118,7 +123,14 @@ export async function unfollowTwitchSource(ctx: MutationCtx, twitchChannelId: st
     )
         return
     const source = await twitchSource(ctx, twitchChannelId)
-    if (!source) return
+    if (!source || source.mode !== "subscribe") return
+    if (
+        !source.subscriptionId &&
+        (!source.login || source.requestedAt === undefined || !/^\d+$/.test(source.twitchChannelId))
+    ) {
+        await ctx.db.delete(source._id)
+        return
+    }
     await ctx.db.patch(source._id, { mode: "unsubscribe", dueAt: now, failures: 0, stopped: false })
     await ctx.scheduler.runAfter(0, internal.twitchHub.leases, {})
 }

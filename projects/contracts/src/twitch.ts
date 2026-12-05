@@ -16,12 +16,15 @@ export const TWITCH_CHANNEL_ID_HINT = "Enter a Twitch login or a twitch.tv/<logi
 /** Numeric logins stay distinct from numeric broadcaster IDs until the lookup completes */
 export const twitchLoginKey = (login: string) => (/^\d+$/.test(login) ? `pending:${login}` : login)
 const { twitchChannelId, streamId } = PublishingTwitchConsumer.fields
+/** The path of a twitch.tv link, and the login when the path names a channel or one of its main tabs */
 export function twitchLink(text: string): { path: string; twitchChannelId?: string } | undefined {
     try {
         const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`)
-        if (url.hostname.toLowerCase().replace(/^www\./, "") !== "twitch.tv" || url.username || url.password)
+        if (url.hostname.toLowerCase().replace(/^(?:www|m)\./, "") !== "twitch.tv" || url.username || url.password)
             return undefined
-        const login = /^\/([a-z0-9_]{1,25})\/?$/i.exec(url.pathname)?.[1]?.toLowerCase()
+        const login = /^\/([a-z0-9_]{1,25})(?:\/(?:about|home|schedule|videos))?\/?$/i
+            .exec(url.pathname)?.[1]
+            ?.toLowerCase()
         return { path: url.pathname, ...(login ? { twitchChannelId: login } : {}) }
     } catch {
         return undefined

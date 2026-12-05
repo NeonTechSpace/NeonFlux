@@ -40,7 +40,7 @@ Alerts wait while publishing is off or DEFCON is below 3
 
 A YouTube channel ID starts with `UC` and has 24 characters. On YouTube, open the channel, select the more link in its description, then Share channel and Copy channel ID. A link with `/channel/UC...` works too. An `@handle` does not
 
-A Twitch login or a `twitch.tv/<login>` link names a streamer
+A Twitch login, `@login` or a `twitch.tv/<login>` link (including `m.twitch.tv` and channel tabs such as `/about` or `/videos`) names a streamer
 
 The host of the bot must set up the YouTube and Twitch connections first. See [optional services](../self-hosting/optional-services.md). Without them, adding a channel answers that alerts are not available
 
@@ -83,4 +83,4 @@ A name is the name YouTube or Twitch gives the channel, in any letter case. The 
 - Alert records are forgotten after 30 days
 - Test alerts are sent directly and need the same permissions as real alerts
 
-The dashboard section links to YouTube's [Terms of Service](https://www.youtube.com/t/terms) and Google's [Privacy Policy](https://policies.google.com/privacy)
+The dashboard sections link to YouTube's [Terms of Service](https://www.youtube.com/t/terms) and Google's [Privacy Policy](https://policies.google.com/privacy), and to Twitch's [Terms of Service](https://www.twitch.tv/p/en/legal/terms-of-service/) and [Privacy Notice](https://www.twitch.tv/p/en/legal/privacy-notice/)

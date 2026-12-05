@@ -21,8 +21,8 @@ export function twitchDeliveryContext(value: unknown, now = Date.now()): TwitchD
 }
 /** The callback uses the same origin override as YouTube, independently of its hub */
 export function twitchConfig() {
-    const clientId = process.env.NEONFLUX_TWITCH_CLIENT_ID,
-        clientSecret = process.env.NEONFLUX_TWITCH_CLIENT_SECRET
+    const clientId = process.env.NEONFLUX_TWITCH_CLIENT_ID?.trim(),
+        clientSecret = process.env.NEONFLUX_TWITCH_CLIENT_SECRET?.trim()
     try {
         const url = new URL(process.env.NEONFLUX_WEBSUB_CALLBACK_BASE ?? process.env.CONVEX_SITE_URL ?? "")
         return clientId &&

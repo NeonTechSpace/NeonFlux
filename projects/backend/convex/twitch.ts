@@ -1,5 +1,5 @@
 import { v } from "convex/values"
-import type { MutationCtx } from "./_generated/server.js"
+import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import type { PublishingTwitchConsumer } from "@neonflux/contracts/publishing-base"
 import {
     TWITCH_WORK_BATCH,
@@ -71,6 +71,22 @@ export const manage = serviceMutation({
     },
 })
 
+async function resolveTwitchSubscription(ctx: QueryCtx | MutationCtx, serverId: string, twitchChannelId: string) {
+    const exact = await twitchSubscription(ctx, serverId, twitchChannelId)
+    if (exact) return exact
+    const bare = twitchChannelId.startsWith("pending:") ? twitchChannelId.slice(8) : twitchChannelId
+    const named = await ctx.db
+        .query("twitchSources")
+        .withIndex("by_login", (q) => q.eq("login", bare))
+        .take(10)
+    for (const source of named) {
+        const sub = await twitchSubscription(ctx, serverId, source.twitchChannelId)
+        if (sub) return sub
+    }
+    if (twitchChannelId.startsWith("pending:")) return twitchSubscription(ctx, serverId, bare)
+    return null
+}
+
 // Chat and dashboard share these rules. Adding a channel posts nothing for streams started before it: Only later live streams are announced
 export async function applyTwitchManagement(
     ctx: MutationCtx,
@@ -78,14 +94,9 @@ export async function applyTwitchManagement(
     op: TwitchOperation,
 ): Promise<TwitchManageResult> {
     const { serverId } = identity
-    const named = await ctx.db
-        .query("twitchSources")
-        .withIndex("by_login", (q) => q.eq("login", op.twitchChannelId.replace(/^pending:/, "")))
-        .first()
-    if (named && (await twitchSubscription(ctx, serverId, named.twitchChannelId)))
-        op = { ...op, twitchChannelId: named.twitchChannelId }
-    const row = await twitchSubscription(ctx, serverId, op.twitchChannelId),
+    const row = await resolveTwitchSubscription(ctx, serverId, op.twitchChannelId),
         now = Date.now()
+    if (row) op = { ...op, twitchChannelId: row.twitchChannelId }
     if (op.type === "remove") {
         if (!row) fail(404, "This server does not follow that Twitch channel")
         const subscription = await publicTwitchSubscription(ctx, row)
@@ -132,11 +143,7 @@ export const query = serviceQuery({
         const { serverId, sample } = decode(TwitchQueryRequest, request),
             view = await twitchView(ctx, serverId)
         if (sample === undefined) return view
-        const named = await ctx.db
-            .query("twitchSources")
-            .withIndex("by_login", (q) => q.eq("login", sample.replace(/^pending:/, "")))
-            .first()
-        const row = await twitchSubscription(ctx, serverId, named?.twitchChannelId ?? sample)
+        const row = await resolveTwitchSubscription(ctx, serverId, sample)
         if (!row) fail(404, "This server does not follow that Twitch channel")
         // Test alerts use only the latest stream seen in EventSub, or a placeholder
         const source = await twitchSource(ctx, row.twitchChannelId),
@@ -159,23 +166,34 @@ export const work = serviceMutation({
         const now = Date.now()
         if (op.type === "list") {
             if (!(await twitchAutomation(ctx, serverId))) return { type: "deliveries", deliveries: [] }
-            const due = await ctx.db
-                .query("twitchDeliveries")
-                .withIndex("by_server_due", (q) =>
-                    q.eq("serverId", serverId).eq("state", "queued").lte("nextCheckAt", now),
-                )
-                .take(TWITCH_WORK_BATCH)
-            const deliveries = []
-            for (const row of due) {
-                const subscription = await twitchSubscription(ctx, serverId, row.twitchChannelId)
-                if (!subscription?.enabled || now - row.createdAt >= TWITCH_ALERT_WINDOW_MS)
-                    await ctx.db.patch(row._id, { state: "skipped" })
-                else
-                    deliveries.push({
-                        twitchChannelId: row.twitchChannelId,
-                        streamId: row.streamId,
-                        channelId: subscription.channelId,
-                    })
+            const deliveries = [],
+                seen = new Set<string>()
+            for (let batch = 0; batch < 5 && deliveries.length < TWITCH_WORK_BATCH; batch++) {
+                const limit = deliveries.length + TWITCH_WORK_BATCH,
+                    due = await ctx.db
+                        .query("twitchDeliveries")
+                        .withIndex("by_server_due", (q) =>
+                            q.eq("serverId", serverId).eq("state", "queued").lte("nextCheckAt", now),
+                        )
+                        .take(limit)
+                let skipped = 0
+                for (const row of due) {
+                    if (seen.has(row._id)) continue
+                    seen.add(row._id)
+                    const subscription = await twitchSubscription(ctx, serverId, row.twitchChannelId)
+                    if (!subscription?.enabled || now - row.createdAt >= TWITCH_ALERT_WINDOW_MS) {
+                        await ctx.db.patch(row._id, { state: "skipped" })
+                        skipped++
+                    } else {
+                        deliveries.push({
+                            twitchChannelId: row.twitchChannelId,
+                            streamId: row.streamId,
+                            channelId: subscription.channelId,
+                        })
+                        if (deliveries.length >= TWITCH_WORK_BATCH) break
+                    }
+                }
+                if (due.length < limit || skipped === 0) break
             }
             return { type: "deliveries", deliveries }
         }
@@ -203,11 +221,8 @@ export const work = serviceMutation({
             return { type: "skipped" }
         }
         if (context.channelId !== subscription.channelId) fail(409, "Twitch alert destination changed")
-        const alert = renderTwitchAlert(
-            (await twitchSource(ctx, row.twitchChannelId))?.login ?? row.twitchChannelId,
-            row,
-            (await twitchSource(ctx, row.twitchChannelId))?.title,
-        )
+        const source = await twitchSource(ctx, row.twitchChannelId),
+            alert = renderTwitchAlert(source?.login ?? row.twitchChannelId, row, source?.title)
         const consumer: PublishingTwitchConsumer = {
             type: "twitch",
             twitchChannelId: row.twitchChannelId,

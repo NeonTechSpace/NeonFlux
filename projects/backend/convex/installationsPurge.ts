@@ -2,7 +2,11 @@ import { v } from "convex/values"
 import { internalMutation, type MutationCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
 import type { DataModel, Doc, TableNames } from "./_generated/dataModel.js"
+import type { FeedProvider } from "@neonflux/contracts/feeds"
 import { parseServerScope } from "@neonflux/contracts/service"
+import { unfollowFeedSource } from "./feedStore.ts"
+import { unfollowTwitchSource } from "./twitchStore.ts"
+import { unfollowYoutubeSource } from "./youtubeStore.ts"
 
 export const PURGE_AFTER_MS = 30 * 86400000
 export const PURGE_ROWS_PER_TABLE = 256
@@ -215,7 +219,7 @@ const rows = (ctx: MutationCtx, table: TableNames, index: string, field: string,
     (ctx.db.query(table) as unknown as Rows).withIndex(index, (q) => q.eq(field, value))
 
 // Deletes one bounded batch of a removed server's rows and returns true once none is left. Every run deletes at least one row
-async function purgeBatch(ctx: MutationCtx, serverId: string) {
+async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
     let deleted = 0,
         bytes = 0
     const spent = () => deleted >= PURGE_ROWS_PER_RUN || bytes >= PURGE_BYTES_PER_RUN
@@ -242,6 +246,10 @@ async function purgeBatch(ctx: MutationCtx, serverId: string) {
     for (const [table, index] of Object.entries(PURGE_INDEXES) as [ServerTable, string][]) {
         if (spent()) return false
         const parents = await take(rows(ctx, table, index, "serverId", serverId), PURGE_ROWS_PER_TABLE)
+        const twitchIds = table === "twitchSubscriptions" ? new Set<string>() : null,
+            youtubeIds = table === "youtubeSubscriptions" ? new Set<string>() : null,
+            feedKeys =
+                table === "feedSubscriptions" ? new Map<string, { provider: FeedProvider; accountId: string }>() : null
         for (const row of parents.page) {
             // Children are found only through their parent, so the parent stays until they are gone
             for (const [child, link] of children)
@@ -253,8 +261,19 @@ async function purgeBatch(ctx: MutationCtx, serverId: string) {
                     for (const item of found.page) await remove(item)
                     if (found.more) return false
                 }
+            if (twitchIds && typeof row.twitchChannelId === "string") twitchIds.add(row.twitchChannelId)
+            if (youtubeIds && typeof row.youtubeChannelId === "string") youtubeIds.add(row.youtubeChannelId)
+            if (feedKeys && typeof row.provider === "string" && typeof row.accountId === "string")
+                feedKeys.set(`${row.provider}\0${row.accountId}`, {
+                    provider: row.provider as FeedProvider,
+                    accountId: row.accountId,
+                })
             await remove(row)
         }
+        if (twitchIds) for (const id of twitchIds) await unfollowTwitchSource(ctx, id, now)
+        if (youtubeIds) for (const id of youtubeIds) await unfollowYoutubeSource(ctx, id, now)
+        if (feedKeys)
+            for (const { provider, accountId } of feedKeys.values()) await unfollowFeedSource(ctx, provider, accountId)
         if (parents.more) return false
     }
     return true
@@ -292,7 +311,7 @@ export const purge = internalMutation({
         if (!row || row.status !== "removed" || row.removedAt === undefined || row.removedAt > cutoff) return
         // Only one purge runs at a time. Its continuations hold the lease, and a stopped purge is resumed once the lease ends
         if (serverId === undefined && (row.purgeLeaseUntil ?? 0) > now) return
-        if (await purgeBatch(ctx, row.serverId)) {
+        if (await purgeBatch(ctx, row.serverId, now)) {
             await ctx.db.delete(row._id)
             await ctx.scheduler.runAfter(0, internal.installationsPurge.purge, {})
         } else {

@@ -91,20 +91,49 @@ function pick(form: ReturnType<typeof within>, channel: string) {
 
 test("Following accepts a Twitch login or link and only channels that hold alerts", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [] })
+    assert.ok(ui.getByText(/Twitch channels 0\/10/))
+    assert.ok(ui.getByText(/chat command !twitch changes the same settings/))
+    assert.equal(
+        ui.getByRole("link", { name: "Twitch's Terms of Service" }).getAttribute("href"),
+        "https://www.twitch.tv/p/en/legal/terms-of-service/",
+    )
+    assert.equal(
+        ui.getByRole("link", { name: "Twitch's Privacy Notice" }).getAttribute("href"),
+        "https://www.twitch.tv/p/en/legal/privacy-notice/",
+    )
     const form = section(ui, "Follow a Twitch channel")
     const picker = form.getByRole("combobox", { name: "Alert channel", hidden: true })
     fireEvent.focus(picker)
     fireEvent.change(picker, { target: { value: "Lounge" } })
     assert.equal(form.queryByRole("option", { name: /Lounge/, hidden: true }) === null, true)
-    fireEvent.change(form.getByLabelText("Twitch login or link"), { target: { value: "https://example.test/user" } })
     pick(form, "uploads")
-    await submit(form)
+    for (const invalid of [
+        "https://example.test/user",
+        `https://twitch.tv/${LOGIN}/videos/123456`,
+        "https://twitch.tv/videos/123456",
+        `https://twitch.tv/${LOGIN}/clip/ExampleClip`,
+        "<@12345>",
+    ]) {
+        fireEvent.change(form.getByLabelText("Twitch login or link"), { target: { value: invalid } })
+        await submit(form)
+    }
     assert.equal(calls.length, 0)
-    fireEvent.change(form.getByLabelText("Twitch login or link"), {
-        target: { value: `https://WWW.Twitch.tv/${LOGIN}` },
-    })
-    await submit(form)
-    assert.deepEqual(calls, [{ type: "add", twitchChannelId: LOGIN, channelId: "125" }])
+    for (const [input, expected] of [
+        [`https://WWW.Twitch.tv/${LOGIN}`, LOGIN],
+        [`https://m.twitch.tv/${LOGIN}`, LOGIN],
+        [`https://twitch.tv/${LOGIN}/about`, LOGIN],
+        [`https://m.twitch.tv/${LOGIN}/Videos/`, LOGIN],
+        [`@${LOGIN}`, LOGIN],
+        ["@12345", "pending:12345"],
+    ] as const) {
+        cleanup()
+        const next = setup({ configured: true, subscriptions: [] })
+        const add = section(next.ui, "Follow a Twitch channel")
+        fireEvent.change(add.getByLabelText("Twitch login or link"), { target: { value: input } })
+        pick(add, "uploads")
+        await submit(add)
+        assert.deepEqual(next.calls, [{ type: "add", twitchChannelId: expected, channelId: "125" }], input)
+    }
 })
 
 test("Saving the same alert channel turns a stopped subscription back on, while a running one has nothing to save", async () => {
@@ -125,6 +154,63 @@ test("Saving the same alert channel turns a stopped subscription back on, while 
     )
     await submit(again)
     assert.equal(running.calls.length, 0)
+})
+
+test("Collapsed summaries surface connection errors and stopped sources allow retrying without deleting", async () => {
+    const healthy: TwitchSubscription = {
+        twitchChannelId: "healthy",
+        channelId: "123",
+        enabled: true,
+        createdAt: at,
+        status: { title: "Healthy Channel", connected: true, retrying: true },
+    }
+    const retryingError: TwitchSubscription = {
+        twitchChannelId: LOGIN,
+        channelId: "123",
+        enabled: true,
+        createdAt: at,
+        status: {
+            title: "Synthetic Channel",
+            connected: false,
+            retrying: true,
+            hubError: "Twitch's notification service had an error",
+        },
+    }
+    const stoppedSource: TwitchSubscription = {
+        twitchChannelId: OTHER,
+        channelId: "123",
+        enabled: true,
+        createdAt: at,
+        status: {
+            title: "Stopped Channel",
+            connected: false,
+            retrying: false,
+            hubError: "Twitch returned no user for that login",
+        },
+    }
+    const disabled: TwitchSubscription = {
+        ...followed,
+        twitchChannelId: "paused",
+        enabled: false,
+        status: { title: "Disabled Channel", connected: false },
+    }
+    const { ui, calls } = setup({ configured: true, subscriptions: [healthy, retryingError, stoppedSource, disabled] })
+    assert.ok(ui.getByText("Healthy Channel (healthy) in general: On"))
+    assert.ok(ui.getByText(`Synthetic Channel (${LOGIN}) in general: On · error`))
+    assert.ok(ui.getByText(`Stopped Channel (${OTHER}) in general: On · stopped`))
+    assert.ok(ui.getByText("Disabled Channel (paused) in general: Off"))
+    const retryingForm = section(ui, `Alert channel for Synthetic Channel (${LOGIN})`)
+    assert.equal(
+        (retryingForm.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
+        true,
+    )
+    const stoppedForm = section(ui, `Alert channel for Stopped Channel (${OTHER})`)
+    assert.equal(
+        (stoppedForm.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
+        false,
+    )
+    await submit(stoppedForm)
+    assert.deepEqual(calls, [{ type: "add", twitchChannelId: OTHER, channelId: "123" }])
 })
 
 test("A followed channel shows its status and problem, moves its alerts and is removed on the first click", async () => {
@@ -185,6 +271,8 @@ test("A full server or a deployment without Twitch alerts offers no add form", (
     assert.ok(full.ui.getByText(/follows the maximum of 10 Twitch channels/))
     cleanup()
     const off = setup({ configured: false, subscriptions: [{ ...followed, twitchChannelId: OTHER }] })
-    assert.ok(off.ui.getByText(/The bot operator has not set up Twitch alerts yet/))
+    const notice = off.ui.getByRole("status")
+    assert.equal(notice.className, "notice")
+    assert.match(notice.textContent ?? "", /The bot operator has not set up Twitch alerts yet/)
     assert.ok(off.ui.queryByRole("region", { name: "Follow a Twitch channel", hidden: true }) === null)
 })
