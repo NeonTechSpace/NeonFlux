@@ -9,20 +9,86 @@ registerHooks({
             ? { format: "module", source: 'export default ""', shortCircuit: true }
             : next(url, context),
 })
-const { createMemoryHistory } = await import("@tanstack/react-router")
+const { createMemoryHistory, isNotFound } = await import("@tanstack/react-router")
 const { getRouter } = await import("../src/router.tsx")
 const { Route: RootRoute } = await import("../src/routes/__root.tsx")
 
-test("The router keeps a server ID too long for a number in the links the bot posts and writes them back unquoted", async () => {
+interface ServerLoadOutcome {
+    type: "redirect" | "render"
+    status?: number
+    redirect?: Response & { options?: { href?: string } }
+}
+
+async function loadPath(path: string) {
     const router = getRouter()
     router.update({
         ...router.options,
-        history: createMemoryHistory({ initialEntries: ["/?server=1546006414139338753&section=general"] }),
+        history: createMemoryHistory({ initialEntries: [path] }),
     })
     await router.load()
-    assert.deepEqual(router.state.location.search, { server: "1546006414139338753", section: "general" })
-    const link = router.buildLocation({ to: "/", search: { server: "1546006414139338753", section: "logs" } })
-    assert.equal(link.href, "/?server=1546006414139338753&section=logs")
+    return {
+        router,
+        serverResult: (router as unknown as { _serverResult?: ServerLoadOutcome })._serverResult,
+    }
+}
+
+test("The router uses clean server and section paths, keeps 64-bit server IDs exact and avoids query strings", async () => {
+    const id = "1546006414139338753"
+    const { router, serverResult } = await loadPath(`/servers/${id}/general`)
+    assert.equal(serverResult?.type, "render")
+    assert.equal(serverResult?.status, 200)
+    assert.equal(router.state.location.pathname, `/servers/${id}/general`)
+    assert.equal(router.state.location.searchStr, "")
+    const leaf = router.state.matches.at(-1)
+    assert.equal(leaf?.routeId, "/_dashboard/servers/$serverId/$section")
+    assert.deepEqual({ ...leaf?.params }, { serverId: id, section: "general" })
+    const sectionLink = router.buildLocation({
+        to: "/servers/$serverId/$section",
+        params: { serverId: id, section: "logs" },
+    })
+    assert.equal(sectionLink.href, `/servers/${id}/logs`)
+    const serverLink = router.buildLocation({ to: "/servers/$serverId", params: { serverId: id } })
+    assert.equal(serverLink.href, `/servers/${id}`)
+    const singleSection = await loadPath("/logs")
+    assert.equal(singleSection.serverResult?.type, "render")
+    assert.equal(singleSection.serverResult?.status, 200)
+    assert.equal(singleSection.router.state.location.pathname, "/logs")
+    assert.equal(singleSection.router.state.matches.at(-1)?.routeId, "/_dashboard/$section")
+})
+
+test("Legacy query-parameter dashboard links and overview aliases redirect cleanly to path routes", async () => {
+    const id = "1546006414139338753"
+    for (const [input, expected] of [
+        [`/?server=${id}&section=general`, `/servers/${id}/general`],
+        [`/?server=${id}`, `/servers/${id}`],
+        ["/?section=voice", "/voice"],
+        [`/servers/${id}/overview`, `/servers/${id}`],
+        ["/overview", "/"],
+        ["/servers", "/"],
+    ] as const) {
+        const { serverResult } = await loadPath(input)
+        assert.equal(serverResult?.type, "redirect", `Expected redirect for ${input}`)
+        assert.equal(serverResult?.redirect?.headers.get("location") ?? serverResult?.redirect?.options?.href, expected)
+    }
+    const authError = await loadPath("/?authError=configuration")
+    assert.equal(authError.serverResult?.type, "render")
+    assert.equal(authError.serverResult?.status, 200)
+    assert.equal(authError.router.state.location.pathname, "/")
+    assert.equal(authError.router.state.location.searchStr, "?authError=configuration")
+    assert.equal(authError.router.state.matches.at(-1)?.routeId, "/_dashboard/")
+})
+
+test("Unknown dashboard paths trigger root not-found instead of mounting a broken route", async () => {
+    for (const path of ["/not-a-section", "/servers/not-an-id", "/servers/0123", "/servers/123/not-a-section"]) {
+        const { router, serverResult } = await loadPath(path)
+        assert.equal(serverResult?.type, "render")
+        assert.equal(serverResult?.status, 404, `Expected 404 for ${path}`)
+        assert.equal(
+            router.state.matches.some((match) => isNotFound(match.error)),
+            true,
+            `Expected not-found match error for ${path}`,
+        )
+    }
 })
 
 test("Root route head links never preconnect to Cloudflare so non-verification pages avoid unsolicited third-party traffic", () => {

@@ -7,6 +7,18 @@ type ObjectValue = Record<string, unknown>
 const row = (value: unknown): ObjectValue =>
     value && typeof value === "object" && !Array.isArray(value) ? (value as ObjectValue) : {}
 const denied = () => new ConvexError({ status: 403, error: "Fluxer permission could not be verified" })
+const HOSTED_DISCOVERY_URL = "https://fluxer.com/.well-known/fluxer"
+const ALLOWED_DISCOVERY_REDIRECTS = new Set([
+    "https://fluxer.com/api/.well-known/fluxer",
+    "https://api.fluxer.app/.well-known/fluxer",
+])
+
+function validatedFluxerApi(raw: string): string | undefined {
+    if (raw === "https://fluxer.com/api" || raw === "https://fluxer.com/api/") return "https://fluxer.com/api"
+    if (raw === "https://api.fluxer.app" || raw === "https://api.fluxer.app/") return "https://api.fluxer.app"
+    return undefined
+}
+
 async function providerJson(url: string, accessToken?: string, discovery = false): Promise<unknown> {
     try {
         const response = await fetch(url, {
@@ -17,11 +29,12 @@ async function providerJson(url: string, accessToken?: string, discovery = false
         if (
             discovery &&
             !accessToken &&
-            url === "https://fluxer.app/.well-known/fluxer" &&
-            [301, 302, 307, 308].includes(response.status) &&
-            response.headers.get("Location") === "https://api.fluxer.app/.well-known/fluxer"
-        )
-            return providerJson("https://api.fluxer.app/.well-known/fluxer")
+            url === HOSTED_DISCOVERY_URL &&
+            [301, 302, 307, 308].includes(response.status)
+        ) {
+            const location = new URL(response.headers.get("Location") ?? "", HOSTED_DISCOVERY_URL).href
+            if (ALLOWED_DISCOVERY_REDIRECTS.has(location)) return providerJson(location)
+        }
         if (!response.ok)
             throw response.status === 401 || response.status === 403
                 ? denied()
@@ -35,26 +48,12 @@ async function providerJson(url: string, accessToken?: string, discovery = false
     }
 }
 async function fluxerApi(): Promise<string> {
-    const discovery = row(await providerJson("https://fluxer.app/.well-known/fluxer", undefined, true)),
+    const discovery = row(await providerJson(HOSTED_DISCOVERY_URL, undefined, true)),
         endpoints = row(discovery.endpoints)
     if (typeof endpoints.api_public !== "string") throw denied()
-    let api: URL
-    try {
-        api = new URL(endpoints.api_public)
-    } catch {
-        throw denied()
-    }
-    if (
-        api.protocol !== "https:" ||
-        api.hostname !== "api.fluxer.app" ||
-        api.port ||
-        api.username ||
-        api.password ||
-        api.href.includes("?") ||
-        api.href.includes("#")
-    )
-        throw denied()
-    return api.href.replace(/\/$/, "")
+    const api = validatedFluxerApi(endpoints.api_public)
+    if (!api) throw denied()
+    return api
 }
 /** The part of a verified identity that a website save hands its enqueue mutation, which renews the session with it */
 export const renewalIdentity = v.object({

@@ -1,5 +1,6 @@
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
 import { ConvexError } from "convex/values"
+import { dashboardHref, dashboardLocationFromPath, dashboardSearch, isSectionId } from "../dashboard-location.ts"
 import { inviteUrl } from "./invite.ts"
 import { clientIpKey, createSlidingWindowRateLimiter, type RateLimiter, type TrustProxyMode } from "./rate-limit.ts"
 import { apiSecurityHeaders } from "./security-headers.ts"
@@ -272,13 +273,24 @@ const sharedRefreshMs = 60 * 1000
 const workersRefreshLockMs = 60 * 1000
 
 function safeReturnTo(value: string | null): string {
-    if (value === "/") return value
-    if (value && /^\/verify\?token=[a-f0-9]{32}$/.test(value)) return value
-    // A dashboard section link, so signing in again returns to the same server and section
-    if (value && /^\/\?(?:server=[1-9]\d{0,18}(?:&section=[a-z]{1,16})?|section=[a-z]{1,16})$/.test(value)) return value
+    if (!value || value === "/") return "/"
+    if (/^\/verify\?token=[a-f0-9]{32}$/.test(value)) return value
+    // A dashboard section path, so signing in again returns to the same server and section
+    if (!value.includes("?") && !value.includes("#")) {
+        const location = dashboardLocationFromPath(value)
+        if (location) return dashboardHref(location)
+    }
+    // Legacy query-parameter dashboard links normalize to the matching path route
+    if (/^\/\?(?:server=[1-9]\d{0,18}(?:&section=[a-z]{1,16})?|section=[a-z]{1,16})$/.test(value)) {
+        const raw = Object.fromEntries(new URLSearchParams(value.slice(2)))
+        if (raw.section === undefined || isSectionId(raw.section)) return dashboardHref(dashboardSearch(raw))
+    }
     return "/"
 }
 export function authorizeUrl(api: string, query: URLSearchParams): string {
+    if (api === "https://fluxer.com/api" || api === "https://fluxer.com") {
+        return `https://fluxer.com/oauth2/authorize?${query}`
+    }
     return `${api}/v1/oauth2/authorize?${query}`
 }
 
@@ -301,34 +313,35 @@ let discoveryCache = new WeakMap<typeof fetch, DiscoveryCacheEntry>()
 export function clearProviderDiscoveryCache(): void {
     discoveryCache = new WeakMap<typeof fetch, DiscoveryCacheEntry>()
 }
+const HOSTED_DISCOVERY_URL = "https://fluxer.com/.well-known/fluxer"
+const ALLOWED_DISCOVERY_REDIRECTS = new Set([
+    "https://fluxer.com/api/.well-known/fluxer",
+    "https://api.fluxer.app/.well-known/fluxer",
+])
+
+function validatedFluxerApi(raw: string): string | undefined {
+    if (raw === "https://fluxer.com/api" || raw === "https://fluxer.com/api/") return "https://fluxer.com/api"
+    if (raw === "https://api.fluxer.app" || raw === "https://api.fluxer.app/") return "https://api.fluxer.app"
+    return undefined
+}
+
 async function fetchProviderDiscovery(fetcher: typeof fetch): Promise<string> {
-    let response = await fetcher("https://fluxer.app/.well-known/fluxer", {
+    let response = await fetcher(HOSTED_DISCOVERY_URL, {
         signal: AbortSignal.timeout(5000),
         redirect: "manual",
     })
     if ([301, 302, 307, 308].includes(response.status)) {
-        const location = new URL(response.headers.get("location") ?? "", "https://fluxer.app").href
-        if (location !== "https://api.fluxer.app/.well-known/fluxer") throw new Error("Provider discovery unavailable")
+        const location = new URL(response.headers.get("location") ?? "", HOSTED_DISCOVERY_URL).href
+        if (!ALLOWED_DISCOVERY_REDIRECTS.has(location)) throw new Error("Provider discovery unavailable")
         response = await fetcher(location, { signal: AbortSignal.timeout(5000), redirect: "error" })
     }
     if (!response.ok) throw new Error("Provider discovery unavailable")
     const body = (await response.json()) as { endpoints?: { api_public?: string } }
     const api = body.endpoints?.api_public
     if (typeof api !== "string") throw new Error("Provider discovery unavailable")
-    const url = new URL(api)
-    if (
-        url.protocol !== "https:" ||
-        url.hostname !== "api.fluxer.app" ||
-        url.port ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
-        api.includes("?") ||
-        api.includes("#")
-    )
-        throw new Error("Provider discovery unavailable")
-    return url.href.replace(/\/$/, "")
+    const validated = validatedFluxerApi(api)
+    if (!validated) throw new Error("Provider discovery unavailable")
+    return validated
 }
 export async function discoverProvider(fetcher: typeof fetch, now: () => number = Date.now): Promise<string> {
     const existing = discoveryCache.get(fetcher)

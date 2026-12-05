@@ -8,7 +8,7 @@ export function installNote(serverId: string, prefix: string, websiteUrl: string
     return [
         "Thanks for adding NeonFlux, a free bot for moderation, roles, tickets, welcome messages, leveling, events and more",
         `Send ${code(`${prefix}help`)} to see the commands you can use, and ${code(`${prefix}setup`)} to see what to set up next`,
-        ...(websiteUrl ? [`Configure it on the dashboard: ${websiteUrl}/?server=${serverId}`] : []),
+        ...(websiteUrl ? [`Configure it on the dashboard: ${websiteUrl}/servers/${serverId}`] : []),
     ].join("\n")
 }
 

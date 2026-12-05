@@ -32,8 +32,8 @@ let permission = "32",
     clientId = "30"
 const defaultFetch: FetchHandler = async (input, init) => {
     const url = String(input)
-    if (url === "https://fluxer.app/.well-known/fluxer")
-        return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+    if (url === "https://fluxer.com/.well-known/fluxer")
+        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
     assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
     if (url.endsWith("/v1/oauth2/@me"))
         return Response.json({
@@ -497,8 +497,8 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
     }
     activeFetch = async (input, init) => {
         const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+        if (url === "https://fluxer.com/.well-known/fluxer")
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
         const user = owners[new Headers(init?.headers).get("Authorization")!.replace("Bearer ", "")]
         if (!user) return new Response(null, { status: 401 })
         if (url.endsWith("/v1/oauth2/@me"))
@@ -1078,7 +1078,7 @@ test("Custom responses match and render arguments with the current shared prefix
 })
 test("Hosted discovery redirects are bounded and never forward bearer credentials", async () => {
     activeFetch = async (input, init) => {
-        if (String(input) === "https://fluxer.app/.well-known/fluxer") {
+        if (String(input) === "https://fluxer.com/.well-known/fluxer") {
             assert.equal(new Headers(init?.headers).has("Authorization"), false)
             return new Response(null, {
                 status: 308,
@@ -1693,13 +1693,24 @@ test("a rules panel that holds back role grants needs setup while verification i
     assert.equal(await verification(), "setup")
 })
 
-test("Discovery pins the provider API to https://api.fluxer.app and never sends tokens to rejected hosts or redirects", async () => {
+test("Discovery pins the provider API to hosted Fluxer endpoints and never sends tokens to rejected hosts or redirects", async () => {
     let fetchHandler: FetchHandler
     activeFetch = (input, init) => fetchHandler(input, init)
     const t = backend()
     const badEndpoints = [
+        "http://fluxer.com/api",
         "http://api.fluxer.app",
         "https://evil.example",
+        "https://fluxer.com",
+        "https://fluxer.com/other",
+        "https://fluxer.com/api/v2",
+        "https://fluxer.com/foo/../api",
+        "https://fluxer.com.evil.example/api",
+        "https://sub.fluxer.com/api",
+        "https://fluxer.com:8443/api",
+        "https://user:pass@fluxer.com/api",
+        "https://fluxer.com/api?foo=bar",
+        "https://fluxer.com/api#frag",
         "https://api.fluxer.app.evil.example",
         "https://sub.api.fluxer.app",
         "https://api.fluxer.app:8443",
@@ -1716,7 +1727,7 @@ test("Discovery pins the provider API to https://api.fluxer.app and never sends 
         fetchHandler = async (input, init) => {
             const url = String(input)
             if (new Headers(init?.headers).get("Authorization")) sentAuthTo.push(url)
-            if (url === "https://fluxer.app/.well-known/fluxer")
+            if (url === "https://fluxer.com/.well-known/fluxer")
                 return Response.json({ endpoints: { api_public: apiPublic } })
             throw new Error(`Unexpected request to ${url}`)
         }
@@ -1728,16 +1739,33 @@ test("Discovery pins the provider API to https://api.fluxer.app and never sends 
     fetchHandler = async (input, init) => {
         const url = String(input)
         if (new Headers(init?.headers).get("Authorization")) redirectedAuth.push(url)
-        if (url === "https://fluxer.app/.well-known/fluxer")
+        if (url === "https://fluxer.com/.well-known/fluxer")
             return new Response(null, { status: 302, headers: { Location: "https://evil.example/.well-known/fluxer" } })
         throw new Error(`Unexpected redirect follow to ${url}`)
     }
     await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
     assert.deepEqual(redirectedAuth, [])
+    // Direct https://fluxer.com/api/ discovery is normalized and accepted
+    fetchHandler = async (input) => {
+        const url = String(input)
+        if (url === "https://fluxer.com/.well-known/fluxer")
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api/" } })
+        if (url === "https://fluxer.com/api/v1/oauth2/@me")
+            return Response.json({
+                application: { id: clientId },
+                scopes: ["identify", "guilds"],
+                user: { id: userId, username: "Test member", bot: false, system: false },
+            })
+        if (url === "https://fluxer.com/api/v1/users/@me/guilds?limit=100")
+            return Response.json([{ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }])
+        throw new Error(`Unexpected request to ${url}`)
+    }
+    const admittedHosted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    assert.equal(admittedHosted.user.id, "20")
     // The exact https://api.fluxer.app/.well-known/fluxer redirect is still allowed
     fetchHandler = async (input) => {
         const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
+        if (url === "https://fluxer.com/.well-known/fluxer")
             return new Response(null, {
                 status: 308,
                 headers: { Location: "https://api.fluxer.app/.well-known/fluxer" },
@@ -1834,8 +1862,8 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
     const seenTokens: string[] = []
     customFetch = async (input, init) => {
         const url = String(input)
-        if (url === "https://fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+        if (url === "https://fluxer.com/.well-known/fluxer")
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
         const auth = new Headers(init?.headers).get("Authorization") ?? ""
         seenTokens.push(auth)
         if (url.endsWith("/v1/oauth2/@me"))

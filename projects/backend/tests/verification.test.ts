@@ -68,7 +68,7 @@ async function fixture(test: TestContext) {
             await barrier.wait
         }
         const body = url.includes(".well-known")
-            ? { endpoints: { api_public: "https://api.fluxer.app" } }
+            ? { endpoints: { api_public: "https://fluxer.com/api" } }
             : url.includes("oauth2/@me")
               ? {
                     application: { id: "123" },

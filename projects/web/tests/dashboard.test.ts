@@ -11,6 +11,7 @@ import type {
     DashboardSetupCheck,
 } from "@neonflux/backend/dashboard-contracts"
 import type { WebSession } from "../src/dashboard-api.ts"
+import { dashboardLocationFromPath } from "../src/dashboard-location.ts"
 import { Dashboard, ManagedDashboard, ServerDashboard, dashboardHref, dashboardSearch } from "../src/dashboard.tsx"
 import { AmbientLava, MotionToggle, useMotionPreference } from "../src/ambient-lava.tsx"
 import type { DashboardLocation } from "../src/dashboard.tsx"
@@ -305,8 +306,8 @@ test("Section links come from the address, keep the browser's own handling for m
     })
     assert.ok(ui.getByRole("heading", { name: "Synthetic beta" }))
     assert.equal(nav(ui, "Role picker").getAttribute("aria-current"), "page")
-    assert.equal(nav(ui, "General").getAttribute("href"), "/?server=3&section=general")
-    assert.equal(nav(ui, "Overview").getAttribute("href"), "/?server=3")
+    assert.equal(nav(ui, "General").getAttribute("href"), "/servers/3/general")
+    assert.equal(nav(ui, "Overview").getAttribute("href"), "/servers/3")
     fireEvent.click(nav(ui, "General"))
     assert.deepEqual(moves, [{ server: "3", section: "general" }])
     fireEvent.click(nav(ui, "Tickets"), { ctrlKey: true })
@@ -322,17 +323,24 @@ test("Section links come from the address, keep the browser's own handling for m
     assert.deepEqual(dashboardSearch({ server: "3", section: "logs" }), { server: "3", section: "logs" })
     assert.deepEqual(dashboardSearch({ server: "x", section: "unknown" }), { server: undefined, section: undefined })
     assert.equal(dashboardHref({ section: "overview" as SectionId }), "/")
+    assert.equal(dashboardHref({ section: "logs" as SectionId }), "/logs")
 })
-test("Server links keep IDs too long for a number, as the bot and sign-in write them", () => {
+test("Server links use clean paths and keep IDs too long for a number, as the bot and sign-in write them", () => {
     const id = "1546006414139338753",
         href = dashboardHref({ server: id, section: "general" as SectionId })
-    assert.equal(href, `/?server=${id}&section=general`)
-    assert.deepEqual(dashboardSearch(parseSearch(href.slice(1))), { server: id, section: "general" })
+    assert.equal(href, `/servers/${id}/general`)
+    assert.equal(dashboardHref({ server: id }), `/servers/${id}`)
+    assert.deepEqual(dashboardLocationFromPath(href), { server: id, section: "general" })
+    assert.deepEqual(dashboardLocationFromPath(`/servers/${id}`), { server: id })
+    assert.deepEqual(dashboardLocationFromPath("/logs"), { section: "logs" })
+    assert.equal(dashboardLocationFromPath("/servers/not-an-id"), undefined)
+    assert.equal(dashboardLocationFromPath("/unknown"), undefined)
+    assert.deepEqual(dashboardSearch(parseSearch(`?server=${id}&section=general`)), { server: id, section: "general" })
     assert.deepEqual(dashboardSearch(parseSearch("?server=123")), { server: "123", section: undefined })
     assert.equal(stringifySearch({ server: id, section: undefined }), `?server=${id}`)
     assert.equal(stringifySearch({}), "")
 })
-const invite = "https://api.fluxer.app/v1/oauth2/authorize?client_id=30&scope=bot&permissions=9008677076954326"
+const invite = "https://fluxer.com/oauth2/authorize?client_id=30&scope=bot&permissions=9008677076954326"
 test("Multi-server mode offers the bot invite after the servers and in the empty state, and single mode never does", () => {
     const picker = harness("multi", servers, { inviteUrl: invite }).ui
     const cards = picker.getAllByRole("listitem")

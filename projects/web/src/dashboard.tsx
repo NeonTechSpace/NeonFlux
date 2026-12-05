@@ -18,9 +18,9 @@ import { useLiveClient } from "./live-client"
 import { clearLiveQueryCache } from "./live-query"
 import { ServerIcon, ServerPicker } from "./server-picker"
 import { fuzzyOptions } from "./fuzzy"
+import { dashboardHref, dashboardSearch, isSectionId, isServerId, type DashboardLocation } from "./dashboard-location"
 import {
     Icon,
-    isSectionId,
     navigation,
     sectionIcons,
     sectionLink,
@@ -53,25 +53,7 @@ function isVisibleInContainer(element: HTMLElement, container: HTMLElement): boo
     return true
 }
 
-/** Where the dashboard is, read from the page address so every server and section has its own link.
- *  Single-server mode needs no server, and the overview is the section when none is named */
-export interface DashboardLocation {
-    server?: string | undefined
-    section?: SectionId | undefined
-}
-export function dashboardSearch(search: Record<string, unknown>): DashboardLocation {
-    return {
-        server: typeof search.server === "string" && /^[1-9]\d{0,18}$/.test(search.server) ? search.server : undefined,
-        section: isSectionId(search.section) && search.section !== "overview" ? search.section : undefined,
-    }
-}
-export function dashboardHref(location: DashboardLocation): string {
-    const query = new URLSearchParams()
-    if (location.server) query.set("server", location.server)
-    if (location.section && location.section !== "overview") query.set("section", location.section)
-    const text = query.toString()
-    return text ? `/?${text}` : "/"
-}
+export { dashboardHref, dashboardSearch, isSectionId, isServerId, type DashboardLocation }
 interface Navigation {
     location?: DashboardLocation | undefined
     navigate?: ((location: DashboardLocation) => void) | undefined

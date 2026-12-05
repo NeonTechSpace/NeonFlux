@@ -84,7 +84,7 @@ To run a dedicated staging deployment alongside dev and production, create a sta
 1. Invite the bot to the server with the Fluxer authorization URL (replace `<application ID>`):
 
 ```text
-https://api.fluxer.app/v1/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
+https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
 ```
 
 2. Copy [the bot environment example](../projects/bot/.env.example) to `projects/bot/.env` and fill in the required values:

@@ -140,7 +140,7 @@ function run(
 test("a manager creates a link channel that opens the server's dashboard page, renames it and removes it", async () => {
     await run(websiteUrl, (bot, native, memory) =>
         Effect.gen(function* () {
-            const page = `${websiteUrl}/?server=${bot.fixtures.ids.guild}`
+            const page = `${websiteUrl}/servers/${bot.fixtures.ids.guild}`
             yield* say(bot, memberId, "!sidebar add")
             yield* bot.idle()
             assert.equal(native.create.requests().length, 0)

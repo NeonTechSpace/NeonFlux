@@ -70,7 +70,7 @@ const props = (convex: ConvexReactClient) =>
         catalogError: false,
         catalog: { serverId: "2", channels: [], roles: [{ id: "40", name: "Members", position: 1 }] },
         refreshCatalog: () => {},
-        sectionHref: (id: string) => `/?server=2&section=${id}`,
+        sectionHref: (id: string) => `/servers/2/${id}`,
         openSection: () => {},
     }) satisfies SectionProps
 

@@ -55,8 +55,8 @@ const test = scopedTest({
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input)
             providerUrls.push(url)
-            if (url === "https://fluxer.app/.well-known/fluxer")
-                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            if (url === "https://fluxer.com/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
             assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
             if (url.endsWith("/v1/oauth2/@me"))
                 return Response.json({

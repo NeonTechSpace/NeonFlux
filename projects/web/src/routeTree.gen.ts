@@ -9,23 +9,37 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
+import { Route as DashboardRouteImport } from './routes/_dashboard'
 import { Route as VerifyRouteImport } from './routes/verify'
+import { Route as DashboardIndexRouteImport } from './routes/_dashboard.index'
+import { Route as DashboardSectionRouteImport } from './routes/_dashboard.$section'
 import { Route as ApiMcpRouteImport } from './routes/api.mcp'
 import { Route as ApiSessionRouteImport } from './routes/api.session'
 import { Route as ApiVerificationRouteImport } from './routes/api.verification'
 import { Route as AuthFluxerRouteImport } from './routes/auth.fluxer'
+import { Route as DashboardServersServerIdRouteImport } from './routes/_dashboard.servers.$serverId'
 import { Route as AuthFluxerCallbackRouteImport } from './routes/auth.fluxer.callback'
+import { Route as DashboardServersServerIdIndexRouteImport } from './routes/_dashboard.servers.$serverId.index'
+import { Route as DashboardServersServerIdSectionRouteImport } from './routes/_dashboard.servers.$serverId.$section'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const DashboardRoute = DashboardRouteImport.update({
+  id: '/_dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
 const VerifyRoute = VerifyRouteImport.update({
   id: '/verify',
   path: '/verify',
   getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardIndexRoute = DashboardIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardSectionRoute = DashboardSectionRouteImport.update({
+  id: '/$section',
+  path: '/$section',
+  getParentRoute: () => DashboardRoute,
 } as any)
 const ApiMcpRoute = ApiMcpRouteImport.update({
   id: '/api/mcp',
@@ -47,72 +61,114 @@ const AuthFluxerRoute = AuthFluxerRouteImport.update({
   path: '/auth/fluxer',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardServersServerIdRoute =
+  DashboardServersServerIdRouteImport.update({
+    id: '/servers/$serverId',
+    path: '/servers/$serverId',
+    getParentRoute: () => DashboardRoute,
+  } as any)
 const AuthFluxerCallbackRoute = AuthFluxerCallbackRouteImport.update({
   id: '/callback',
   path: '/callback',
   getParentRoute: () => AuthFluxerRoute,
 } as any)
+const DashboardServersServerIdIndexRoute =
+  DashboardServersServerIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => DashboardServersServerIdRoute,
+  } as any)
+const DashboardServersServerIdSectionRoute =
+  DashboardServersServerIdSectionRouteImport.update({
+    id: '/$section',
+    path: '/$section',
+    getParentRoute: () => DashboardServersServerIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof DashboardIndexRoute
   '/verify': typeof VerifyRoute
+  '/$section': typeof DashboardSectionRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
+  '/servers/$serverId': typeof DashboardServersServerIdRouteWithChildren
   '/auth/fluxer/callback': typeof AuthFluxerCallbackRoute
+  '/servers/$serverId/$section': typeof DashboardServersServerIdSectionRoute
+  '/servers/$serverId/': typeof DashboardServersServerIdIndexRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
   '/verify': typeof VerifyRoute
+  '/$section': typeof DashboardSectionRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
+  '/': typeof DashboardIndexRoute
   '/auth/fluxer/callback': typeof AuthFluxerCallbackRoute
+  '/servers/$serverId/$section': typeof DashboardServersServerIdSectionRoute
+  '/servers/$serverId': typeof DashboardServersServerIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
+  '/_dashboard': typeof DashboardRouteWithChildren
   '/verify': typeof VerifyRoute
+  '/_dashboard/$section': typeof DashboardSectionRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
+  '/_dashboard/': typeof DashboardIndexRoute
+  '/_dashboard/servers/$serverId': typeof DashboardServersServerIdRouteWithChildren
   '/auth/fluxer/callback': typeof AuthFluxerCallbackRoute
+  '/_dashboard/servers/$serverId/$section': typeof DashboardServersServerIdSectionRoute
+  '/_dashboard/servers/$serverId/': typeof DashboardServersServerIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/verify'
+    | '/$section'
     | '/api/mcp'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
+    | '/servers/$serverId'
     | '/auth/fluxer/callback'
+    | '/servers/$serverId/$section'
+    | '/servers/$serverId/'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
     | '/verify'
+    | '/$section'
     | '/api/mcp'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
+    | '/'
     | '/auth/fluxer/callback'
+    | '/servers/$serverId/$section'
+    | '/servers/$serverId'
   id:
     | '__root__'
-    | '/'
+    | '/_dashboard'
     | '/verify'
+    | '/_dashboard/$section'
     | '/api/mcp'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
+    | '/_dashboard/'
+    | '/_dashboard/servers/$serverId'
     | '/auth/fluxer/callback'
+    | '/_dashboard/servers/$serverId/$section'
+    | '/_dashboard/servers/$serverId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
+  DashboardRoute: typeof DashboardRouteWithChildren
   VerifyRoute: typeof VerifyRoute
   ApiMcpRoute: typeof ApiMcpRoute
   ApiSessionRoute: typeof ApiSessionRoute
@@ -122,11 +178,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
+    '/_dashboard': {
+      id: '/_dashboard'
+      path: ''
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+      preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/verify': {
@@ -135,6 +191,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/verify'
       preLoaderRoute: typeof VerifyRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_dashboard/': {
+      id: '/_dashboard/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof DashboardIndexRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/_dashboard/$section': {
+      id: '/_dashboard/$section'
+      path: '/$section'
+      fullPath: '/$section'
+      preLoaderRoute: typeof DashboardSectionRouteImport
+      parentRoute: typeof DashboardRoute
     }
     '/api/mcp': {
       id: '/api/mcp'
@@ -164,6 +234,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthFluxerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_dashboard/servers/$serverId': {
+      id: '/_dashboard/servers/$serverId'
+      path: '/servers/$serverId'
+      fullPath: '/servers/$serverId'
+      preLoaderRoute: typeof DashboardServersServerIdRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/auth/fluxer/callback': {
       id: '/auth/fluxer/callback'
       path: '/callback'
@@ -171,8 +248,54 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthFluxerCallbackRouteImport
       parentRoute: typeof AuthFluxerRoute
     }
+    '/_dashboard/servers/$serverId/': {
+      id: '/_dashboard/servers/$serverId/'
+      path: '/'
+      fullPath: '/servers/$serverId/'
+      preLoaderRoute: typeof DashboardServersServerIdIndexRouteImport
+      parentRoute: typeof DashboardServersServerIdRoute
+    }
+    '/_dashboard/servers/$serverId/$section': {
+      id: '/_dashboard/servers/$serverId/$section'
+      path: '/$section'
+      fullPath: '/servers/$serverId/$section'
+      preLoaderRoute: typeof DashboardServersServerIdSectionRouteImport
+      parentRoute: typeof DashboardServersServerIdRoute
+    }
   }
 }
+
+interface DashboardServersServerIdRouteChildren {
+  DashboardServersServerIdSectionRoute: typeof DashboardServersServerIdSectionRoute
+  DashboardServersServerIdIndexRoute: typeof DashboardServersServerIdIndexRoute
+}
+
+const DashboardServersServerIdRouteChildren: DashboardServersServerIdRouteChildren =
+  {
+    DashboardServersServerIdSectionRoute: DashboardServersServerIdSectionRoute,
+    DashboardServersServerIdIndexRoute: DashboardServersServerIdIndexRoute,
+  }
+
+const DashboardServersServerIdRouteWithChildren =
+  DashboardServersServerIdRoute._addFileChildren(
+    DashboardServersServerIdRouteChildren,
+  )
+
+interface DashboardRouteChildren {
+  DashboardSectionRoute: typeof DashboardSectionRoute
+  DashboardIndexRoute: typeof DashboardIndexRoute
+  DashboardServersServerIdRoute: typeof DashboardServersServerIdRouteWithChildren
+}
+
+const DashboardRouteChildren: DashboardRouteChildren = {
+  DashboardSectionRoute: DashboardSectionRoute,
+  DashboardIndexRoute: DashboardIndexRoute,
+  DashboardServersServerIdRoute: DashboardServersServerIdRouteWithChildren,
+}
+
+const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
+  DashboardRouteChildren,
+)
 
 interface AuthFluxerRouteChildren {
   AuthFluxerCallbackRoute: typeof AuthFluxerCallbackRoute
@@ -187,7 +310,7 @@ const AuthFluxerRouteWithChildren = AuthFluxerRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  DashboardRoute: DashboardRouteWithChildren,
   VerifyRoute: VerifyRoute,
   ApiMcpRoute: ApiMcpRoute,
   ApiSessionRoute: ApiSessionRoute,

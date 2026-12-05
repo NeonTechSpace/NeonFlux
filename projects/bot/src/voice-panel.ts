@@ -21,7 +21,7 @@ export const voicePanelAction = (emoji: { readonly id?: string | null; readonly 
 
 /** The website page where a member controls their room, or undefined while the bot knows no website */
 export const voiceRoomPage = (websiteUrl: string | undefined, serverId: string) =>
-    websiteUrl ? `${websiteUrl}/?server=${serverId}&section=voice` : undefined
+    websiteUrl ? `${websiteUrl}/servers/${serverId}/voice` : undefined
 
 export const voicePanelCard = (page: string | undefined): Card => ({
     title: "Room controls",

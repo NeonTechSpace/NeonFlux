@@ -62,7 +62,7 @@ const props = (section: SectionProps["section"], convex: ConvexReactClient, open
         catalogLoading: false,
         catalogError: false,
         refreshCatalog: () => {},
-        sectionHref: (id: string) => `/?server=2&section=${id}`,
+        sectionHref: (id: string) => `/servers/2/${id}`,
         openSection: (id: string) => {
             opened.push(id)
         },

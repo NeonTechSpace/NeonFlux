@@ -108,7 +108,7 @@ test("a new installation posts one note in the system channel, and repeated join
                 )
                 assert.match(
                     installNote(serverId, "?", "https://dashboard.synthetic.invalid"),
-                    /\?help.*\?setup[\s\S]*dashboard: https:\/\/dashboard\.synthetic\.invalid\/\?server=1100000000000000004$/,
+                    /\?help.*\?setup[\s\S]*dashboard: https:\/\/dashboard\.synthetic\.invalid\/servers\/1100000000000000004$/,
                 )
                 yield* added(bot)
                 yield* bot.idle()

@@ -42,7 +42,7 @@ function fixture(overrides: Partial<AuthDependencies> = {}) {
         fetch: (async (url: string | URL | Request, init?: RequestInit) => {
             calls.push({ url: String(url), init })
             return String(url).endsWith("/.well-known/fluxer")
-                ? Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+                ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
                 : Response.json({
                       access_token: "synthetic-provider-token",
                       token_type: "bearer",
@@ -70,7 +70,7 @@ test("OAuth uses bound state, S256 PKCE and exact callback, and keeps provider c
     const f = fixture(),
         started = await begin(f, "?returnTo=%2Fverify%3Ftoken%3D" + "a".repeat(32))
     assert.equal(started.location.searchParams.get("scope"), "identify guilds")
-    assert.equal(started.location.origin + started.location.pathname, "https://api.fluxer.app/v1/oauth2/authorize")
+    assert.equal(started.location.origin + started.location.pathname, "https://fluxer.com/oauth2/authorize")
     assert.equal(started.location.searchParams.get("code_challenge_method"), "S256")
     assert.equal(started.location.searchParams.get("redirect_uri"), `${origin}/auth/fluxer/callback`)
     assert.match(started.response.headers.getSetCookie()[0]!, /HttpOnly; SameSite=Lax; Max-Age=600/)
@@ -82,7 +82,7 @@ test("OAuth uses bound state, S256 PKCE and exact callback, and keeps provider c
     )
     assert.equal(response.headers.get("location"), `/verify?token=${"a".repeat(32)}`)
     assert.equal(f.calls.filter((call) => call.url.endsWith("/.well-known/fluxer")).length, 1)
-    const tokenCall = f.calls.find((call) => call.url === "https://api.fluxer.app/v1/oauth2/token")
+    const tokenCall = f.calls.find((call) => call.url === "https://fluxer.com/api/v1/oauth2/token")
     assert.ok(tokenCall)
     const body = tokenCall.init!.body as URLSearchParams
     assert.equal(
@@ -137,12 +137,20 @@ test("Wrong state, tampered or expired handshake never exchanges a code", async 
         assert.equal(target.calls.filter((call) => call.url.endsWith("/oauth2/token")).length, 0)
     }
 })
-test("Signing in again returns to a dashboard section link, and other paths fall back to the dashboard", async () => {
+test("Signing in again returns to a dashboard path link, normalizes legacy query links, and rejects unsafe paths", async () => {
     for (const [returnTo, expected] of [
-        ["/?server=12&section=rolepicker", "/?server=12&section=rolepicker"],
-        ["/?section=logs", "/?section=logs"],
+        ["/servers/12", "/servers/12"],
+        ["/servers/12/rolepicker", "/servers/12/rolepicker"],
+        ["/servers/12/overview", "/servers/12"],
+        ["/logs", "/logs"],
+        ["/?server=12&section=rolepicker", "/servers/12/rolepicker"],
+        ["/?server=12", "/servers/12"],
+        ["/?section=logs", "/logs"],
+        ["/servers/12/unknown", "/"],
+        ["/auth/fluxer", "/"],
+        ["/servers/12/logs?next=https://outside.invalid", "/"],
         ["/?server=12&section=logs&next=https://outside.invalid", "/"],
-        ["//outside.invalid/?server=12", "/"],
+        ["//outside.invalid/servers/12", "/"],
     ] as const) {
         const f = fixture(),
             started = await begin(f, `?returnTo=${encodeURIComponent(returnTo)}`)
@@ -159,7 +167,7 @@ test("A client secret of another application than the deployment owns gets its o
     const tokenRefused = (answer: Response) =>
         (async (url: string | URL | Request) =>
             String(url).endsWith("/.well-known/fluxer")
-                ? Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+                ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
                 : answer.clone()) as typeof fetch
     const mismatch = async () => {
         throw new ConvexError({
@@ -286,7 +294,14 @@ test("Transient refresh preserves the cookie, expired authorization clears it, f
     assert.equal(signOut.status, 503)
     assert.equal(signOut.headers.has("set-cookie"), false)
 })
-test("Official discovery allows its exact one-hop HTTPS redirect and rejects other destinations", async () => {
+test("Official discovery accepts fluxer.com/api and allowed one-hop HTTPS redirects while rejecting untrusted destinations", async () => {
+    const directCalls: string[] = []
+    const directFetcher = (async (url: string | URL | Request) => {
+        directCalls.push(String(url))
+        return Response.json({ endpoints: { api_public: "https://fluxer.com/api/" } })
+    }) as typeof fetch
+    assert.equal(await discoverProvider(directFetcher), "https://fluxer.com/api")
+    assert.deepEqual(directCalls, ["https://fluxer.com/.well-known/fluxer"])
     const calls: string[] = []
     const fetcher = (async (url: string | URL | Request) => {
         calls.push(String(url))
@@ -296,6 +311,16 @@ test("Official discovery allows its exact one-hop HTTPS redirect and rejects oth
     }) as typeof fetch
     assert.equal(await discoverProvider(fetcher), "https://api.fluxer.app")
     assert.equal(calls.length, 2)
+    for (const badApi of [
+        "https://fluxer.com",
+        "https://fluxer.com/other",
+        "https://fluxer.com/api/v2",
+        "https://fluxer.com/foo/../api",
+        "https://fluxer.com.evil.example/api",
+        "https://api.fluxer.app/extra",
+    ]) {
+        await assert.rejects(discoverProvider(async () => Response.json({ endpoints: { api_public: badApi } })))
+    }
     await assert.rejects(
         discoverProvider(
             async () => new Response(null, { status: 308, headers: { location: "https://outside.invalid/discovery" } }),
@@ -312,7 +337,7 @@ test("Multi-server sessions carry the bot invite with the derived permissions, a
         await fixture({ refresh: async () => ({ ...session, mode: "multi" as const }) }).handlers.session(request())
     ).json()) as { inviteUrl?: string }
     const invite = new URL(multi.inviteUrl!)
-    assert.equal(invite.origin + invite.pathname, "https://api.fluxer.app/v1/oauth2/authorize")
+    assert.equal(invite.origin + invite.pathname, "https://fluxer.com/oauth2/authorize")
     assert.deepEqual(
         [...invite.searchParams],
         [
@@ -352,7 +377,7 @@ function refreshFixture(
         now: () => clock.now,
         fetch: (async (url: string | URL | Request, init?: RequestInit) => {
             if (String(url).endsWith("/.well-known/fluxer"))
-                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+                return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
             const body = init!.body as URLSearchParams
             if (body.get("grant_type") === "refresh_token") {
                 refreshes.push(body.get("refresh_token")!)
@@ -724,7 +749,7 @@ test("Sign-out revokes the session's refresh token after ending the session, and
     assert.deepEqual(order, ["logout", "revoke"])
     assert.deepEqual(revoked, [
         {
-            url: "https://api.fluxer.app/v1/oauth2/token/revoke",
+            url: "https://fluxer.com/api/v1/oauth2/token/revoke",
             body: `token=${f.refreshToken}&token_type_hint=refresh_token`,
             authorization: `Basic ${Buffer.from("synthetic-client-id:synthetic-client-secret").toString("base64")}`,
         },
@@ -913,18 +938,18 @@ test("Provider discovery caches for 15 minutes, deduplicates in-flight requests,
     const fetcher = (async () => {
         calls++
         if (calls === 1) await gate
-        return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
     }) as typeof fetch
     const first = discoverProvider(fetcher, () => now)
     const second = discoverProvider(fetcher, () => now)
     release()
-    assert.deepEqual(await Promise.all([first, second]), ["https://api.fluxer.app", "https://api.fluxer.app"])
+    assert.deepEqual(await Promise.all([first, second]), ["https://fluxer.com/api", "https://fluxer.com/api"])
     assert.equal(calls, 1)
     now += PROVIDER_DISCOVERY_TTL_MS - 1
-    assert.equal(await discoverProvider(fetcher, () => now), "https://api.fluxer.app")
+    assert.equal(await discoverProvider(fetcher, () => now), "https://fluxer.com/api")
     assert.equal(calls, 1)
     now += 1
-    assert.equal(await discoverProvider(fetcher, () => now), "https://api.fluxer.app")
+    assert.equal(await discoverProvider(fetcher, () => now), "https://fluxer.com/api")
     assert.equal(calls, 2)
     // Transient failure is not cached
     let fail = true
@@ -932,11 +957,11 @@ test("Provider discovery caches for 15 minutes, deduplicates in-flight requests,
     const flaky = (async () => {
         flakyCalls++
         if (fail) return new Response("unavailable", { status: 503 })
-        return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
     }) as typeof fetch
     await assert.rejects(discoverProvider(flaky, () => now))
     fail = false
-    assert.equal(await discoverProvider(flaky, () => now), "https://api.fluxer.app")
+    assert.equal(await discoverProvider(flaky, () => now), "https://fluxer.com/api")
     assert.equal(flakyCalls, 2)
 })
 
@@ -1004,15 +1029,15 @@ test("Cloudflare Workers mode avoids cross-request in-flight discovery Promises 
         const fetcher = (async () => {
             calls++
             if (calls <= 2) await gate
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
         }) as typeof fetch
         const first = discoverProvider(fetcher, () => now)
         const second = discoverProvider(fetcher, () => now)
         release()
-        assert.deepEqual(await Promise.all([first, second]), ["https://api.fluxer.app", "https://api.fluxer.app"])
+        assert.deepEqual(await Promise.all([first, second]), ["https://fluxer.com/api", "https://fluxer.com/api"])
         assert.equal(calls, 2)
         // Resolved plain string is still cached for subsequent requests
-        assert.equal(await discoverProvider(fetcher, () => now), "https://api.fluxer.app")
+        assert.equal(await discoverProvider(fetcher, () => now), "https://fluxer.com/api")
         assert.equal(calls, 2)
     } finally {
         if (previous === undefined) delete holder.__env__
@@ -1038,7 +1063,7 @@ test("Cloudflare Workers concurrent refresh never replays single-use refresh tok
             fetch: (async (url: string | URL | Request, init?: RequestInit) => {
                 const href = String(url)
                 if (href.endsWith("/.well-known/fluxer"))
-                    return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+                    return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
                 const body = init?.body as URLSearchParams
                 if (body.get("grant_type") === "authorization_code") {
                     return Response.json({

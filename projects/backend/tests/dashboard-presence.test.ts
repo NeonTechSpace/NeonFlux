@@ -31,8 +31,8 @@ const test = scopedTest({
         t.mock.method(Date, "now", () => clock)
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = String(input)
-            if (url === "https://fluxer.app/.well-known/fluxer")
-                return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            if (url === "https://fluxer.com/.well-known/fluxer")
+                return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
             if (url.endsWith("/v1/oauth2/@me"))
                 return Response.json({
                     application: { id: "30" },

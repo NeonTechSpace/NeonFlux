@@ -40,10 +40,19 @@ import {
     processVoiceMemberPass,
     VoiceDashboardError,
 } from "../src/voice-management.ts"
+import { voiceRoomPage } from "../src/voice-panel.ts"
 import { createRoomChannel, createVoiceRuntime, renderRoomName } from "../src/voice-worker.ts"
 import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 
 const token = Redacted.make("synthetic-voice-test-token")
+
+test("voiceRoomPage builds a clean server section path and omits the link when no website is configured", () => {
+    assert.equal(
+        voiceRoomPage("https://dashboard.synthetic.invalid", "1576912625952882688"),
+        "https://dashboard.synthetic.invalid/servers/1576912625952882688/voice",
+    )
+    assert.equal(voiceRoomPage(undefined, "1576912625952882688"), undefined)
+})
 const generatorId = "5001",
     categoryId = "5002",
     ownerId = "6001",

@@ -162,8 +162,8 @@ const tokenUsers: Record<string, { id: string; username: string; permissions: st
 
 const providerFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input)
-    if (url === "https://fluxer.app/.well-known/fluxer")
-        return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+    if (url === "https://fluxer.com/.well-known/fluxer")
+        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
     const auth = new Headers(init?.headers).get("Authorization") ?? ""
     const token = auth.replace(/^Bearer\s+/, "")
     const user = tokenUsers[token]

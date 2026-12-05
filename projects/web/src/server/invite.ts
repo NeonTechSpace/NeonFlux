@@ -29,11 +29,11 @@ const NEONFLUX_BOT_PERMISSIONS =
     bit(40n) | // Time out members
     bit(53n) // Set voice region
 
-// Hosted Fluxer API. Sign-in discovery accepts only this host, so the invite link uses the same authorize route
-const hostedFluxerApi = "https://api.fluxer.app"
+// Hosted Fluxer web app. Bot installation links open the hosted authorization page directly
+const hostedFluxerWebapp = "https://fluxer.com"
 export function inviteUrl(clientId: string): string {
     return authorizeUrl(
-        hostedFluxerApi,
+        hostedFluxerWebapp,
         new URLSearchParams({ client_id: clientId, scope: "bot", permissions: String(NEONFLUX_BOT_PERMISSIONS) }),
     )
 }

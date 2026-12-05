@@ -19,7 +19,7 @@ import { parseSidebarCommand, sidebarHelp } from "./sidebar-command.ts"
 import { SidebarStoreError, type SidebarStore } from "./sidebar-store.ts"
 
 /** The server's own dashboard page, which the link channel opens */
-const dashboardLinkUrl = (websiteUrl: string, serverId: string) => new URL(`/?server=${serverId}`, websiteUrl).href
+const dashboardLinkUrl = (websiteUrl: string, serverId: string) => new URL(`/servers/${serverId}`, websiteUrl).href
 const missingWebsite =
     "Set NEONFLUX_WEBSITE_URL in the Convex deployment first and restart the bot, so the link has a dashboard address"
 export class SidebarHandlingError extends Data.TaggedError("SidebarHandlingError")<{ readonly stage: "website" }> {}
