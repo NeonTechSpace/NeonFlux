@@ -235,9 +235,12 @@ test("health sums up the connection, missing permissions and safety, and lists e
                     [
                         "Health check",
                         "Connection: NeonFlux can't reach its data service. Tell the bot operator",
-                        "Permissions: OK",
+                        "Permissions: Replies OK. Feature permissions not checked without the data service",
                         "Safety: Not checked without the data service",
                     ].join("\n"),
+                ])
+                assert.deepEqual(yield* say("!health permissions"), [
+                    "Missing permissions\nNeonFlux has the permissions needed to reply. Feature permissions and role position can't be checked without the data service",
                 ])
             }),
         ),
@@ -251,7 +254,7 @@ test("health sums up the connection, missing permissions and safety, and lists e
                     [
                         "Health check",
                         "Connection: NeonFlux has no data service yet, so features that store data are unavailable. Tell the bot operator",
-                        "Permissions: OK",
+                        "Permissions: Replies OK. Feature permissions not checked without the data service",
                         "Safety: Not checked without the data service",
                     ].join("\n"),
                 ])

@@ -17,6 +17,7 @@ import { format, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { dashboardUrl } from "./install-note.ts"
 import { moderationActor } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -169,13 +170,15 @@ function menuCard(menu: Menu, page: number, pages: number, prefix: string): Card
         ...(menu.roleIds.length ? { footer: roleCount(menu.roleIds.length) } : {}),
     }
 }
-const statusCard = (state: RolePickerState, prefix: string): Card => ({
+const statusCard = (state: RolePickerState, prefix: string, page?: string): Card => ({
     title: "Role picker",
     fields: [
         [
             "Status",
             state.settings.enabled
-                ? "On. Members choose roles from these menus on the website"
+                ? page
+                    ? `On. Members choose roles from these menus on the website: ${page}`
+                    : "On. Members choose roles from these menus on the website"
                 : `Off. Turn it on with ${code(`${prefix}rolepicker on`)}`,
         ],
         ["Who can use it", memberAccessWho(state.access)],
@@ -183,9 +186,13 @@ const statusCard = (state: RolePickerState, prefix: string): Card => ({
     ],
 })
 /** One line that names what a change did */
-function savedReply(operation: RolePickerOperation, state: RolePickerState, prefix: string) {
+function savedReply(operation: RolePickerOperation, state: RolePickerState, prefix: string, page?: string) {
     if (operation.type === "module")
-        return operation.enabled ? "Role picker on. Members choose roles on the website" : "Role picker off"
+        return operation.enabled
+            ? page
+                ? `Role picker on. Members choose roles on the website: ${page}`
+                : "Role picker on. Members choose roles on the website"
+            : "Role picker off"
     if (!("name" in operation)) return memberAccessChange(operation, state.access, "the role picker")
     if (operation.type === "menu-remove")
         return `Menu ${operation.name} removed. Roles members already chose stay with them`
@@ -214,6 +221,7 @@ export function handleRolePickerCommand(
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
     const prefix = replyPrefix(config.serverId, context.message.guildId)
+    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", "rolepicker")
     return Effect.gen(function* () {
         if (context.message.guildId !== config.serverId) return
         if (!store) {
@@ -225,7 +233,12 @@ export function handleRolePickerCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(rolePickerHelp, prefix))
+            yield* reply(
+                withPrefix(
+                    page ? `${rolePickerHelp}\nMembers choose roles on the website: ${page}` : rolePickerHelp,
+                    prefix,
+                ),
+            )
             return
         }
         const { client, message } = context,
@@ -317,7 +330,7 @@ export function handleRolePickerCommand(
             yield* card(
                 command.type === "access"
                     ? memberAccessCard(current.access, rolePickerFeature, prefix)
-                    : statusCard(current, prefix),
+                    : statusCard(current, prefix, page),
             )
             return
         }
@@ -362,7 +375,7 @@ export function handleRolePickerCommand(
             display: rolePickerDisplay(serverId, authority.roles),
             operation,
         })
-        yield* reply(savedReply(operation, saved, prefix))
+        yield* reply(savedReply(operation, saved, prefix, page))
     }).pipe(
         Effect.catch((error) =>
             reply(

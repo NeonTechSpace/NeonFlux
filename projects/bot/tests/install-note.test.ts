@@ -4,9 +4,36 @@ import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createTestBot, type TestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
 import { parseServerScope } from "@neonflux/contracts/service"
+import type { AfkStore } from "../src/afk-store.ts"
 import { createBotOptions } from "../src/bot.ts"
-import { installNote } from "../src/install-note.ts"
+import { dashboardUrl, installNote } from "../src/install-note.ts"
 import { fakeClient } from "./backend-fake.ts"
+import { eventsBoundary } from "./event-fixture.ts"
+import { levelsBoundary } from "./level-fixture.ts"
+import { milestonesBoundary } from "./milestone-fixture.ts"
+import { boundary } from "./moderation-fixture.ts"
+import { publishingBoundary } from "./publishing-fixture.ts"
+import { rolesBoundary } from "./roles-fixture.ts"
+import { schedulesBoundary } from "./schedule-fixture.ts"
+import { greetingsBoundary } from "./welcome-fixture.ts"
+
+function offlineWorkers() {
+    const publishing = publishingBoundary().store
+    return {
+        publishing,
+        roles: rolesBoundary(publishing).store,
+        greetings: greetingsBoundary().store,
+        events: eventsBoundary().store,
+        schedules: schedulesBoundary().store,
+        milestones: milestonesBoundary().store,
+        leveling: levelsBoundary().store,
+        moderation: boundary().store,
+        afk: {
+            set: () => Effect.die("unused"),
+            observe: () => Effect.succeed({ cleared: false, statuses: [] }),
+        } satisfies AfkStore,
+    }
+}
 
 const serverId = "1100000000000000004",
     systemId = "1300000000000000001",
@@ -104,11 +131,15 @@ test("a new installation posts one note in the system channel, and repeated join
                 assert.equal(note.path, `/channels/${systemId}/messages`)
                 assert.equal(
                     (note.body as { content: string }).content,
-                    installNote(serverId, "?", "https://dashboard.synthetic.invalid"),
+                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", true),
                 )
                 assert.match(
-                    installNote(serverId, "?", "https://dashboard.synthetic.invalid"),
+                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", true),
                     /\?help.*\?setup[\s\S]*dashboard: https:\/\/dashboard\.synthetic\.invalid\/servers\/1100000000000000004$/,
+                )
+                assert.match(
+                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", false),
+                    /\?help.*\?setup[\s\S]*dashboard: https:\/\/dashboard\.synthetic\.invalid$/,
                 )
                 yield* added(bot)
                 yield* bot.idle()
@@ -140,4 +171,129 @@ test("without a writable system channel the note goes to the first text channel 
             ),
         )
     }
+})
+
+test("dashboardUrl builds single and multi links with optional sections and normalizes origin", () => {
+    assert.equal(dashboardUrl(undefined, serverId), undefined)
+    assert.equal(dashboardUrl(undefined, serverId, true, "voice"), undefined)
+    assert.equal(
+        dashboardUrl("https://dashboard.synthetic.invalid/extra/path?x=1", serverId, false),
+        "https://dashboard.synthetic.invalid",
+    )
+    assert.equal(
+        dashboardUrl("https://dashboard.synthetic.invalid/", serverId, false, "profile"),
+        "https://dashboard.synthetic.invalid/profile",
+    )
+    assert.equal(
+        dashboardUrl("https://dashboard.synthetic.invalid/", serverId, true),
+        `https://dashboard.synthetic.invalid/servers/${serverId}`,
+    )
+    assert.equal(
+        dashboardUrl("https://dashboard.synthetic.invalid/extra", serverId, true, "rolepicker"),
+        `https://dashboard.synthetic.invalid/servers/${serverId}/rolepicker`,
+    )
+})
+
+test("single mode posts one install note on first GUILD_CREATE without calling list or leave and tolerates join failures", async () => {
+    const calls: string[] = [],
+        joins: string[] = []
+    let welcomed = false
+    const makeSingleConfig = (failJoin = false) => {
+        const client = fakeClient(
+            (call) => {
+                calls.push(call.path)
+                const body = (call.body ?? {}) as { serverId?: string }
+                if (call.path === "/service/installations/join") {
+                    if (failJoin) return Response.json({ error: "Backend unavailable" }, { status: 503 })
+                    joins.push(body.serverId!)
+                    const welcome = !welcomed
+                    welcomed = true
+                    return { serverId: body.serverId, active: true, ...(welcome ? { welcome: true } : {}) }
+                }
+                if (call.path === "/general/get")
+                    return {
+                        prefix: "?",
+                        replyStyle: "embed",
+                        revision: 1,
+                        nickname: { nickname: null, revision: 0, result: null },
+                    }
+                return Response.json({ error: "Backend unavailable" }, { status: 503 })
+            },
+            (_name, _args, onValue) => {
+                onValue({ version: 0 })
+                return () => {}
+            },
+        )
+        return {
+            token: Redacted.make("synthetic-token"),
+            serverId,
+            websiteUrl: "https://dashboard.synthetic.invalid",
+            backend: { url: "https://synthetic.invalid", secret: Redacted.make("synthetic-secret"), client },
+        }
+    }
+    // First single-mode process gets welcome: true and posts the single-mode URL once
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions(makeSingleConfig(), offlineWorkers()))
+                const native = server(bot, { systemWritable: true })
+                yield* bot.ready()
+                // Other guild IDs never trigger join
+                yield* bot.emit(
+                    "GUILD_CREATE",
+                    bot.fixtures.guildCreate({ guild: { id: "1100000000000000099" }, channels: [] }),
+                )
+                yield* bot.idle()
+                assert.deepEqual(joins, [])
+                yield* added(bot)
+                const note = yield* native.sent.next()
+                assert.equal(note.path, `/channels/${systemId}/messages`)
+                assert.equal(
+                    (note.body as { content: string }).content,
+                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", false),
+                )
+                // Reconnect GUILD_CREATE does not spam join or re-post
+                yield* added(bot)
+                yield* bot.idle()
+                assert.deepEqual(joins, [serverId])
+                assert.equal(native.sent.requests().length, 1)
+                assert.equal(
+                    calls.some(
+                        (path) => path === "/service/installations/list" || path === "/service/installations/leave",
+                    ),
+                    false,
+                )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+    // Restarted single-mode process gets active: true without welcome and posts nothing
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions(makeSingleConfig(), offlineWorkers()))
+                const native = server(bot, { systemWritable: true })
+                yield* bot.ready()
+                yield* added(bot)
+                yield* bot.idle()
+                assert.deepEqual(joins, [serverId, serverId])
+                assert.equal(native.sent.requests().length, 0)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+    // A backend that refuses /service/installations/join never crashes single-mode startup
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions(makeSingleConfig(true), offlineWorkers()))
+                const native = server(bot, { systemWritable: true })
+                yield* bot.ready()
+                yield* added(bot)
+                yield* bot.idle()
+                assert.equal(native.sent.requests().length, 0)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
 })

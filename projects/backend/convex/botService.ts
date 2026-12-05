@@ -10,6 +10,7 @@ import {
     ServiceWorkRequest,
     type ServiceInstallation,
     type ServiceMutationResult,
+    type ServiceScope,
     type ServiceStartup,
     type ServiceUsage,
 } from "@neonflux/contracts/service"
@@ -264,17 +265,20 @@ export const serviceInstallationsList = query({
             ),
         ),
 })
-// A server that joins again may have retained due work, so the bot dispatches soon after
+// A server that joins again may have retained due work, so the bot dispatches soon after.
+// Single mode accepts join only for its configured server so a fresh deployment records its one-time install note
 export const serviceInstallationsJoin = mutation({
     args: entryArgs,
     handler: (ctx, args) =>
-        entry(async (): Promise<ServiceMutationResult<ServiceInstallation>> => ({
-            value: await joinInstallation(
-                ctx,
-                decode(ServiceInstallationRequest, await installationRequest(args)).serverId,
-            ),
-            dueIn: 0,
-        })),
+        entry(async (): Promise<ServiceMutationResult<ServiceInstallation>> => {
+            const scope = await requireServiceKey(args.key)
+            const { serverId } = decode(ServiceInstallationRequest, readRequest(args.request, 4096))
+            if (scope.mode === "single" && serverId !== scope.serverIds[0]) scopeDenied()
+            return {
+                value: await joinInstallation(ctx, serverId),
+                dueIn: 0,
+            }
+        }),
 })
 export const serviceInstallationsLeave = mutation({
     args: entryArgs,
@@ -337,35 +341,40 @@ export const serviceTicketIntakes = query({
 })
 
 // Member data rights. A member asks in a private conversation the bot verified, so the key vouches for the member's ID.
-// These bind no server, because a member's data spans every server, including removed servers that wait for their purge
+// In multi mode these span every server, including removed servers awaiting purge. Single mode stays on its configured server
 async function memberDataRequest<S extends Schema.ConstraintDecoder<unknown>>(
     args: EntryArgs,
     schema: S,
-): Promise<S["Type"]> {
-    await requireServiceKey(args.key)
-    return decode(schema, readRequest(args.request, 4096))
+): Promise<{ scope: ServiceScope; body: S["Type"] }> {
+    const scope = await requireServiceKey(args.key)
+    return { scope, body: decode(schema, readRequest(args.request, 4096)) }
 }
 export const serviceMemberDataList = query({
     args: entryArgs,
     handler: (ctx, args) =>
         entry(async () => {
-            const { userId, serverId } = await memberDataRequest(args, MemberDataListRequest)
-            return memberDataList(ctx, userId, serverId)
+            const { scope, body } = await memberDataRequest(args, MemberDataListRequest)
+            if (scope.mode === "single" && body.serverId !== undefined && body.serverId !== scope.serverIds[0])
+                scopeDenied()
+            const serverId = scope.mode === "single" ? scope.serverIds[0] : body.serverId
+            return memberDataList(ctx, body.userId, serverId)
         }),
 })
 export const serviceMemberDataServers = query({
     args: entryArgs,
     handler: (ctx, args) =>
         entry(async () => {
-            const body = await memberDataRequest(args, MemberDataServersRequest)
-            return memberDataServers(ctx, body.userId, memberDataServerCursor(body.cursor))
+            const { scope, body } = await memberDataRequest(args, MemberDataServersRequest)
+            const scopedServerId = scope.mode === "single" ? scope.serverIds[0] : undefined
+            return memberDataServers(ctx, body.userId, memberDataServerCursor(body.cursor), scopedServerId)
         }),
 })
 export const serviceMemberDataExport = query({
     args: entryArgs,
     handler: (ctx, args) =>
         entry(async () => {
-            const body = await memberDataRequest(args, MemberDataExportRequest)
+            const { scope, body } = await memberDataRequest(args, MemberDataExportRequest)
+            if (scope.mode === "single" && body.serverId !== scope.serverIds[0]) scopeDenied()
             return memberDataExport(ctx, body.userId, body.serverId, memberDataCursor(body.cursor))
         }),
 })
@@ -374,8 +383,9 @@ export const serviceMemberDataDelete = mutation({
     args: entryArgs,
     handler: (ctx, args) =>
         entry(async (): Promise<ServiceMutationResult<MemberDataDeletePage>> => {
-            const body = await memberDataRequest(args, MemberDataDeleteRequest),
-                name = body.userName.length >= 1 && body.userName.length <= 100 ? body.userName : undefined
+            const { scope, body } = await memberDataRequest(args, MemberDataDeleteRequest)
+            if (scope.mode === "single" && body.serverId !== scope.serverIds[0]) scopeDenied()
+            const name = body.userName.length >= 1 && body.userName.length <= 100 ? body.userName : undefined
             return {
                 value: await memberDataDelete(
                     inline(ctx),

@@ -138,6 +138,7 @@ function PermissionCheck({
 }
 
 type OverviewFilter = "all" | "on" | "setup" | "off" | "drafts"
+const allSectionCount = navigation.reduce((sum, [, items]) => sum + items.length, 0)
 
 /** The landing page of a server: Setup progress, every section by group with its state, and sections holding unsaved drafts */
 export function OverviewSection({ client, sessionToken, serverId, userId, sectionHref, openSection }: SectionProps) {
@@ -223,7 +224,7 @@ export function OverviewSection({ client, sessionToken, serverId, userId, sectio
                                 aria-pressed={activeFilter === "all"}
                                 onClick={() => setFilter("all")}
                             >
-                                All ({total})
+                                All ({allSectionCount})
                             </button>
                             <button
                                 type="button"

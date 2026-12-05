@@ -1,6 +1,6 @@
 # Run the dashboard
 
-This guide is for operators running NeonFlux's website next to an existing bot and Convex deployment. The website is a dark-only dashboard for server settings, private moderation cases, the member role picker and the browser side of advanced verification. The public homepage, feature pages and docs are a [separate static site](#public-site). Cloudflare Workers and source-checkout Node builds are supported, while packaged Node hosting is planned
+This guide is for operators running NeonFlux's website next to an existing bot and Convex deployment. The website is a dark-only dashboard for server settings, private moderation cases, the member role picker and the browser side of advanced verification. The public homepage, feature pages and docs are a [separate static site](#public-site). Cloudflare Workers, the published GHCR container image (`ghcr.io/neontechspace/neonflux-dashboard`) and source-checkout Node builds are supported
 
 ## Set up the website
 

@@ -106,7 +106,7 @@ test("A member server with showcases and profiles opens a member page for each a
     const ui = render(createElement(ServerDashboard, { session, client: live.client, accessAvailable: true }))
     assert.ok(ui.getByText("Open showcases and profile"))
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Open member features in Member server" }))
+        fireEvent.click(ui.getByRole("link", { name: "Open member features in Member server" }))
     })
     assert.ok(ui.getByRole("region", { name: "Your showcases" }))
     assert.ok(ui.queryByRole("navigation", { name: "Configuration sections" }) === null)

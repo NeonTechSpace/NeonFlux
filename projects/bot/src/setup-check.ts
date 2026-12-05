@@ -638,14 +638,20 @@ export function handleHealthCommand(
                 description: withPrefix(
                     lines.slice((page - 1) * DETAIL_PAGE, page * DETAIL_PAGE).join("\n") ||
                         (view === "permissions"
-                            ? "NeonFlux has the permissions and role position the features that are on need"
+                            ? status
+                                ? "NeonFlux has the permissions and role position the features that are on need"
+                                : "NeonFlux has the permissions needed to reply. Feature permissions and role position can't be checked without the data service"
                             : status
                               ? "No safety warnings"
                               : "Safety can't be checked while NeonFlux can't reach its data service"),
                     prefix,
                 ),
                 fields: page < pages ? [["Next", code(`${prefix}health ${view} next`)]] : [],
-                ...(view === "permissions" && fix ? { note: `${fix[0]!.toUpperCase()}${fix.slice(1)}` } : {}),
+                ...(view === "permissions" && fix
+                    ? {
+                          note: `${fix[0]!.toUpperCase()}${fix.slice(1)}${status ? "" : ". Feature permissions and role position can't be checked without the data service"}`,
+                      }
+                    : {}),
             })
             return
         }
@@ -675,7 +681,14 @@ export function handleHealthCommand(
             title: "Health check",
             fields: [
                 ["Connection", connection],
-                ["Permissions", permissions || "OK"],
+                [
+                    "Permissions",
+                    !status
+                        ? permissions
+                            ? `${permissions}. Feature permissions not checked without the data service`
+                            : "Replies OK. Feature permissions not checked without the data service"
+                        : permissions || "OK",
+                ],
                 [
                     "Safety",
                     !status

@@ -527,3 +527,42 @@ test("the rules a website change saved reach the bot within the prefix's memory 
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+test("!commands show uses the server's configured prefix in its card title", async () => {
+    const general = {
+        get: () => Effect.succeed({ prefix: "?", replyStyle: "embed" as const, revision: 1, commandRules: [] }),
+    }
+    const store = { manage: () => Effect.die("unused") }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token: Redacted.make("synthetic-command-rules-token"), serverId: f.ids.guild },
+                        {
+                            general: general as unknown as GeneralSettingsStore,
+                            commandRules: store as never,
+                        },
+                    ),
+                )
+                const sent = bot.rest.respond("POST /channels/:id/messages", { body: bot.fixtures.message() })
+                const owner = bot.fixtures.user({ id: adminId })
+                bot.rest.respond(`GET /guilds/${f.ids.guild}`, { body: bot.fixtures.guild({ owner_id: adminId }) })
+                bot.rest.respond(`GET /guilds/${f.ids.guild}/roles`, { body: [bot.fixtures.role({ id: f.ids.guild })] })
+                bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${adminId}`, {
+                    body: bot.fixtures.member({ user: owner }),
+                })
+                bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${bot.fixtures.ids.bot}`, {
+                    body: bot.fixtures.member({ user: bot.fixtures.botUser() }),
+                })
+                yield* bot.ready()
+                yield* bot
+                    .emit("MESSAGE_CREATE", bot.fixtures.message({ content: "?commands show ping", author: owner }))
+                    .pipe(Effect.andThen(bot.idle()))
+                const embed = (sent.requests().at(-1)!.body as { embeds: { title: string }[] }).embeds[0]!
+                assert.equal(embed.title, "Rule for ?ping")
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})

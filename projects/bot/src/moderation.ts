@@ -20,7 +20,7 @@ import {
     type Client,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, Semaphore, type Types } from "effect"
-import { dmServerHint, serverLabel, serverOption, serverReply } from "./server-scope.ts"
+import { dmServerHint, serverCommands, serverLabel, serverOption, serverReply } from "./server-scope.ts"
 import {
     actionPermission,
     executeAction,
@@ -693,7 +693,8 @@ export function handleSafetyCommand(
         const respond = (content: string) => replyText(context, content)
         const prefix = replyPrefix(config.serverId, message.guildId)
         if (command.kind === "help") {
-            yield* respond(withPrefix(safetyHelp(name), prefix))
+            const help = withPrefix(safetyHelp(name), prefix)
+            yield* respond(privateInvocation ? serverCommands(help, config) : help)
             return
         }
         if (command.kind === "rights") {
@@ -757,7 +758,9 @@ export function handleSafetyCommand(
         if (command.kind === "purge") {
             // A purge is for the server's channel it is sent in, so a DM or another scope cannot name what would be deleted
             if (privateInvocation) {
-                yield* respond(`Send ${code("!mod purge")} in the channel whose messages it should delete`)
+                yield* respond(
+                    `Send ${code(`${replyPrefix(config.serverId, config.serverId)}mod purge`)} in the channel whose messages it should delete`,
+                )
                 return
             }
             purgeAuthority = yield* readSafetyAuthority(client, config.serverId, message.author.id, {

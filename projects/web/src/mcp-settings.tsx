@@ -179,8 +179,8 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                 </p>
                 <p className="muted">
                     Security-sensitive controls stay blocked over MCP regardless of token scope: Anti-nuke, bot-only
-                    staff rights, server lockdown, jail, moderation rules, security alerts and private moderation cases
-                    still require the dashboard or chat
+                    staff rights, server lockdown, jail, moderation rules, security alerts, setup presets and private
+                    moderation cases still require the dashboard or chat
                 </p>
 
                 <div className="field-row">

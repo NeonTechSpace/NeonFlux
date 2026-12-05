@@ -131,13 +131,17 @@ export const replyPrefix = (serverId: string, guildId: string | undefined) =>
 /** The server's last known reply style, in its channels and in DMs about it. Embeds until one is read */
 export const serverReplyStyle = (serverId: string) => prefixes.get(serverId)?.replyStyle ?? "embed"
 
-/** Print bot-authored usage text with a reply's prefix. Lines that send the reader to a DM keep the fixed ! */
+/** Print bot-authored usage text with a reply's prefix. Lines that send the reader to invoke in a DM keep the fixed ! */
 export const withPrefix = (text: string, prefix: string) =>
     prefix === "!"
         ? text
         : text
               .split("\n")
-              .map((line) => (/\bDM\b/.test(line) ? line : line.replace(/(?<![\w!])!(?=[a-z])/g, () => prefix)))
+              .map((line) =>
+                  /\b(?:in|require) a (?:[\w-]+ ){0,3}DM\b/.test(line)
+                      ? line
+                      : line.replace(/(?<![\w!])!(?=[a-z])/g, () => prefix),
+              )
               .join("\n")
 
 /** Forget a retired server's prefix and reply style, so memory holds only servers this process serves */
@@ -213,7 +217,12 @@ export function handlePrefixCommand(
                 ? `Prefix changed to ${args[0]}`
                 : "The prefix changed while this command ran. Check the current prefix and try again",
         )
-    })
+    }).pipe(
+        Effect.catch(() =>
+            respond("The prefix setting is unavailable right now. Try again shortly").pipe(Effect.ignore),
+        ),
+        Effect.asVoid,
+    )
 }
 
 const styleNames = { embed: "embeds", text: "plain text" } as const
@@ -261,7 +270,12 @@ export function handleRepliesCommand(
                 ? `Replies now use ${styleNames[style]}`
                 : "The general settings changed while this command ran. Check the current reply style and try again",
         )
-    })
+    }).pipe(
+        Effect.catch(() =>
+            respond("The reply style setting is unavailable right now. Try again shortly").pipe(Effect.ignore),
+        ),
+        Effect.asVoid,
+    )
 }
 
 /** The answer when a member's permissions could not be read, which says nothing about what they hold */
@@ -393,5 +407,10 @@ export function handleNicknameCommand(
                   ? "Bot nickname reset. The bot's username is shown"
                   : `Bot nickname set to ${value}`,
         )
-    })
+    }).pipe(
+        Effect.catch(() =>
+            respond("The nickname setting is unavailable right now. Try again shortly").pipe(Effect.ignore),
+        ),
+        Effect.asVoid,
+    )
 }

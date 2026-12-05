@@ -36,7 +36,8 @@ async function fixture(test: TestContext) {
     let now = 1700000000000,
         providerUser = "20",
         tokenSequence = 0,
-        turnstileCalls = 0
+        turnstileCalls = 0,
+        guildCalls = 0
     let providerBarrier: { reached: () => void; wait: Promise<void> } | undefined
     let turnstileResponse: ((signal: AbortSignal) => Promise<Response>) | undefined
     const usedTokens = new Set<string>()
@@ -67,6 +68,7 @@ async function fixture(test: TestContext) {
             barrier.reached()
             await barrier.wait
         }
+        if (url.includes("/users/@me/guilds")) guildCalls++
         const body = url.includes(".well-known")
             ? { endpoints: { api_public: "https://fluxer.com/api" } }
             : url.includes("oauth2/@me")
@@ -201,6 +203,7 @@ async function fixture(test: TestContext) {
         linkToken,
         pauseProvider,
         turnstileCalls: () => turnstileCalls,
+        guildCalls: () => guildCalls,
         turnstileResponse: (response: (signal: AbortSignal) => Promise<Response>) => {
             turnstileResponse = response
         },
@@ -1001,5 +1004,42 @@ test("verification actions reject browser client tokens and enforce Convex-side 
     assert.equal(
         (await f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken })).status,
         "issued",
+    )
+})
+
+test("verification checks only oauth2/@me without listing guilds and honors idle/lifetime bounds after 5-minute expiresAt", async (test) => {
+    const f = await fixture(test),
+        challengeId = await f.issue()
+    // Give the session a realistic 5-minute read window with a 30-day idle window and 90-day lifetime
+    await f.t.run(async (ctx) => {
+        const session = (await ctx.db.query("dashboardSessions").first())!
+        await ctx.db.patch(session._id, {
+            expiresAt: f.now() + 300_000,
+            idleAt: f.now() + 30 * 86_400_000,
+            lifetimeAt: f.now() + 90 * 86_400_000,
+        })
+    })
+    // Move past the 5-minute dashboard read expiresAt while still within idleAt and lifetimeAt
+    f.advance(600_000 - 60_000)
+    const inspected = await f.t.action(api.verification.inspect, {
+        sessionToken: f.sessionToken,
+        linkToken: f.linkToken,
+    })
+    assert.equal(inspected.status, "issued")
+    const started = await f.start()
+    assert.equal(started.status, "started")
+    const solved = await f.solve(challengeId)
+    assert.equal(solved.status, "solved")
+    // None of inspect, start or answer calls /v1/users/@me/guilds
+    assert.equal(f.guildCalls(), 0)
+
+    // Once idleAt passes, owned() rejects with 401
+    await f.t.run(async (ctx) => {
+        const session = (await ctx.db.query("dashboardSessions").first())!
+        await ctx.db.patch(session._id, { idleAt: f.now() })
+    })
+    await assert.rejects(
+        f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken }),
+        /Sign in again/,
     )
 })

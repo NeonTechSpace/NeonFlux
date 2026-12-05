@@ -12,7 +12,7 @@ import {
     type DashboardMetadataReadyResult,
 } from "@neonflux/contracts/dashboard"
 import type { DashboardMetadataQueueResult, DashboardMetadataSnapshot } from "../dashboard-contracts.js"
-import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./dashboard.ts"
+import { dashboardSession, liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateMetadataMerge, isDirectCommitMetadataEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
@@ -91,8 +91,7 @@ export const queue = action({
 export const enqueue = internalMutation({
     args: { ...args, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<DashboardMetadataQueueResult> => {
-        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
-        const session = await dashboardSession(ctx, input.sessionToken, input.serverId),
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity),
             operation = metadataConfigurationOperation(input.operation)
         integer(input.expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
         if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))

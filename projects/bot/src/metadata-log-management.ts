@@ -33,7 +33,7 @@ import { MetadataLogHandlingError, observeMetadataLogRecord } from "./metadata-l
 import { sourceTimestamp } from "./responses.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { ago, code, onOff, replyText, sendCard, type Card } from "./reply-style.ts"
+import { ago, code, onOff, replyCard, replyText, sendCard, type Card } from "./reply-style.ts"
 
 /** Event overrides per !logs metadata overrides page */
 export const OVERRIDE_PAGE = 10
@@ -94,7 +94,13 @@ function statusCard(s: MetadataLogsSettings, checks: Checks, command: Command): 
     }
 }
 /** !logs metadata categories: One line per category with where it posts and whether NeonFlux can post there */
-const categoriesCard = (s: MetadataLogsSettings, checks: Checks, command: Command): Card => ({
+const categoriesCard = (
+    s: MetadataLogsSettings,
+    checks: Checks,
+    command: Command,
+    here: boolean,
+    serverPrefix: string,
+): Card => ({
     title: "Metadata log categories",
     description: [
         ...(s.enabled ? [] : ["Metadata logs are off, so nothing posts yet"]),
@@ -115,7 +121,9 @@ const categoriesCard = (s: MetadataLogsSettings, checks: Checks, command: Comman
                 return `**${capital(r.category)}**: ${r.enabled ? `On in ${destination(r.channelId, r.ownerId)}` : r.channelId ? `Off (${destination(r.channelId, r.ownerId)})` : "Off"}${check}`
             }),
     ].join("\n"),
-    note: `Change one with ${code(command("metadata route <category> <channel> [owner] on|off"))}`,
+    note: here
+        ? `Change one with ${code(command("metadata route <category> <channel> [owner] on|off"))}`
+        : `Change one in a server channel with ${code(`${serverPrefix}logs metadata route <category> <channel> [owner] on|off`)}`,
 })
 const overrideLine = (r: MetadataLogsEventRoute) =>
     `**${metadataEventLabel(r.eventType)}**: ${r.enabled ? `On in ${destination(r.channelId, r.ownerId)}` : "Off, so it never posts"}`
@@ -225,23 +233,42 @@ export function handleMetadataPrivateReport(
         const channelId =
             here || message.guildId === undefined
                 ? message.channelId
-                : (yield* client.directMessages.open(message.author.id, { timeoutMs: 5000 })).id
+                : (yield* client.directMessages
+                      .open(message.author.id, { timeoutMs: 5000 })
+                      .pipe(Effect.mapError(() => new MetadataLogHandlingError({ stage: "private" })))).id
         const fresh =
             here ?? (yield* readMetadataLogContext(client, config.serverId, message.author.id, channelId, true))
         if (!here && !fresh.privateRead) return yield* Effect.fail(new MetadataLogHandlingError({ stage: "private" }))
-        // A DM accepts only the fixed !
-        const card = (value: Card) => sendCard(client, channelId, config, value)
+        const confirmDm =
+            !here && message.guildId !== undefined ? replyText(context, "Details sent by DM") : Effect.void
+        // Replies in a server channel use the server's prefix and no --server selector; DM replies keep the fixed !
+        const card = (value: Card) =>
+            here
+                ? replyCard(context, config.serverId, value)
+                : sendCard(client, channelId, config, value).pipe(
+                      Effect.mapError(() => new MetadataLogHandlingError({ stage: "private" })),
+                      Effect.andThen(confirmDm),
+                  )
         const send = (content: string) =>
-            Effect.gen(function* () {
-                const label =
-                    config.scope?.mode === "multi" && !here ? yield* serverLabel(client, config.serverId) : undefined
-                yield* client.messages.send(
-                    channelId,
-                    { content: label ? serverText(content, label) : content },
-                    { timeoutMs: 5000 },
-                )
-            })
-        const command = (rest: string) => `!logs${serverOption(config)} ${rest}`,
+            here
+                ? replyText(context, content)
+                : Effect.gen(function* () {
+                      const label =
+                          config.scope?.mode === "multi" ? yield* serverLabel(client, config.serverId) : undefined
+                      yield* client.messages.send(
+                          channelId,
+                          { content: label ? serverText(content, label) : content },
+                          { timeoutMs: 5000 },
+                      )
+                  }).pipe(
+                      Effect.mapError(() => new MetadataLogHandlingError({ stage: "private" })),
+                      Effect.andThen(confirmDm),
+                  )
+        const serverPrefix = replyPrefix(config.serverId, config.serverId)
+        const command = (rest: string) =>
+                here
+                    ? `${replyPrefix(config.serverId, message.guildId)}logs ${rest}`
+                    : `!logs${serverOption(config)} ${rest}`,
             list = command("events list"),
             at = { channelId, author: message.author },
             key = pageKey(config.serverId, at, "logs", "events")
@@ -257,23 +284,12 @@ export function handleMetadataPrivateReport(
             yield* send(noNextPage(overrides))
             return
         }
-        const result = yield* store
-            .query({
-                serverId: config.serverId,
-                context: fresh.context,
-                ...(fresh.privateRead ? { privateRead: fresh.privateRead } : {}),
-                operation: before ? { type: "list", beforeRecordNo: before } : operation,
-            })
-            .pipe(
-                Effect.catch((error) =>
-                    send(
-                        error instanceof MetadataLogsStoreError && error.status === 404
-                            ? "That record was not found. Check its number"
-                            : "The logs could not be read right now. Try again shortly",
-                    ).pipe(Effect.as(undefined)),
-                ),
-            )
-        if (!result) return
+        const result = yield* store.query({
+            serverId: config.serverId,
+            context: fresh.context,
+            ...(fresh.privateRead ? { privateRead: fresh.privateRead } : {}),
+            operation: before ? { type: "list", beforeRecordNo: before } : operation,
+        })
         if (result.type === "counters") {
             yield* card(counterCard(result.counters, command))
             return
@@ -294,7 +310,13 @@ export function handleMetadataPrivateReport(
                         .slice((page - 1) * OVERRIDE_PAGE, page * OVERRIDE_PAGE)
                         .map(overrideLine)
                         .join("\n") || "No event overrides. Every event follows its category",
-                ...(rows.length ? { note: `Send ${code(command("metadata inherit <event>"))} to remove one` } : {}),
+                ...(rows.length
+                    ? {
+                          note: here
+                              ? `Send ${code(command("metadata inherit <event>"))} to remove one`
+                              : `Send ${code(`${serverPrefix}logs metadata inherit <event>`)} in a server channel to remove one`,
+                      }
+                    : {}),
                 fields: page < pages ? [["Next", code(`${overrides} next`)]] : [],
             })
             return
@@ -326,7 +348,7 @@ export function handleMetadataPrivateReport(
             }
             yield* card(
                 view === "categories"
-                    ? categoriesCard(result.settings, checks, command)
+                    ? categoriesCard(result.settings, checks, command, Boolean(here), serverPrefix)
                     : statusCard(result.settings, checks, command),
             )
             return
@@ -347,7 +369,22 @@ export function handleMetadataPrivateReport(
             })
             return
         }
-    })
+    }).pipe(
+        Effect.catch((error) =>
+            replyText(
+                context,
+                error instanceof MetadataLogsStoreError
+                    ? error.status === 404
+                        ? "That record was not found. Check its number"
+                        : (refusedReason(error) ?? "The logs could not be read right now. Try again shortly")
+                    : error instanceof MetadataLogHandlingError && error.stage === "private"
+                      ? "NeonFlux could not send the log report by DM. Allow direct messages from this server and try again"
+                      : error instanceof MetadataLogPermissionError && error.stage === "authority"
+                        ? "Only the server owner or an administrator can read metadata logs, or current permissions could not be checked right now"
+                        : "The log report could not be sent right now. Try again shortly",
+            ).pipe(Effect.ignore),
+        ),
+    )
 }
 
 export function handleMetadataLogCommand(

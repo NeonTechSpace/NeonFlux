@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { api } from "../convex/_generated/api.js"
 import type { DashboardConfigurationOperationMap } from "@neonflux/contracts/dashboard"
+import { evaluateConfigurationMerge } from "../convex/configurationMerge.ts"
+import { HELPDESK_DEFAULT_GREETING, HELPDESK_DEFAULT_NUDGE_HOURS } from "../convex/helpDeskDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { scopedTest } from "./test-env.ts"
@@ -19,6 +21,7 @@ const modules = Object.fromEntries(
         "publishing",
         "reminders",
         "alerts",
+        "helpDesk",
         "roles",
         "metadataLogs",
         "configurationReload",
@@ -709,4 +712,77 @@ test("Phase 2 security boundary: pure-DB OAuth ops direct-commit while admin/nat
             operation: { type: "settings", patch: { enabled: true } },
         }),
     )
+})
+
+test("Help desk 3-way merge uses publicHelpDesk defaults including autoArchive without false conflicts", async () => {
+    const backend = convexBackend(modules)
+    const session = await admit(backend)
+
+    // Even before any helpDeskSettings row exists, defaults match publicHelpDesk(null)
+    const emptyMerge = await backend.run((ctx) =>
+        evaluateConfigurationMerge(
+            ctx,
+            "10",
+            "helpdesk",
+            { type: "settings", autoArchive: true, nudgeHours: 48, greeting: "Custom greeting" },
+            {
+                autoArchive: false,
+                nudgeHours: HELPDESK_DEFAULT_NUDGE_HOURS,
+                greeting: HELPDESK_DEFAULT_GREETING,
+            },
+        ),
+    )
+    assert.equal(emptyMerge.mergeable, true)
+
+    // Tab B changes solvedTag (revision 0 -> 1)
+    const tabB = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "helpdesk",
+        expectedConfigRevision: 0,
+        requestId: uuid(50),
+        operation: { type: "settings", solvedTag: "Resolved" },
+        expectedBase: { solvedTag: "Solved" },
+    })
+    assert.equal(tabB.applied, true)
+    assert.equal(tabB.revision, 1)
+
+    // Tab A toggles autoArchive against stale revision 0 with default expectedBase { autoArchive: false } -> merges cleanly
+    const tabA = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "helpdesk",
+        expectedConfigRevision: 0,
+        requestId: uuid(51),
+        operation: { type: "settings", autoArchive: true },
+        expectedBase: { autoArchive: false },
+    })
+    assert.equal(tabA.applied, true)
+    assert.equal(tabA.revision, 2)
+    assert.equal(tabA.mergedFromRevision, 0)
+
+    // Tab C edits nudgeHours against stale revision 0 using default nudgeHours (24) -> merges cleanly
+    const tabC = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "helpdesk",
+        expectedConfigRevision: 0,
+        requestId: uuid(52),
+        operation: { type: "settings", nudgeHours: 48 },
+        expectedBase: { nudgeHours: HELPDESK_DEFAULT_NUDGE_HOURS },
+    })
+    assert.equal(tabC.applied, true)
+    assert.equal(tabC.revision, 3)
+    assert.equal(tabC.mergedFromRevision, 0)
+
+    // True collision on autoArchive still reports a structured conflict
+    const collision = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "helpdesk",
+        expectedConfigRevision: 0,
+        requestId: uuid(53),
+        operation: { type: "settings", autoArchive: false },
+        expectedBase: { autoArchive: false },
+    })
+    assert.equal(collision.conflict, true)
+    assert.equal(collision.applied, undefined)
+    assert.equal(collision.conflicts?.[0]?.key, "autoArchive")
+    assert.equal(collision.conflicts?.[0]?.currentValue, true)
 })

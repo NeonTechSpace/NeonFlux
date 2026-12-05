@@ -9,7 +9,16 @@ import { backupHelp } from "../src/backup-command.ts"
 import { createBotOptions } from "../src/bot.ts"
 import { cleanupHelp, cleanupHelpAll } from "../src/cleanup-command.ts"
 import { eventHelp, eventHelpAll } from "../src/event-command.ts"
-import { audiences, commandTable, helpAllRequest, helpCard, suggestCommand, type Audience } from "../src/help.ts"
+import {
+    audiences,
+    commandTable,
+    helpAllRequest,
+    helpCard,
+    isServerOnlyCommand,
+    serverOnlyReply,
+    suggestCommand,
+    type Audience,
+} from "../src/help.ts"
 import { answerHelp, helpDeskHelp } from "../src/helpdesk-command.ts"
 import { levelHelp, levelHelpAll } from "../src/level-command.ts"
 import { lfgHelp, lfgHelpAll } from "../src/lfg-command.ts"
@@ -483,4 +492,58 @@ test("every built-in command name is reserved from custom commands and autorespo
     // Names close to built-in commands that are not built-in themselves stay free
     for (const name of ["pings", "customs", "autos"])
         assert.ok(!("error" in parseManagement("custom", ["create", name, "text", "Synthetic reply"])), name)
+})
+
+test("isServerOnlyCommand separates DM-capable commands and serverOnlyReply prints the given prefix", () => {
+    for (const name of ["ping", "help", "afk", "remind", "rank", "profile", "showcase", "rolepicker"])
+        assert.equal(isServerOnlyCommand(name), true, name)
+    for (const name of [
+        "backup",
+        "export",
+        "ticket",
+        "milestone",
+        "mod",
+        "logs",
+        "automod",
+        "security",
+        "defcon",
+        "appeal",
+        "mydata",
+        "nosuchcommand",
+        undefined,
+    ])
+        assert.equal(isServerOnlyCommand(name), false, String(name))
+    assert.equal(serverOnlyReply("ping", "?"), "Send `?ping` in the server. It does not work in a DM")
+    assert.equal(
+        serverOnlyReply("unknown", "?"),
+        "No command matches that. Send `?help` in the server to see the commands you can use",
+    )
+})
+
+test("withPrefix only skips lines instructing invocation in a DM, not lines describing DM delivery", () => {
+    const sample = [
+        "!backup: Back up and restore server settings, in a DM, server owner only",
+        "!appeal cases [next]: Your cases, in a DM",
+        "Check the syntax. Use !milestone help. Personal commands require a verified one-to-one DM",
+        "!remind <duration> <text>: Get a DM after a duration from 1m to 1y, such as !remind 2h take out the bins",
+        "!remind list [next]: Your reminders on this server, sent to you by DM",
+        "!welcome dm help: The DM greeting",
+        "!onboarding delivery welcome|dm: Send it with the welcome message or the DM greeting",
+        "!mod list [@user] [next]: Cases, newest first, here in a staff channel or by DM",
+        "!logs counters: Log counts, sent by DM to the owner or Administrators",
+    ].join("\n")
+    assert.equal(
+        withPrefix(sample, "?"),
+        [
+            "!backup: Back up and restore server settings, in a DM, server owner only",
+            "!appeal cases [next]: Your cases, in a DM",
+            "Check the syntax. Use !milestone help. Personal commands require a verified one-to-one DM",
+            "?remind <duration> <text>: Get a DM after a duration from 1m to 1y, such as ?remind 2h take out the bins",
+            "?remind list [next]: Your reminders on this server, sent to you by DM",
+            "?welcome dm help: The DM greeting",
+            "?onboarding delivery welcome|dm: Send it with the welcome message or the DM greeting",
+            "?mod list [@user] [next]: Cases, newest first, here in a staff channel or by DM",
+            "?logs counters: Log counts, sent by DM to the owner or Administrators",
+        ].join("\n"),
+    )
 })

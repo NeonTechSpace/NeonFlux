@@ -19,9 +19,10 @@ import type {
     ModerationWarningPenaltyResult,
 } from "@neonflux/contracts/moderation"
 import { ModerationManageRequest as ManageRequestSchema } from "@neonflux/contracts/moderation"
+import { parseServerScope } from "@neonflux/contracts/service"
 import { MessageType, Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Deferred, Effect, Fiber, Schema } from "effect"
+import { Deferred, Effect, Fiber, Redacted, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
 import { createBotOptions } from "../src/bot.ts"
@@ -29,6 +30,7 @@ import { performActionGrant } from "../src/moderation.ts"
 import { parseSafetyCommand, safetyGateClass, safetyNames, type SafetyName } from "../src/moderation-command.ts"
 import { manageConfirmation, queryCard } from "../src/moderation-format.ts"
 import { ModerationStoreError } from "../src/moderation-store.ts"
+import { fakeClient, quietSignal } from "./backend-fake.ts"
 import { boundary, caseGrant, platform, token } from "./moderation-fixture.ts"
 
 const safeMentions = { parse: [], users: [], roles: [], replied_user: false }
@@ -3115,8 +3117,10 @@ test("a purge is refused before any preview when the actor or the bot lacks the 
     // A DM names no channel to purge
     await purgeWorld(({ bot, p, deleted, reads, replied }) =>
         Effect.gen(function* () {
-            const { guild_id, ...raw } = bot.fixtures.message({ content: "!mod purge 2 cleanup", channel_id: p.dmId })
-            void guild_id
+            const { guild_id: _guildId, ...raw } = bot.fixtures.message({
+                content: "!mod purge 2 cleanup",
+                channel_id: p.dmId,
+            })
             yield* bot.emit("MESSAGE_CREATE", raw as never)
             yield* bot.idle()
             assert.deepEqual(replied(), ["Send `!mod purge` in the channel whose messages it should delete"])
@@ -5003,19 +5007,42 @@ test("a timed-out moderator cannot run moderation commands via DM, while expired
 test("a timed-out moderator cannot run moderation commands via DM with --server", async () => {
     const f = createFixtures()
     let timeoutUntil: string | null = "2099-01-01T00:00:00.000Z"
-    const b = boundary({
-        manage: (input) => {
-            b.calls.push({ method: "manage", input })
-            return Effect.succeed(caseGrant(input))
-        },
-    })
+    const manageCalls: unknown[] = []
+    const client = fakeClient((call) => {
+        if (call.path === "/service/scope") return { mode: "multi" }
+        if (call.path === "/service/installations/list") return { serverIds: [f.ids.guild], nextCursor: null }
+        if (call.path === "/moderation/gate")
+            return {
+                allowed: true,
+                defcon: 3,
+                messageProtectionEnabled: false,
+                joinProtectionEnabled: false,
+                botMessageProtectionEnabled: false,
+            }
+        if (call.path === "/moderation/manage") {
+            manageCalls.push(call.body)
+            return caseGrant(call.body as ModerationManageRequest)
+        }
+        return Response.json({ error: "Backend unavailable" }, { status: 503 })
+    }, quietSignal)
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
                 const bot = yield* createTestBot(
-                    createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
+                    createBotOptions({
+                        token,
+                        scope: parseServerScope({ NEONFLUX_SERVER_MODE: "multi" }),
+                        backend: {
+                            url: "https://synthetic.invalid",
+                            secret: Redacted.make("synthetic-secret"),
+                            client,
+                        },
+                    }),
                 )
                 const p = platform(bot, { actorOwner: false })
+                bot.rest.respond("GET /users/@me/guilds", (request) => ({
+                    body: request.query.after ? [] : [bot.fixtures.guild({ id: bot.fixtures.ids.guild })],
+                }))
                 bot.rest.respond(`GET /guilds/${bot.fixtures.ids.guild}/members/${bot.fixtures.ids.user}`, () => ({
                     body: bot.fixtures.member({
                         roles: [p.actorRole.id],
@@ -5023,14 +5050,12 @@ test("a timed-out moderator cannot run moderation commands via DM with --server"
                     }),
                 }))
                 yield* bot.ready()
+                yield* bot.idle()
                 yield* emit(bot, `!mod --server ${bot.fixtures.ids.guild} warn <@${p.targetId}> dm bypass`, {
                     guild_id: undefined,
                     channel_id: p.dmId,
                 })
-                assert.equal(
-                    b.calls.some((call) => call.method === "manage"),
-                    false,
-                )
+                assert.equal(manageCalls.length, 0)
                 assert.match(shown(bodies(p).at(-1)), /timed out/i)
 
                 timeoutUntil = null
@@ -5038,10 +5063,7 @@ test("a timed-out moderator cannot run moderation commands via DM with --server"
                     guild_id: undefined,
                     channel_id: p.dmId,
                 })
-                assert.equal(
-                    b.calls.some((call) => call.method === "manage"),
-                    true,
-                )
+                assert.equal(manageCalls.length, 1)
                 assert.equal(bot.failures().length, 0)
             }),
         ),

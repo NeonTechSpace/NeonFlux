@@ -1419,3 +1419,59 @@ test("backup and template round-trip preserves alt-guard, probation, probationEx
     })
     assert.equal(secondPreview.summary.unchanged, 2)
 })
+
+test("exportTemplate, preview and apply report an uninstalled server separately from missing Manage community", async () => {
+    const t = convexBackend(modules)
+    await setupServers(t)
+    const ownerSession = await t.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    const template: SettingsTemplateFile = {
+        format: SETTINGS_TEMPLATE_FORMAT,
+        version: SETTINGS_TEMPLATE_VERSION,
+        exportedAt: Date.now(),
+        sourceServerId: SRC_SERVER,
+        roles: [],
+        channels: [],
+        items: [makeItem("general", { prefix: "?", replyStyle: "text" })],
+        stripped: [],
+    }
+    const mapping: TemplateMapping = { roles: {}, channels: {} }
+    const preview = await t.action(api.templates.preview, {
+        sessionToken: ownerSession.sessionToken,
+        serverId: DST_SERVER,
+        template,
+        mapping,
+    })
+
+    // Mark DST_SERVER as removed while the owner still manages it on Fluxer
+    await t.run(async (ctx) => {
+        const row = await ctx.db
+            .query("serverInstallations")
+            .withIndex("by_server", (q) => q.eq("serverId", DST_SERVER))
+            .unique()
+        await ctx.db.patch(row!._id, { status: "removed", removedAt: Date.now() })
+    })
+
+    await assert.rejects(
+        t.action(api.templates.exportTemplate, { sessionToken: ownerSession.sessionToken, serverId: DST_SERVER }),
+        (error: unknown) => assertConvexError(error, 403, "NeonFlux is no longer installed on this server"),
+    )
+    await assert.rejects(
+        t.action(api.templates.preview, {
+            sessionToken: ownerSession.sessionToken,
+            serverId: DST_SERVER,
+            template,
+            mapping,
+        }),
+        (error: unknown) => assertConvexError(error, 403, "NeonFlux is no longer installed on this server"),
+    )
+    await assert.rejects(
+        t.action(api.templates.apply, {
+            sessionToken: ownerSession.sessionToken,
+            serverId: DST_SERVER,
+            template,
+            mapping,
+            previewToken: preview.previewToken,
+        }),
+        (error: unknown) => assertConvexError(error, 403, "NeonFlux is no longer installed on this server"),
+    )
+})

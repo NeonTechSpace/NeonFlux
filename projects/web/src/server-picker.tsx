@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
+import { dashboardHref, type SectionId } from "./dashboard-location"
 import { fuzzyOptions } from "./fuzzy"
 
 type Server = DashboardSession["servers"][number]
@@ -78,6 +79,7 @@ const arrow = (
 interface ServerPickerProps {
     servers: Server[]
     memberServers?: MemberServer[]
+    section?: SectionId | undefined
     inviteUrl?: string | undefined
     onSelect: (serverId: string) => void
     onInvite?: () => void
@@ -88,6 +90,7 @@ interface ServerPickerProps {
 export function ServerPicker({
     servers,
     memberServers = [],
+    section,
     inviteUrl,
     onSelect,
     onInvite,
@@ -106,6 +109,30 @@ export function ServerPicker({
     const invite = () => {
         setInvited(true)
         onInvite?.()
+    }
+    const handleCardClick = (
+        event: {
+            defaultPrevented: boolean
+            button: number
+            metaKey: boolean
+            ctrlKey: boolean
+            shiftKey: boolean
+            altKey: boolean
+            preventDefault: () => void
+        },
+        serverId: string,
+    ) => {
+        if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+        )
+            return
+        event.preventDefault()
+        onSelect(serverId)
     }
     const search = searchable && (
         <div className="server-search">
@@ -137,17 +164,17 @@ export function ServerPicker({
                         names = server.features.map((feature) => memberFeatureLabels[feature])
                     return (
                         <li key={server.id}>
-                            <button
-                                type="button"
+                            <a
                                 className="server-card"
+                                href={dashboardHref({ server: server.id })}
                                 aria-label={
-                                    roles
+                                    roles && names.length === 1
                                         ? `Choose roles in ${server.name}`
                                         : cases && names.length === 1
                                           ? `View private cases in ${server.name}`
                                           : `Open member features in ${server.name}`
                                 }
-                                onClick={() => onSelect(server.id)}
+                                onClick={(event) => handleCardClick(event, server.id)}
                             >
                                 <ServerIcon server={server} large />
                                 <span className="server-card-name">{server.name}</span>
@@ -157,7 +184,7 @@ export function ServerPicker({
                                         : `Open ${names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}`}
                                     {arrow}
                                 </span>
-                            </button>
+                            </a>
                         </li>
                     )
                 })}
@@ -190,16 +217,16 @@ export function ServerPicker({
                 <ul className="server-grid">
                     {managed.map((server) => (
                         <li key={server.id}>
-                            <button
-                                type="button"
+                            <a
                                 className="server-card"
+                                href={dashboardHref({ server: server.id, section })}
                                 aria-label={`Configure ${server.name}`}
-                                onClick={() => onSelect(server.id)}
+                                onClick={(event) => handleCardClick(event, server.id)}
                             >
                                 <ServerIcon server={server} large />
                                 <span className="server-card-name">{server.name}</span>
                                 <span className="server-card-action">Open settings{arrow}</span>
-                            </button>
+                            </a>
                         </li>
                     ))}
                     {inviteUrl && (

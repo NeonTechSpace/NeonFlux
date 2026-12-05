@@ -437,10 +437,11 @@ export function handleRoleCommand(
                 createdAt: source.createdAt,
                 operation,
             })
-        const memberPanels = Effect.gen(function* () {
+        const memberState = Effect.gen(function* () {
             const fresh = yield* roleMemberContext(client, config.serverId, actor.userId)
-            return (yield* store.memberQuery({ serverId: config.serverId, context: fresh.context })).panels
+            return yield* store.memberQuery({ serverId: config.serverId, context: fresh.context })
         })
+        const memberPanels = memberState.pipe(Effect.map((state) => state.panels))
         // The server's one verification panel is found by its kind, so chat verification works whatever the panel is
         // named
         const verificationPanel = Effect.gen(function* () {
@@ -923,8 +924,15 @@ export function handleRoleCommand(
                 fresh ? moderationActor(fresh) : actor,
             )
         }
-        if (command.type === "advanced")
+        if (command.type === "advanced") {
+            if (command.enabled && !config.websiteUrl) {
+                yield* reply(
+                    "Set NEONFLUX_WEBSITE_URL in the Convex deployment first and restart the bot, so web verification has a website address",
+                )
+                return
+            }
             result = yield* manage({ type: "settings", patch: { advancedVerificationEnabled: command.enabled } })
+        }
         if (command.type === "humans")
             result = yield* manage({ type: "settings", patch: { humansOnly: command.humansOnly } })
         if (command.type === "mode")
@@ -1203,7 +1211,16 @@ export function handleRoleCommand(
             }
         }
         if (command.type === "verify" || command.type === "choose") {
-            const panel = yield* command.type === "verify" ? verificationPanel : findPanel(command.name)
+            const member = yield* memberState
+            if (command.type === "verify" && member.settings.advancedVerificationEnabled) {
+                yield* reply("Web verification is not set up on this deployment")
+                return
+            }
+            const panel =
+                command.type === "verify"
+                    ? member.panels.find((p) => p.kind === "verification")
+                    : member.panels.find((p) => p.name === command.name)
+            if (!panel) return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
             // The backend binds the published revision, so a command needs no panel message re-read
             if (panel.published?.revision !== panel.revision) {
                 yield* reply(
@@ -1253,7 +1270,7 @@ export function handleRoleCommand(
             const consumerPrefix =
                 name === "autorole" ? "autorole:" : `panel:${command.name ?? (yield* verificationPanel).name}:`
             const userId = command.userId ?? actor.userId,
-                target = `${command.name ? ` ${command.name}` : ""} ${format.userMention(userId)}`,
+                target = `${command.name ? ` ${command.name}` : ""} ${userId}`,
                 start = `${prefix}${name} ${command.operation}${target}`
             const key = pageKey(config.serverId, message, name, command.operation, command.name, userId),
                 cursor = command.next ? nextPosition<string>(key) : undefined

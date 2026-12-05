@@ -756,24 +756,27 @@ test("Module and DEFCON pause participation and automatic work, resume skips ove
 
 // The switches an automatic reminder needs, as one function that turns them off or on
 const reminderSwitches = {
-    events: (f: ReturnType<typeof fixture>) => async (enabled: boolean) =>
-        void (await read(await f.manage({ type: "settings", expectedRevision: enabled ? 3 : 2, enabled }))),
-    publishing: (f: ReturnType<typeof fixture>) => async (enabled: boolean) =>
-        void (await read(
+    events: (f: ReturnType<typeof fixture>) => async (enabled: boolean) => {
+        await read(await f.manage({ type: "settings", expectedRevision: enabled ? 3 : 2, enabled }))
+    },
+    publishing: (f: ReturnType<typeof fixture>) => async (enabled: boolean) => {
+        await read(
             await f.http("/publishing/manage", {
                 ...f.source(),
                 actor: owner,
                 operation: { type: "settings", patch: { enabled } },
             }),
-        )),
-    DEFCON: (f: ReturnType<typeof fixture>) => async (enabled: boolean) =>
-        void (await read(
+        )
+    },
+    DEFCON: (f: ReturnType<typeof fixture>) => async (enabled: boolean) => {
+        await read(
             await f.http("/moderation/manage", {
                 ...f.source(),
                 actor: owner,
                 operation: { type: "settings", patch: { defcon: enabled ? 3 : 2 } },
             }),
-        )),
+        )
+    },
 }
 for (const [scope, toggle] of Object.entries(reminderSwitches))
     test(`Due reminders wait without polling while ${scope} holds them, and go out when it lets them`, async (t) => {

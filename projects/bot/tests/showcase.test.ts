@@ -16,9 +16,10 @@ import type {
     ShowcaseStartResult,
     ShowcaseState,
 } from "@neonflux/contracts/showcases"
+import { parseServerScope } from "@neonflux/contracts/service"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Permissions } from "@neontechspace/fluxerly/effect"
-import { Clock, Effect } from "effect"
+import { Clock, Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import type { ProfileStore } from "../src/profile-store.ts"
@@ -26,6 +27,7 @@ import type { ShowcaseStore } from "../src/showcase-store.ts"
 import { parseShowcaseCommand } from "../src/showcase-command.ts"
 import { parseProfileCommand } from "../src/profile-command.ts"
 import { processShowcasePass } from "../src/showcase-worker.ts"
+import { fakeClient, quietSignal } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
 
@@ -770,4 +772,104 @@ test("Deleting a forum showcase deletes the post thread, falling back to deletin
                 ),
             )
         })
+})
+
+test("profile and showcase prompts include the direct section link in single and multi mode when websiteUrl is set", async () => {
+    const websiteUrl = "https://dashboard.synthetic.invalid"
+    for (const multi of [false, true]) {
+        const f = createFixtures(),
+            serverId = f.ids.guild,
+            profileLink = multi ? `${websiteUrl}/servers/${serverId}/profile` : `${websiteUrl}/profile`,
+            showcaseLink = multi ? `${websiteUrl}/servers/${serverId}/showcase` : `${websiteUrl}/showcase`
+        const profileState: ProfileState = {
+            revision: 1,
+            settings: { enabled: true, cooldownSeconds: null },
+            access,
+        }
+        const showcaseState: ShowcaseState = {
+            revision: 1,
+            settings: {
+                enabled: true,
+                channelId: f.ids.channel,
+                maxPerMember: null,
+                intervalMinutes: null,
+            },
+            access,
+        }
+        const profiles = {
+            settings: () => Effect.succeed(profileState),
+            show: () => Effect.succeed({ type: "refused" as const, reason: "missing" as const }),
+        } as unknown as ProfileStore
+        const showcases = {
+            settings: () => Effect.succeed(showcaseState),
+        } as unknown as ShowcaseStore
+        const client = fakeClient((call) => {
+            if (call.path === "/service/scope") return { mode: "multi" }
+            if (call.path === "/service/installations/list") return { serverIds: [serverId], nextCursor: null }
+            if (call.path === "/moderation/gate")
+                return {
+                    allowed: true,
+                    defcon: 3,
+                    messageProtectionEnabled: false,
+                    joinProtectionEnabled: false,
+                    botMessageProtectionEnabled: false,
+                }
+            if (call.path === "/afk/observe") return { cleared: false, statuses: [] }
+            if (call.path === "/profile/settings") return profileState
+            if (call.path === "/profile/show") return { type: "refused", reason: "missing" }
+            if (call.path === "/showcase/settings") return showcaseState
+            return Response.json({ error: "Backend unavailable" }, { status: 503 })
+        }, quietSignal)
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const runtime = yield* createTestBot(
+                        multi
+                            ? createBotOptions({
+                                  token,
+                                  scope: parseServerScope({ NEONFLUX_SERVER_MODE: "multi" }),
+                                  websiteUrl,
+                                  backend: {
+                                      url: "https://synthetic.invalid",
+                                      secret: Redacted.make("synthetic-secret"),
+                                      client,
+                                  },
+                              })
+                            : createBotOptions({ token, serverId, websiteUrl }, { profiles, showcases }),
+                    )
+                    const p = platform(runtime, { actorOwner: true })
+                    if (multi)
+                        runtime.rest.respond("GET /users/@me/guilds", (request) => ({
+                            body: request.query.after ? [] : [runtime.fixtures.guild({ id: serverId })],
+                        }))
+                    yield* runtime.ready()
+                    yield* runtime.idle()
+                    const send = (content: string) =>
+                        runtime
+                            .emit("MESSAGE_CREATE", runtime.fixtures.message({ content }))
+                            .pipe(Effect.andThen(runtime.idle()))
+                    yield* send("!profile help")
+                    yield* send("!profile status")
+                    yield* send("!profile")
+                    yield* send("!showcase help")
+                    yield* send("!showcase status")
+                    const bodies = p.replies
+                        .requests()
+                        .map((row) => row.body as { content?: string; embeds?: { description?: string }[] })
+                    assert.ok(bodies[0]!.content!.includes(profileLink))
+                    assert.ok(bodies[1]!.embeds![0]!.description!.includes(profileLink))
+                    assert.equal(
+                        bodies[2]!.content,
+                        `You have no profile yet. Create one on the NeonFlux website: ${profileLink}`,
+                    )
+                    assert.ok(bodies[3]!.content!.includes(showcaseLink))
+                    assert.equal(
+                        bodies[4]!.embeds![0]!.description,
+                        `Members post their showcases on the website: ${showcaseLink}`,
+                    )
+                    assert.equal(runtime.failures().length, 0)
+                }),
+            ),
+        )
+    }
 })

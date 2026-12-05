@@ -1,9 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import { useCallback } from "react"
+import { parseAuthError, type AuthError } from "../dashboard-location"
 import { VerificationPage } from "../verification-page"
 
 export const Route = createFileRoute("/verify")({
-    validateSearch: (search: Record<string, unknown>) => ({
+    validateSearch: (search: Record<string, unknown>): { token: string; authError?: AuthError | undefined } => ({
         token: typeof search.token === "string" && /^[a-f0-9]{32}$/.test(search.token) ? search.token : "",
+        authError: parseAuthError(search.authError),
     }),
     head: () => ({
         meta: [
@@ -11,5 +14,14 @@ export const Route = createFileRoute("/verify")({
             { name: "robots", content: "noindex, nofollow" },
         ],
     }),
-    component: () => <VerificationPage token={Route.useSearch().token} />,
+    component: VerifyRoute,
 })
+
+function VerifyRoute() {
+    const { token, authError } = Route.useSearch()
+    const navigate = useNavigate()
+    const clearAuthError = useCallback(() => {
+        void navigate({ to: "/verify", search: { token, authError: undefined }, replace: true })
+    }, [navigate, token])
+    return <VerificationPage token={token} authError={authError} onClearAuthError={clearAuthError} />
+}

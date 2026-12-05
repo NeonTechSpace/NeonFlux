@@ -105,7 +105,7 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                             label="Forum"
                             options={forums}
                             loading={props.catalogLoading}
-                            allowManual={props.catalogError}
+                            allowManual
                             value={values.channelId ? [String(values.channelId)] : []}
                             disabled={disabled}
                             onChange={(ids) => edit("channelId", ids[0] ?? "")}

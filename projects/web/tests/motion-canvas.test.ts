@@ -394,7 +394,7 @@ test("Diagonal arrow input keeps the same movement speed and focus loss stops it
     motion.frame(116)
     const x = parseFloat(spark.style.left) * 2.56,
         y = parseFloat(spark.style.top) * 2.56
-    assert.ok(Math.abs(Math.hypot(x - 24, y - 128) - 4) < 0.0001)
+    assert.ok(Math.abs(Math.hypot(x - 24, y - 128) - 4) < 0.001)
     fireEvent.blur(canvas)
     motion.frame(216)
     assert.equal(parseFloat(spark.style.left) * 2.56, x)

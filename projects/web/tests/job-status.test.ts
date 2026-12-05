@@ -152,8 +152,8 @@ test("Many servers get a search field that filters both lists and keeps the invi
     fireEvent.change(ui.getByRole("searchbox", { name: "Search servers" }), { target: { value: "gaming" } })
     assert.deepEqual(
         ui
-            .getAllByRole("button", { name: /^(Configure|Choose roles in) / })
-            .map((button) => button.getAttribute("aria-label")),
+            .getAllByRole("link", { name: /^(Configure|Choose roles in) / })
+            .map((link) => link.getAttribute("aria-label")),
         ["Configure Synthetic Gaming Lounge"],
     )
     assert.ok(ui.getByRole("link", { name: /Add NeonFlux to a server/ }))

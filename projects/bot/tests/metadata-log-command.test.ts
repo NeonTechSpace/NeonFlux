@@ -302,3 +302,25 @@ test("Channels added to or removed from a list may be split by commas, spaces or
     assert.ok("error" in edit("metadata exclude add 901 901"))
     assert.ok("error" in edit("metadata exclude add 901 general"))
 })
+
+test("metadata log subcommands match case-insensitively", () => {
+    for (const args of [["METADATA", "STATUS"], ["Counters"], ["Events", "List", "Next"], ["Delivery", "Show", "3"]])
+        assert.equal(isMetadataLogCommand(args), true, args.join(" "))
+    assert.deepEqual(parseMetadataLogCommand(["METADATA", "STATUS"]), {
+        type: "query",
+        operation: { type: "settings" },
+    })
+    assert.deepEqual(parseMetadataLogCommand(["Counters"]), {
+        type: "query",
+        operation: { type: "counters" },
+    })
+    assert.deepEqual(parseMetadataLogCommand(["Events", "List", "Next"]), {
+        type: "query",
+        operation: { type: "list" },
+        next: true,
+    })
+    assert.deepEqual(parseMetadataLogCommand(["Delivery", "Show", "3"]), {
+        type: "query",
+        operation: { type: "show", recordNo: 3 },
+    })
+})

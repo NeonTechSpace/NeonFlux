@@ -8,6 +8,7 @@ import { botCall } from "./bot-service.ts"
 import { scopedTest, setTestEnv } from "./test-env.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { cleanupDashboardSessions } from "../convex/dashboard.ts"
+import { clearFluxerApiCache } from "../convex/dashboardProvider.ts"
 import { RETENTION_PASSES } from "../convex/retention.ts"
 
 const modules = {
@@ -72,6 +73,7 @@ const test = scopedTest({
     setup: (t) => {
         currentTest = t
         activeFetch = defaultFetch
+        clearFluxerApiCache()
         t.mock.timers.enable({ apis: ["setTimeout"] })
         permission = "32"
         userId = "20"
@@ -79,6 +81,7 @@ const test = scopedTest({
         t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => activeFetch(input, init))
     },
     teardown: () => {
+        clearFluxerApiCache()
         currentTest = undefined
     },
 })
@@ -523,7 +526,7 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
     )
     await assert.rejects(
         t.action(api.dashboard.rotate, { sessionToken: admitted.sessionToken, accessToken: "synthetic-unknown-token" }),
-        status(403),
+        status(401),
     )
     assert.equal(await token(), initialCipher)
     assert.equal(
@@ -1109,12 +1112,16 @@ test("Catalog uses fresh scoped OAuth guild membership and returns only bounded 
         channels: [{ id: "50", name: "general", type: 0 }],
         roles: [{ id: "40", name: "Member", position: 1, hoist: true, hoistPosition: 7 }],
     })
-    await assert.rejects(t.action(api.dashboard.catalog, { ...args, serverId: "11" }))
-    await assert.rejects(t.query(api.dashboardViews.general, args))
+    // Out-of-scope server rejects before calling Fluxer and leaves the session active for server 10
+    await assert.rejects(t.action(api.dashboard.catalog, { ...args, serverId: "11" }), status(403))
+    assert.equal((await t.query(api.dashboardViews.general, args)).serverId, "10")
     const second = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
     permission = "0"
-    await assert.rejects(t.action(api.dashboard.catalog, { ...args, sessionToken: second.sessionToken }))
-    await assert.rejects(t.query(api.dashboardViews.general, { ...args, sessionToken: second.sessionToken }))
+    await assert.rejects(t.action(api.dashboard.catalog, { ...args, sessionToken: second.sessionToken }), status(403))
+    await assert.rejects(
+        t.query(api.dashboardViews.general, { ...args, sessionToken: second.sessionToken }),
+        status(403),
+    )
 })
 test("Standalone dashboard content validates and queue retries retain one existing publishing attempt and claim", async () => {
     const t = backend(),
@@ -1361,10 +1368,19 @@ test("Multi-server dashboards list installed servers the user manages and drop r
     for (const serverId of ["13", "14"])
         await assert.rejects(t.query(api.dashboardViews.general, { ...args, serverId }))
     assert.equal((await installation(t, "leave", "12")).status, 200)
-    await assert.rejects(t.query(api.dashboardViews.general, args))
+    await assert.rejects(
+        t.query(api.dashboardViews.general, args),
+        (error: unknown) =>
+            error instanceof ConvexError &&
+            (error.data as { status?: number; error?: string }).status === 403 &&
+            (error.data as { error?: string }).error === "NeonFlux is no longer installed on this server",
+    )
     await assert.rejects(
         t.action(api.dashboard.catalog, args),
-        (error: unknown) => error instanceof ConvexError && (error.data as { status?: number }).status === 403,
+        (error: unknown) =>
+            error instanceof ConvexError &&
+            (error.data as { status?: number; error?: string }).status === 403 &&
+            (error.data as { error?: string }).error === "NeonFlux is no longer installed on this server",
     )
     assert.deepEqual(await listed(), ["10"])
     assert.deepEqual(
@@ -1731,7 +1747,7 @@ test("Discovery pins the provider API to hosted Fluxer endpoints and never sends
                 return Response.json({ endpoints: { api_public: apiPublic } })
             throw new Error(`Unexpected request to ${url}`)
         }
-        await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(403))
+        await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
         assert.deepEqual(sentAuthTo, [], `Authorization header leaked for ${apiPublic}`)
     }
     // Non-fluxer discovery redirect is refused without following it or sending credentials
@@ -1762,6 +1778,7 @@ test("Discovery pins the provider API to hosted Fluxer endpoints and never sends
     }
     const admittedHosted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
     assert.equal(admittedHosted.user.id, "20")
+    clearFluxerApiCache()
     // The exact https://api.fluxer.app/.well-known/fluxer redirect is still allowed
     fetchHandler = async (input) => {
         const url = String(input)
@@ -2013,4 +2030,129 @@ test("Dashboard role panel-retire, panel-delete and autorole-retire require admi
         request: { serverId: "10", jobId: queued.jobId },
     })
     assert.equal(completed.job.state, "applied")
+})
+
+test("verifiedManager preserves multi-server sessions on single-server permission loss, skips Fluxer on out-of-scope IDs and revokes on identity change", async () => {
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    let manageSecond = "32"
+    let providerCalls = 0
+    activeFetch = async (input, init) => {
+        providerCalls++
+        const url = String(input)
+        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+            return Response.json([
+                { id: "10", name: "First server", icon: null, owner_id: "99", permissions: "32" },
+                { id: "12", name: "Second server", icon: null, owner_id: "99", permissions: manageSecond },
+            ])
+        return defaultFetch(input, init)
+    }
+    const t = backend()
+    for (const serverId of ["10", "12"]) assert.equal((await installation(t, "join", serverId)).status, 200)
+    const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+
+    // Malformed serverId fails before calling Fluxer and leaves session intact
+    providerCalls = 0
+    await assert.rejects(
+        t.action(api.dashboard.catalog, { sessionToken: admitted.sessionToken, serverId: "not-a-server" }),
+        status(403),
+    )
+    assert.equal(providerCalls, 0)
+
+    // Losing Manage community on server 12 drops 12 from the session without revoking access to server 10
+    manageSecond = "0"
+    await assert.rejects(
+        t.action(api.dashboard.catalog, { sessionToken: admitted.sessionToken, serverId: "12" }),
+        (error: unknown) =>
+            error instanceof ConvexError &&
+            (error.data as { status?: number; error?: string }).status === 403 &&
+            (error.data as { error?: string }).error === "Manage community permission required",
+    )
+    assert.equal((await sessionRows(t)).length, 1)
+    assert.deepEqual(
+        (await sessionRows(t))[0]!.servers.map((server) => server.id),
+        ["10"],
+    )
+    assert.equal(
+        (await t.query(api.dashboardViews.general, { sessionToken: admitted.sessionToken, serverId: "10" })).serverId,
+        "10",
+    )
+    await assert.rejects(
+        t.query(api.dashboardViews.general, { sessionToken: admitted.sessionToken, serverId: "12" }),
+        status(403),
+    )
+
+    // Identity mismatch still revokes the session
+    userId = "999"
+    await assert.rejects(
+        t.action(api.dashboard.catalog, { sessionToken: admitted.sessionToken, serverId: "10" }),
+        status(403),
+    )
+    assert.equal((await sessionRows(t)).length, 0)
+
+    // Single-mode out-of-scope serverId also fails before calling Fluxer
+    userId = "20"
+    setTestEnv({ NEONFLUX_SERVER_MODE: undefined, NEONFLUX_SERVER_ID: "10" })
+    const single = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    providerCalls = 0
+    await assert.rejects(
+        t.action(api.dashboard.catalog, { sessionToken: single.sessionToken, serverId: "12" }),
+        status(403),
+    )
+    assert.equal(providerCalls, 0)
+    assert.equal((await sessionRows(t)).length, 1)
+})
+
+test("Discovery caches for 15 minutes, discovery errors return 503 without revoking sessions, and provider 401 vs 403 stay distinct", async () => {
+    const clock = sessionClock()
+    let discoveryCalls = 0
+    let discoveryStatus = 200
+    let oauthStatus = 200
+    activeFetch = async (input, init) => {
+        const url = String(input)
+        if (url === "https://fluxer.com/.well-known/fluxer") {
+            discoveryCalls++
+            if (discoveryStatus !== 200) return new Response("error", { status: discoveryStatus })
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        }
+        if (url.endsWith("/v1/oauth2/@me") && oauthStatus !== 200) return new Response("error", { status: oauthStatus })
+        return defaultFetch(input, init)
+    }
+    const t = backend()
+    const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    assert.equal(discoveryCalls, 1)
+
+    // Repeated calls within 15 minutes reuse cached discovery
+    await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
+    clock.now += 14 * 60 * 1000
+    await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
+    assert.equal(discoveryCalls, 1)
+
+    // After 15 minutes, discovery refreshes. HTTP 403/401 on discovery returns 503 and does not revoke the session
+    clock.now += 2 * 60 * 1000
+    discoveryStatus = 403
+    await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken }), status(503))
+    assert.equal(discoveryCalls, 2)
+    assert.equal((await sessionRows(t)).length, 1)
+
+    discoveryStatus = 200
+    await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
+    assert.equal(discoveryCalls, 3)
+
+    // Authenticated provider HTTP 401 returns 401 ("Sign in again"), while HTTP 403 returns 403
+    oauthStatus = 401
+    await assert.rejects(
+        t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
+        (error: unknown) =>
+            error instanceof ConvexError &&
+            (error.data as { status?: number; error?: string }).status === 401 &&
+            (error.data as { error?: string }).error === "Sign in again",
+    )
+    oauthStatus = 403
+    await assert.rejects(
+        t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
+        (error: unknown) =>
+            error instanceof ConvexError &&
+            (error.data as { status?: number; error?: string }).status === 403 &&
+            (error.data as { error?: string }).error === "Fluxer permission could not be verified",
+    )
 })

@@ -99,6 +99,12 @@ export const sectionNames: Record<SectionId, string> = Object.fromEntries([
 export const isServerId = (value: unknown): value is string =>
     typeof value === "string" && /^[1-9]\d{0,18}$/.test(value)
 
+export const AUTH_ERRORS = ["state", "denied", "configuration", "unavailable"] as const
+export type AuthError = (typeof AUTH_ERRORS)[number]
+const authErrorSet = new Set<string>(AUTH_ERRORS)
+export const parseAuthError = (value: unknown): AuthError | undefined =>
+    typeof value === "string" && authErrorSet.has(value) ? (value as AuthError) : undefined
+
 /** Where the dashboard is, read from the page path so every server and section has its own link.
  *  Single-server mode needs no server, and the overview is the section when none is named */
 export interface DashboardLocation {

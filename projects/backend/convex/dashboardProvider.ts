@@ -7,11 +7,20 @@ type ObjectValue = Record<string, unknown>
 const row = (value: unknown): ObjectValue =>
     value && typeof value === "object" && !Array.isArray(value) ? (value as ObjectValue) : {}
 const denied = () => new ConvexError({ status: 403, error: "Fluxer permission could not be verified" })
+const unauthorized = () => new ConvexError({ status: 401, error: "Sign in again" })
+const unavailable = () => new ConvexError({ status: 503, error: "Fluxer unavailable" })
 const HOSTED_DISCOVERY_URL = "https://fluxer.com/.well-known/fluxer"
+const FLUXER_API_TTL_MS = 15 * 60 * 1000
 const ALLOWED_DISCOVERY_REDIRECTS = new Set([
     "https://fluxer.com/api/.well-known/fluxer",
     "https://api.fluxer.app/.well-known/fluxer",
 ])
+
+let fluxerApiCache = new WeakMap<typeof fetch, { api: string; cachedAt: number; expiresAt: number }>()
+/** Clears cached Fluxer API discovery entries, mainly for deterministic tests */
+export function clearFluxerApiCache(): void {
+    fluxerApiCache = new WeakMap<typeof fetch, { api: string; cachedAt: number; expiresAt: number }>()
+}
 
 function validatedFluxerApi(raw: string): string | undefined {
     if (raw === "https://fluxer.com/api" || raw === "https://fluxer.com/api/") return "https://fluxer.com/api"
@@ -35,24 +44,35 @@ async function providerJson(url: string, accessToken?: string, discovery = false
             const location = new URL(response.headers.get("Location") ?? "", HOSTED_DISCOVERY_URL).href
             if (ALLOWED_DISCOVERY_REDIRECTS.has(location)) return providerJson(location)
         }
-        if (!response.ok)
-            throw response.status === 401 || response.status === 403
-                ? denied()
-                : new ConvexError({ status: 503, error: "Fluxer unavailable" })
+        if (!response.ok) {
+            if (!accessToken) throw unavailable()
+            if (response.status === 401) throw unauthorized()
+            if (response.status === 403) throw denied()
+            throw unavailable()
+        }
         const body = await response.text()
-        if (body.length > 2097152) throw denied()
+        if (body.length > 2097152) throw accessToken ? denied() : unavailable()
         return JSON.parse(body) as unknown
     } catch (error) {
         if (error instanceof ConvexError) throw error
-        throw new ConvexError({ status: 503, error: "Fluxer unavailable" })
+        throw unavailable()
     }
 }
 async function fluxerApi(): Promise<string> {
+    const fetcher = globalThis.fetch
+    const now = Date.now()
+    const cached = fluxerApiCache.get(fetcher)
+    if (cached && now >= cached.cachedAt && now < cached.expiresAt) return cached.api
+    const cache = fluxerApiCache
     const discovery = row(await providerJson(HOSTED_DISCOVERY_URL, undefined, true)),
         endpoints = row(discovery.endpoints)
-    if (typeof endpoints.api_public !== "string") throw denied()
+    if (typeof endpoints.api_public !== "string") throw unavailable()
     const api = validatedFluxerApi(endpoints.api_public)
-    if (!api) throw denied()
+    if (!api) throw unavailable()
+    const resolvedAt = Date.now()
+    if (cache === fluxerApiCache) {
+        cache.set(fetcher, { api, cachedAt: resolvedAt, expiresAt: resolvedAt + FLUXER_API_TTL_MS })
+    }
     return api
 }
 /** The part of a verified identity that a website save hands its enqueue mutation, which renews the session with it */
@@ -189,7 +209,11 @@ export function configuredClientId(): string {
     }
     return clientId
 }
-export async function verifyProvider(accessToken: string): Promise<ProviderIdentity> {
+export interface ProviderUser {
+    user: { id: string; name: string }
+    api: string
+}
+async function authorizeProviderUser(accessToken: string, requiredScopes: readonly string[]): Promise<ProviderUser> {
     if (!accessToken.length || accessToken.length > 4096 || /\s/.test(accessToken)) throw denied()
     const clientId = configuredClientId()
     const api = await fluxerApi()
@@ -202,17 +226,31 @@ export async function verifyProvider(accessToken: string): Promise<ProviderIdent
             error: "Sign-in token belongs to another Fluxer application",
             code: "OAUTH_CLIENT_MISMATCH",
         })
+    const scopes = authorization.scopes
     if (
         !isId(user.id) ||
         typeof user.username !== "string" ||
         user.username.length > 256 ||
         user.bot === true ||
         user.system === true ||
-        !Array.isArray(authorization.scopes) ||
-        !authorization.scopes.includes("identify") ||
-        !authorization.scopes.includes("guilds")
+        !Array.isArray(scopes) ||
+        !requiredScopes.every((scope) => scopes.includes(scope))
     )
         throw denied()
+    return {
+        user: {
+            id: user.id,
+            name: typeof user.global_name === "string" ? user.global_name.slice(0, 256) : user.username,
+        },
+        api,
+    }
+}
+/** Verifies only the Fluxer OAuth user identity via GET /v1/oauth2/@me without listing guilds */
+export async function verifyProviderUser(accessToken: string): Promise<ProviderUser> {
+    return authorizeProviderUser(accessToken, ["identify"])
+}
+export async function verifyProvider(accessToken: string): Promise<ProviderIdentity> {
+    const { user, api } = await authorizeProviderUser(accessToken, ["identify", "guilds"])
     const guilds: unknown[] = []
     let after = ""
     for (let page = 0; page < 10; page++) {
@@ -249,10 +287,7 @@ export async function verifyProvider(accessToken: string): Promise<ProviderIdent
         else memberServers.push(server)
     }
     return {
-        user: {
-            id: user.id,
-            name: typeof user.global_name === "string" ? user.global_name.slice(0, 256) : user.username,
-        },
+        user,
         servers,
         memberServers,
         api,

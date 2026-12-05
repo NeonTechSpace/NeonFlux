@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { useState } from "react"
 import type { ReactNode } from "react"
 import type { WebSession } from "./dashboard-api"
+import { parseAuthError, type AuthError } from "./dashboard-location"
 import { BrandMark } from "./brand-mark"
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -47,8 +48,13 @@ export function useSession() {
         refetchOnWindowFocus: true,
     })
 }
-export function SignIn({ returnTo = "/" }: { returnTo?: string }) {
-    const error = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("authError") : null
+export function SignIn({ returnTo = "/", authError }: { returnTo?: string; authError?: AuthError | null | undefined }) {
+    const error =
+        authError !== undefined
+            ? parseAuthError(authError)
+            : typeof window !== "undefined"
+              ? parseAuthError(new URLSearchParams(window.location.search).get("authError"))
+              : undefined
     return (
         <section className="panel status-card sign-in">
             <div className="status-card-emblem">
@@ -60,7 +66,7 @@ export function SignIn({ returnTo = "/" }: { returnTo?: string }) {
                 Use your Fluxer account to manage servers where you are the owner or have Manage community permission,
                 or to choose your roles in servers that use the role picker
             </p>
-            {error !== null && (
+            {error && (
                 <p className="notice error" role="alert">
                     {error === "configuration"
                         ? "Sign-in is not set up correctly on this website. The website's operator can find the setting to fix in its server log"

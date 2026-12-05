@@ -125,7 +125,7 @@ test("A member who manages nothing gets only the role picker, never a manager se
     assert.ok(ui.queryByRole("heading", { name: "Choose a server" }) === null)
     assert.ok(ui.queryByRole("heading", { name: "No manageable servers" }) === null)
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Choose roles in Member server" }))
+        fireEvent.click(ui.getByRole("link", { name: "Choose roles in Member server" }))
     })
     assert.ok(ui.getByRole("heading", { name: "Member server" }))
     assert.ok(ui.getByRole("region", { name: "Role picker" }))

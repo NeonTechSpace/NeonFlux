@@ -20,9 +20,9 @@ services:
         profiles:
             - dashboard
         env_file:
+            # Configure TRUST_PROXY=forwarded (or TRUST_PROXY=cloudflare) in ./web/.env when running behind a reverse
+            # proxy or Cloudflare so rate limiting and HSTS trust proxy headers
             - ./web/.env
-        environment:
-            TRUST_PROXY: forwarded
         ports:
             - "127.0.0.1:3000:3000"
         read_only: true

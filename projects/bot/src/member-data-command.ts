@@ -26,7 +26,12 @@ export function isMemberDataCommand(content: string) {
 }
 const listNumber = { type: "integer", min: 1, max: 9999 } as const
 export function parseMemberDataCommand(content: string): MemberDataCommand | { error: string } {
-    const [, action, second, third, ...rest] = content.trim().split(/\s+/)
+    const [, ...tokens] = content.trim().split(/\s+/)
+    if (tokens.some((token) => token.toLowerCase() === "--server"))
+        return {
+            error: "Use !mydata without --server. It covers every server, and a server ID works in place of a number, such as !mydata 123456789012345678",
+        }
+    const [action, second, third, ...rest] = tokens
     if (rest.length) return { error: usage }
     if (action === undefined) return { type: "list" }
     const verb = action.toLowerCase()

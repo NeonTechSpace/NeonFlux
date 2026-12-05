@@ -7,7 +7,7 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Effect, type Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
-import { jailCritical, parseJailCommand } from "../src/jail-command.ts"
+import { jailCritical, jailedRefusal, parseJailCommand } from "../src/jail-command.ts"
 import { jailCard } from "../src/jail-management.ts"
 import { JAIL_CHANNEL_ALLOWED, JAIL_DENIED } from "../src/jail-permissions.ts"
 import type { JailStore } from "../src/jail-store.ts"
@@ -1242,4 +1242,9 @@ test("A failed start does not leave a rejoin free: The next member event loads a
             }),
         { jail: { ...jail, store: failing } },
     )
+})
+
+test("jailedRefusal keeps DM-only !appeal and !mydata on the fixed ! when the server uses a custom prefix", () => {
+    assert.equal(jailedRefusal("!"), "You are jailed, so only !help, !ping, !appeal, !mydata and !ticket work")
+    assert.equal(jailedRefusal("?"), "You are jailed, so only ?help, ?ping, !appeal, !mydata and ?ticket work")
 })

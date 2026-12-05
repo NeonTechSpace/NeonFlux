@@ -379,7 +379,7 @@ test("A member without Manage community reaches private cases only through the m
     }
     const ui = render(createElement(ServerDashboard, { session, client: live.client, accessAvailable: true }))
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "View private cases in Member server" }))
+        fireEvent.click(ui.getByRole("link", { name: "View private cases in Member server" }))
     })
     assert.ok(ui.getByRole("heading", { name: "Private cases" }))
     assert.ok(ui.queryByRole("navigation", { name: "Configuration sections" }) === null)

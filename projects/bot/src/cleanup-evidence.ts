@@ -14,7 +14,7 @@ export class CleanupEvidenceError extends Data.TaggedError("CleanupEvidenceError
 }> {}
 const identifier = (value: unknown) => (snowflakes.isValid(value) && value !== "0" ? value : null)
 /** The SDK keeps an omitted pin flag absent, which stays unknown here. Fluxer omits false author flags, which the SDK reads
- * as false: https://docs.fluxer.app/http-api/users/#partial-user-object. Bodies never leave this projection */
+ * as false: https://docs.fluxer.com/http-api/users/#partial-user-object. Bodies never leave this projection */
 export function cleanupMessageMetadata(message: Message, channelId: string, observedAt: number): CleanupMessage {
     const messageId = identifier(message.id)
     if (

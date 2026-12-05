@@ -231,7 +231,8 @@ export const exportTemplate = action({
                 user: identity.user,
                 servers: identity.servers,
             })
-        if (!servers.some((server) => server.id === serverId)) fail(403, "Manage community permission required")
+        if (!servers.some((server) => server.id === serverId))
+            fail(403, "NeonFlux is no longer installed on this server")
 
         const snapshot = await providerGuildTemplateSnapshot(identity.api, stored.accessToken, serverId)
         const collected: { items: BackupConfigObject[]; truncated: boolean } = await ctx.runQuery(
@@ -321,7 +322,8 @@ export const preview = action({
                 user: identity.user,
                 servers: identity.servers,
             })
-        if (!servers.some((server) => server.id === serverId)) fail(403, "Manage community permission required")
+        if (!servers.some((server) => server.id === serverId))
+            fail(403, "NeonFlux is no longer installed on this server")
 
         const snapshot = await providerGuildTemplateSnapshot(identity.api, stored.accessToken, serverId)
         return ctx.runQuery(internal.templates.previewInternal, {
@@ -354,7 +356,8 @@ export const apply = action({
                 user: identity.user,
                 servers: identity.servers,
             })
-        if (!servers.some((server) => server.id === serverId)) fail(403, "Manage community permission required")
+        if (!servers.some((server) => server.id === serverId))
+            fail(403, "NeonFlux is no longer installed on this server")
 
         const snapshot = await providerGuildTemplateSnapshot(identity.api, stored.accessToken, serverId)
         if (!snapshot.ownerId || snapshot.ownerId !== identity.user.id)

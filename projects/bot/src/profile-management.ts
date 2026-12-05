@@ -5,6 +5,7 @@ import { Clock, Effect } from "effect"
 import { readChannelParent } from "./channel-parents.ts"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
+import { dashboardUrl } from "./install-note.ts"
 import { profileHelp, type ProfileCommand } from "./profile-command.ts"
 import { ProfileStoreError, type ProfileStore } from "./profile-store.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -23,10 +24,10 @@ import {
 const cooldowns = new Map<string, { readonly shownAt: number; readonly until: number }>()
 const COOLDOWN_ENTRIES = 10000
 const profileFeature: MemberFeature = { command: "profile", title: "Profile" }
-const statusCard = (state: ProfileState, prefix: string): Card => ({
+const statusCard = (state: ProfileState, prefix: string, page?: string): Card => ({
     title: "Profiles",
     description: state.settings.enabled
-        ? `Members edit their profile on the website and show it with ${code(`${prefix}profile`)}`
+        ? `Members edit their profile on the website${page ? ` (${page})` : ""} and show it with ${code(`${prefix}profile`)}`
         : `Members cannot use profiles until ${code(`${prefix}profile on`)}`,
     fields: [
         ["Status", onOff(state.settings.enabled)],
@@ -58,6 +59,7 @@ export function handleProfileCommand(
     context: BotEventContext<"messageCreate">,
 ) {
     const prefix = replyPrefix(config.serverId, context.message.guildId)
+    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", "profile")
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
     return Effect.gen(function* () {
@@ -73,7 +75,7 @@ export function handleProfileCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(profileHelp, prefix))
+            yield* reply(withPrefix(page ? `${profileHelp}: ${page}` : profileHelp, prefix))
             return
         }
         if (command.type === "show") {
@@ -126,7 +128,9 @@ export function handleProfileCommand(
                           : result.reason === "automod"
                             ? `The server's automod rule ${result.rule} blocks this profile`
                             : targetId === callerId
-                              ? "You have no profile yet. Create one on the NeonFlux website"
+                              ? page
+                                  ? `You have no profile yet. Create one on the NeonFlux website: ${page}`
+                                  : "You have no profile yet. Create one on the NeonFlux website"
                               : "That member has no profile",
                 )
                 return
@@ -154,7 +158,7 @@ export function handleProfileCommand(
                 : card(
                       command.type === "access"
                           ? memberAccessCard(state.access, profileFeature, prefix)
-                          : statusCard(state, prefix),
+                          : statusCard(state, prefix, page),
                   )
             return
         }

@@ -72,27 +72,31 @@ export function handleMilestoneCommand(
             actorId = message.author.id
         if (message.author.isSystem || (message.guildId !== undefined && message.guildId !== serverId)) return
         const privateInvocation = message.guildId === undefined
-        const channelId = privateInvocation
-            ? message.channelId
-            : (yield* client.directMessages.open(actorId, { timeoutMs: 5000 })).id
-        if (privateInvocation) yield* verifyMilestonePrivateAuthor(client, channelId, actorId)
-        else {
-            const botId = yield* readAuthenticatedBotId(client)
-            const dm = yield* client.directMessages.fetch(channelId, { timeoutMs: 5000 })
-            yield* verifyWelcomePrivateChannel(dm, actorId, botId)
-        }
-        // Replies go to the private DM, which accepts only the fixed !
-        const reply = (content: string) =>
+        const command$ = (text: string) => code(`!milestone${serverOption(config)} ${text}`)
+        const sentByDm = privateInvocation ? Effect.void : replyText(context, "Details sent by DM")
+        let dmChannelId: string | undefined
+        const sendDm = (content: string) =>
             Effect.gen(function* () {
                 if (config.scope?.mode === "multi") content = serverText(content, yield* serverLabel(client, serverId))
                 for (const piece of text.split(content, { maxLength: 1900 }))
-                    yield* client.messages.send(channelId, { content: piece }, { timeoutMs: 5000 })
+                    yield* client.messages.send(dmChannelId!, { content: piece }, { timeoutMs: 5000 })
             })
-        const card = (value: Card) => sendCard(client, channelId, config, value),
-            command$ = (text: string) => code(`!milestone${serverOption(config)} ${text}`)
         yield* Effect.gen(function* () {
+            const channelId = privateInvocation
+                ? message.channelId
+                : (yield* client.directMessages.open(actorId, { timeoutMs: 5000 })).id
+            if (privateInvocation) yield* verifyMilestonePrivateAuthor(client, channelId, actorId)
+            else {
+                const botId = yield* readAuthenticatedBotId(client)
+                const dm = yield* client.directMessages.fetch(channelId, { timeoutMs: 5000 })
+                yield* verifyWelcomePrivateChannel(dm, actorId, botId)
+            }
+            dmChannelId = channelId
+            // Replies go to the private DM, which accepts only the fixed !
+            const reply = (content: string) => sendDm(content).pipe(Effect.andThen(sentByDm))
+            const card = (value: Card) => sendCard(client, channelId, config, value).pipe(Effect.andThen(sentByDm))
             if ("error" in command) {
-                yield* reply(command.error)
+                yield* reply(serverCommands(command.error, config))
                 return
             }
             if (command.type === "help") {
@@ -180,14 +184,11 @@ export function handleMilestoneCommand(
             const query = (operation: MilestonesQueryRequest["operation"]) =>
                 fresh().pipe(Effect.flatMap((context) => store.query({ serverId, context, operation })))
             if (command.type === "status") {
-                // Status goes to the DM, and a command sent in the server says so there, as !mod list does
-                const sentByDm = privateInvocation ? Effect.void : replyText(context, "Details sent by DM")
                 const list = `!milestone${serverOption(config)} status ${command.route}`,
                     key = pageKey(serverId, { channelId, author: message.author }, "milestone", "status", command.route)
                 const cursor = command.next ? nextPosition<string>(key) : undefined
                 if (command.next && cursor === undefined) {
                     yield* reply(noNextPage(list))
-                    yield* sentByDm
                     return
                 }
                 const result = yield* query(
@@ -263,14 +264,13 @@ export function handleMilestoneCommand(
                         ],
                     })
                 else return yield* Effect.fail(new MilestonesHandlingError({ stage: "response" }))
-                yield* sentByDm
                 return
             }
             if (command.type === "preview") {
                 const result = yield* query({ type: "preview", kind: command.route })
                 if (result.type !== "preview")
                     return yield* Effect.fail(new MilestonesHandlingError({ stage: "response" }))
-                yield* reply(
+                yield* sendDm(
                     `Private preview of ${kinds[command.route].toLowerCase()} with template ${result.route.template.name}. This sample is not a real celebration:`,
                 )
                 yield* client.messages.send(
@@ -281,6 +281,7 @@ export function handleMilestoneCommand(
                     },
                     { timeoutMs: 5000 },
                 )
+                yield* sentByDm
                 return
             }
             // Chat changes apply to the current revisions, read right before the write, so the last of two changes wins
@@ -447,15 +448,23 @@ export function handleMilestoneCommand(
                 )
             else yield* reply(checkedPost(result.post, `Post #${result.post.postNo}`))
         }).pipe(
-            Effect.catch((error) =>
-                reply(
+            Effect.catch((error) => {
+                const dmFailed = () =>
+                    privateInvocation
+                        ? Effect.void
+                        : replyText(
+                              context,
+                              "NeonFlux could not send you a DM. Allow direct messages from this server and try again",
+                          ).pipe(Effect.ignore)
+                if (!dmChannelId) return dmFailed()
+                const message =
                     error instanceof MilestonesStoreError
                         ? milestonesErrorMessage(error)
                         : error instanceof PublishingStoreError
                           ? publishingErrorMessage(error)
-                          : `NeonFlux could not check this DM, your access, the member or the channel. Check ${command$("me")} or the staff status before you try again`,
-                ),
-            ),
+                          : `NeonFlux could not check this DM, your access, the member or the channel. Check ${command$("me")} or the staff status before you try again`
+                return sendDm(message).pipe(Effect.andThen(sentByDm), Effect.catch(dmFailed))
+            }),
         )
     })
 }

@@ -14,7 +14,7 @@ import type { WebSession } from "../src/dashboard-api.ts"
 import { dashboardLocationFromPath } from "../src/dashboard-location.ts"
 import { Dashboard, ManagedDashboard, ServerDashboard, dashboardHref, dashboardSearch } from "../src/dashboard.tsx"
 import { AmbientLava, MotionToggle, useMotionPreference } from "../src/ambient-lava.tsx"
-import type { DashboardLocation } from "../src/dashboard.tsx"
+import type { DashboardLocation, NavigateOptions } from "../src/dashboard.tsx"
 import { navigation, preloadSections } from "../src/dashboard-sections.tsx"
 import type { SectionId } from "../src/dashboard-sections.tsx"
 import { SearchPicker } from "../src/search-picker.tsx"
@@ -111,7 +111,10 @@ function harness(
     list = servers,
     extra: Partial<WebSession> = {},
     refreshSession?: () => void,
-    routing?: { location: DashboardLocation; navigate: (location: DashboardLocation) => void },
+    routing?: {
+        location: DashboardLocation
+        navigate: (location: DashboardLocation, options?: NavigateOptions) => void
+    },
 ) {
     const watched: string[] = [],
         active = new Map<number, string>(),
@@ -157,8 +160,10 @@ function harness(
         watched,
         mutations,
         live: () => [...active.values()].sort(),
-        rerender: (routing: { location: DashboardLocation; navigate: (location: DashboardLocation) => void }) =>
-            ui.rerender(createElement(ServerDashboard, { ...props, ...routing })),
+        rerender: (routing: {
+            location: DashboardLocation
+            navigate: (location: DashboardLocation, options?: NavigateOptions) => void
+        }) => ui.rerender(createElement(ServerDashboard, { ...props, ...routing })),
         rerenderSession: (change: Partial<WebSession>) =>
             ui.rerender(createElement(ServerDashboard, { ...props, session: { ...session, ...change } })),
     }
@@ -173,8 +178,10 @@ test("Multi-server mode opens on a server picker, a server opens on its overview
     assert.ok(ui.getByRole("heading", { name: "Choose a server" }))
     assert.deepEqual(watched, [])
     assert.ok(ui.queryByRole("navigation", { name: "Configuration sections" }) === null)
-    const alpha = ui.getByRole("button", { name: "Configure Synthetic Alpha" }),
-        beta = ui.getByRole("button", { name: "Configure Synthetic beta" })
+    const alpha = ui.getByRole("link", { name: "Configure Synthetic Alpha" }),
+        beta = ui.getByRole("link", { name: "Configure Synthetic beta" })
+    assert.equal(alpha.getAttribute("href"), "/servers/2")
+    assert.equal(beta.getAttribute("href"), "/servers/3")
     assert.equal(alpha.querySelector("img")?.getAttribute("src"), servers[0]!.icon)
     assert.ok(beta.querySelector("img") === null)
     assert.equal(beta.querySelector(".initials")?.textContent, "SB")
@@ -232,6 +239,15 @@ test("Find a section replaces the groups with matching sections, Enter opens the
         fireEvent.keyDown(search(), { key: "Enter" })
     })
     assert.equal(nav(ui, "Tickets").getAttribute("aria-current"), "page")
+    // Overview is included in the sidebar filter candidates
+    await act(async () => {
+        fireEvent.change(search(), { target: { value: "overview" } })
+    })
+    assert.deepEqual(names(), ["Overview"])
+    await act(async () => {
+        fireEvent.keyDown(search(), { key: "Enter" })
+    })
+    assert.equal(nav(ui, "Overview").getAttribute("aria-current"), "page")
     // No match says so, and Enter opens nothing
     fireEvent.change(search(), { target: { value: "zzzz" } })
     assert.deepEqual(names(), [])
@@ -247,14 +263,14 @@ test("Find a section replaces the groups with matching sections, Enter opens the
     assert.ok(navigationRegion().getByText("Basics"))
     assert.equal(navigationRegion().getByRole("status").textContent, "")
     assert.ok(nav(ui, "General").textContent?.includes("unsaved draft"))
-    assert.equal(nav(ui, "Tickets").getAttribute("aria-current"), "page", "Enter without a match opened nothing")
+    assert.equal(nav(ui, "Overview").getAttribute("aria-current"), "page", "Enter without a match opened nothing")
 })
 test("Sections that print DM commands learn from the session mode whether to name the server", async () => {
     for (const mode of ["single", "multi"] as const) {
         const { ui } = harness(mode)
         if (mode === "multi")
             await act(async () => {
-                fireEvent.click(ui.getByRole("button", { name: "Configure Synthetic Alpha" }))
+                fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
             })
         await act(async () => {
             fireEvent.click(nav(ui, "Server export"))
@@ -340,7 +356,7 @@ test("Server links use clean paths and keep IDs too long for a number, as the bo
     assert.equal(stringifySearch({ server: id, section: undefined }), `?server=${id}`)
     assert.equal(stringifySearch({}), "")
 })
-const invite = "https://fluxer.com/oauth2/authorize?client_id=30&scope=bot&permissions=9008677076954326"
+const invite = "https://fluxer.com/oauth2/authorize?client_id=30&scope=bot&permissions=9008694797888758"
 test("Multi-server mode offers the bot invite after the servers and in the empty state, and single mode never does", () => {
     const picker = harness("multi", servers, { inviteUrl: invite }).ui
     const cards = picker.getAllByRole("listitem")
@@ -439,7 +455,7 @@ const prefix = (ui: ReturnType<typeof render>) =>
 test("An unsaved draft survives leaving its section and switching servers, is marked, and discarding it loads the current settings", async () => {
     const { ui } = harness("multi")
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Configure Synthetic Alpha" }))
+        fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
     })
     await act(async () => {
         fireEvent.click(nav(ui, "General"))
@@ -459,7 +475,7 @@ test("An unsaved draft survives leaving its section and switching servers, is ma
         fireEvent.click(ui.getByRole("button", { name: "Switch server" }))
     })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Configure Synthetic beta" }))
+        fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic beta" }))
     })
     assert.ok(ui.queryByText(/unsaved drafts. They stay in this tab/) === null)
     await act(async () => {
@@ -470,7 +486,7 @@ test("An unsaved draft survives leaving its section and switching servers, is ma
         fireEvent.click(ui.getByRole("button", { name: "Switch server" }))
     })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Configure Synthetic Alpha" }))
+        fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
     })
     assert.ok(ui.getByText(/in General\. They stay in this tab/), "the overview lists sections with drafts")
     await act(async () => {
@@ -605,7 +621,7 @@ test("A permission check the bot did not answer says so", () => {
 test("Command palette opens with Cmd/Ctrl+K, searches sections and servers, and jumps on Enter", async () => {
     const { ui } = harness("multi")
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Configure Synthetic Alpha" }))
+        fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
     })
     await act(async () => {
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
@@ -1201,7 +1217,7 @@ test("CommandPalette and SearchPicker preserve native Home/End caret movement wh
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
     })
     const dialog = ui.getByRole("dialog", { name: "Command palette" })
-    const paletteInput = within(dialog).getByRole("searchbox", { name: "Jump to a section or server" })
+    const paletteInput = within(dialog).getByRole("searchbox", { name: "Jump to a section" })
     fireEvent.change(paletteInput, { target: { value: "g" } })
     const paletteOptions = within(dialog).getAllByRole("option")
     assert.ok(paletteOptions.length >= 3)
@@ -1253,4 +1269,136 @@ test("CommandPalette and SearchPicker preserve native Home/End caret movement wh
     fireEvent(combobox, queryHome)
     assert.equal(queryHome.defaultPrevented, false)
     assert.equal(picker.getAllByRole("option")[1]!.getAttribute("aria-selected"), "true")
+})
+
+test("Overview All tab counts every navigation section while setup progress counts tracked features", () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    const allNavCount = navigation.reduce((sum, [, items]) => sum + items.length, 0)
+    assert.equal(allNavCount, 52)
+    assert.ok(ui.getByText(/1 of 3 features are on/))
+    const progress = ui.getByRole("progressbar", { name: "Features on" })
+    assert.equal(progress.getAttribute("max"), "3")
+    assert.equal(progress.getAttribute("value"), "1")
+    assert.ok(ui.getByRole("button", { name: `All (${allNavCount})` }))
+})
+
+test("ServerPicker links preserve modified clicks and use role-picker aria-label only when rolepicker is the sole feature", async () => {
+    const moves: Array<{ location: DashboardLocation; options?: NavigateOptions | undefined }> = []
+    const memberServers = [
+        { id: "5", name: "Roles Only", icon: null, features: ["rolepicker" as const] },
+        { id: "6", name: "Roles And Cases", icon: null, features: ["rolepicker" as const, "private" as const] },
+    ]
+    const { ui } = harness("multi", servers, { memberServers }, undefined, {
+        location: {},
+        navigate: (location, options) => {
+            moves.push({ location, options })
+        },
+    })
+    const alpha = ui.getByRole("link", { name: "Configure Synthetic Alpha" })
+    assert.equal(alpha.getAttribute("href"), "/servers/2")
+    const rolesOnly = ui.getByRole("link", { name: "Choose roles in Roles Only" })
+    assert.equal(rolesOnly.getAttribute("href"), "/servers/5")
+    const rolesAndCases = ui.getByRole("link", { name: "Open member features in Roles And Cases" })
+    assert.equal(rolesAndCases.getAttribute("href"), "/servers/6")
+
+    // Modified and middle clicks keep browser link behavior without calling navigate
+    fireEvent.click(alpha, { ctrlKey: true })
+    fireEvent.click(rolesOnly, { metaKey: true })
+    fireEvent.click(rolesAndCases, { button: 1 })
+    assert.deepEqual(moves, [])
+
+    fireEvent.click(alpha)
+    assert.deepEqual(moves, [{ location: { server: "2" }, options: undefined }])
+})
+
+test("ServerDashboard canonicalizes non-canonical URLs in single mode, member view, and multi mode", async () => {
+    const moves: Array<{ location: DashboardLocation; options?: NavigateOptions | undefined }> = []
+    const record = (location: DashboardLocation, options?: NavigateOptions) => {
+        moves.push({ location, options })
+    }
+
+    // Single mode strips /servers/<id> cleanly while keeping section
+    harness("single", servers.slice(0, 1), {}, undefined, {
+        location: { server: "2", section: "logs" },
+        navigate: record,
+    })
+    assert.deepEqual(moves, [{ location: { section: "logs" }, options: { replace: true } }])
+    cleanup()
+    moves.length = 0
+
+    // Multi mode member view strips redundant first-feature or invalid manager section
+    const memberServers = [
+        { id: "5", name: "Member server", icon: null, features: ["rolepicker" as const, "private" as const] },
+    ]
+    harness("multi", [], { memberServers }, undefined, {
+        location: { server: "5", section: "logs" },
+        navigate: record,
+    })
+    assert.deepEqual(moves, [{ location: { server: "5" }, options: { replace: true } }])
+    cleanup()
+    moves.length = 0
+
+    // Single mode member view strips /servers/<id> and invalid section
+    harness("single", [], { memberServers }, undefined, {
+        location: { server: "5", section: "logs" },
+        navigate: record,
+    })
+    assert.deepEqual(moves, [{ location: {}, options: { replace: true } }])
+    cleanup()
+    moves.length = 0
+
+    // Multi mode on /<section> carries section to managed servers, navigates cleanly to member servers
+    const { ui } = harness("multi", servers, { memberServers }, undefined, {
+        location: { section: "logs" },
+        navigate: record,
+    })
+    assert.deepEqual(moves, [])
+    const alpha = ui.getByRole("link", { name: "Configure Synthetic Alpha" })
+    assert.equal(alpha.getAttribute("href"), "/servers/2/logs")
+    const member = ui.getByRole("link", { name: "Open member features in Member server" })
+    assert.equal(member.getAttribute("href"), "/servers/5")
+    fireEvent.click(alpha)
+    fireEvent.click(member)
+    assert.deepEqual(moves, [
+        { location: { server: "2", section: "logs" }, options: undefined },
+        { location: { server: "5" }, options: undefined },
+    ])
+    cleanup()
+    moves.length = 0
+
+    // Multi mode on /<section> with no managed servers replaces cleanly to /
+    harness("multi", [], { memberServers }, undefined, {
+        location: { section: "logs" },
+        navigate: record,
+    })
+    assert.deepEqual(moves, [{ location: {}, options: { replace: true } }])
+})
+
+test("CommandPalette tailors labels and empty copy for single-mode sections and member-view servers", async () => {
+    const single = harness("single", servers.slice(0, 1))
+    await act(async () => {
+        fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    })
+    const singleDialog = single.ui.getByRole("dialog", { name: "Command palette" })
+    const singleInput = within(singleDialog).getByRole("searchbox", { name: "Jump to a section" })
+    assert.equal(singleInput.getAttribute("placeholder"), "Jump to a section…")
+    assert.ok(within(singleDialog).getByRole("listbox", { name: "Matching sections" }))
+    fireEvent.change(singleInput, { target: { value: "zzzzzz" } })
+    assert.ok(within(singleDialog).getByText("No matching sections"))
+    cleanup()
+
+    const memberServers = [{ id: "5", name: "Member server", icon: null, features: ["rolepicker" as const] }]
+    const member = harness("multi", [], { memberServers }, undefined, {
+        location: { server: "5" },
+        navigate: () => {},
+    })
+    await act(async () => {
+        fireEvent.click(member.ui.getByRole("button", { name: "Open command palette" }))
+    })
+    const memberDialog = member.ui.getByRole("dialog", { name: "Command palette" })
+    const memberInput = within(memberDialog).getByRole("searchbox", { name: "Jump to a server" })
+    assert.equal(memberInput.getAttribute("placeholder"), "Jump to a server…")
+    assert.ok(within(memberDialog).getByRole("listbox", { name: "Matching servers" }))
+    fireEvent.change(memberInput, { target: { value: "zzzzzz" } })
+    assert.ok(within(memberDialog).getByText("No matching servers"))
 })

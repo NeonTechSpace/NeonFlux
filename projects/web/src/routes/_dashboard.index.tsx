@@ -1,19 +1,17 @@
 import { createFileRoute, redirect } from "@tanstack/react-router"
-import { dashboardSearch } from "../dashboard"
+import { dashboardSearch, parseAuthError, type AuthError, type DashboardLocation } from "../dashboard"
 import { dashboardRouteTarget } from "./_dashboard"
-
-const AUTH_ERRORS = new Set(["state", "denied", "configuration", "unavailable"])
 
 // Legacy query-parameter dashboard links redirect to the clean path routes while keeping sign-in error notices
 export const Route = createFileRoute("/_dashboard/")({
-    validateSearch: (search: Record<string, unknown>) => ({
+    validateSearch: (search: Record<string, unknown>): DashboardLocation & { authError?: AuthError | undefined } => ({
         ...dashboardSearch(search),
-        ...(typeof search.authError === "string" && AUTH_ERRORS.has(search.authError)
-            ? { authError: search.authError }
-            : {}),
+        ...(search.section === "overview" ? { section: "overview" as const } : {}),
+        authError: parseAuthError(search.authError),
     }),
     beforeLoad: ({ search }) => {
-        if (search.server || search.section) throw redirect({ ...dashboardRouteTarget(search), replace: true })
+        if (search.server || search.section)
+            throw redirect({ ...dashboardRouteTarget(search, search.authError), replace: true })
     },
     component: () => null,
 })

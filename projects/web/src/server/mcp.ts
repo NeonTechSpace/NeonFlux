@@ -227,8 +227,7 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
     },
     {
         name: "neonflux_apply_config",
-        description:
-            "Queue a validated, revision-checked configuration operation for any MCP-allowed family. Security families (antinuke, rights, lockdown, jail, moderation, alerts) are always blocked. Requires a read-write MCP token",
+        description: `Queue a validated, revision-checked configuration operation for any MCP-allowed family. Security families (${MCP_BLOCKED_FAMILIES.join(", ")}) are always blocked. Requires a read-write MCP token`,
         inputSchema: {
             type: "object",
             properties: {
@@ -745,8 +744,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                         resultType: "complete",
                         supportedVersions: [...MCP_SUPPORTED_VERSIONS],
                         capabilities: { tools: {} },
-                        instructions:
-                            "Always call neonflux_get_overview or neonflux_read_config before writing so you pass the latest revision. Security-sensitive families (antinuke, rights, lockdown, jail, moderation, alerts) are blocked over MCP",
+                        instructions: `Always call neonflux_get_overview or neonflux_read_config before writing so you pass the latest revision. Security-sensitive families (${MCP_BLOCKED_FAMILIES.join(", ")}) are blocked over MCP`,
                         ttlMs: MCP_DISCOVER_TTL_MS,
                         cacheScope: "private",
                         _meta: {

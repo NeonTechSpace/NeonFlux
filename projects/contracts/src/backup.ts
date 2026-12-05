@@ -178,7 +178,7 @@ const pick = <F extends Schema.Struct.Fields, const K extends keyof F>(fields: F
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 /** 1 to max characters, such as a source ID, a reason, a page cursor or a backend row ID */
 const label = (max: number) => Str(max).check(Schema.isMinLength(1))
-/** An instance's API origin, such as https://api.fluxer.app */
+/** An instance's API origin, such as https://fluxer.com */
 const BackupProvider = Str(2048).check(
     Schema.makeFilter((value: string) => {
         try {

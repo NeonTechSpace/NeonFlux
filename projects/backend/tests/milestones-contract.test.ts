@@ -1513,7 +1513,7 @@ test("actual staff status replies privately and a guild personal command cannot 
                     return { body: raw }
                 },
             )
-            // Staff status in the server says there that the details went by DM, and nothing else is posted there
+            // Staff status and guild personal commands reply by DM and only confirm that publicly
             const publicReplies = bot.rest.respond(
                 "POST /channels/30/messages",
                 (request: { body: { content: string } }) => ({
@@ -1562,7 +1562,7 @@ test("actual staff status replies privately and a guild personal command cannot 
             )
             assert.deepEqual(
                 publicReplies.requests().map((request: { body: { content: string } }) => request.body.content),
-                ["Details sent by DM"],
+                ["Details sent by DM", "Details sent by DM"],
             )
             assert.equal(
                 replies.requests().length,

@@ -225,7 +225,7 @@ test("Verification tells a member signed in as another account to switch account
     )
     assert.equal(response.status, 403)
     assert.deepEqual(await response.json(), {
-        error: "This link was sent to a different Fluxer account. Sign out from the dashboard, then sign in as the account that received the link",
+        error: "This link was sent to a different Fluxer account. Sign out, then sign in as the account that received the link",
         final: true,
     })
 })

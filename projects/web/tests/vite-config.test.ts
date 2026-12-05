@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 import viteConfig, {
     DEFAULT_CLOUDFLARE_WORKER_NAME,
@@ -78,4 +80,26 @@ test("viteConfig validates CLOUDFLARE_WORKER_NAME only when targeting a Cloudfla
         const resolved = viteConfig({ command: "build", mode: "production" })
         assert.ok(resolved)
     })
+})
+
+test("build-cloudflare validates NITRO_PRESET strictly and exits 1 on non-Cloudflare presets", async () => {
+    const scriptUrl = new URL("../build-cloudflare.mjs", import.meta.url)
+    const { resolveCloudflarePreset } = (await import(scriptUrl.href)) as {
+        resolveCloudflarePreset: (raw: string | undefined) => string
+    }
+    assert.equal(resolveCloudflarePreset(undefined), "cloudflare-module")
+    assert.equal(resolveCloudflarePreset(""), "cloudflare-module")
+    assert.equal(resolveCloudflarePreset("   "), "cloudflare-module")
+    assert.equal(resolveCloudflarePreset("cloudflare-module"), "cloudflare-module")
+    assert.equal(resolveCloudflarePreset("  cloudflare-pages  "), "cloudflare-pages")
+    for (const bad of ["node-server", "cloudflare-worker", "vercel", "unknown"]) {
+        assert.throws(() => resolveCloudflarePreset(bad), /Invalid NITRO_PRESET/, bad)
+    }
+    const scriptPath = fileURLToPath(scriptUrl)
+    const failed = spawnSync(process.execPath, [scriptPath], {
+        env: { ...process.env, NITRO_PRESET: "node-server" },
+        encoding: "utf8",
+    })
+    assert.equal(failed.status, 1)
+    assert.match(failed.stderr, /Invalid NITRO_PRESET "node-server" for Cloudflare build/)
 })

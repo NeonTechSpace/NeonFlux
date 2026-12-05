@@ -16,14 +16,19 @@ export function selectServerCommand(
 ) {
     const invocation = /^(\s*!([a-z0-9][a-z0-9_-]*))(?=\s|$)/i.exec(content)
     if (!invocation) return guildId && active(guildId) ? { serverId: guildId, content } : undefined
+    // Only multi-server DMs select a server with --server. Guild channels and single mode keep user text as typed
+    if (guildId !== undefined || scope.mode !== "multi") {
+        const selected = guildId ?? (scope.mode === "single" ? scope.serverIds[0] : undefined)
+        return validServerId(selected) && active(selected) ? { serverId: selected, content } : undefined
+    }
     const tail = content.slice(invocation[0].length)
     const selector = /^\s+--server\s+([^\s]+)(?=\s|$)/.exec(tail)
     const remainder = selector ? tail.slice(selector[0].length) : tail
     // This reserved option cannot occur later or be repeated. Quoted user text is preserved.
     if (hasReservedSelector(remainder) || (/^\s+--server(?:\s|$)/.test(tail) && !selector))
         return { error: "Use --server <serverId> once, immediately after the command name" }
-    const selected = selector?.[1] ?? guildId ?? (scope.mode === "single" ? scope.serverIds[0] : undefined)
-    if (!validServerId(selected) || !active(selected) || (guildId !== undefined && selected !== guildId))
+    const selected = selector?.[1]
+    if (!validServerId(selected) || !active(selected))
         return { error: "Select an allowed server immediately after the command name with --server <serverId>" }
     return { serverId: selected, content: selector ? invocation[0] + remainder : content }
 }
@@ -93,7 +98,9 @@ export function serverOption(config: { serverId: string; scope?: DeploymentScope
 }
 export function serverCommands(text: string, config: { serverId: string; scope?: DeploymentScope }) {
     const option = serverOption(config)
-    return option ? text.replace(/(^|\s)(![a-z0-9][a-z0-9_-]*)(?![a-z0-9_-])/gi, `$1$2${option}`) : text
+    return option
+        ? text.replace(/(^|\s)(![a-z0-9][a-z0-9_-]*)(?![a-z0-9_-])(?!\s+--server(?:\s|$))/gi, `$1$2${option}`)
+        : text
 }
 /** How a reply in the server sends a reader to a DM command without printing the server's ID. Only multi mode needs the selector */
 export const dmServerHint = (config: { scope?: DeploymentScope }) =>

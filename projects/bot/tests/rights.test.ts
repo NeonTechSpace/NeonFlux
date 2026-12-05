@@ -697,6 +697,19 @@ test("The owner's grant needs a role NeonFlux can see, and status lists who hold
         rightsCard({ settings: defaultRightsSettings(), suspended: [], moreSuspended: false }, "!"),
     )
     assert.ok("content" in rendered! && rendered.content.split("\n").length <= 10)
+    // In a multi-mode DM, the status card includes --server <serverId> on follow-up commands
+    const dmOff = JSON.stringify(
+        rightsCard({ settings: defaultRightsSettings(), suspended: [], moreSuspended: false }, "!", " --server 77"),
+    )
+    assert.match(dmOff, /!mod --server 77 rights on/)
+    const dmOn = JSON.stringify(
+        rightsCard(
+            { settings: { ...defaultRightsSettings(), enabled: true }, suspended: [], moreSuspended: false },
+            "!",
+            " --server 77",
+        ),
+    )
+    assert.match(dmOn, /!mod --server 77 rights clear @member/)
 })
 
 test("Rights load once when a server starts, and an ordinary message costs no rights call", async () => {

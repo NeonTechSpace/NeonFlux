@@ -12,6 +12,7 @@ import { publicMetadataSettings, readMetadataSettings } from "./metadataLogsStor
 import { readReminderSettings } from "./remindersStore.ts"
 import { readGiveawaySettings } from "./giveawaysStore.ts"
 import { readBoardSettings } from "./boardsStore.ts"
+import { publicHelpDesk, readHelpDesk } from "./helpDesk.ts"
 import { canonicalJson, object } from "./validation.ts"
 
 type Read = QueryCtx | MutationCtx
@@ -319,18 +320,7 @@ export async function evaluateConfigurationMerge(
     if (family === "helpdesk" && type === "settings") {
         const touched = Object.keys(op).filter((key) => key !== "type")
         if (!touched.length) return { mergeable: false, conflicts: [] }
-        const row = await ctx.db
-            .query("helpDeskSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique()
-        const current: Record<string, unknown> = row
-            ? {
-                  greeting: row.greeting,
-                  solvedTag: row.solvedTag,
-                  nudgeHours: row.nudgeHours,
-                  guardChannelId: row.guardChannelId,
-              }
-            : { greeting: null, solvedTag: "Solved", nudgeHours: null, guardChannelId: null }
+        const current = publicHelpDesk(await readHelpDesk(ctx, serverId)) as unknown as Record<string, unknown>
         const conflicts = await compare("settings", touched, current)
         return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
     }

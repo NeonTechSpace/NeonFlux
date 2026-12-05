@@ -43,7 +43,7 @@ const setMenu = (open, restoreFocus = false) => {
     for (const el of inertTargets()) el.inert = open
     if (open) {
         setBar(false)
-        void side.offsetWidth
+        side.getBoundingClientRect()
         const target =
             side.querySelector("[role=tab][aria-selected='true']") ??
             side.querySelector("a[aria-current='page']") ??
@@ -112,7 +112,7 @@ const choosePart = (tab) => {
         panel.hidden = !selected
         if (selected) {
             panel.removeAttribute("data-switched")
-            void panel.offsetWidth
+            panel.getBoundingClientRect()
             panel.setAttribute("data-switched", "")
         }
     }
@@ -364,10 +364,15 @@ const setActiveHit = (index, scroll = true) => {
 const loadEngine = () => {
     // A runtime address, so the bundler leaves it alone. The search index exists only in the built site
     const path = "/pagefind/pagefind.js"
-    engine ??= import(/* @vite-ignore */ path).then(async (api) => {
-        await api.init()
-        return api
-    })
+    engine ??= import(/* @vite-ignore */ path)
+        .then(async (api) => {
+            await api.init()
+            return api
+        })
+        .catch((error) => {
+            engine = null
+            throw error
+        })
     return engine
 }
 let searchReturn = null

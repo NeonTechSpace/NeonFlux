@@ -175,7 +175,7 @@ test("bot-authored follow-up commands carry the server selector a multi-server D
     assert.equal(serverOption(single), "")
 })
 
-test("selectors preserve quotes and backslashes, reject a reserved option in later position and follow the served set", () => {
+test("selectors preserve quotes and backslashes, ignore --server in guild channels and single mode, and follow the served set in multi DMs", () => {
     const content = '!backup --server 20 plan "literal --server value" "C:\\file"'
     assert.deepEqual(selectServerCommand(content, scope, served("10", "20")), {
         serverId: "20",
@@ -183,9 +183,28 @@ test("selectors preserve quotes and backslashes, reject a reserved option in lat
     })
     assert.ok("error" in selectServerCommand("!backup status --server 20", scope, served("10", "20"))!)
     assert.ok("error" in selectServerCommand("!backup --server 20 --server 10 status", scope, served("10", "20"))!)
-    assert.ok("error" in selectServerCommand("!backup --server 20 status", scope, served("10", "20"), "10")!)
     assert.ok("error" in selectServerCommand("!backup --server 20 status", scope, served("10"))!)
     assert.equal(selectServerCommand("hello", scope, served("10"), "20"), undefined)
+    // In guild channels and single mode, --server is plain user text and never rejected or stripped
+    assert.deepEqual(selectServerCommand("!afk fixing --server", scope, served("10", "20"), "10"), {
+        serverId: "10",
+        content: "!afk fixing --server",
+    })
+    assert.deepEqual(selectServerCommand("!backup --server 20 status", scope, served("10", "20"), "10"), {
+        serverId: "10",
+        content: "!backup --server 20 status",
+    })
+    const singleScope = parseServerScope({ NEONFLUX_SERVER_ID: "10" })
+    assert.deepEqual(selectServerCommand("!remind 10m restart --server", singleScope, served("10"), "10"), {
+        serverId: "10",
+        content: "!remind 10m restart --server",
+    })
+    assert.deepEqual(selectServerCommand("!ticket open fixing --server", singleScope, served("10")), {
+        serverId: "10",
+        content: "!ticket open fixing --server",
+    })
+    // serverCommands stays idempotent if called on text that already carries --server
+    assert.equal(serverCommands("!backup --server 20 help", { serverId: "20", scope }), "!backup --server 20 help")
 })
 
 // Multi-mode lifecycle through the public bot options, with an in-memory Fluxer and a scripted backend
@@ -1681,3 +1700,66 @@ test(
         )
     },
 )
+
+test("multi-mode DMs reject server-only commands immediately, route !mydata before --server errors, and carry --server on help and quoting errors", async () => {
+    scriptedBackend([serverB])
+    const scripted = respond
+    respond = (call) => {
+        if (call.path === "/general/get")
+            return {
+                prefix: "?",
+                replyStyle: "embed",
+                revision: 1,
+                nickname: { nickname: null, revision: 0, result: null },
+            }
+        return scripted(call)
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const { bot, sent } = yield* multiBot([serverB])
+                const f = bot.fixtures,
+                    everyone = f.role({ id: serverB, permissions: "0" }),
+                    admin = f.role({ position: 10, permissions: Permissions.Administrator.toString() })
+                bot.rest.respond(`GET /guilds/${serverB}`, { body: f.guild({ id: serverB, owner_id: f.ids.user }) })
+                bot.rest.respond(`GET /guilds/${serverB}/roles`, { body: [everyone, admin] })
+                bot.rest.respond(`GET /guilds/${serverB}/members/${f.ids.user}`, {
+                    body: f.member({ roles: [admin.id], communication_disabled_until: null }),
+                })
+                bot.rest.respond(`GET /guilds/${serverB}/members/${f.ids.bot}`, {
+                    body: f.member({ user: f.botUser(), roles: [admin.id], communication_disabled_until: null }),
+                })
+                // Known server-only commands sent without --server say so immediately instead of demanding --server first
+                assert.equal(
+                    yield* exchange(bot, sent, "!ping"),
+                    "Send `!ping` in the server. It does not work in a DM",
+                )
+                assert.equal(
+                    yield* exchange(bot, sent, "!help"),
+                    "Send `!help` in the server. It does not work in a DM",
+                )
+                // DM-capable commands still ask for --server when omitted
+                assert.equal(yield* exchange(bot, sent, "!backup"), notServed)
+                assert.equal(yield* exchange(bot, sent, "!mod help"), notServed)
+                // When a server with a custom prefix is selected, serverOnlyReply prints that prefix
+                assert.match(
+                    (yield* exchange(bot, sent, `!ping --server ${serverB}`))!,
+                    /: Send `\?ping` in the server\. It does not work in a DM$/,
+                )
+                // !mydata runs before --server selector errors and rejects --server explicitly even for an unserved ID
+                assert.match(
+                    (yield* exchange(bot, sent, `!mydata --server ${serverA}`))!,
+                    /Use !mydata without --server/,
+                )
+                // Multi-mode DM safety help, quoting error and purge redirect include --server and server prefix
+                const modHelp = (yield* exchange(bot, sent, `!mod --server ${serverB} help`))!
+                assert.match(modHelp, new RegExp(`!mod --server ${serverB} warn`))
+                const quoteErr = (yield* exchange(bot, sent, `!mod --server ${serverB} "unclosed`))!
+                assert.match(quoteErr, new RegExp(`Use !mod --server ${serverB} help for examples$`))
+                const purgeRefusal = (yield* exchange(bot, sent, `!mod --server ${serverB} purge 5`))!
+                assert.match(purgeRefusal, /Send `\?mod purge` in the channel whose messages it should delete$/)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})

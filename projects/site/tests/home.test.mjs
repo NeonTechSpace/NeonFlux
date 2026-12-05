@@ -11,8 +11,18 @@ const page = readFileSync(join(dist, "index.html"), "utf8")
 const built = [page, ...assets].join("\n")
 
 test("Every dashboard button opens the dashboard's own address", () => {
-    assert.ok(page.includes('href="https://dashboard.neonflux.neontechspace.com"') || process.env.PUBLIC_DASHBOARD_URL)
+    const expectedDashboard = process.env.PUBLIC_DASHBOARD_URL?.trim() || "https://dashboard.neonflux.neontechspace.com"
+    assert.ok(page.includes(`href="${expectedDashboard}"`))
+    const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(page)?.[0]
+    assert.ok(footer, "Homepage footer is missing")
+    assert.ok(footer.includes(`href="${expectedDashboard}"`), "Homepage footer is missing the dashboard link")
     assert.doesNotMatch(built, /href=\\?["']\/dashboard/)
+})
+
+test("The auto-playing week feed does not interrupt screen readers as a permanent live region", () => {
+    const feedTag = /<div\b[^>]*\bid="feed"[^>]*>/.exec(page)?.[0]
+    assert.ok(feedTag, "Homepage week feed container is missing")
+    assert.doesNotMatch(feedTag, /\baria-live=/)
 })
 
 test("Every art and font file the page names is in the build", () => {

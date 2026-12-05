@@ -837,7 +837,9 @@ test("the encrypted backup files name their server, and an archive of several pa
                 }))
                 yield* bot.ready()
                 let checks = 0
-                const check = Effect.sync(() => void checks++)
+                const check = Effect.sync(() => {
+                    checks++
+                })
                 yield* uploadBackupAttachments(
                     bot.client,
                     dmId,
@@ -1990,7 +1992,10 @@ test("the cleanup module's proof reads the channels of the cleanup policies that
 test("a restored alerts item reloads the server's running security alerts, so restored actions apply without a restart", async () => {
     let reloads = 0
     alertRuntimes.set(f.ids.guild, {
-        reload: () => Effect.sync(() => void reloads++),
+        reload: () =>
+            Effect.sync(() => {
+                reloads++
+            }),
     } as unknown as SecurityAlerts)
     try {
         await Effect.runPromise(
@@ -2035,8 +2040,14 @@ test("a restored alerts item reloads the server's running security alerts, so re
 test("a restore reaches every running feature that keeps settings in memory, without a restart", async () => {
     let levelingChecks = 0,
         metadataChecks = 0
-    const recheckLeveling = () => Effect.sync(() => void levelingChecks++),
-        recheckMetadata = () => Effect.sync(() => void metadataChecks++)
+    const recheckLeveling = () =>
+            Effect.sync(() => {
+                levelingChecks++
+            }),
+        recheckMetadata = () =>
+            Effect.sync(() => {
+                metadataChecks++
+            })
     levelingRechecks.set(f.ids.guild, recheckLeveling)
     metadataRechecks.set(f.ids.guild, recheckMetadata)
     try {

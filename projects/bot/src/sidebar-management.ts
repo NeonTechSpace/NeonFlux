@@ -11,6 +11,7 @@ import {
 import { Data, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
+import { dashboardUrl } from "./install-note.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { code, notSetUp, replyCard, replyText } from "./reply-style.ts"
 import { nativeFix } from "./permission-fix.ts"
@@ -18,9 +19,6 @@ import { SafetyPermissionError } from "./safety-permissions.ts"
 import { parseSidebarCommand, sidebarHelp } from "./sidebar-command.ts"
 import { SidebarStoreError, type SidebarStore } from "./sidebar-store.ts"
 
-/** The server's own dashboard page, which the link channel opens */
-const dashboardLinkUrl = (websiteUrl: string, serverId: string, multi = false) =>
-    multi ? new URL(`/servers/${serverId}`, websiteUrl).href : new URL(websiteUrl).origin
 const missingWebsite =
     "Set NEONFLUX_WEBSITE_URL in the Convex deployment first and restart the bot, so the link has a dashboard address"
 export class SidebarHandlingError extends Data.TaggedError("SidebarHandlingError")<{ readonly stage: "website" }> {}
@@ -50,7 +48,7 @@ const createLink = (
 ) =>
     client.channels.create(
         serverId,
-        { type: ChannelType.Link, name, url: dashboardLinkUrl(websiteUrl, serverId, multi), parentId: categoryId },
+        { type: ChannelType.Link, name, url: dashboardUrl(websiteUrl, serverId, multi)!, parentId: categoryId },
         { auditReason: "NeonFlux dashboard link" },
     )
 const undoLink = (client: Client, channelId: string) =>
@@ -67,7 +65,7 @@ const renameLink = (
 ) =>
     client.channels.edit(
         channelId,
-        { name, url: dashboardLinkUrl(websiteUrl, serverId, multi) },
+        { name, url: dashboardUrl(websiteUrl, serverId, multi)! },
         { auditReason: "NeonFlux dashboard link" },
     )
 /** Deletes the recorded channel when it is still a link channel of this server. A channel that is already gone counts as removed */
@@ -158,7 +156,7 @@ export function handleSidebarCommand(
                           [
                               "Opens",
                               config.websiteUrl
-                                  ? dashboardLinkUrl(config.websiteUrl, serverId, multi)
+                                  ? dashboardUrl(config.websiteUrl, serverId, multi)!
                                   : "This server's dashboard",
                           ],
                       ],
@@ -205,7 +203,7 @@ export function handleSidebarCommand(
             Effect.tapError(() => undoLink(client, created.id)),
         )
         yield* reply(
-            `Dashboard link ${format.channelMention(created.id)} created. It opens ${dashboardLinkUrl(config.websiteUrl, serverId, multi)} from the server sidebar`,
+            `Dashboard link ${format.channelMention(created.id)} created. It opens ${dashboardUrl(config.websiteUrl, serverId, multi)!} from the server sidebar`,
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error))),

@@ -195,7 +195,7 @@ export function createServerRuntime(root: BotRootConfig, serverId: string, onSco
 class InstallationError extends Data.TaggedError("InstallationError")<{
     readonly operation: "list" | "join" | "leave"
 }> {}
-// Multi-mode registrations. These bind no server, so the root backend configuration sends no server
+// Server installation registrations. Single mode calls only join, while multi mode also lists and removes. These bind no server, so the root backend configuration sends no server
 export function createInstallationClient(backend: BackendConfig) {
     const post = createBackendRequest(backend)
     // Succeeds with true when this join started the installation, so the bot posts its note once per install

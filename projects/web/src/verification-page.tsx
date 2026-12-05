@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { VerificationView } from "@neonflux/backend/verification-contracts"
 import { VERIFICATION_SOLVE_TTL, type SparkSample } from "@neonflux/contracts/motion-captcha"
 import { AmbientLava, MotionToggle, useMotionPreference } from "./ambient-lava"
+import { clearCatalogCache } from "./catalog"
+import { parseAuthError, type AuthError } from "./dashboard-location"
+import { clearAllDrafts } from "./drafts"
 import { SessionProvider, SignIn, useSession } from "./session"
 import { BrandMark } from "./brand-mark"
 import { MotionCanvas } from "./motion-canvas"
@@ -60,16 +64,79 @@ function CopyButton({ value, label }: { value: string; label: string }) {
     )
 }
 
-export function VerificationPage({ token }: { token: string }) {
+export function VerificationPage({
+    token,
+    authError,
+    onClearAuthError,
+}: {
+    token: string
+    authError?: AuthError | undefined
+    onClearAuthError?: (() => void) | undefined
+}) {
     return (
         <SessionProvider>
-            <VerificationSession token={token} />
+            <VerificationSession token={token} authError={authError} onClearAuthError={onClearAuthError} />
         </SessionProvider>
     )
 }
-function VerificationSession({ token }: { token: string }) {
+function VerificationSession({
+    token,
+    authError,
+    onClearAuthError,
+}: {
+    token: string
+    authError?: AuthError | undefined
+    onClearAuthError?: (() => void) | undefined
+}) {
     const session = useSession()
+    const queryClient = useQueryClient()
     const motion = useMotionPreference()
+    const [signingOut, setSigningOut] = useState(false)
+    const [logoutError, setLogoutError] = useState("")
+    const resolvedAuthError = parseAuthError(authError)
+    const clearAuthErrorRef = useRef(onClearAuthError)
+    clearAuthErrorRef.current = onClearAuthError
+    const hasSession = Boolean(session.data)
+    useEffect(() => {
+        if (!hasSession) return
+        if (resolvedAuthError && clearAuthErrorRef.current) {
+            clearAuthErrorRef.current()
+            return
+        }
+        if (
+            !clearAuthErrorRef.current &&
+            typeof window !== "undefined" &&
+            typeof window.history?.replaceState === "function"
+        ) {
+            const url = new URL(window.location.href)
+            if (url.searchParams.has("authError")) {
+                url.searchParams.delete("authError")
+                window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`)
+            }
+        }
+    }, [hasSession, resolvedAuthError])
+    const handleSessionExpired = useCallback(async () => {
+        clearCatalogCache()
+        const result = await session.refetch()
+        return result.data === null
+    }, [session.refetch])
+    const signOut = async () => {
+        if (signingOut) return
+        setSigningOut(true)
+        setLogoutError("")
+        try {
+            const response = await fetch("/api/session", { method: "DELETE" })
+            if (!response.ok) throw new Error()
+            clearAllDrafts()
+            clearCatalogCache()
+            const result = await session.refetch()
+            if (result.isError) queryClient.setQueryData(["session"], null)
+        } catch {
+            setLogoutError("Sign-out failed. Try again")
+        } finally {
+            setSigningOut(false)
+        }
+    }
     return (
         <>
             <AmbientLava enabled={motion.enabled} />
@@ -84,8 +151,23 @@ function VerificationSession({ token }: { token: string }) {
                     <div className="verification-brand-actions">
                         <span>Server access</span>
                         <MotionToggle enabled={motion.enabled} onToggle={motion.toggle} />
+                        {session.data && (
+                            <button
+                                type="button"
+                                className="ghost-action"
+                                disabled={signingOut}
+                                onClick={() => void signOut()}
+                            >
+                                {signingOut ? "Signing out…" : "Sign out"}
+                            </button>
+                        )}
                     </div>
                 </header>
+                {logoutError && (
+                    <p className="notice error" role="alert">
+                        {logoutError}
+                    </p>
+                )}
                 {!token ? (
                     <section className="panel verification-card">
                         <h1>Server verification</h1>
@@ -116,19 +198,39 @@ function VerificationSession({ token }: { token: string }) {
                                 </button>
                             </p>
                         )}
-                        {session.data === null && <SignIn returnTo={"/verify?token=" + token} />}
-                        {session.data && <VerificationChallenge token={token} userName={session.data.user.name} />}
+                        {session.data === null && (
+                            <SignIn
+                                returnTo={"/verify?token=" + token}
+                                authError={onClearAuthError ? (resolvedAuthError ?? null) : resolvedAuthError}
+                            />
+                        )}
+                        {session.data && (
+                            <VerificationChallenge
+                                token={token}
+                                userName={session.data.user.name}
+                                onSessionExpired={handleSessionExpired}
+                            />
+                        )}
                     </>
                 )}
             </main>
         </>
     )
 }
-export function VerificationChallenge({ token, userName }: { token: string; userName: string }) {
+export function VerificationChallenge({
+    token,
+    userName,
+    onSessionExpired,
+}: {
+    token: string
+    userName: string
+    onSessionExpired?: (() => Promise<boolean>) | undefined
+}) {
     const [view, setView] = useState<VerificationPageView>(),
         [path, setPath] = useState<SparkSample[]>([]),
         [busy, setBusy] = useState(false),
         [error, setError] = useState(""),
+        [failedOperation, setFailedOperation] = useState<"inspect" | "start" | "answer" | null>(null),
         [final, setFinal] = useState("")
     const [turnstileToken, setTurnstileToken] = useState(""),
         [turnstileReset, setTurnstileReset] = useState(0)
@@ -138,6 +240,7 @@ export function VerificationChallenge({ token, userName }: { token: string; user
         if (operation === "start" && !turnstileToken) return
         setBusy(true)
         setError("")
+        setFailedOperation(null)
         try {
             const response = await fetch("/api/verification", {
                 method: "POST",
@@ -150,12 +253,21 @@ export function VerificationChallenge({ token, userName }: { token: string; user
             })
             if (!response.ok) {
                 const body = (await response.json().catch(() => ({}))) as { error?: string; final?: boolean }
+                if (response.status === 401) {
+                    if (onSessionExpired) {
+                        const expired = await onSessionExpired()
+                        if (expired) return
+                    }
+                    setFinal(body.error ?? "Your sign-in expired. Sign in again, then reopen the verification link")
+                    return
+                }
                 if (body.final && body.error) {
                     setFinal(body.error)
                     return
                 }
-                if (response.status === 429 && body.error) {
+                if (response.status >= 400 && response.status < 500 && body.error) {
                     setError(body.error)
+                    setFailedOperation(operation)
                     return
                 }
                 throw new Error()
@@ -171,6 +283,7 @@ export function VerificationChallenge({ token, userName }: { token: string; user
             )
                 setPath([])
         } catch {
+            setFailedOperation(operation)
             setError(
                 operation === "start"
                     ? "Verification could not start. Complete the browser check again, then retry or request staff assistance"
@@ -383,9 +496,18 @@ export function VerificationChallenge({ token, userName }: { token: string; user
             {error && !final && (
                 <p className="notice error" role="alert">
                     <span>{error}</span>
-                    <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
-                        Try again
-                    </button>
+                    {failedOperation !== "start" && (
+                        <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy}
+                            onClick={() =>
+                                request(failedOperation === "answer" && path.length > 0 ? "answer" : "inspect")
+                            }
+                        >
+                            Try again
+                        </button>
+                    )}
                 </p>
             )}
             <details

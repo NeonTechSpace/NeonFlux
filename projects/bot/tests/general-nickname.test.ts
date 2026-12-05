@@ -253,3 +253,32 @@ test("A dashboard nickname job is applied natively by the bot and its result is 
             )
         })
 })
+
+test("nickname command answers cleanly when the general settings backend fails", async () => {
+    const general: GeneralSettingsStore = {
+        get: () => Effect.succeed({ prefix: "!", replyStyle: "embed" as const, revision: 0 }),
+        set: () => Effect.die("unused"),
+        nickname: () => Effect.fail(new BackendRequestError({ status: 503 })),
+        setNickname: () => Effect.fail(new BackendRequestError({ status: 503 })),
+        recordNickname: () => Effect.die("unused"),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: createFixtures().ids.guild }, { general }),
+                )
+                const p = platform(bot, { actorOwner: true })
+                yield* bot.ready()
+                yield* bot
+                    .emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!nickname" }))
+                    .pipe(Effect.andThen(bot.idle()))
+                assert.deepEqual(
+                    p.replies.requests().map((row) => (row.body as { content: string }).content),
+                    ["The nickname setting is unavailable right now. Try again shortly"],
+                )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})

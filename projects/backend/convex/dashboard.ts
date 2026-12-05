@@ -11,6 +11,7 @@ import type {
 } from "../dashboard-contracts.js"
 import {
     verifyProvider,
+    verifyProviderUser,
     providerCatalog,
     renewalIdentity,
     configuredClientId,
@@ -22,7 +23,7 @@ import type { Doc } from "./_generated/dataModel.js"
 import { memberFeatures, privateDataRole, rolePickerEnabled } from "./memberAccess.ts"
 import { writeGeneral } from "./generalSettings.ts"
 import { clearSessionPresence } from "./dashboardPresence.ts"
-import { fail, failedWith } from "./validation.ts"
+import { fail, failedWith, isId } from "./validation.ts"
 import { constantTimeEqual } from "./serviceKey.ts"
 
 const ADMISSION_MS = 300000
@@ -172,20 +173,32 @@ export async function verifiedDashboardIdentity(
         sessionToken,
     })
     const stored = await unsealProviderSession(ctx, session, accessToken, legacy)
-    const identity = await verifyProvider(stored.accessToken)
+    const identity = await verifyProviderUser(stored.accessToken)
     if (identity.user.id !== stored.userId) fail(403, "Identity changed")
     return { userId: stored.userId, sessionId: stored._id }
 }
-// The stored session and what the provider says about its user now. A user who no longer manages the server loses the session
+// The stored session and what the provider says about its user now. A user whose identity changed loses the session,
+// while losing Manage community on one server updates the session's server list without revoking other servers
 export async function verifiedManager(
     ctx: ActionCtx,
     sessionToken: string,
     serverId: string,
 ): Promise<{ stored: Doc<"dashboardSessions"> & { accessToken: string }; identity: ProviderIdentity }> {
     const stored = await readProviderSession(ctx, sessionToken)
+    const scope = configuredServerScope()
+    if (!isId(serverId) || (scope.mode === "single" && serverId !== scope.serverIds[0]))
+        fail(403, "Manage community permission required")
     const identity = await verifyProvider(stored.accessToken)
-    if (identity.user.id !== stored.userId || !identity.servers.some((server) => server.id === serverId)) {
+    if (identity.user.id !== stored.userId) {
         await ctx.runMutation(internal.dashboard.revoke, { sessionToken })
+        fail(403, "Manage community permission required")
+    }
+    if (!identity.servers.some((server) => server.id === serverId)) {
+        await ctx.runMutation(internal.dashboard.renew, {
+            sessionToken,
+            user: identity.user,
+            servers: identity.servers,
+        })
         fail(403, "Manage community permission required")
     }
     return { stored, identity }
@@ -249,9 +262,23 @@ export async function dashboardSession(ctx: QueryCtx | MutationCtx, token: strin
     const found = await storedSession(ctx, token)
     if (found.expiresAt <= Date.now()) fail(401, "Sign in again")
     // The session snapshot proves management, and the installation is rechecked on every request
-    if (serverId && (!found.servers.some((server) => server.id === serverId) || !(await isServed(ctx, serverId))))
-        fail(403, "Manage community permission required")
+    if (serverId !== undefined) {
+        if (!found.servers.some((server) => server.id === serverId)) fail(403, "Manage community permission required")
+        if (!(await isServed(ctx, serverId))) fail(403, "NeonFlux is no longer installed on this server")
+    }
     return found
+}
+/** Renews the session from a verified Fluxer identity and distinguishes missing management permission from uninstalled servers */
+export async function renewedDashboardSession(
+    ctx: MutationCtx,
+    token: string,
+    serverId: string,
+    identity: { user: { id: string; name: string }; servers: Server[] },
+) {
+    const { servers } = await renewSession(ctx, { sessionToken: token, ...identity })
+    if (!identity.servers.some((server) => server.id === serverId)) fail(403, "Manage community permission required")
+    if (!servers.some((server) => server.id === serverId)) fail(403, "NeonFlux is no longer installed on this server")
+    return dashboardSession(ctx, token, serverId)
 }
 const sessionServer = (found: Doc<"dashboardSessions">, serverId: string) =>
     found.servers.some((server) => server.id === serverId) ||
@@ -570,7 +597,8 @@ export const refresh = action({
                 expiresAt,
             }
         } catch (error) {
-            if (failedWith(error, 403)) await ctx.runMutation(internal.dashboard.revoke, { sessionToken })
+            if (failedWith(error, 401) || failedWith(error, 403))
+                await ctx.runMutation(internal.dashboard.revoke, { sessionToken })
             throw error
         }
     },
@@ -665,7 +693,8 @@ export const catalog = action({
             user: identity.user,
             servers: identity.servers,
         })
-        if (!servers.some((server) => server.id === input.serverId)) fail(403, "Manage community permission required")
+        if (!servers.some((server) => server.id === input.serverId))
+            fail(403, "NeonFlux is no longer installed on this server")
         return providerCatalog(identity.api, stored.accessToken, input.serverId)
     },
 })
@@ -682,8 +711,7 @@ const saveArgs = {
 export const apply = internalMutation({
     args: { ...saveArgs, identity: renewalIdentity },
     handler: async (ctx, { identity, ...args }): Promise<DashboardSaveResult> => {
-        await renewSession(ctx, { sessionToken: args.sessionToken, ...identity })
-        const stored = await dashboardSession(ctx, args.sessionToken, args.serverId)
+        const stored = await renewedDashboardSession(ctx, args.sessionToken, args.serverId, identity)
         if (!Number.isSafeInteger(args.expectedRevision) || args.expectedRevision < 0)
             fail(400, "Invalid settings revision")
         const result = await writeGeneral(

@@ -842,3 +842,85 @@ test("A menu role the backend refuses as ineligible is explained as a role choic
         "Choose a role below the NeonFlux role and your own highest role, with only ordinary member permissions and not a staff role",
     )
 })
+
+test("rolepicker help, status and enable replies include the direct website link in single and multi mode when websiteUrl is set", async () => {
+    const websiteUrl = "https://dashboard.synthetic.invalid"
+    for (const multi of [false, true]) {
+        const f = createFixtures(),
+            serverId = f.ids.guild,
+            pickerLink = multi ? `${websiteUrl}/servers/${serverId}/rolepicker` : `${websiteUrl}/rolepicker`
+        const state: RolePickerState = {
+            revision: 1,
+            settings: { enabled: true, menus: [] },
+            access: { allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUserIds: [] },
+        }
+        const rolePicker = {
+            settings: () => Effect.succeed(state),
+            manage: () => Effect.succeed(state),
+        } as unknown as RolePickerStore
+        const client = fakeClient((call) => {
+            if (call.path === "/service/scope") return { mode: "multi" }
+            if (call.path === "/service/installations/list") return { serverIds: [serverId], nextCursor: null }
+            if (call.path === "/moderation/gate")
+                return {
+                    allowed: true,
+                    defcon: 3,
+                    messageProtectionEnabled: false,
+                    joinProtectionEnabled: false,
+                    botMessageProtectionEnabled: false,
+                }
+            if (call.path === "/afk/observe") return { cleared: false, statuses: [] }
+            if (call.path === "/rolepicker/settings" || call.path === "/rolepicker/manage") return state
+            return Response.json({ error: "Backend unavailable" }, { status: 503 })
+        }, quietSignal)
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot(
+                        multi
+                            ? createBotOptions({
+                                  token,
+                                  scope: parseServerScope({ NEONFLUX_SERVER_MODE: "multi" }),
+                                  websiteUrl,
+                                  backend: {
+                                      url: "https://synthetic.invalid",
+                                      secret: Redacted.make("synthetic-secret"),
+                                      client,
+                                  },
+                              })
+                            : createBotOptions({ token, serverId, websiteUrl }, { rolePicker }),
+                    )
+                    const p = platform(bot, { actorOwner: true })
+                    if (multi)
+                        bot.rest.respond("GET /users/@me/guilds", (request) => ({
+                            body: request.query.after ? [] : [bot.fixtures.guild({ id: serverId })],
+                        }))
+                    yield* bot.ready()
+                    yield* bot.idle()
+                    const send = (content: string) =>
+                        bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content })).pipe(Effect.andThen(bot.idle()))
+                    yield* send("!rolepicker help")
+                    yield* send("!rolepicker status")
+                    yield* send("!rolepicker on")
+                    const bodies = p.replies.requests().map(
+                        (row) =>
+                            row.body as {
+                                content?: string
+                                embeds?: { fields?: { name: string; value: string }[] }[]
+                            },
+                    )
+                    assert.ok(bodies[0]!.content!.includes(`Members choose roles on the website: ${pickerLink}`))
+                    assert.equal(
+                        bodies[1]!.embeds![0]!.fields![0]!.value,
+                        `On. Members choose roles from these menus on the website: ${pickerLink}`,
+                    )
+                    assert.equal(
+                        bodies[2]!.content,
+                        `Role picker on. Members choose roles on the website: ${pickerLink}`,
+                    )
+                    assert.equal(bot.failures().length, 0)
+                }),
+            ),
+        )
+    }
+})

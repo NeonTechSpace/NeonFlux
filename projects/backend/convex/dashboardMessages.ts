@@ -16,7 +16,7 @@ import {
     type DashboardPublishingReserveResult,
 } from "@neonflux/contracts/dashboard"
 import { recordAudit } from "./auditLog.ts"
-import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./dashboard.ts"
+import { liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { publishingContent } from "./publishingDomain.ts"
 import { reservePublishing, publicAttempt, age } from "./publishing.ts"
@@ -56,8 +56,7 @@ export const queue = action({
 export const enqueue = internalMutation({
     args: { ...args, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<{ jobId: string }> => {
-        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
-        const session = await dashboardSession(ctx, input.sessionToken, input.serverId),
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity),
             content = publishingContent(input.content, true),
             channelId = requireId(input.channelId)
         if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))

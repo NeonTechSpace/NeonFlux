@@ -171,6 +171,27 @@ export function CommandPalette({
 
     if (!open) return null
 
+    const hasSections = Boolean(currentServerId && currentSection !== undefined)
+    const hasServers = multi && (servers.length > 0 || memberServers.length > 0)
+    const searchLabel =
+        hasSections && hasServers
+            ? "Jump to a section or server"
+            : hasSections
+              ? "Jump to a section"
+              : "Jump to a server"
+    const resultsLabel =
+        hasSections && hasServers
+            ? "Matching sections and servers"
+            : hasSections
+              ? "Matching sections"
+              : "Matching servers"
+    const emptyLabel =
+        hasSections && hasServers
+            ? "No matching sections or servers"
+            : hasSections
+              ? "No matching sections"
+              : "No matching servers"
+
     const sectionMatches = matches.filter((item) => item.kind === "section")
     const serverMatches = matches.filter((item) => item.kind === "server")
     const ordered = [...sectionMatches, ...serverMatches]
@@ -297,26 +318,26 @@ export function CommandPalette({
                     <input
                         ref={inputRef}
                         type="search"
-                        aria-label="Jump to a section or server"
+                        aria-label={searchLabel}
                         aria-controls={listId}
                         aria-activedescendant={activeOptionId}
                         autoComplete="off"
                         value={query}
-                        placeholder="Jump to a section or server…"
+                        placeholder={`${searchLabel}…`}
                         onChange={(event) => setQuery(event.target.value)}
                     />
                     <button type="button" className="secondary palette-close" onClick={onClose}>
                         Esc
                     </button>
                 </div>
-                <div id={listId} className="palette-results" role="listbox" aria-label="Matching sections and servers">
+                <div id={listId} className="palette-results" role="listbox" aria-label={resultsLabel}>
                     {ordered.length ? (
                         <>
                             {renderGroup("Sections", sectionMatches, 0)}
                             {renderGroup("Servers", serverMatches, sectionMatches.length)}
                         </>
                     ) : (
-                        <p className="palette-empty muted">No matching sections or servers</p>
+                        <p className="palette-empty muted">{emptyLabel}</p>
                     )}
                 </div>
                 <div className="palette-footer" aria-hidden="true">

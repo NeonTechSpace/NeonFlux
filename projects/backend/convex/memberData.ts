@@ -779,7 +779,16 @@ export async function memberDataServers(
     ctx: QueryCtx,
     userId: string,
     cursor: MemberDataServerCursor | null,
+    scopedServerId?: string,
 ): Promise<MemberDataServerPage> {
+    if (scopedServerId !== undefined) {
+        for (let table = cursor?.table ?? 0; table < MEMBER_DATA.length; table++) {
+            if (table === cursor?.table && cursor.after !== null && scopedServerId <= cursor.after) continue
+            const [row] = await serverRows(ctx, MEMBER_DATA[table]!, userId, scopedServerId, 0, 1)
+            if (row) return { serverIds: [scopedServerId], cursor: null }
+        }
+        return { serverIds: [], cursor: null }
+    }
     const serverIds = new Set<string>()
     let reads = 0
     const page = (next: MemberDataServerCursor | null) => ({

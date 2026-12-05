@@ -19,6 +19,7 @@ import { metadataLogContent, metadataMessageLink } from "@neonflux/contracts/met
 import assert from "node:assert/strict"
 import test from "node:test"
 
+import { parseServerScope } from "@neonflux/contracts/service"
 import { links, Permissions, type Message } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Deferred, Effect, Exit, Fiber, Redacted } from "effect"
@@ -55,7 +56,7 @@ import { createMetadataGatewayAdmission } from "../src/metadata-log-events.ts"
 import { messageRevisionsOf } from "../src/message-revisions.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
-import { mockBackend, prefixStore } from "./backend-fake.ts"
+import { fakeClient, mockBackend, prefixStore, quietSignal } from "./backend-fake.ts"
 
 const now = Date.parse("2026-10-04T20:00:00Z"),
     f = createFixtures()
@@ -742,8 +743,10 @@ test("private reports use fresh DM and Owner/Admin checks without metadata self-
                 yield* bot.ready()
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!logs events list" }))
                 const reply = yield* p.replies.next()
+                const confirm = yield* p.replies.next()
                 yield* bot.idle()
                 assert.equal(reply.path, `/channels/${p.dmId}/messages`)
+                assert.equal((confirm.body as { content: string }).content, "Details sent by DM")
                 assert.deepEqual((reply.body as { embeds: unknown[] }).embeds, [
                     { color: 0x5560e6, title: "Metadata events", description: "No events recorded yet" },
                 ])
@@ -767,7 +770,7 @@ test("private reports use fresh DM and Owner/Admin checks without metadata self-
                 )
                 yield* bot.idle()
                 assert.equal(reads.length, 1)
-                assert.equal(p.replies.requests().length, 1)
+                assert.equal(p.replies.requests().length, 2)
                 assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
@@ -988,6 +991,10 @@ test("private report continuations page with next and print the fixed ! the DM a
                             ),
                         )
                         const response = yield* p.replies.next()
+                        if (!dm) {
+                            const confirm = yield* p.replies.next()
+                            assert.equal((confirm.body as { content: string }).content, "Details sent by DM")
+                        }
                         yield* bot.idle()
                         assert.equal(response.path, `/channels/${p.dmId}/messages`)
                         return response.body as { content?: string; embeds?: { fields?: unknown[] }[] }
@@ -1307,6 +1314,7 @@ test("gateway admission pauses for a minute after the backend answers that logs 
                 assert.equal(admissions.length, 2)
                 // Reading logs changes nothing, so the pause holds
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!logs events list" }))
+                yield* p.replies.next()
                 yield* p.replies.next()
                 yield* bot.idle()
                 yield* role()
@@ -1783,10 +1791,15 @@ function reportBot(
                 )
                 yield* bot.emit("MESSAGE_CREATE", message)
                 const response = yield* p.replies.next()
-                yield* bot.idle()
                 const here = !dm && /^!logs (metadata (status|categories|overrides)|counters)/.test(content)
+                if (!here && !dm) {
+                    const confirm = yield* p.replies.next()
+                    assert.equal(confirm.path, `/channels/${message.channel_id}/messages`)
+                    assert.equal((confirm.body as { content: string }).content, "Details sent by DM")
+                }
+                yield* bot.idle()
                 assert.equal(response.path, `/channels/${here ? message.channel_id : p.dmId}/messages`)
-                assert.equal(p.replies.requests().length, before + 1, "One message")
+                assert.equal(p.replies.requests().length, before + (!here && !dm ? 2 : 1))
                 return response.body as Body
             })
         return { bot, send }
@@ -3884,6 +3897,137 @@ test("bot.ts routes wire STAGE_INSTANCE_CREATE, UPDATE and DELETE dispatches int
                         ],
                     ],
                 )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("in-channel metadata reports omit server stamp and --server, DM overrides note server channel, and failures reply cleanly", async () => {
+    const settings: MetadataLogsSettings = {
+        enabled: true,
+        revision: 1,
+        configRevision: 1,
+        routes: metadataLogCategories.map((category) => ({
+            category,
+            revision: 1,
+            enabled: false,
+        })),
+        eventRoutes: [{ eventType: "member-remove", revision: 1, enabled: false }],
+        allChannels: false,
+        webhookPosts: false,
+        messageChannelIds: [],
+        excludedChannelIds: [],
+        retained: 1,
+        capacity: 10000,
+        retentionMs: 2592000000,
+        suppressed: 0,
+    }
+    const counters: MetadataLogsCounters = {
+        activeTicketSlots: 0,
+        retainedModerationCases: 0,
+        retainedMetadataRecords: 1,
+        categories: {
+            membership: 1,
+            resources: 0,
+            messages: 0,
+            audit: 0,
+            settings: 0,
+            operations: 0,
+            security: 0,
+            moderation: 0,
+            voice: 0,
+        },
+        queued: 0,
+        reserved: 0,
+        failed: 1,
+        uncertain: 0,
+        suppressed: 0,
+        definitions: {
+            tickets: "Active slots including reserved and recovery work",
+            moderation: "Retained manual, event and critical cases",
+            metadata: "Retained admitted records, not unique causal actions",
+            deliveries: "Current delivery states, independent of event admission",
+        },
+    }
+    const client = fakeClient((call) => {
+        if (call.path === "/service/scope") return { mode: "multi" }
+        if (call.path === "/service/installations/list") return { serverIds: [f.ids.guild], nextCursor: null }
+        if (call.path === "/moderation/gate")
+            return {
+                allowed: true,
+                defcon: 3,
+                messageProtectionEnabled: false,
+                joinProtectionEnabled: false,
+                botMessageProtectionEnabled: false,
+            }
+        if (call.path === "/afk/observe") return { cleared: false, statuses: [] }
+        if (call.path === "/general/get")
+            return {
+                prefix: "?",
+                replyStyle: "embed",
+                revision: 1,
+                nickname: { nickname: null, revision: 0, result: null },
+            }
+        if (call.path === "/metadata-logs/query") {
+            const op = (call.body as { operation: MetadataLogsQueryOperation }).operation
+            return op.type === "counters" ? { type: "counters", counters } : { type: "settings", settings }
+        }
+        return Response.json({ error: "Backend unavailable" }, { status: 503 })
+    }, quietSignal)
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot(
+                    createBotOptions({
+                        token,
+                        scope: parseServerScope({ NEONFLUX_SERVER_MODE: "multi" }),
+                        backend: {
+                            url: "https://synthetic.invalid",
+                            secret: Redacted.make("synthetic-secret"),
+                            client,
+                        },
+                    }),
+                )
+                const p = platform(bot)
+                bot.rest.respond("GET /users/@me/guilds", (request) => ({
+                    body: request.query.after ? [] : [bot.fixtures.guild({ id: bot.fixtures.ids.guild })],
+                }))
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: bot.fixtures.user({ bot: false, system: false }) })
+                yield* bot.ready()
+                yield* bot.idle()
+                // In-channel multi-mode report uses server prefix, omits --server and omits server footer stamp
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "?logs counters" }))
+                const inChannel = yield* p.replies.next()
+                yield* bot.idle()
+                assert.equal(inChannel.path, `/channels/${f.ids.channel}/messages`)
+                const embed = (inChannel.body as { embeds: { description?: string; footer?: { text: string } }[] })
+                    .embeds[0]!
+                assert.equal(embed.description, "`?logs metadata status` names log channels NeonFlux cannot post in")
+                assert.equal(embed.footer, undefined)
+                // DM overrides report notes metadata inherit runs in a server channel, with server prefix and no --server
+                yield* bot.emit(
+                    "MESSAGE_CREATE",
+                    bot.fixtures.message({
+                        guild_id: undefined,
+                        channel_id: p.dmId,
+                        content: `!logs --server ${f.ids.guild} metadata overrides`,
+                    }),
+                )
+                const dmOverrides = yield* p.replies.next()
+                yield* bot.idle()
+                assert.equal(dmOverrides.path, `/channels/${p.dmId}/messages`)
+                const dmDesc = (dmOverrides.body as { embeds: { description?: string }[] }).embeds[0]!.description!
+                assert.match(dmDesc, /Send `\?logs metadata inherit <event>` in a server channel to remove one/)
+                assert.doesNotMatch(dmDesc, /--server/)
+                // DM open failure replies in-channel cleanly instead of throwing
+                bot.rest.respond("POST /users/@me/channels", { status: 403, body: { message: "DMs closed" } })
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "?logs events list" }))
+                const dmErr = yield* p.replies.next()
+                yield* bot.idle()
+                assert.equal(dmErr.path, `/channels/${f.ids.channel}/messages`)
+                assert.match((dmErr.body as { content: string }).content, /Allow direct messages from this server/)
                 assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),

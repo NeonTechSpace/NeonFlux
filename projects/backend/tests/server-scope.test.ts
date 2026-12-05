@@ -219,15 +219,26 @@ test("Installation listing pages through active servers only", async () => {
     assert.equal(listed.length, 501)
 })
 
-test("Single mode rejects installation routes", async () => {
+test("Single mode allows one-time join for its configured server and rejects foreign joins, list and leave", async () => {
     configureServer("10")
     const t = backend()
-    for (const operation of ["list", "join", "leave"] as const) {
+    for (const operation of ["list", "leave"] as const) {
         const response = await installation(t, operation, { serverId: "10" })
         assert.equal(response.status, 404)
         assert.deepEqual(await response.json(), { error: "Server installations require multi mode" })
     }
+    assert.equal((await installation(t, "join", { serverId: "01" })).status, 400)
+    const foreign = await installation(t, "join", { serverId: "20" })
+    assert.equal(foreign.status, 403)
+    assert.deepEqual(await foreign.json(), { error: "Server not allowed", code: "NEONFLUX_SCOPE_DENIED" })
     assert.deepEqual(await t.run((ctx) => ctx.db.query("serverInstallations").collect()), [])
+
+    const first = await installation(t, "join", { serverId: "10" })
+    assert.equal(first.status, 200)
+    assert.deepEqual(await first.json(), { serverId: "10", active: true, welcome: true })
+    const restart = await installation(t, "join", { serverId: "10" })
+    assert.equal(restart.status, 200)
+    assert.deepEqual(await restart.json(), { serverId: "10", active: true })
 })
 
 const everyModule = Object.fromEntries([

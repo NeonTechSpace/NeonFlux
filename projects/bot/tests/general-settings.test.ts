@@ -175,3 +175,36 @@ test("explicitly undefined store overrides keep the configured backend adapters"
         ),
     )
 })
+
+test("prefix command replies cleanly when the general settings backend fails", async () => {
+    const fixtures = createFixtures()
+    const general: GeneralSettingsStore = {
+        get: () => Effect.fail(new BackendRequestError({ status: 503 })),
+        set: () => Effect.fail(new BackendRequestError({ status: 503 })),
+        nickname: () => Effect.die("unused"),
+        setNickname: () => Effect.die("unused"),
+        recordNickname: () => Effect.die("unused"),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token: Redacted.make("synthetic-prefix-token"), serverId: fixtures.ids.guild },
+                        { general },
+                    ),
+                )
+                const replies = bot.rest.respond("POST /channels/:id/messages", { body: bot.fixtures.message() })
+                yield* bot.ready()
+                yield* bot
+                    .emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!prefix" }))
+                    .pipe(Effect.andThen(bot.idle()))
+                assert.deepEqual(
+                    replies.requests().map((row) => (row.body as { content: string }).content),
+                    ["The prefix setting is unavailable right now. Try again shortly"],
+                )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})

@@ -10,15 +10,24 @@ These steps cover both container deployments using the GHCR images (`ghcr.io/neo
 Update the backend before the bot. When the two do not match, the bot can stop at startup and say to deploy both from the same version
 
 1. Get the new code
-2. From `projects/`, install and publish the backend:
+2. From `projects/`, install and publish the backend (`deploy:dev` for a development deployment key, or `deploy:prod` for a production or staging deployment key):
 
     ```sh
     pnpm install --frozen-lockfile
     pnpm run deploy:dev
+    # Or, with a production or staging deployment key:
+    pnpm run deploy:prod
     ```
 
-3. Stop the bot and the website, then build them with `pnpm run build`
-4. Start the bot with `pnpm run start`, and the website with `pnpm --filter @neonflux/web run start`. Each keeps running, so give each its own terminal or process
+3. For Docker Compose deployments using the GHCR images, pull the new images and restart from `projects/`:
+
+    ```sh
+    docker compose pull && docker compose up -d
+    ```
+
+    Include `--profile dashboard` when running the dashboard container as well
+
+4. For source-checkout deployments, stop the bot and the website, build them with `pnpm run build`, then start the bot with `pnpm run start` and the website with `pnpm --filter @neonflux/web run start`. Each keeps running, so give each its own terminal or process
 
 ## Logs worth watching
 

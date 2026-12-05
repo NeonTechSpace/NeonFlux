@@ -5,7 +5,7 @@ import type { TicketActionGrant, TicketActor, TicketChannelSnapshot, TicketConte
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { cleanupTickets, scheduleTicketPurges } from "../convex/ticketLifecycle.ts"
-import { scopedTest } from "./test-env.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 // SendMessages, CreatePublicThreads, CreatePrivateThreads and SendMessagesInThreads
 const TICKET_CLOSE_PERMISSIONS = 2048n | (1n << 35n) | (1n << 36n) | (1n << 38n)
 
@@ -654,6 +654,43 @@ test("Open intake lookup binds no server and lists only the member's live drafts
     assert.deepEqual(await open(), [])
     await status(await f.http("/service/ticket-intakes", { userId: "20" }, false), 401)
     await status(await f.http("/service/ticket-intakes", { userId: "synthetic" }), 400)
+})
+
+test("Open intake lookup scopes single mode before capping at 10 and omits removed multi-mode servers", async (test) => {
+    const f = fixture(test),
+        c = await f.configure()
+    const open = async () => read(await f.http("/service/ticket-intakes", { userId: "20" }))
+    const d = await f.draft(c)
+    // Seed 12 foreign-server drafts expiring sooner than server 1's draft so an unfiltered take(10) would hide server 1
+    await f.t.run(async (ctx) => {
+        const { _id, _creationTime, ...row } = (await ctx.db.query("ticketIntakes").first())!
+        for (let index = 0; index < 12; index++)
+            await ctx.db.insert("ticketIntakes", {
+                ...row,
+                serverId: String(200 + index),
+                intakeNo: 100 + index,
+                expiresAt: row.expiresAt - 10000 + index,
+            })
+    })
+    assert.deepEqual(await open(), [{ serverId: "1", intakeNo: d.intakeNo }])
+
+    // In multi mode, only active installed servers appear while removed and uninstalled servers stay out
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    await f.t.run(async (ctx) => {
+        const now = Date.now()
+        await ctx.db.insert("serverInstallations", { serverId: "1", status: "active", joinedAt: now })
+        await ctx.db.insert("serverInstallations", {
+            serverId: "200",
+            status: "removed",
+            joinedAt: now,
+            removedAt: now,
+        })
+        await ctx.db.insert("serverInstallations", { serverId: "201", status: "active", joinedAt: now })
+    })
+    assert.deepEqual(await open(), [
+        { serverId: "201", intakeNo: 101 },
+        { serverId: "1", intakeNo: d.intakeNo },
+    ])
 })
 
 test("One-time claim and no-dispatch failure preserve both controlled race orderings", async (test) => {

@@ -49,6 +49,10 @@ test("!mydata parses listing with next, one server and delete by list number or 
     ]) {
         assert.ok("error" in parseMemberDataCommand(content), content)
     }
+    for (const content of ["!mydata --server 123456789012345678", "!mydata export --server 123"]) {
+        const parsed = parseMemberDataCommand(content)
+        assert.ok("error" in parsed && parsed.error.includes("without --server"), content)
+    }
 })
 
 function memberDataStore(

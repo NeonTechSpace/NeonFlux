@@ -4,6 +4,7 @@ import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
+import { BackendRequestError } from "../src/backend-http.ts"
 import { createBotOptions } from "../src/bot.ts"
 import { serverReplyStyle, type GeneralSettingsStore, type ReplyStyle } from "../src/general-settings.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -85,4 +86,31 @@ test("members without Manage community can read the reply style but not change i
         "The general settings changed while this command ran. Check the current reply style and try again",
     ])
     assert.equal(raced.style, "embed")
+})
+
+test("replies command answers cleanly when the general settings backend fails", async () => {
+    const general: GeneralSettingsStore = {
+        get: () => Effect.fail(new BackendRequestError({ status: 503 })),
+        set: () => Effect.fail(new BackendRequestError({ status: 503 })),
+        nickname: () => Effect.die("unused"),
+        setNickname: () => Effect.die("unused"),
+        recordNickname: () => Effect.die("unused"),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild }, { general })),
+                    p = platform(bot, { actorOwner: true })
+                yield* bot.ready()
+                yield* bot
+                    .emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!replies" }))
+                    .pipe(Effect.andThen(bot.idle()))
+                assert.deepEqual(
+                    p.replies.requests().map((row) => (row.body as { content: string }).content),
+                    ["The reply style setting is unavailable right now. Try again shortly"],
+                )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
 })

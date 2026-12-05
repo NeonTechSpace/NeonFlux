@@ -24,13 +24,14 @@ In multi mode the dashboard shows the same link as **Add NeonFlux to a server**
 cp bot/.env.example bot/.env
 ```
 
-| Variable                  | Value                                                                                                          |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `FLUXER_BOT_TOKEN`        | The private bot token                                                                                          |
-| `CONVEX_URL`              | The deployment URL, such as `https://example-deployment.convex.cloud`                                          |
-| `NEONFLUX_BOT_API_SECRET` | The same text as in the Convex deployment                                                                      |
-| `NEONFLUX_CUSTOM_STATUS`  | Optional presence text of at most 128 characters. It shows at DEFCON 3 in single mode and always in multi mode |
-| `NEONFLUX_BACKUP_KEY`     | Optional, see [the backup key](./optional-services.md#backup-key)                                              |
+| Variable                      | Value                                                                                                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FLUXER_BOT_TOKEN`            | The private bot token                                                                                                                          |
+| `CONVEX_URL`                  | The deployment URL, such as `https://example-deployment.convex.cloud`                                                                          |
+| `NEONFLUX_BOT_API_SECRET`     | The same text as in the Convex deployment                                                                                                      |
+| `NEONFLUX_CUSTOM_STATUS`      | Optional presence text of at most 128 characters. It shows at DEFCON 3 in single mode and always in multi mode                                 |
+| `NEONFLUX_BACKUP_KEY`         | Optional, see [the backup key](./optional-services.md#backup-key)                                                                              |
+| `NEONFLUX_CACHE_SNAPSHOT_DIR` | Optional local directory for warm structural cache snapshots (guilds, channels and roles only, never members, users, messages or voice states) |
 
 - Do not set `NEONFLUX_SERVER_ID`, `NEONFLUX_SERVER_MODE` or `NEONFLUX_WEBSITE_URL` here. They belong in the Convex deployment
 - Real environment variables take precedence over this file

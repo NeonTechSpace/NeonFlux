@@ -25,7 +25,7 @@ knock.addEventListener("click", () => {
     clearTimeout(clearHit)
     knock.classList.remove("hit")
     reply.classList.remove("pop")
-    void knock.offsetWidth
+    knock.getBoundingClientRect()
     knock.classList.add("hit")
     reply.classList.add("pop")
     clearHit = setTimeout(() => {

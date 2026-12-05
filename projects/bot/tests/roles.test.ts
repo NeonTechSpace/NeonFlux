@@ -1496,7 +1496,7 @@ test("!autorole withdraw counts removed roles apart from roles already gone or k
                 yield* emit(bot, `!autorole withdraw <@${p.targetId}>`)
                 assert.equal(
                     replies().at(-1)!.content,
-                    `Stopped at <@&${unconfirmed!.id}>, whose last change for <@${p.targetId}> is not confirmed yet. Check it with \`!autorole reconcile <@${p.targetId}>\`, then withdraw again. Removed 1 role and released 1 autorole claim so far`,
+                    `Stopped at <@&${unconfirmed!.id}>, whose last change for <@${p.targetId}> is not confirmed yet. Check it with \`!autorole reconcile ${p.targetId}\`, then withdraw again. Removed 1 role and released 1 autorole claim so far`,
                 )
                 assert.deepEqual(new Set(p.roleIds), new Set([p.targetRole.id, shared!.id, unconfirmed!.id, after!.id]))
                 assert.equal(bot.failures().length, 0, JSON.stringify(bot.failures()))
@@ -2771,7 +2771,7 @@ test("member reconciliation continues with next from the remembered cursor and n
                     color: 0x5560e6,
                     title: "Role check",
                     description: `<@&${p.role.id}>: Settled, not confirmed as given by NeonFlux`,
-                    fields: [...checked, { name: "Next", value: `\`!roles reconcile colors <@${p.targetId}> next\`` }],
+                    fields: [...checked, { name: "Next", value: `\`!roles reconcile colors ${p.targetId} next\`` }],
                     footer: { text: "NeonFlux removes a role only when it confirmed that it gave it" },
                 })
                 yield* emit(bot, `!roles reconcile colors <@${p.targetId}> next`)
@@ -2779,7 +2779,7 @@ test("member reconciliation continues with next from the remembered cursor and n
                 yield* emit(bot, `!roles reconcile colors <@${p.targetId}> next`)
                 assert.equal(
                     replies().at(-1)!.content,
-                    `There is no next page to show. Send !roles reconcile colors <@${p.targetId}> to start the list again`,
+                    `There is no next page to show. Send !roles reconcile colors ${p.targetId} to start the list again`,
                 )
                 const requests = remote.calls
                     .filter((c) => c.method === "query")
@@ -4475,7 +4475,10 @@ test("verify advanced toggles web verification and roles status reports it", asy
             Effect.gen(function* () {
                 const f = createFixtures()
                 const bot = yield* createTestBot(
-                    createBotOptions({ token, serverId: f.ids.guild }, { roles: remote.store }),
+                    createBotOptions(
+                        { token, serverId: f.ids.guild, websiteUrl: "https://dashboard.synthetic.invalid" },
+                        { roles: remote.store },
+                    ),
                 )
                 const p = nativeRoles(bot)
                 yield* bot.ready()
@@ -4496,6 +4499,35 @@ test("verify advanced toggles web verification and roles status reports it", asy
                 )
                 yield* emit(bot, "!verify advanced off")
                 assert.equal(replies().at(-1)!.content, "Advanced verification off")
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("verify advanced on requires NEONFLUX_WEBSITE_URL and !verify reports missing web verification when enabled without it", async () => {
+    const remote = rolesBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const f = createFixtures()
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { roles: remote.store }),
+                )
+                const p = nativeRoles(bot)
+                yield* bot.ready()
+                const replies = () => p.send.requests().map((r) => r.body as Body)
+                yield* emit(bot, "!verify advanced on")
+                assert.match(replies().at(-1)!.content!, /NEONFLUX_WEBSITE_URL/)
+                assert.equal(remote.calls.filter((c) => c.method === "manage").length, 0)
+                // Turning advanced verification off stays allowed without a website URL
+                yield* emit(bot, "!verify advanced off")
+                assert.equal(replies().at(-1)!.content, "Advanced verification off")
+                // When advanced verification is on in backend settings without a verification store, !verify explains clearly
+                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
+                yield* emit(bot, "!verify")
+                assert.equal(replies().at(-1)!.content, "Web verification is not set up on this deployment")
                 assert.equal(bot.failures().length, 0)
             }),
         ),

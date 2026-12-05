@@ -13,12 +13,13 @@ for (const [name, value] of Object.entries({
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
 // The query library decides once at load whether it runs in a browser, so it loads after the window exists
-const { render, cleanup, act } = await import("@testing-library/react")
+const { render, fireEvent, cleanup, act } = await import("@testing-library/react")
 const { focusManager, notifyManager, defaultScheduler } = await import("@tanstack/react-query")
 const { SessionProvider, SignIn, useSession } = await import("../src/session.tsx")
 const { Dashboard } = await import("../src/dashboard.tsx")
 afterEach(() => {
     cleanup()
+    window.history.replaceState(null, "", "/")
     focusManager.setFocused(undefined)
     notifyManager.setScheduler(defaultScheduler)
 })
@@ -127,4 +128,172 @@ test("SignIn discloses the strictly necessary OAuth session cookie lifetime and 
     assert.match(text, /30-day idle/)
     assert.match(text, /90-day maximum/)
     assert.match(text, /!mydata/)
+})
+
+test("SignIn validates authError and ignores empty or unknown values", () => {
+    window.history.replaceState(null, "", "/?authError=")
+    let ui = render(createElement(SignIn, { returnTo: "/" }))
+    assert.equal(ui.queryByRole("alert"), null)
+    cleanup()
+
+    window.history.replaceState(null, "", "/?authError=garbage")
+    ui = render(createElement(SignIn, { returnTo: "/" }))
+    assert.equal(ui.queryByRole("alert"), null)
+    cleanup()
+
+    window.history.replaceState(null, "", "/?authError=configuration")
+    ui = render(createElement(SignIn, { returnTo: "/" }))
+    assert.match(ui.getByRole("alert").textContent ?? "", /not set up correctly/)
+    cleanup()
+
+    // Explicit authError={null} suppresses window.location.search fallback
+    ui = render(createElement(SignIn, { returnTo: "/", authError: null }))
+    assert.equal(ui.queryByRole("alert"), null)
+    cleanup()
+
+    ui = render(createElement(SignIn, { returnTo: "/", authError: "denied" }))
+    assert.match(ui.getByRole("alert").textContent ?? "", /Sign-in did not complete/)
+})
+
+test("Dashboard clears stale authError with replace once signed in so it never reappears on later expiry", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    const active = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        user: { id: "1", name: "Synthetic manager" },
+        mode: "single",
+        servers: [{ id: "2", name: "Synthetic Alpha", icon: null }],
+    } satisfies WebSession
+    const fakeClient = {
+        connectionState: () => ({ isWebSocketConnected: true }),
+        subscribeToConnectionState: () => () => {},
+        close: async () => {},
+        action: async () => ({ serverId: "2", channels: [], roles: [] }),
+        mutation: async () => null,
+        watchQuery: () => ({ localQueryResult: () => undefined, onUpdate: () => () => {} }),
+    }
+    const clientFactory = () => fakeClient as never
+    const responses = [Response.json(active), Response.json({ user: null }, { status: 401 })]
+    let calls = 0
+    context.mock.method(globalThis, "fetch", async () => responses[calls++]!)
+    const moves: Array<{ location: unknown; options: unknown }> = []
+    const recordMove = (location: unknown, options: unknown) => {
+        moves.push({ location, options })
+    }
+    let ui = render(
+        createElement(Dashboard, {
+            clientFactory,
+            location: { section: "logs" },
+            authError: "unavailable",
+            navigate: recordMove,
+        }),
+    )
+    await until(() => ui.container.textContent?.includes("Synthetic manager") ?? false)
+    assert.deepEqual([...moves], [{ location: { section: "logs" }, options: { replace: true } }])
+    ui.rerender(
+        createElement(Dashboard, {
+            clientFactory,
+            location: { section: "logs" },
+            authError: undefined,
+            navigate: recordMove,
+        }),
+    )
+    context.mock.timers.tick(3 * 60 * 1000)
+    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    assert.equal(ui.queryByRole("alert"), null)
+    cleanup()
+
+    // Standalone Dashboard without router also strips ?authError= via history.replaceState
+    window.history.replaceState(null, "", "/?authError=denied")
+    calls = 0
+    const standaloneResponses = [Response.json(active), Response.json({ user: null }, { status: 401 })]
+    context.mock.method(globalThis, "fetch", async () => standaloneResponses[calls++]!)
+    ui = render(createElement(Dashboard, { clientFactory }))
+    await until(() => ui.container.textContent?.includes("Synthetic manager") ?? false)
+    assert.equal(window.location.search, "")
+    context.mock.timers.tick(3 * 60 * 1000)
+    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    assert.equal(ui.queryByRole("alert"), null)
+})
+
+test("Sign out disables while in flight and navigates with location.replace", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    const active = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        user: { id: "1", name: "Synthetic manager" },
+        mode: "single",
+        servers: [],
+    } satisfies WebSession
+    const fakeClient = {
+        connectionState: () => ({ isWebSocketConnected: true }),
+        subscribeToConnectionState: () => () => {},
+        close: async () => {},
+        action: async () => ({ serverId: "2", channels: [], roles: [] }),
+        mutation: async () => null,
+        watchQuery: () => ({ localQueryResult: () => undefined, onUpdate: () => () => {} }),
+    }
+    let resolveLogout!: (response: Response) => void
+    let deleteCalls = 0
+    context.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === "DELETE") {
+            deleteCalls++
+            return new Promise<Response>((resolve) => {
+                resolveLogout = resolve
+            })
+        }
+        return Response.json(active)
+    })
+    const replaced: string[] = []
+    const originalWindow = globalThis.window
+    const mockLocation = {
+        search: "",
+        href: "http://localhost:3000/",
+        origin: "http://localhost:3000",
+        pathname: "/",
+        hash: "",
+        replace: (target: string) => {
+            replaced.push(target)
+        },
+        assign: () => {
+            throw new Error("Expected location.replace instead of location.assign")
+        },
+    }
+    const ui = render(createElement(Dashboard, { clientFactory: () => fakeClient as never }))
+    await until(() => ui.container.textContent?.includes("Synthetic manager") ?? false)
+    const button = ui.getByRole("button", { name: "Sign out" }) as HTMLButtonElement
+    assert.equal(button.disabled, false)
+    Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: new Proxy(originalWindow, {
+            get(target, prop) {
+                if (prop === "location") return mockLocation
+                const value = Reflect.get(target, prop)
+                return typeof value === "function" ? value.bind(target) : value
+            },
+        }),
+    })
+    try {
+        await act(async () => {
+            fireEvent.click(button)
+        })
+        assert.equal(deleteCalls, 1)
+        assert.equal(button.disabled, true)
+        assert.equal(button.textContent, "Signing out…")
+        // Clicking again while in flight does not send a second DELETE
+        await act(async () => {
+            fireEvent.click(button)
+        })
+        assert.equal(deleteCalls, 1)
+        await act(async () => {
+            resolveLogout(Response.json({ signedOut: true }))
+        })
+        assert.deepEqual(replaced, ["/"])
+    } finally {
+        Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow })
+    }
 })

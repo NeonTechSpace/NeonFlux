@@ -41,7 +41,7 @@ import type {
     DashboardSaveResult,
     DashboardSetupCheck,
 } from "../dashboard-contracts.js"
-import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
+import { dashboardSession, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { normalizeAuditSource, recordAudit } from "./auditLog.ts"
@@ -67,7 +67,7 @@ const TOKEN_PATTERN = new RegExp(`^${MCP_TOKEN_PREFIX}[a-f0-9]{64}$`)
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const DAY_MS = 86400000
 const MCP_RETENTION_GRACE_MS = 30 * DAY_MS
-const MCP_CLEANUP_BATCH = 256
+const MCP_CLEANUP_BATCH = 128
 const MCP_JOB_EXPIRY_MS = 120000
 const MCP_JOB_RETENTION_MS = DAY_MS
 const MCP_MAX_RETAINED_JOBS = 200
@@ -180,14 +180,30 @@ export const list = query({
     args: { sessionToken: v.string(), serverId: v.string() },
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardMcpView> => {
         await dashboardSession(ctx, sessionToken, serverId)
-        const rows = await ctx.db
+        const now = Date.now()
+        const activeRows = await ctx.db
             .query("dashboardMcpTokens")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .order("desc")
+            .withIndex("by_server_active", (q) =>
+                q.eq("serverId", serverId).eq("revokedAt", undefined).gt("expiresAt", now),
+            )
             .take(30)
+        activeRows.sort((a, b) => b.createdAt - a.createdAt)
+        const activeIds = new Set(activeRows.map((row) => row._id))
+        const remaining = Math.max(0, 30 - activeRows.length)
+        const recentRows = remaining
+            ? (
+                  await ctx.db
+                      .query("dashboardMcpTokens")
+                      .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                      .order("desc")
+                      .take(30)
+              )
+                  .filter((row) => !activeIds.has(row._id))
+                  .slice(0, remaining)
+            : []
         return {
             serverId,
-            tokens: rows.map(publicToken),
+            tokens: [...activeRows, ...recentRows].map(publicToken),
             allowedFamilies: MCP_ALLOWED_FAMILIES,
             blockedFamilies: MCP_BLOCKED_FAMILIES,
         }
@@ -209,8 +225,7 @@ export const mint = internalMutation({
         identity: renewalIdentity,
     },
     handler: async (ctx, { identity, ...input }): Promise<McpTokenSummary> => {
-        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
-        const session = await dashboardSession(ctx, input.sessionToken, input.serverId)
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
         const label = sanitizeTokenName(input.name)
         integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
         const readMessages = input.readMessages === true
@@ -219,12 +234,13 @@ export const mint = internalMutation({
         const channelFilterMode: McpChannelFilterMode = input.channelFilterMode ?? "allowlist"
         const channelIds = readMessages ? sanitizeChannelIds(input.channelIds) : []
         const now = Date.now()
-        const existing = await ctx.db
+        const active = await ctx.db
             .query("dashboardMcpTokens")
-            .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
-            .take(100)
-        const activeCount = existing.filter((row) => row.revokedAt === undefined && row.expiresAt > now).length
-        if (activeCount >= MCP_MAX_TOKENS_PER_SERVER)
+            .withIndex("by_server_active", (q) =>
+                q.eq("serverId", input.serverId).eq("revokedAt", undefined).gt("expiresAt", now),
+            )
+            .take(MCP_MAX_TOKENS_PER_SERVER)
+        if (active.length >= MCP_MAX_TOKENS_PER_SERVER)
             fail(
                 409,
                 `A server can have at most ${MCP_MAX_TOKENS_PER_SERVER} active MCP tokens. Revoke an unused token first`,
@@ -302,8 +318,7 @@ export const revokeRow = internalMutation({
         identity: renewalIdentity,
     },
     handler: async (ctx, { identity, ...input }): Promise<{ revoked: boolean }> => {
-        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
-        const session = await dashboardSession(ctx, input.sessionToken, input.serverId)
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
         const id = ctx.db.normalizeId("dashboardMcpTokens", input.tokenId)
         const row = id ? await ctx.db.get(id) : null
         if (!row || row.serverId !== input.serverId) fail(404, "MCP token not found")
@@ -863,11 +878,28 @@ export async function cleanupMcpTokens(ctx: MutationCtx, now: number) {
         .query("dashboardMcpTokens")
         .withIndex("by_expiry", (q) => q.lte("expiresAt", cutoff))
         .take(MCP_CLEANUP_BATCH)
-    for (const row of expired) await ctx.db.delete(row._id)
+    const deleted = new Set<string>()
+    for (const row of expired) {
+        await ctx.db.delete(row._id)
+        deleted.add(row._id)
+    }
+    const revoked = await ctx.db
+        .query("dashboardMcpTokens")
+        .withIndex("by_revoked", (q) => q.gt("revokedAt", 0).lte("revokedAt", cutoff))
+        .take(MCP_CLEANUP_BATCH)
+    for (const row of revoked) {
+        if (deleted.has(row._id)) continue
+        await ctx.db.delete(row._id)
+    }
     const staleJobs = await ctx.db
         .query("dashboardMcpReadJobs")
         .withIndex("by_cleanup", (q) => q.lte("cleanupAt", now))
         .take(MCP_CLEANUP_BATCH)
     for (const row of staleJobs) await ctx.db.delete(row._id)
-    return { more: expired.length === MCP_CLEANUP_BATCH || staleJobs.length === MCP_CLEANUP_BATCH }
+    return {
+        more:
+            expired.length === MCP_CLEANUP_BATCH ||
+            revoked.length === MCP_CLEANUP_BATCH ||
+            staleJobs.length === MCP_CLEANUP_BATCH,
+    }
 }

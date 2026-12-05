@@ -62,8 +62,13 @@ test("Legacy query-parameter dashboard links and overview aliases redirect clean
         [`/?server=${id}&section=general`, `/servers/${id}/general`],
         [`/?server=${id}`, `/servers/${id}`],
         ["/?section=voice", "/voice"],
+        ["/?section=overview", "/"],
+        ["/?section=overview&authError=denied", "/?authError=denied"],
+        [`/?server=${id}&authError=unavailable`, `/servers/${id}?authError=unavailable`],
         [`/servers/${id}/overview`, `/servers/${id}`],
+        [`/servers/${id}/overview?authError=configuration`, `/servers/${id}?authError=configuration`],
         ["/overview", "/"],
+        ["/overview?authError=unavailable", "/?authError=unavailable"],
         ["/servers", "/"],
     ] as const) {
         const { serverResult } = await loadPath(input)
@@ -76,6 +81,39 @@ test("Legacy query-parameter dashboard links and overview aliases redirect clean
     assert.equal(authError.router.state.location.pathname, "/")
     assert.equal(authError.router.state.location.searchStr, "?authError=configuration")
     assert.equal(authError.router.state.matches.at(-1)?.routeId, "/_dashboard/")
+})
+
+test("Dashboard and verification routes keep valid authError values and drop invalid or empty ones", async () => {
+    const id = "1546006414139338753"
+    const token = "a".repeat(32)
+    for (const [path, expectedError] of [
+        ["/logs?authError=unavailable", "unavailable"],
+        [`/servers/${id}?authError=denied`, "denied"],
+        [`/servers/${id}/general?authError=configuration`, "configuration"],
+        [`/verify?token=${token}&authError=unavailable`, "unavailable"],
+    ] as const) {
+        const { router, serverResult } = await loadPath(path)
+        assert.equal(serverResult?.type, "render", path)
+        assert.equal(serverResult?.status, 200, path)
+        const leaf = router.state.matches.at(-1)
+        assert.equal((leaf?.search as { authError?: unknown }).authError, expectedError, path)
+    }
+    for (const [path, expected] of [
+        ["/?authError=", "/"],
+        ["/?authError=garbage", "/"],
+        ["/logs?authError=garbage", "/logs"],
+        [`/servers/${id}?authError=`, `/servers/${id}`],
+        [`/servers/${id}/general?authError=bogus`, `/servers/${id}/general`],
+        [`/verify?token=${token}&authError=bogus`, `/verify?token=${token}`],
+    ] as const) {
+        const { serverResult } = await loadPath(path)
+        assert.equal(serverResult?.type, "redirect", path)
+        assert.equal(
+            serverResult?.redirect?.headers.get("location") ?? serverResult?.redirect?.options?.href,
+            expected,
+            path,
+        )
+    }
 })
 
 test("Unknown dashboard paths trigger root not-found instead of mounting a broken route", async () => {

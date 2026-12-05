@@ -475,7 +475,7 @@ const inOrder = (range: number) => range - 1
 test("A card goes through the publisher with the bot's fresh read, and the entry emoji follows once", async () => {
     await controlled(
         Effect.gen(function* () {
-            const { bot, f, p } = yield* worker()
+            const { bot, f } = yield* worker()
             const publishing = publishingBoundary()
             const consumer = { type: "giveaway" as const, giveawayNo: 3 },
                 content = { content: giveawayCard(giveaway({ channelId: f.ids.channel })) }
@@ -584,7 +584,6 @@ test("A card goes through the publisher with the bot's fresh read, and the entry
                 ),
             )
             assert.equal(posts.requests().length, posted)
-            void p
         }),
     )
 })

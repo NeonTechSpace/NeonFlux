@@ -17,6 +17,7 @@ import type { RightsCommand } from "./rights-command.ts"
 import { RightsStoreError, type RightsStore } from "./rights-store.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { readSafetyAuthority, SafetyPermissionError, type SafetyAuthority } from "./safety-permissions.ts"
+import { serverCommands, serverOption } from "./server-scope.ts"
 import { moderationActor } from "./moderation.ts"
 
 const ownerOnly = "Only the server owner can do that. An Administrator can turn rights off or revoke them"
@@ -31,7 +32,7 @@ function describe(error: unknown) {
     return "The command could not be completed. Check !mod rights status"
 }
 /** The status card: Whether it is on, then who holds what, limits changed from the default, and who is suspended */
-export function rightsCard(view: RightsStatus, prefix: string): Card {
+export function rightsCard(view: RightsStatus, prefix: string, option = ""): Card {
     const { settings } = view
     const changed = BOT_RIGHTS.filter(
         (right) =>
@@ -77,8 +78,8 @@ export function rightsCard(view: RightsStatus, prefix: string): Card {
                 : []),
         ],
         note: settings.enabled
-            ? `All members together may use a right ${RIGHTS_SERVER_FACTOR} times its limit. Lift a suspension with ${code(`${prefix}mod rights clear @member`)}`
-            : `Turn it on with ${code(`${prefix}mod rights on`)}, for the server owner`,
+            ? `All members together may use a right ${RIGHTS_SERVER_FACTOR} times its limit. Lift a suspension with ${code(`${prefix}mod${option} rights clear @member`)}`
+            : `Turn it on with ${code(`${prefix}mod${option} rights on`)}, for the server owner`,
     }
 }
 const said = (operation: RightsOperation) => {
@@ -108,7 +109,9 @@ export function handleRightsCommand(
     privateInvocation = false,
 ) {
     const prefix = replyPrefix(config.serverId, context.message.guildId),
-        reply = (content: string) => replyText(context, withPrefix(content, prefix))
+        option = privateInvocation ? serverOption(config) : "",
+        reply = (content: string) =>
+            replyText(context, privateInvocation ? serverCommands(content, config) : withPrefix(content, prefix))
     return Effect.gen(function* () {
         const { message, client } = context,
             serverId = config.serverId
@@ -123,7 +126,7 @@ export function handleRightsCommand(
         }
         const actor = moderationActor(authority)
         if (command.type === "status") {
-            yield* replyCard(context, serverId, rightsCard(yield* store.status({ serverId, actor }), prefix))
+            yield* replyCard(context, serverId, rightsCard(yield* store.status({ serverId, actor }), prefix, option))
             return
         }
         const { operation } = command

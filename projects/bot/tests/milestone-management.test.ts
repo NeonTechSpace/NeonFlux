@@ -7,15 +7,16 @@ import type {
     MilestonesQueryResult,
     MilestonesStatusDelivery,
 } from "@neonflux/contracts/milestones"
+import { parseServerScope } from "@neonflux/contracts/service"
 import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect } from "effect"
+import { Effect, Redacted } from "effect"
 import { createBotOptions } from "../src/bot.ts"
 import { parseManagement } from "../src/response-command.ts"
 import { platform, boundary, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
 import { milestoneDelivery, milestoneEpoch, milestonesBoundary } from "./milestone-fixture.ts"
-import { prefixStore } from "./backend-fake.ts"
+import { fakeClient, prefixStore, quietSignal } from "./backend-fake.ts"
 
 function options(
     remote: ReturnType<typeof milestonesBoundary>,
@@ -266,6 +267,7 @@ test("first route configuration binds the current plain template revision withou
                     }),
                 )
                 yield* p.replies.next()
+                const confirm = yield* p.replies.next()
                 yield* bot.idle()
                 const input = remote.calls.find((c) => c.method === "manage")!.input as MilestonesManageRequest
                 assert(input.operation.type === "configure")
@@ -274,7 +276,9 @@ test("first route configuration binds the current plain template revision withou
                 assert.deepEqual(input.operation.template, { name: "birthday", revision: 3 })
                 assert.equal(input.context.channelId, f.ids.channel)
                 assert(input.context.botAuthorized && input.context.actorAuthorized)
-                assert(p.replies.requests().every((r) => r.path === `/channels/${p.dmId}/messages`))
+                assert.equal(p.replies.requests()[0]!.path, `/channels/${p.dmId}/messages`)
+                assert.equal(confirm.path, `/channels/${f.ids.channel}/messages`)
+                assert.equal((confirm.body as { content: string }).content, "Details sent by DM")
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -295,6 +299,8 @@ test("staff module and route changes read the current revisions right before the
                 ]) {
                     yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
                     yield* p.replies.next()
+                    const confirm = yield* p.replies.next()
+                    assert.equal((confirm.body as { content: string }).content, "Details sent by DM")
                     yield* bot.idle()
                 }
                 assert.deepEqual(
@@ -494,6 +500,74 @@ test("milestone instructions sent to the DM print the fixed ! even when the serv
                 const content = (response.body as { content: string }).content
                 assert.match(content, /!milestone/)
                 assert.doesNotMatch(content, /\?milestone/)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("milestone replies in-channel when DM cannot be opened and wraps multi-mode DM syntax errors with --server", async () => {
+    const remote = milestonesBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(options(remote)),
+                    p = platform(bot)
+                bot.rest.respond("POST /users/@me/channels", { status: 403, body: { message: "DMs closed" } })
+                yield* bot.ready()
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!milestone status" }))
+                const reply = yield* p.replies.next()
+                yield* bot.idle()
+                assert.equal(reply.path, `/channels/${bot.fixtures.ids.channel}/messages`)
+                assert.match((reply.body as { content: string }).content, /Allow direct messages from this server/)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+    const f = createFixtures()
+    const client = fakeClient((call) => {
+        if (call.path === "/service/scope") return { mode: "multi" }
+        if (call.path === "/service/installations/list") return { serverIds: [f.ids.guild], nextCursor: null }
+        if (call.path === "/moderation/gate")
+            return {
+                allowed: true,
+                defcon: 3,
+                messageProtectionEnabled: false,
+                joinProtectionEnabled: false,
+                botMessageProtectionEnabled: false,
+            }
+        return Response.json({ error: "Backend unavailable" }, { status: 503 })
+    }, quietSignal)
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({
+                            token,
+                            scope: parseServerScope({ NEONFLUX_SERVER_MODE: "multi" }),
+                            backend: {
+                                url: "https://synthetic.invalid",
+                                secret: Redacted.make("synthetic-secret"),
+                                client,
+                            },
+                        }),
+                    ),
+                    p = platform(bot)
+                bot.rest.respond("GET /users/@me/guilds", (request) => ({
+                    body: request.query.after ? [] : [bot.fixtures.guild({ id: bot.fixtures.ids.guild })],
+                }))
+                yield* bot.ready()
+                yield* bot.idle()
+                yield* bot.emit(
+                    "MESSAGE_CREATE",
+                    direct(bot, p.dmId, `!milestone --server ${bot.fixtures.ids.guild} nonsense`),
+                )
+                const syntax = yield* p.replies.next()
+                yield* bot.idle()
+                assert.match(
+                    (syntax.body as { content: string }).content,
+                    new RegExp(`Use !milestone --server ${bot.fixtures.ids.guild} help`),
+                )
                 assert.equal(bot.failures().length, 0)
             }),
         ),

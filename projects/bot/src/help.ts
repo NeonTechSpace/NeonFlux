@@ -489,9 +489,11 @@ export const commandTable = [
         description: "Find a group. A full group gets its own voice room",
     },
 ] as const satisfies readonly CommandEntry[]
+type Assert<T extends true> = T
 // The table names every server command of the catalog, and the backend reserves the same names
-const complete: [Exclude<ServerCommand, (typeof commandTable)[number]["name"]>] extends [never] ? true : false = true
-void complete
+export type CommandTableComplete = Assert<
+    [Exclude<ServerCommand, (typeof commandTable)[number]["name"]>] extends [never] ? true : false
+>
 const features = new Set<string>(commandTable.map((entry) => entry.feature))
 const entries = new Map<string, CommandEntry>(commandTable.map((entry) => [entry.name, entry]))
 // Commands that answer no help of their own, so a group's note names another one
@@ -618,11 +620,30 @@ export function helpCard(
     }
 }
 
+/** Commands that accept a DM invocation, so multi-mode DMs ask for --server on these instead of refusing them as server-only */
+const dmCommands = new Set([
+    "backup",
+    "export",
+    "ticket",
+    "milestone",
+    "mod",
+    "logs",
+    "automod",
+    "security",
+    "defcon",
+    "appeal",
+    "mydata",
+])
+
+/** Whether a built-in command runs only in a server channel and never in a DM */
+export const isServerOnlyCommand = (name: string | undefined) =>
+    name !== undefined && entries.has(name) && !dmCommands.has(name)
+
 /** The answer to a command sent in a DM that runs only in a server, such as help, or to a name that is no command */
-export const serverOnlyReply = (name: string | undefined) =>
+export const serverOnlyReply = (name: string | undefined, prefix = "!") =>
     name && entries.has(name)
-        ? `Send ${code(`!${name}`)} in the server. It does not work in a DM`
-        : `No command matches that. Send ${code("!help")} in the server to see the commands you can use`
+        ? `Send ${code(`${prefix}${name}`)} in the server. It does not work in a DM`
+        : `No command matches that. Send ${code(`${prefix}help`)} in the server to see the commands you can use`
 const namesFor = (allowed: ReadonlySet<Audience>) =>
     commandTable.filter((entry) => allowed.has(entry.audience)).map((entry) => entry.name)
 /** The commands to name for an unknown one: built-in ones this audience can use and the server's custom commands */

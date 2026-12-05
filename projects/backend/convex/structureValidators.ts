@@ -40,9 +40,9 @@ const change = v.union(
     v.object({ type: v.literal("move"), channelId: v.string(), name: v.string(), from: place, to: place }),
 )
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+type Assert<T extends true> = T
 // Compilation fails when the stored change and the contracts' StructureChange, which the website and a save both build, differ
-const storedChangeMatches: Same<Infer<typeof change>, StructureChange> = true
-void storedChangeMatches
+export type StoredChangeMatches = Assert<Same<Infer<typeof change>, StructureChange>>
 export const structureResult = v.object({
     itemNo: v.number(),
     change,

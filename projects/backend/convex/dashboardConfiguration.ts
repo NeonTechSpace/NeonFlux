@@ -26,7 +26,7 @@ import type {
     DashboardConfigurationSnapshot,
     DashboardConfigurationCursors,
 } from "../dashboard-contracts.js"
-import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./dashboard.ts"
+import { dashboardSession, liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import {
     bumpConfigurationRevision,
@@ -180,8 +180,7 @@ export const queue = action({
 export const enqueue = internalMutation({
     args: { ...args, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<DashboardConfigurationQueueResult> => {
-        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
-        const session = await dashboardSession(ctx, input.sessionToken, input.serverId),
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity),
             family = configurationFamily(input.family),
             operation = configurationOperation(family, input.operation),
             revision = await configurationRevision(ctx, input.serverId, family)

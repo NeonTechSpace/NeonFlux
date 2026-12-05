@@ -17,7 +17,7 @@ import { insertDocument, serverIndexes, tableNames } from "./schema-documents.ts
 import { botCall } from "./bot-service.ts"
 import { admitMetadata, metadataState, removeMetadataRecord } from "../convex/metadataLogsStore.ts"
 import type { MetadataLogsEvent } from "@neonflux/contracts/metadata-logs"
-import { scopedTest } from "./test-env.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-member-data-secret-0000000000000000000"
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET"] as const
@@ -118,6 +118,7 @@ test("Every table keyed by a member, actor or staff ID has member data rights or
 })
 
 test("A member sees their own data per server and feature and exports it in bounded pages", async () => {
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     const t = backend()
     await t.run(async (ctx) => {
         for (const serverId of ["10", "11"])
@@ -187,6 +188,7 @@ test("A member's birthday sign-up export says whether their profile shows it", a
 })
 
 test("Server discovery finds every server with a member's data in bounded calls, where the listing stops at 50 rows a table", async () => {
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     const t = backend()
     const servers = Array.from({ length: 120 }, (_, index) => String(1000 + index))
     await t.run(async (ctx) => {
@@ -658,4 +660,54 @@ test("Tables that name members in staff settings, cleanup, security records or t
     assert.match(MEMBER_DATA_EXEMPT.securityWatchlist!, /365 days/)
     assert.match(MEMBER_DATA_EXEMPT.securityWatchlist!, /expir/)
     assert.match(MEMBER_DATA_EXEMPT.cleanupTargets!, /authors/)
+})
+
+test("Single mode scopes member data endpoints to its configured server while multi mode keeps access to removed servers awaiting purge", async () => {
+    const t = backend()
+    await t.run(async (ctx) => {
+        for (const serverId of ["10", "11"])
+            await ctx.db.insert("afkStatuses", { serverId, userId: "70", reason: `Away ${serverId}`, since: now })
+    })
+
+    // Single mode (NEONFLUX_SERVER_ID=10): list and servers return only server 10
+    const listed: MemberDataList = await call(t, "/service/member-data/list", { userId: "70" })
+    assert.deepEqual(
+        listed.servers.map((server) => server.serverId),
+        ["10"],
+    )
+    const discovered: MemberDataServerPage = await call(t, "/service/member-data/servers", {
+        userId: "70",
+        cursor: null,
+    })
+    assert.deepEqual(discovered, { serverIds: ["10"], cursor: null })
+
+    // Foreign server 11 is rejected with NEONFLUX_SCOPE_DENIED on list, export and delete
+    for (const [path, body] of [
+        ["/service/member-data/list", { userId: "70", serverId: "11" }],
+        ["/service/member-data/export", { userId: "70", serverId: "11", cursor: null }],
+        ["/service/member-data/delete", { userId: "70", userName: "Synthetic member", serverId: "11", cursor: null }],
+    ] as const) {
+        const response = await botCall(t, path, body)
+        assert.equal(response.status, 403, path)
+        assert.deepEqual(await response.json(), { error: "Server not allowed", code: "NEONFLUX_SCOPE_DENIED" }, path)
+    }
+
+    // Foreign server's row was not deleted
+    assert.equal((await t.run((ctx) => ctx.db.query("afkStatuses").collect())).length, 2)
+
+    // In multi mode, a removed server awaiting its 30-day purge still supports servers, list, export and delete
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    await t.run(async (ctx) => {
+        await ctx.db.insert("serverInstallations", { serverId: "10", status: "active", joinedAt: now })
+        await ctx.db.insert("serverInstallations", { serverId: "11", status: "removed", joinedAt: now, removedAt: now })
+    })
+    const multiServers: MemberDataServerPage = await call(t, "/service/member-data/servers", {
+        userId: "70",
+        cursor: null,
+    })
+    assert.deepEqual(multiServers, { serverIds: ["10", "11"], cursor: null })
+    const removedExport = await exportAll(t, "70", "11")
+    assert.equal(removedExport.records.length, 1)
+    const removedDelete = await deleteAll(t, "70", "11")
+    assert.deepEqual(removedDelete[0]!.deleted, [{ feature: "AFK status", count: 1 }])
 })

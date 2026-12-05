@@ -23,7 +23,9 @@ export const jailHelp = [
 
 /** What a jailed member may still run, since anything else could carry their text out of the jail channel or hand them a room */
 export const JAILED_COMMANDS: ReadonlySet<string> = new Set(["help", "ping", "appeal", "mydata", "ticket"])
-export const jailedRefusal = "You are jailed, so only !help, !ping, !appeal, !mydata and !ticket work"
+/** What a jailed member sees when a command is blocked. !appeal and !mydata always run in a DM, so they keep the fixed ! */
+export const jailedRefusal = (prefix = "!") =>
+    `You are jailed, so only ${prefix}help, ${prefix}ping, !appeal, !mydata and ${prefix}ticket work`
 
 const syntax = { error: "Check the jail command syntax. Use !jail help" }
 export function parseJailCommand(args: readonly string[]): JailCommand | { error: string } {

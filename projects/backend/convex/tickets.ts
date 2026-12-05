@@ -25,7 +25,7 @@ import {
 import type { Doc } from "./_generated/dataModel.js"
 import type { QueryCtx, MutationCtx } from "./_generated/server.js"
 import { jailHolds } from "./jailStore.ts"
-import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
+import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { internal } from "./_generated/api.js"
 import { releaseUnknownCreateSlot } from "./ticketLifecycle.ts"
 import { administrator, ownedPostingBits } from "./moderationDomain.ts"
@@ -644,15 +644,35 @@ export const intake = serviceMutation({
 // A plain DM names no server, so the bot finds the member's live drafts first. The answer carries no private body, and the
 // intake functions still check membership, the private channel and policy before reading or changing a draft
 export async function openIntakes(ctx: QueryCtx, scope: ServiceScope, userId: string): Promise<TicketOpenIntake[]> {
+    const now = Date.now()
+    if (scope.mode === "single") {
+        const serverId = scope.serverIds[0]!
+        const rows = await ctx.db
+            .query("ticketIntakes")
+            .withIndex("by_user_live", (q) =>
+                q.eq("serverId", serverId).eq("requesterId", userId).eq("state", "draft").gt("expiresAt", now),
+            )
+            .take(10)
+        return rows.map((r) => ({ serverId: r.serverId, intakeNo: r.intakeNo }))
+    }
     const rows = await ctx.db
         .query("ticketIntakes")
-        .withIndex("by_requester_live", (q) =>
-            q.eq("requesterId", userId).eq("state", "draft").gt("expiresAt", Date.now()),
-        )
-        .take(10)
-    return rows
-        .filter((r) => scope.mode === "multi" || r.serverId === scope.serverIds[0])
-        .map((r) => ({ serverId: r.serverId, intakeNo: r.intakeNo }))
+        .withIndex("by_requester_live", (q) => q.eq("requesterId", userId).eq("state", "draft").gt("expiresAt", now))
+        .take(50)
+    const served = new Map<string, boolean>()
+    const open: TicketOpenIntake[] = []
+    for (const r of rows) {
+        let active = served.get(r.serverId)
+        if (active === undefined) {
+            active = await isServed(ctx, r.serverId)
+            served.set(r.serverId, active)
+        }
+        if (active) {
+            open.push({ serverId: r.serverId, intakeNo: r.intakeNo })
+            if (open.length >= 10) break
+        }
+    }
+    return open
 }
 
 async function retainedIntake(ctx: QueryCtx, row: Doc<"ticketIntakes">) {

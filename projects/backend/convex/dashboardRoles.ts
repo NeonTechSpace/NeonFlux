@@ -18,7 +18,7 @@ import {
     type DashboardRoleJob,
     type DashboardRoleReadyResult,
 } from "@neonflux/contracts/dashboard"
-import { dashboardSession, liveGrant, renewSession, verifiedManager } from "./dashboard.ts"
+import { liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateRolesMerge, validExpectedBase } from "./configurationMerge.ts"
 import {
@@ -105,8 +105,7 @@ type DashboardRoleQueueResult = {
 export const enqueue = internalMutation({
     args: { ...args, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<DashboardRoleQueueResult> => {
-        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
-        const session = await dashboardSession(ctx, input.sessionToken, input.serverId),
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity),
             op = operation(input.operation, input.section),
             roles = await readRolesSettings(ctx, input.serverId),
             revision = roles?.dashboardRevision ?? 0

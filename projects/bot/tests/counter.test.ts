@@ -306,7 +306,12 @@ for (const [status, reason] of [
                 yield* toNextCheck(bot, serverId, true)
                 assert.deepEqual(r.blocked, [{ channelId, reason }])
                 assert.equal(notes.requests().length, 1)
-                assert.match((notes.requests()[0]!.body as { content: string }).content, /A counter is off/)
+                const noteText = (notes.requests()[0]!.body as { content: string }).content
+                assert.match(noteText, /A counter is off/)
+                if (reason === "permission") {
+                    assert.ok(noteText.includes(`\`!counter set ${channelId} "${counter(channelId).template}"\``))
+                    assert.equal(noteText.includes(`\`!counter set <#${channelId}>`), false)
+                }
                 yield* toNextCheck(bot, serverId, false)
                 assert.equal(renames.requests().length, 1)
                 assert.equal(r.blocked.length, 1)

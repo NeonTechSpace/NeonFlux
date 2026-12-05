@@ -2171,7 +2171,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 }
                 if (motion) {
                     ring.classList.remove("boom")
-                    void ring.offsetWidth
+                    ring.getBoundingClientRect()
                     ring.classList.add("boom")
                     const r = ring.getBoundingClientRect()
                     ripple(r.left + r.width / 2, r.top + r.height / 2)
@@ -2272,9 +2272,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const links = [...featureDocs(f), ...featureExtraLinks(f)]
             .map(([href, label]) => `<a href="${href}">${label}</a>`)
             .join("")
-        v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" style="--len:${f.n.length};--tc:${TINT[k]}"><nav class="fcrumb" aria-label="Breadcrumb"><a class="fback" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Home</a><span class="fsep" aria-hidden="true">/</span><span class="fcur" aria-current="page">${f.n}</span></nav><h1>${letters}</h1><p>${f.l}</p>${{ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k] ? lv({ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k], "ic", true) : `<img class="ic" src="${art(k)}" alt="" decoding="async">`}</div><section class="pad fdm"><div class="scnd" style="--tc:${TINT[k]}">${k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()}</div></section>
+        v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" style="--len:${f.n.length};--tc:${TINT[k]}"><nav class="fcrumb" aria-label="Breadcrumb"><a class="fback" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Home</a><span class="fsep" aria-hidden="true">/</span><span class="fcur" aria-current="page">${f.n}</span></nav><h1><span class="sr-only">${esc(f.n)}</span><span aria-hidden="true">${letters}</span></h1><p>${f.l}</p>${{ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k] ? lv({ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k], "ic", true) : `<img class="ic" src="${art(k)}" alt="" decoding="async">`}</div><section class="pad fdm"><div class="scnd" style="--tc:${TINT[k]}">${k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()}</div></section>
 <section class="sec pad fcv"><h2>What it covers</h2><div class="two"><div><ul class="facts">${f.f.map((x, idx) => `<li style="--fi:${idx}">${esc(x)}</li>`).join("")}</ul><div class="src">${links}</div><div class="acts"><a class="main" href="${dashboardUrl}">Open dashboard</a></div></div></div></section>
-<nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" loading="lazy" decoding="async"><span><small>Previous</small><b>${pv.n}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${nx.n}</b></span><img src="${art(nx.k)}" alt="" loading="lazy" decoding="async"></a></nav><footer class="foot pad"><strong class="foot-brand"><span class="nf-mark" aria-hidden="true" style="--mark-size:20px"><img src="/favicon-48.png" alt="" width="20" height="20" decoding="async"></span><span>NeonFlux, open source under Apache 2.0</span></strong><a href="/docs/">Docs</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
+<nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" loading="lazy" decoding="async"><span><small>Previous</small><b>${pv.n}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${nx.n}</b></span><img src="${art(nx.k)}" alt="" loading="lazy" decoding="async"></a></nav><footer class="foot pad"><strong class="foot-brand"><span class="nf-mark" aria-hidden="true" style="--mark-size:20px"><img src="/favicon-48.png" alt="" width="20" height="20" decoding="async"></span><span>NeonFlux, open source under Apache 2.0</span></strong><a href="${dashboardUrl}">Dashboard</a><a href="/docs/">Docs</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
         if (k === "mod") modInit()
         else if (k === "roles") rolesInit()
         else DEMO[k]($("dm"))
@@ -2305,6 +2305,21 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             return
         }
         route()
+    }
+    function setHeadingTag(el, tag) {
+        if (!el || el.tagName === tag.toUpperCase()) return el
+        const next = document.createElement(tag)
+        for (const { name, value } of el.attributes) next.setAttribute(name, value)
+        next.append(...el.childNodes)
+        el.replaceWith(next)
+        return next
+    }
+    function syncHeroHeading() {
+        if (!hasHome) return
+        const still = !motion
+        setHeadingTag(document.querySelector(".calm-h"), still && !NA ? "h1" : "h2")
+        setHeadingTag(document.querySelector(".calmna-h"), still && NA ? "h1" : "h2")
+        setHeadingTag($("hword"), still ? "h2" : "h1")
     }
     function route(instant = false) {
         fmSet(false)
@@ -2344,9 +2359,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     $("knr").textContent = ""
                 } else {
                     $("hacts").innerHTML =
-                        `<a class="main" href="${dashboardUrl}">Open dashboard</a><a class="alt" href="/docs/self-hosting/overview/">Run your own</a>`
+                        `<a class="main" href="#try">Try the tools</a><a class="alt" href="/docs/self-hosting/overview/">Run your own</a>`
                 }
                 markLinks($("hacts"))
+                syncHeroHeading()
             }
             vHome?.classList.toggle("on", !k)
             $("v-f").classList.toggle("on", !!k)
@@ -2354,6 +2370,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 if ($("stage")) $("stage").innerHTML = ""
                 feature(k)
                 window.scrollTo(0, 0)
+                if (!instant) $("main")?.focus({ preventScroll: true })
                 measureLayout()
                 if (ready) ensureBG()
                 else scheduleBG()
@@ -2364,6 +2381,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 else if (h && h !== "home" && h !== "main" && away && !link) window.scrollTo(0, homeY)
                 else if (h && h !== "home" && $(h)) $(h).scrollIntoView()
                 else if (!h || h === "home") window.scrollTo(0, homeY)
+                if (!instant && (away || na)) $("main")?.focus({ preventScroll: true })
                 if (motion && ready && !G && window.WebGL2RenderingContext) {
                     try {
                         initGL()
@@ -2498,18 +2516,41 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             bwNow = bwSaved.slice()
         function bwDraw() {
             const dirty2 = bwNow.some((v, i) => v !== bwSaved[i])
-            $("bwl").innerHTML =
-                BW.map(
-                    (r, i) =>
-                        `<div class="bwrow"><span>${r[0]}${bwNow[i] !== bwSaved[i] ? "<em>Not saved yet</em>" : ""}</span><button class="tog" role="switch" aria-label="${r[0]}" aria-checked="${bwNow[i]}" data-i="${i}"><i></i></button></div>`,
-                ).join("") + `<button class="main" id="bws" ${dirty2 ? "" : "disabled"}>Save</button>`
+            const bwl = $("bwl")
+            if (!bwl.firstElementChild) {
+                bwl.innerHTML =
+                    BW.map(
+                        (r, i) =>
+                            `<div class="bwrow"><span>${r[0]}</span><button class="tog" type="button" role="switch" aria-label="${r[0]}" aria-checked="${bwNow[i]}" data-i="${i}"><i></i></button></div>`,
+                    ).join("") + `<button class="main" id="bws" type="button" aria-disabled="${!dirty2}">Save</button>`
+            }
+            const rows = bwl.querySelectorAll(".bwrow")
+            BW.forEach((_, i) => {
+                const row = rows[i]
+                if (!row) return
+                const dirtyRow = bwNow[i] !== bwSaved[i]
+                const label = row.querySelector("span")
+                if (label) {
+                    let note = label.querySelector("em")
+                    if (dirtyRow && !note) {
+                        note = document.createElement("em")
+                        note.textContent = "Not saved yet"
+                        label.append(note)
+                    } else if (!dirtyRow && note) {
+                        note.remove()
+                    }
+                }
+                row.querySelector(".tog")?.setAttribute("aria-checked", String(bwNow[i]))
+            })
+            $("bws")?.setAttribute("aria-disabled", String(!dirty2))
         }
         $("bwl").addEventListener("click", (e) => {
             const t = e.target.closest(".tog")
             if (t) {
                 bwNow[+t.dataset.i] = !bwNow[+t.dataset.i]
                 bwDraw()
-            } else if (e.target.id === "bws") {
+            } else if (e.target.closest("#bws")) {
+                if (!bwNow.some((v, i) => v !== bwSaved[i])) return
                 bwNow.forEach((v, i) => {
                     if (v !== bwSaved[i]) {
                         const a = document.createElement("div")
@@ -2660,7 +2701,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const pn = b && b.closest(".scnd")
         if (!pn) return
         pn.classList.remove("sw")
-        void pn.offsetWidth
+        pn.getBoundingClientRect()
         pn.classList.add("sw")
         const key = pageFeature() ?? deckK,
             obj = pn.querySelector(".scna > *") || document.querySelector("#v-f .fh .ic"),
@@ -2677,7 +2718,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 }[key] || "lift"
         if (obj) {
             obj.classList.remove("act-strike", "act-swing", "act-spin", "act-lift")
-            void obj.offsetWidth
+            obj.getBoundingClientRect()
             obj.classList.add("act-" + kind)
         }
     })
@@ -2814,6 +2855,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         root.toggleAttribute("data-still", !motion)
         root.classList.toggle("still", !motion)
         nf.classList.toggle("still", !motion)
+        syncHeroHeading()
         syncFluxerlyMascot()
         bgDirty = true
         if (!motion) {

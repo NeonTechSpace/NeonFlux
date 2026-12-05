@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { afterEach, test, type TestContext } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
-import { VerificationChallenge } from "../src/verification-page.tsx"
+import type { WebSession } from "../src/dashboard-api.ts"
 import type { VerificationView } from "@neonflux/backend/verification-contracts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -13,11 +13,21 @@ for (const [name, value] of Object.entries({
     HTMLElement: dom.window.HTMLElement,
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
+// The query library decides once at load whether it runs in a browser, so it loads after the window exists
 const { render, fireEvent, cleanup, act } = await import("@testing-library/react")
+const { notifyManager, defaultScheduler } = await import("@tanstack/react-query")
+const { VerificationChallenge, VerificationPage } = await import("../src/verification-page.tsx")
 afterEach(() => {
     cleanup()
+    window.sessionStorage.clear()
+    window.history.replaceState(null, "", "/")
     delete window.turnstile
+    notifyManager.setScheduler(defaultScheduler)
 })
+async function until(check: () => boolean) {
+    for (let turn = 0; turn < 200 && !check(); turn++) await act(() => new Promise((resolve) => setImmediate(resolve)))
+    assert(check())
+}
 // Animation frames run only when the test calls them
 function motionCanvas(context: TestContext) {
     const callbacks = new Map<number, FrameRequestCallback>()
@@ -294,14 +304,16 @@ test("A final error shows no request reference", async (context) => {
 
 for (const lostResponse of [false, true])
     test(
-        "Connection recovery " + (lostResponse ? "resets after a consumed attempt" : "preserves the sampled path"),
+        "Connection recovery " + (lostResponse ? "resets after a consumed attempt" : "retries the saved answer path"),
         async (context) => {
             context.mock.method(Date, "now", () => 100000)
             const motion = motionCanvas(context)
             let view = activeView(),
                 fail = true
+            const operations: string[] = []
             context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
                 const data = JSON.parse(String(init.body)) as Record<string, unknown>
+                operations.push(String(data.operation))
                 if (data.operation === "answer" && fail) {
                     if (lostResponse) view = { ...view, attemptsRemaining: 1 }
                     throw new Error("Synthetic connection failure")
@@ -319,12 +331,14 @@ for (const lostResponse of [false, true])
                 for (let t = 116; t <= 5516; t += 100) motion.frame(t)
             })
             assert.ok(ui.getByRole("alert"))
+            assert.ok(ui.getByRole("button", { name: "Submit path again" }))
             fail = false
             await act(async () => {
                 fireEvent.click(ui.getByRole("button", { name: "Try again" }))
             })
+            assert.deepEqual(operations, ["inspect", "answer", "answer"])
             assert.ok(ui.queryByRole("alert") === null)
-            assert.equal(ui.queryByRole("button", { name: "Submit path again" }) !== null, !lostResponse)
+            assert.equal(ui.queryByRole("button", { name: "Submit path again" }), null)
             if (lostResponse) {
                 assert.ok(ui.getByText("1 attempt remaining"))
                 assert.equal(motion.pending(), 1)
@@ -550,4 +564,138 @@ test("Verification page surfaces a 429 velocity error directing the member to !v
         fireEvent.click(ui.getByRole("button", { name: "Start challenge" }))
     })
     assert.match(ui.getByRole("alert").textContent ?? "", /!verify review/)
+    assert.equal(ui.queryByRole("button", { name: "Try again" }), null)
+})
+
+test("4xx Turnstile rejection surfaces server error message without offering a broken Try again button", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    let callbacks: Parameters<NonNullable<Window["turnstile"]>["render"]>[1] | undefined
+    window.turnstile = {
+        ready: () => {},
+        render: (_container, options) => {
+            callbacks = options
+            return "synthetic-widget"
+        },
+        reset: () => {},
+        remove: () => {},
+    }
+    const { motionFrames: _frames, ...baseView } = activeView()
+    const issuedView = {
+        ...baseView,
+        status: "issued" as const,
+        linkExpiresAt: 700000,
+        turnstileSiteKey: "synthetic-public-key",
+    }
+    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+        const data = JSON.parse(String(init.body)) as Record<string, unknown>
+        if (data.operation === "start")
+            return Response.json(
+                { error: "The browser check was not accepted. Complete it again, then start the challenge" },
+                { status: 403 },
+            )
+        return Response.json(issuedView)
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    await act(async () => {
+        callbacks?.callback("synthetic-token")
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Start challenge" }))
+    })
+    assert.match(ui.getByRole("alert").textContent ?? "", /The browser check was not accepted/)
+    assert.equal(ui.queryByRole("button", { name: "Try again" }), null)
+})
+
+test("VerificationPage lets signed-in users sign out in place without losing the token and preserves authError on SignIn", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    const token = "c".repeat(32)
+    const activeSession: WebSession = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        user: { id: "1", name: "Wrong account" },
+        mode: "single",
+        servers: [],
+    }
+    window.sessionStorage.setItem('neonflux.draft.v1:["1","2","general","form"]', '{"values":{}}')
+    window.sessionStorage.setItem("neonflux.catalog.v1:hash:2", '{"serverId":"2"}')
+    let signedIn = true
+    let deleteCalls = 0
+    context.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) => {
+        const href = String(url)
+        if (href === "/api/session" && init?.method === "DELETE") {
+            deleteCalls++
+            signedIn = false
+            return Response.json({ signedOut: true })
+        }
+        if (href === "/api/session") {
+            return signedIn ? Response.json(activeSession) : Response.json({ user: null }, { status: 401 })
+        }
+        return Response.json(
+            {
+                error: "This link was sent to a different Fluxer account. Sign out, then sign in as the account that received the link",
+                final: true,
+            },
+            { status: 403 },
+        )
+    })
+    const ui = render(createElement(VerificationPage, { token }))
+    await until(() => ui.container.textContent?.includes("Signed in as Wrong account") ?? false)
+    const signOutBtn = ui.getByRole("button", { name: "Sign out" })
+    await act(async () => {
+        fireEvent.click(signOutBtn)
+    })
+    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    assert.equal(deleteCalls, 1)
+    assert.equal(window.sessionStorage.length, 0)
+    const signInLink = ui.getByRole("link", { name: /Sign in with Fluxer/ })
+    assert.equal(
+        signInLink.getAttribute("href"),
+        `/auth/fluxer?returnTo=${encodeURIComponent(`/verify?token=${token}`)}`,
+    )
+    assert.equal(ui.queryByRole("button", { name: "Sign out" }), null)
+    cleanup()
+
+    // Validated authError is passed into SignIn on /verify
+    const errUi = render(createElement(VerificationPage, { token, authError: "denied" }))
+    await until(() => errUi.container.textContent?.includes("Sign in to continue") ?? false)
+    assert.match(errUi.getByRole("alert").textContent ?? "", /Sign-in did not complete/)
+})
+
+test("VerificationPage refetches session and shows SignIn when /api/verification returns HTTP 401", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    const token = "d".repeat(32)
+    const activeSession: WebSession = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        user: { id: "1", name: "Expired account" },
+        mode: "single",
+        servers: [],
+    }
+    let sessionCalls = 0
+    context.mock.method(globalThis, "fetch", async (url: unknown) => {
+        if (String(url) === "/api/session") {
+            sessionCalls++
+            return sessionCalls === 1 ? Response.json(activeSession) : Response.json({ user: null }, { status: 401 })
+        }
+        return Response.json(
+            { error: "Your sign-in expired. Sign in again, then reopen the verification link", final: true },
+            { status: 401 },
+        )
+    })
+    const ui = render(createElement(VerificationPage, { token }))
+    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    assert.equal(sessionCalls, 2)
+    assert.equal(ui.queryByText("Signed in as Expired account"), null)
+    const signInLink = ui.getByRole("link", { name: /Sign in with Fluxer/ })
+    assert.equal(
+        signInLink.getAttribute("href"),
+        `/auth/fluxer?returnTo=${encodeURIComponent(`/verify?token=${token}`)}`,
+    )
 })

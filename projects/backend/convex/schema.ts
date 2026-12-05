@@ -389,7 +389,9 @@ export default defineSchema({
     })
         .index("by_token", ["tokenHash"])
         .index("by_server", ["serverId", "createdAt"])
-        .index("by_expiry", ["expiresAt"]),
+        .index("by_server_active", ["serverId", "revokedAt", "expiresAt"])
+        .index("by_expiry", ["expiresAt"])
+        .index("by_revoked", ["revokedAt"]),
     // Short-lived live channel/message read jobs executed by the running bot for message-reading MCP tokens
     dashboardMcpReadJobs: defineTable({
         serverId: v.string(),

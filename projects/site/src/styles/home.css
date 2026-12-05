@@ -155,7 +155,8 @@ html.page.snap {
     text-align: center;
     justify-content: center;
 }
-.nf .main:disabled {
+.nf .main:disabled,
+.nf .main[aria-disabled="true"] {
     cursor: not-allowed;
 }
 .nf .main {
@@ -167,13 +168,13 @@ html.page.snap {
     background: #0a0b1699;
 }
 @media (hover: hover) {
-    .main:hover,
-    .alt:hover {
+    .main:hover:not(:disabled):not([aria-disabled="true"]),
+    .alt:hover:not(:disabled):not([aria-disabled="true"]) {
         transform: translateY(-2px);
     }
 }
-.main:active,
-.alt:active {
+.main:active:not(:disabled):not([aria-disabled="true"]),
+.alt:active:not(:disabled):not([aria-disabled="true"]) {
     transform: translateY(1px) scale(0.98);
 }
 .acts {
@@ -329,6 +330,18 @@ html[data-still] .top .tog i::after {
 }
 #main:focus {
     outline: none;
+}
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
 }
 .view {
     display: none;
@@ -1402,7 +1415,7 @@ html.still .na .calmna {
     line-height: 1;
     grid-column: 1;
 }
-.fh h1 span {
+.fh h1 [aria-hidden="true"] span {
     display: inline-block;
     animation: lt 0.64s var(--spring) backwards;
     animation-delay: calc(var(--k) * 26ms);
@@ -1413,7 +1426,7 @@ html.still .na .calmna {
         opacity: 0;
     }
 }
-.still .fh h1 span {
+.still .fh h1 [aria-hidden="true"] span {
     animation: none;
 }
 .fh p {
@@ -1938,7 +1951,7 @@ html.still .na .calmna {
     animation: none;
     transition: none;
 }
-.still .fh h1 span,
+.still .fh h1 [aria-hidden="true"] span,
 .still .fea img,
 .still .ln,
 .still .me em {
@@ -2622,7 +2635,8 @@ html[data-still] .spk.done b {
 .bwl .main {
     margin-top: 16px;
 }
-.nf .bwl .main:disabled {
+.nf .bwl .main:disabled,
+.nf .bwl .main[aria-disabled="true"] {
     opacity: 1;
     background: #1e2142;
     border-color: rgb(157 188 255 / 0.34);
@@ -3572,7 +3586,8 @@ html[data-still] .nf .hint a.skip::after {
 .dsteps .now {
     color: var(--ink);
 }
-.nf .main:disabled {
+.nf .main:disabled,
+.nf .main[aria-disabled="true"] {
     background: #23254e;
     color: #ffffff8c;
     border-color: transparent;
@@ -5565,7 +5580,7 @@ html[data-still] .fcv .facts li {
         0 6px 18px -8px rgb(0 0 0 / 0.55);
 }
 @media (hover: hover) {
-    .nf .main:hover:not(:disabled) {
+    .nf .main:hover:not(:disabled):not([aria-disabled="true"]) {
         transform: translateY(-2px);
         filter: none;
         border-color: rgb(198 206 255 / 0.78);
@@ -5576,7 +5591,7 @@ html[data-still] .fcv .facts li {
             0 12px 32px -4px rgb(104 86 255 / 0.68),
             0 0 24px -2px rgb(134 92 255 / 0.44);
     }
-    .nf .alt:hover:not(:disabled) {
+    .nf .alt:hover:not(:disabled):not([aria-disabled="true"]) {
         transform: translateY(-2px);
         filter: none;
         color: #fff;
@@ -5588,8 +5603,8 @@ html[data-still] .fcv .facts li {
             0 0 24px -4px rgb(110 160 255 / 0.34);
     }
 }
-.nf .main:active:not(:disabled),
-.nf .alt:active:not(:disabled) {
+.nf .main:active:not(:disabled):not([aria-disabled="true"]),
+.nf .alt:active:not(:disabled):not([aria-disabled="true"]) {
     transform: translateY(0) scale(0.98);
     filter: none;
 }

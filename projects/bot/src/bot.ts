@@ -233,7 +233,14 @@ import {
 import { createOptionalWork, rememberAfk } from "./optional-work.ts"
 import { createUsageGuard, startUsageReporter, type UsageGuard } from "./usage.ts"
 import { anyOf } from "./closest-name.ts"
-import { commandHint, handleHelpAll, handleHelpCommand, helpAllRequest, serverOnlyReply } from "./help.ts"
+import {
+    commandHint,
+    handleHelpAll,
+    handleHelpCommand,
+    helpAllRequest,
+    isServerOnlyCommand,
+    serverOnlyReply,
+} from "./help.ts"
 import {
     handleHealthCommand,
     handleRecoveryCommand,
@@ -363,9 +370,9 @@ const routedEvents = [
 ] as const satisfies readonly EventName[]
 type ScopedBotOptions = ReturnType<typeof createScopedBotOptions>
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+type Assert<T extends true> = T
 // Compilation fails when a runtime handler is added without routing it, or the reverse
-const routedEventsComplete: Same<keyof ScopedBotOptions["events"], (typeof routedEvents)[number]> = true
-void routedEventsComplete
+export type RoutedEventsComplete = Assert<Same<keyof ScopedBotOptions["events"], (typeof routedEvents)[number]>>
 
 // Multi-mode sizing for a public bot. The technology guide explains these values
 const MULTI_EVENT_CONCURRENCY = 8
@@ -545,15 +552,18 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                         return
                     }
                     revisions.created(messageContext.message)
-                    // Selector validation precedes private reads and feature admission
-                    selected = selectServerCommand(messageContext.message.content, scope, served, guildId)
+                    // Selector validation precedes private reads and feature admission, except for !mydata which never takes --server
                     if (
-                        selected &&
-                        "error" in selected &&
-                        (guildId !== undefined || /^\s*!\S+\s+--server(?:\s|$)/.test(messageContext.message.content))
+                        guildId === undefined &&
+                        multi &&
+                        !isMemberDataCommand(messageContext.message.content) &&
+                        /^\s*!\S+\s+--server(?:\s|$)/.test(messageContext.message.content)
                     ) {
-                        yield* messageContext.reply({ content: selected.error })
-                        return
+                        selected = selectServerCommand(messageContext.message.content, scope, served, guildId)
+                        if (selected && "error" in selected) {
+                            yield* messageContext.reply({ content: selected.error })
+                            return
+                        }
                     }
                 }
                 // A message event reports its channel's type. A DM (1) needs no channel read and a group DM (3) is
@@ -605,7 +615,17 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                 let intakeNo: number | undefined
                 if (name === "messageCreate") {
                     const messageContext = context as BotEventContext<"messageCreate">
-                    selected = selectServerCommand(payload.content ?? "", scope, served, guildId)
+                    const content = payload.content ?? ""
+                    // Known server-only commands sent in a multi-mode DM without --server say so immediately instead of demanding a selector first
+                    const dmName =
+                        guildId === undefined && multi
+                            ? /^\s*!([a-z0-9][a-z0-9_-]*)(?=\s|$)/i.exec(content)?.[1]?.toLowerCase()
+                            : undefined
+                    if (dmName && isServerOnlyCommand(dmName) && !/^\s*!\S+\s+--server(?:\s|$)/.test(content)) {
+                        yield* messageContext.reply({ content: serverOnlyReply(dmName) })
+                        return
+                    }
+                    selected = selectServerCommand(content, scope, served, guildId)
                     if (selected && "error" in selected) {
                         yield* messageContext.reply({ content: selected.error })
                         return
@@ -723,11 +743,12 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                       maxPendingMessages: MULTI_EVENT_QUEUE,
                   }
                 : {}),
-            // A server becoming available forgets its threads and remembered messages
+            // A server becoming available forgets its threads and remembered messages, and in single mode records its join once for the install note
             handler: ({ event, client }: BotEventContext<"guildCreate">) =>
-                Effect.sync(() => {
+                Effect.gen(function* () {
                     forgetServerThreads(client, event.id)
                     messageRevisionsOf(client).forgetServer(event.id)
+                    if (!multi) yield* runtimes.welcomeSingle(event.id)
                 }),
         },
         // A temporarily unavailable server keeps its runtime. Any other deletion in multi mode means the bot no longer sees the server
@@ -869,7 +890,9 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
             Effect.andThen(queue.withPermit(work)),
             Effect.ensuring(Effect.sync(() => decide(serverId, change))),
         )
-    const installations = scope.mode === "multi" && root.backend ? createInstallationClient(root.backend) : undefined
+    const installationJoin = root.backend ? createInstallationClient(root.backend) : undefined
+    const installations = scope.mode === "multi" ? installationJoin : undefined
+    let singleJoinState: "idle" | "pending" | "done" = "idle"
     // The receipt of each server's latest guildCreate, which proves the server is still there
     const created = new Map<string, number>()
     let lifetime:
@@ -913,6 +936,25 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
                 ),
             )
     }
+    const postWelcomeNote = (entry: RuntimeEntry) =>
+        Effect.gen(function* () {
+            if (!lifetime || !entry.scope || !entry.runtime.active()) return
+            const { client } = lifetime,
+                serverId = entry.runtime.config.serverId
+            const prefix = entry.runtime.adapters
+                ? entry.runtime.adapters.general.get().pipe(
+                      Effect.map((settings) => settings.prefix),
+                      Effect.catch(() => Effect.succeed("!")),
+                  )
+                : Effect.succeed("!")
+            yield* prefix.pipe(
+                Effect.flatMap((value) =>
+                    postInstallNote(client, serverId, value, root.websiteUrl, scope.mode === "multi"),
+                ),
+                Effect.catch((error) => warnFailure(`Server ${serverId} install note could not be posted`, error)),
+                Effect.forkIn(entry.scope),
+            )
+        })
     // Setup runs in the server's own scope. Single mode stops on a setup failure, while multi mode keeps serving that server
     const start = (entry: RuntimeEntry) =>
         Effect.gen(function* () {
@@ -933,18 +975,7 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
             yield* Deferred.succeed(entry.ready, undefined)
             if (entry.welcome && entry.runtime.active()) {
                 entry.welcome = false
-                const serverId = entry.runtime.config.serverId
-                const prefix = entry.runtime.adapters
-                    ? entry.runtime.adapters.general.get().pipe(
-                          Effect.map((settings) => settings.prefix),
-                          Effect.catch(() => Effect.succeed("!")),
-                      )
-                    : Effect.succeed("!")
-                yield* prefix.pipe(
-                    Effect.flatMap((value) => postInstallNote(client, serverId, value, root.websiteUrl)),
-                    Effect.catch((error) => warnFailure(`Server ${serverId} install note could not be posted`, error)),
-                    Effect.forkIn(runtimeScope),
-                )
+                yield* postWelcomeNote(entry)
             }
         })
     // Runs inside the queue. A server the backend could not register is retired until it becomes available again
@@ -1156,6 +1187,41 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
         // waits
         joinedBefore: (serverId: string, receipt: number) =>
             Effect.suspend(() => decisions(waiting(serverId, "join", receipt))),
+        // Called when guildCreate arrives in single mode. Records the join once per process and posts the install note only on first install
+        welcomeSingle: (serverId: string) =>
+            Effect.gen(function* () {
+                if (
+                    scope.mode !== "single" ||
+                    !installationJoin ||
+                    serverId !== scope.serverIds[0] ||
+                    singleJoinState !== "idle" ||
+                    !lifetime
+                )
+                    return
+                const entry = entries.get(serverId)
+                if (!entry || !entry.scope || !entry.runtime.active()) return
+                singleJoinState = "pending"
+                const welcome = yield* installationJoin.join(serverId).pipe(
+                    Effect.onInterrupt(() =>
+                        Effect.sync(() => {
+                            if (singleJoinState === "pending") singleJoinState = "idle"
+                        }),
+                    ),
+                    Effect.catch((error) =>
+                        Effect.sync(() => {
+                            if (singleJoinState === "pending") singleJoinState = "idle"
+                        }).pipe(
+                            Effect.andThen(
+                                warnFailure(`Server ${serverId} install note check could not be completed`, error),
+                            ),
+                            Effect.as(undefined),
+                        ),
+                    ),
+                )
+                if (welcome === undefined) return
+                singleJoinState = "done"
+                if (welcome) yield* postWelcomeNote(entry)
+            }),
         // Called when a server's join is received, which is when its events start to arrive. A server with no runtime
         // yet is counted, and so is one announced again while a change of it is pending, because the first
         // registration can fail and the second must then decide, and a removal ahead of it must run first. A join of a
@@ -1738,9 +1804,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                       ),
                                   }
                                 : parsed
-                        const quotingError = (hint: string) => ({
-                            error: `${syntaxProblem} Use ${invocationPrefix}${hint}`,
-                        })
+                        const quotingError = (hint: string) => {
+                            const error = `${syntaxProblem} Use ${invocationPrefix}${hint}`
+                            return { error: message.guildId === undefined ? serverCommands(error, config) : error }
+                        }
                         if (name === "backup") {
                             // Backups run beside the serial message handler, so a long export never blocks other commands
                             const backup = handleBackupCommand(
@@ -1838,8 +1905,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const parsedMilestone =
                             name === "milestone"
                                 ? command
-                                    ? usage(parseMilestoneCommand(command.args))
-                                    : quotingError("milestone help in private")
+                                    ? parseMilestoneCommand(command.args)
+                                    : { error: `${syntaxProblem} Use !milestone help in private` }
                                 : undefined
                         const parsedSuggestion =
                             name === "suggest"
@@ -1891,7 +1958,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 (name === "ticket" && tickets) ||
                                 (safetyName && moderation)
                             )) {
-                                yield* reply({ content: serverOnlyReply(name) })
+                                yield* reply({ content: serverOnlyReply(name, configured) })
                                 return
                             }
                             const verified = yield* name === "milestone"
@@ -2111,7 +2178,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         // A jailed member's commands could carry their text out of the jail channel or hand them a room, so only a few work. The
                         // check reads memory, so nobody else pays for it
                         if (name && isConfined(config.serverId, message.author.id) && !JAILED_COMMANDS.has(name)) {
-                            yield* reply({ content: withPrefix(jailedRefusal, invocationPrefix ?? "!") })
+                            yield* reply({ content: jailedRefusal(invocationPrefix ?? "!") })
                             return
                         }
                         // Collection adds only bounded hashing and a dropping queue offer to this serialized path.

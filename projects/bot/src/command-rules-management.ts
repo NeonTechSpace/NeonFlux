@@ -104,7 +104,7 @@ export function handleCommandRulesCommand(
             if (command.type === "show") {
                 const rule = rules.find((row) => row.command === command.command)
                 yield* card({
-                    title: `Rule for !${command.command}`,
+                    title: `Rule for ${prefix}${command.command}`,
                     description: rule ? where(rule) : "No rule. It works everywhere for everyone",
                 })
                 return

@@ -202,7 +202,7 @@ export const work = serviceMutation({
             if (!row?.enabled || row.channelId !== op.channelId) return { type: "progress", recorded: false }
             await ctx.db.patch(row._id, { enabled: false, problem: op.reason, updatedAt: now })
             const account = await feedSource(ctx, row.provider, row.accountId),
-                name = account?.handle ?? account?.name
+                name = account?.handle ?? feedPendingHandle(row.accountId)
             return { type: "progress", recorded: true, ...(name ? { name } : {}) }
         }
         const row = await feedDelivery(ctx, serverId, op.provider, op.accountId, op.itemId)

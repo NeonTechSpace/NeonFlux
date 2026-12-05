@@ -170,7 +170,7 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
                     client,
                     serverId,
                     withPrefix(
-                        `A counter is off. ${counterProblemText(reason, counter.channelId)}${reason === "permission" ? `, then turn it back on with \`!counter set ${format.channelMention(counter.channelId)} "${counter.template}"\`` : ""}`,
+                        `A counter is off. ${counterProblemText(reason, counter.channelId)}${reason === "permission" ? `, then turn it back on with \`!counter set ${counter.channelId} "${counter.template}"\`` : ""}`,
                         replyPrefix(serverId, serverId),
                     ),
                 ).pipe(

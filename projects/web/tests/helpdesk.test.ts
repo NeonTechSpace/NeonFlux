@@ -140,3 +140,31 @@ test("A served forum is removed on the first click", async () => {
     await clickOnce(section(ui, "Stop serving help"), "Remove forum")
     assert.deepEqual(calls, [{ type: "forum-remove", channelId: "150" }])
 })
+
+test("Forum picker accepts manual channel IDs even when catalog loaded without forum or media channels", async () => {
+    const calls: Array<DashboardConfigurationOperationMap["helpdesk"]> = []
+    const textOnlyCatalog = {
+        serverId: "2",
+        roles: [],
+        channels: [{ id: "123", name: "general", type: 0 }],
+    }
+    const ui = render(
+        createElement(HelpDeskSettings, {
+            remote: { family: "helpdesk", serverId: "2", configRevision: 4, jobs: [], data: { settings, answers: [] } },
+            connected: true,
+            catalog: textOnlyCatalog,
+            catalogLoading: false,
+            catalogError: false,
+            queue: async (operation: DashboardConfigurationOperationMap["helpdesk"], revision: number) => {
+                calls.push(operation)
+                return { queued: true, conflict: false, revision, jobId: "job1" }
+            },
+        } as unknown as ConfigSectionProps<"helpdesk">),
+    )
+    const add = section(ui, "Add help desk forum")
+    const picker = add.getByRole("combobox", { name: "Forum", hidden: true })
+    fireEvent.change(picker, { target: { value: "1546006414139338753" } })
+    fireEvent.click(add.getByRole("option", { name: /Use ID 1546006414139338753/, hidden: true }))
+    await submit(add)
+    assert.deepEqual(calls, [{ type: "forum-add", channelId: "1546006414139338753" }])
+})

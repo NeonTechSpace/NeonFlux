@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { api } from "../convex/_generated/api.js"
 import {
+    MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
     MCP_MAX_TOKENS_PER_SERVER,
     MCP_TOKEN_PREFIX,
@@ -679,4 +680,160 @@ test("MCP readConfig and readJob isolate blocked leveling adjust and temproles a
     )
     const allowed = await backend.query(api.dashboardMcp.readJob, { bearerToken: ro.token, jobId: tempRoleJob })
     assert.equal(allowed?.id, tempRoleJob)
+})
+
+test("presets family is blocked over MCP for read, queue, audit and readJob", async () => {
+    assert.ok(MCP_BLOCKED_FAMILIES.includes("presets"))
+    assert.ok(!MCP_ALLOWED_FAMILIES.includes("presets" as never))
+
+    const { backend, sessionToken } = await setupSession()
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Preset Guard",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readConfig, { bearerToken: rw.token, family: "presets" }),
+        /blocked over MCP/,
+    )
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.queueConfig, {
+                bearerToken: rw.token,
+                family: "presets",
+                requestId: "00000000-0000-4000-8000-000000000701",
+                expectedConfigRevision: 0,
+                operation: { type: "apply", name: "gaming", token: "a".repeat(32) },
+            }),
+        /blocked over MCP/,
+    )
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, feature: "presets" }),
+        /blocked over MCP/,
+    )
+
+    const presetJobId = await backend.run(async (ctx) => {
+        const session = await ctx.db.query("dashboardSessions").first()
+        await ctx.db.insert("auditLogEntries", {
+            serverId: "10",
+            actorId: "20",
+            kind: "setting",
+            source: "dashboard",
+            feature: "presets",
+            setting: "apply",
+            summary: "Applied security preset",
+            createdAt: now,
+            expiresAt: now + 86400000,
+        })
+        return ctx.db.insert("dashboardConfigurationJobs", {
+            serverId: "10",
+            family: "presets",
+            actorId: "20",
+            sessionId: session!._id,
+            requestId: "00000000-0000-4000-8000-000000000702",
+            expectedConfigRevision: 0,
+            operation: { type: "apply", name: "gaming", token: "a".repeat(32) },
+            state: "queued",
+            createdAt: now,
+            expiresAt: now + 60000,
+            cleanupAt: now + 86400000,
+        })
+    })
+    const audit = await backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, limit: 20 })
+    assert.ok(!audit.entries.some((entry) => entry.feature === "presets"))
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: presetJobId }),
+        /blocked over MCP/,
+    )
+})
+
+test("revoked MCP tokens clean up after 30 days from revokedAt, stay behind active tokens in list, and never bypass active mint cap", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const activeA = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Active A",
+        scope: "read",
+        ttlDays: 90,
+    })
+    now += 1000
+    const activeB = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Active B",
+        scope: "read",
+        ttlDays: 90,
+    })
+    now += 1000
+    const revokedSoon = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Revoked 90d",
+        scope: "read",
+        ttlDays: 90,
+    })
+    await backend.action(api.dashboardMcp.revoke, {
+        sessionToken,
+        serverId: "10",
+        tokenId: revokedSoon.record.id,
+    })
+
+    // Revoked 90-day token is kept at +15d and removed at +31d from revokedAt while active tokens stay
+    await backend.run((ctx) => cleanupMcpTokens(ctx, now + 15 * 86400000))
+    assert.equal((await backend.run((ctx) => ctx.db.query("dashboardMcpTokens").collect())).length, 3)
+    await backend.run((ctx) => cleanupMcpTokens(ctx, now + 31 * 86400000))
+    const remaining = await backend.run((ctx) => ctx.db.query("dashboardMcpTokens").collect())
+    assert.deepEqual(remaining.map((row) => row.name).sort(), ["Active A", "Active B"])
+
+    // Seed 120 newer revoked and expired tokens so older active tokens would be buried past 30 and 100 rows
+    await backend.run(async (ctx) => {
+        for (let index = 0; index < 120; index++) {
+            const revoked = index < 80
+            await ctx.db.insert("dashboardMcpTokens", {
+                serverId: "10",
+                name: `History ${index}`,
+                tokenHash: String(index).padStart(64, "0"),
+                tokenPrefix: `${MCP_TOKEN_PREFIX}${String(index).padStart(8, "0")}`,
+                scope: "read",
+                createdByUserId: "20",
+                createdByUserName: "Manager",
+                createdAt: now + 1000 + index,
+                expiresAt: revoked ? now + 90 * 86400000 : now - 1000,
+                ...(revoked ? { revokedAt: now + 1000 + index } : {}),
+            })
+        }
+    })
+
+    // list always puts active tokens first, never hidden behind 30+ revoked rows
+    const listed = await backend.query(api.dashboardMcp.list, { sessionToken, serverId: "10" })
+    assert.equal(listed.tokens.length, 30)
+    assert.deepEqual(
+        listed.tokens.slice(0, 2).map((row) => row.id),
+        [activeB.record.id, activeA.record.id],
+    )
+
+    // Minting 8 more active tokens reaches cap (2 + 8 = 10), and the 11th fails even with 120 inactive rows present
+    for (let index = 2; index < MCP_MAX_TOKENS_PER_SERVER; index++) {
+        await backend.action(api.dashboardMcp.create, {
+            sessionToken,
+            serverId: "10",
+            name: `Active ${index}`,
+            scope: "read",
+            ttlDays: 30,
+        })
+    }
+    await assert.rejects(
+        () =>
+            backend.action(api.dashboardMcp.create, {
+                sessionToken,
+                serverId: "10",
+                name: "Over cap past history",
+                scope: "read",
+                ttlDays: 30,
+            }),
+        /at most 10 active MCP tokens/,
+    )
 })

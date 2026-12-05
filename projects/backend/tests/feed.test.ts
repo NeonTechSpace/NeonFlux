@@ -994,3 +994,18 @@ test("Bluesky answers tell an empty feed, a page of others' posts and a changed 
     const read = blueskyFeedAnswer(DID, { feed: [images] })
     assert.equal(read.kind === "items" && read.items[0]?.image, "https://cdn.bsky.app/first.jpg")
 })
+test("A blocked follow omits name rather than returning a display name with spaces when handle is absent", async () => {
+    const f = await following()
+    await f.t.run(async (ctx) => {
+        const row = await ctx.db
+            .query("feedSources")
+            .withIndex("by_account", (q) => q.eq("provider", "bluesky").eq("accountId", DID))
+            .unique()
+        await ctx.db.patch(row!._id, { handle: undefined, name: "Synthetic News With Spaces" })
+    })
+    const result = await f.call("/feed/work", {
+        serverId: "10",
+        operation: { type: "blocked", provider: "bluesky", accountId: DID, channelId: "50", reason: "channel" },
+    })
+    assert.deepEqual(result, { type: "progress", recorded: true })
+})

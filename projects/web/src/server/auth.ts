@@ -287,6 +287,10 @@ function safeReturnTo(value: string | null): string {
     }
     return "/"
 }
+function withAuthError(returnTo: string, error: string): string {
+    const target = safeReturnTo(returnTo)
+    return `${target}${target.includes("?") ? "&" : "?"}authError=${encodeURIComponent(error)}`
+}
 export function authorizeUrl(api: string, query: URLSearchParams): string {
     if (api === "https://fluxer.com/api" || api === "https://fluxer.com") {
         return `https://fluxer.com/oauth2/authorize?${query}`
@@ -565,7 +569,7 @@ export function createAuthHandlers(deps: AuthDependencies) {
                     cookie(config, handshakeCookieName(config.origin), sealed, 600),
                 ])
             } catch {
-                return json({ error: "Fluxer sign-in is temporarily unavailable. Try again" }, 503)
+                return redirect(withAuthError(returnTo, "unavailable"), [])
             }
         },
         async callback(request: Request): Promise<Response> {
@@ -588,7 +592,8 @@ export function createAuthHandlers(deps: AuthDependencies) {
                 return redirect("/?authError=state", [clear])
             }
             const code = params.get("code")
-            if (params.has("error") || !code || code.length > 256) return redirect("/?authError=denied", [clear])
+            if (params.has("error") || !code || code.length > 256)
+                return redirect(withAuthError(handshake.returnTo, "denied"), [clear])
             try {
                 const api = await discoverProvider(deps.fetch, deps.now)
                 const response = await deps.fetch(`${api}/v1/oauth2/token`, {
@@ -661,9 +666,9 @@ export function createAuthHandlers(deps: AuthDependencies) {
                     console.error(
                         "Fluxer refused the sign-in for this application. Set FLUXER_CLIENT_SECRET to the secret of the Convex deployment's FLUXER_CLIENT_ID application",
                     )
-                    return redirect("/?authError=configuration", [clear])
+                    return redirect(withAuthError(handshake.returnTo, "configuration"), [clear])
                 }
-                return redirect("/?authError=unavailable", [clear])
+                return redirect(withAuthError(handshake.returnTo, "unavailable"), [clear])
             }
         },
         async session(request: Request): Promise<Response> {

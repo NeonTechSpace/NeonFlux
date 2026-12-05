@@ -14,7 +14,7 @@ import {
     type AnalyticsSummary,
 } from "@neonflux/contracts/analytics"
 import type { DashboardAnalyticsSnapshot, DashboardSaveResult } from "../dashboard-contracts.js"
-import { dashboardSession, renewSession, verifiedManager } from "./dashboard.ts"
+import { dashboardSession, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { auditChanges, describeChange, recordAudit, type RecordAuditOptions } from "./auditLog.ts"
 import { validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
@@ -363,8 +363,7 @@ const saveArgs = {
 export const applyDashboard = internalMutation({
     args: { ...saveArgs, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<DashboardSaveResult> => {
-        await renewSession(ctx, { sessionToken: input.sessionToken, ...identity })
-        const stored = await dashboardSession(ctx, input.sessionToken, input.serverId)
+        const stored = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
         if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
             fail(400, "Invalid settings revision")
         return writeAnalyticsEnabled(

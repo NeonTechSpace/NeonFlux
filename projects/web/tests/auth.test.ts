@@ -1218,3 +1218,76 @@ test("Session endpoint exposes only the scoped browser clientToken and never ech
         assert.equal((await denied.text()).includes("synthetic-cookie-secret"), false)
     }
 })
+
+test("OAuth errors preserve verified returnTo on callback and redirect with authError on begin discovery outage", async (t) => {
+    t.mock.method(console, "error", () => {})
+    const verifyPath = `/verify?token=${"b".repeat(32)}`
+    const failingDiscovery = fixture({
+        fetch: (async () => new Response("unavailable", { status: 503 })) as typeof fetch,
+    })
+    for (const [returnTo, expected] of [
+        [verifyPath, `${verifyPath}&authError=unavailable`],
+        ["/servers/12/general", "/servers/12/general?authError=unavailable"],
+        ["/logs", "/logs?authError=unavailable"],
+        ["https://outside.invalid/phish", "/?authError=unavailable"],
+    ] as const) {
+        const res = await failingDiscovery.handlers.begin(
+            new Request(`${origin}/auth/fluxer?returnTo=${encodeURIComponent(returnTo)}`),
+        )
+        assert.equal(res.status, 303)
+        assert.equal(res.headers.get("location"), expected)
+        assert.deepEqual(res.headers.getSetCookie(), [])
+    }
+
+    // Verified handshake preserves returnTo on denied, configuration, and unavailable
+    for (const returnTo of [verifyPath, "/servers/12/general"]) {
+        const sep = returnTo.includes("?") ? "&" : "?"
+        const f = fixture()
+        const started = await begin(f, `?returnTo=${encodeURIComponent(returnTo)}`)
+        const state = started.location.searchParams.get("state")!
+
+        const denied = await f.handlers.callback(
+            new Request(`${origin}/auth/fluxer/callback?error=access_denied&state=${state}`, {
+                headers: { cookie: started.cookie },
+            }),
+        )
+        assert.equal(denied.status, 303)
+        assert.equal(denied.headers.get("location"), `${returnTo}${sep}authError=denied`)
+
+        const configFail = fixture({
+            fetch: (async (url: string | URL | Request) =>
+                String(url).endsWith("/.well-known/fluxer")
+                    ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+                    : Response.json({ error: "invalid_client" }, { status: 401 })) as typeof fetch,
+        })
+        const configRes = await configFail.handlers.callback(
+            new Request(`${origin}/auth/fluxer/callback?code=x&state=${state}`, {
+                headers: { cookie: started.cookie },
+            }),
+        )
+        assert.equal(configRes.status, 303)
+        assert.equal(configRes.headers.get("location"), `${returnTo}${sep}authError=configuration`)
+
+        const unavailable = fixture({
+            fetch: (async () => {
+                throw new Error("outage")
+            }) as typeof fetch,
+        })
+        const unavailableRes = await unavailable.handlers.callback(
+            new Request(`${origin}/auth/fluxer/callback?code=x&state=${state}`, {
+                headers: { cookie: started.cookie },
+            }),
+        )
+        assert.equal(unavailableRes.status, 303)
+        assert.equal(unavailableRes.headers.get("location"), `${returnTo}${sep}authError=unavailable`)
+
+        // Unverified handshake never trusts returnTo and always redirects to /?authError=state
+        const badState = await f.handlers.callback(
+            new Request(`${origin}/auth/fluxer/callback?code=x&state=wrong`, {
+                headers: { cookie: started.cookie },
+            }),
+        )
+        assert.equal(badState.status, 303)
+        assert.equal(badState.headers.get("location"), "/?authError=state")
+    }
+})

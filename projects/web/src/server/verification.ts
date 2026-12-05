@@ -299,7 +299,7 @@ export function createVerificationHandler(
             if (status === 403 && data?.error === "Verification request belongs to another account")
                 return Response.json(
                     {
-                        error: "This link was sent to a different Fluxer account. Sign out from the dashboard, then sign in as the account that received the link",
+                        error: "This link was sent to a different Fluxer account. Sign out, then sign in as the account that received the link",
                         final: true,
                     },
                     { status, headers },

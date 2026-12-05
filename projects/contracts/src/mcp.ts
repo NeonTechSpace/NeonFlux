@@ -22,7 +22,7 @@ export const MCP_DEFAULT_MESSAGE_LIMIT = 20
 /**
  * Security-sensitive configuration families that MCP tokens can never read or modify,
  * preventing untrusted chat input or prompt injection from disabling anti-nuke, staff rights,
- * lockdowns, jail controls, moderation policies or security alerts
+ * lockdowns, jail controls, moderation policies, security alerts or security presets
  */
 export const MCP_BLOCKED_FAMILIES = [
     "antinuke",
@@ -31,6 +31,7 @@ export const MCP_BLOCKED_FAMILIES = [
     "jail",
     "moderation",
     "alerts",
+    "presets",
 ] as const satisfies readonly DashboardConfigurationFamily[]
 
 export type McpBlockedFamily = (typeof MCP_BLOCKED_FAMILIES)[number]

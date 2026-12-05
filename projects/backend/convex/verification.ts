@@ -90,8 +90,14 @@ function view(row: Doc<"verificationLinks">, includeChallenge = true): Verificat
 const identityArgs = { userId: v.string(), sessionId: v.string() }
 async function owned(ctx: Read, userId: string, sessionId: string, challengeId?: string, linkHash?: string) {
     const identity = ctx.db.normalizeId("dashboardSessions", sessionId),
-        session = identity ? await ctx.db.get(identity) : null
-    if (!session || session.userId !== userId || session.expiresAt <= Date.now() || session.lifetimeAt <= Date.now())
+        session = identity ? await ctx.db.get(identity) : null,
+        now = Date.now()
+    if (
+        !session ||
+        session.userId !== userId ||
+        (session.idleAt ?? session.expiresAt) <= now ||
+        session.lifetimeAt <= now
+    )
         fail(401, "Sign in again")
     const row = challengeId
         ? await rowById(ctx, challengeId)

@@ -351,7 +351,7 @@ test("A restore gives back only what this lockdown changed, removes an overwrite
                     { lockdown: store },
                 ),
             )
-            const p = platform(bot, { actorOwner: false, botPermissions: Permissions.ManageRoles | BITS })
+            platform(bot, { actorOwner: false, botPermissions: Permissions.ManageRoles | BITS })
             const of = (id: string, overwrites: unknown[]) =>
                 bot.fixtures.channel({ id, type: 0, permission_overwrites: overwrites as never })
             const everyoneRow = (deny: bigint) => ({ id: f.ids.guild, type: 0, allow: "0", deny: deny.toString() })
@@ -396,7 +396,6 @@ test("A restore gives back only what this lockdown changed, removes an overwrite
                     { channelId: "6005", outcome: "gone" },
                 ],
             ])
-            void p
         }),
     )
 })

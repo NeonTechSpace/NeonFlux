@@ -79,44 +79,47 @@ export type MetadataLogCommand =
     | { type: "help" }
 export type MetadataLogParse = MetadataLogCommand | { error: string }
 const ids = (v: string | undefined) =>
-    v === "none" ? [] : v?.split(",").map((id) => commands.parseArgument(id, argument.channel))
+    v?.toLowerCase() === "none" ? [] : v?.split(",").map((id) => commands.parseArgument(id, argument.channel))
 export const isMetadataLogCommand = (args: readonly string[]) =>
-    ["metadata", "events", "delivery", "counters"].includes(args[0] ?? "")
+    ["metadata", "events", "delivery", "counters"].includes(args[0]?.toLowerCase() ?? "")
 export function parseMetadataLogCommand(args: readonly string[]): MetadataLogParse {
     const error = { error: "Check values. Use !logs metadata help" }
+    const subcommand = args[0]?.toLowerCase(),
+        verb = args[1]?.toLowerCase(),
+        third = args[2]?.toLowerCase(),
+        last = args.at(-1)?.toLowerCase()
     const recordNo = commands.parseArgument(args[2], argument.positive)
-    if (args[0] === "counters") return args.length === 1 ? { type: "query", operation: { type: "counters" } } : error
-    if (args[0] === "events") {
-        if ((args[1] ?? "list") === "list" && (args.length <= 2 || (args.length === 3 && args[2] === "next")))
+    if (subcommand === "counters") return args.length === 1 ? { type: "query", operation: { type: "counters" } } : error
+    if (subcommand === "events") {
+        if ((verb ?? "list") === "list" && (args.length <= 2 || (args.length === 3 && third === "next")))
             return { type: "query", operation: { type: "list" }, ...(args[2] ? { next: true as const } : {}) }
-        if (args[1] === "show" && args.length === 3 && recordNo)
+        if (verb === "show" && args.length === 3 && recordNo)
             return { type: "query", operation: { type: "show", recordNo } }
         return error
     }
-    if (args[0] === "delivery")
-        return args[1] === "show" && args.length === 3 && recordNo
+    if (subcommand === "delivery")
+        return verb === "show" && args.length === 3 && recordNo
             ? { type: "query", operation: { type: "show", recordNo } }
-            : args[1] === "reconcile" && args.length === 3 && recordNo
+            : verb === "reconcile" && args.length === 3 && recordNo
               ? { type: "reconcile", recordNo }
               : error
-    if (args[0] !== "metadata") return error
-    const verb = args[1]
+    if (subcommand !== "metadata") return error
     if ((verb === undefined || verb === "help") && args.length <= 2) return { type: "help" }
     if (verb === "status" && args.length === 2) return { type: "query", operation: { type: "settings" } }
     if (verb === "categories" && args.length === 2)
         return { type: "query", operation: { type: "settings" }, view: "categories" }
-    if (verb === "overrides" && (args.length === 2 || (args.length === 3 && args[2] === "next")))
+    if (verb === "overrides" && (args.length === 2 || (args.length === 3 && third === "next")))
         return {
             type: "query",
             operation: { type: "settings" },
             view: "overrides",
             ...(args[2] ? { next: true as const } : {}),
         }
-    if (verb === "module" && args.length === 3 && ["on", "off"].includes(args[2]!))
-        return { type: "manage", operation: { type: "module", enabled: args[2] === "on" } }
-    if (verb === "webhook-posts" && args.length === 3 && ["on", "off"].includes(args[2]!))
-        return { type: "manage", operation: { type: "webhook-posts", enabled: args[2] === "on" } }
-    const rawCategory = args[2]?.toLowerCase()
+    if (verb === "module" && args.length === 3 && ["on", "off"].includes(third!))
+        return { type: "manage", operation: { type: "module", enabled: third === "on" } }
+    if (verb === "webhook-posts" && args.length === 3 && ["on", "off"].includes(third!))
+        return { type: "manage", operation: { type: "webhook-posts", enabled: third === "on" } }
+    const rawCategory = third
     const category = parseCategoryAlias(rawCategory)
     // Legacy "audit" category maps to the audit-entry catchall event route
     if (verb === "clear" && args.length === 3 && rawCategory === "audit")
@@ -124,10 +127,10 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
     // The event is every word between the verb and the fixed words after it
     const inherited = verb === "inherit" ? selectorOf(args.slice(2)) : undefined
     if (inherited) return { type: "manage", operation: { type: "event-clear", eventType: inherited } }
-    const silenced = verb === "event" && args.at(-1) === "off" ? selectorOf(args.slice(2, -1)) : undefined
+    const silenced = verb === "event" && last === "off" ? selectorOf(args.slice(2, -1)) : undefined
     if (silenced) return { type: "manage", operation: { type: "event-route", eventType: silenced, enabled: false } }
     // The owner form comes first. An event name never holds an ID or a mention, so both forms cannot match
-    if (verb === "event" && args.at(-1) === "on")
+    if (verb === "event" && last === "on")
         for (const owned of [true, false]) {
             const end = owned ? -3 : -2,
                 routed = args.length >= (owned ? 6 : 5) ? selectorOf(args.slice(2, end)) : undefined,
@@ -152,9 +155,9 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
         rawCategory === "audit" &&
         (args.length === 5 || (args.length === 6 && routeOwnerId)) &&
         routeChannelId &&
-        ["on", "off"].includes(args.at(-1)!)
+        ["on", "off"].includes(last!)
     ) {
-        const enabled = args.at(-1) === "on"
+        const enabled = last === "on"
         return {
             type: "manage",
             operation: enabled
@@ -175,7 +178,7 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
         (args.length === 5 || (args.length === 6 && routeOwnerId)) &&
         category &&
         routeChannelId &&
-        ["on", "off"].includes(args.at(-1)!)
+        ["on", "off"].includes(last!)
     )
         return {
             type: "manage",
@@ -184,11 +187,11 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
                 category,
                 channelId: routeChannelId,
                 ...(routeOwnerId ? { ownerId: routeOwnerId } : {}),
-                enabled: args.at(-1) === "on",
+                enabled: last === "on",
             },
         }
     // add and remove change one list without retyping the rest. The channels may be split by commas, spaces or both
-    if ((verb === "channels" || verb === "exclude") && args.length >= 4 && ["add", "remove"].includes(args[2]!)) {
+    if ((verb === "channels" || verb === "exclude") && args.length >= 4 && ["add", "remove"].includes(third!)) {
         const channelIds = args
             .slice(3)
             .flatMap((word) => word.split(","))
@@ -205,19 +208,19 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
                 operation: {
                     type: "channel-list",
                     list: verb === "channels" ? "listed" : "excluded",
-                    add: args[2] === "add",
+                    add: third === "add",
                     channelIds: channelIds as string[],
                 },
             }
         return error
     }
-    if (verb === "channels" && (args[2] === "all" ? args.length >= 3 : args.length === 4)) {
+    if (verb === "channels" && (third === "all" ? args.length >= 3 : args.length === 4)) {
         // all takes message events from every channel except the excluded ones, which may be left out or split by
         // commas, spaces or both
-        const all = args[2] === "all",
+        const all = third === "all",
             channels = all ? [] : ids(args[2]),
             exclusions =
-                all && !(args.length === 4 && args[3] === "none")
+                all && !(args.length === 4 && args[3]?.toLowerCase() === "none")
                     ? args
                           .slice(3)
                           .flatMap((word) => word.split(","))
@@ -244,7 +247,7 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
                 },
             }
     }
-    if (verb === "forget" && args.length === 4 && recordNo && args[3] === "confirm")
+    if (verb === "forget" && args.length === 4 && recordNo && args[3]?.toLowerCase() === "confirm")
         return { type: "manage", operation: { type: "forget", recordNo, confirm: true } }
     return error
 }

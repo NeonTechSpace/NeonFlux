@@ -4,6 +4,7 @@ import { format, Permissions, type BotEventContext } from "@neontechspace/fluxer
 import { Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
+import { dashboardUrl } from "./install-note.ts"
 import { fixSentence, permissionNames } from "./permission-fix.ts"
 import { forumType, postChannel } from "./publishing-permissions.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -44,14 +45,16 @@ function settingsChange(
         ? `Members now wait ${duration(intervalMinutes * 60)} between showcases`
         : "Members can now post showcases without waiting"
 }
-function statusCard(state: ShowcaseState, prefix: string): Card {
+function statusCard(state: ShowcaseState, prefix: string, page?: string): Card {
     const { settings } = state
     return {
         title: "Showcases",
         description: !settings.channelId
             ? `Members cannot post until a channel is set with ${code(`${prefix}showcase channel #channel`)}`
             : settings.enabled
-              ? "Members post their showcases on the website"
+              ? page
+                  ? `Members post their showcases on the website: ${page}`
+                  : "Members post their showcases on the website"
               : `Members cannot post until ${code(`${prefix}showcase on`)}`,
         fields: [
             ["Status", onOff(settings.enabled)],
@@ -94,6 +97,7 @@ export function handleShowcaseCommand(
     context: BotEventContext<"messageCreate">,
 ) {
     const prefix = replyPrefix(config.serverId, context.message.guildId)
+    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", "showcase")
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
     return Effect.gen(function* () {
@@ -109,7 +113,7 @@ export function handleShowcaseCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(showcaseHelp, prefix))
+            yield* reply(withPrefix(page ? `${showcaseHelp}: ${page}` : showcaseHelp, prefix))
             return
         }
         if (command.type === "list") {
@@ -143,7 +147,7 @@ export function handleShowcaseCommand(
                 : card(
                       command.type === "access"
                           ? memberAccessCard(state.access, showcaseFeature, prefix)
-                          : statusCard(state, prefix),
+                          : statusCard(state, prefix, page),
                   )
             return
         }

@@ -18,7 +18,15 @@ import { useLiveClient } from "./live-client"
 import { clearLiveQueryCache } from "./live-query"
 import { ServerIcon, ServerPicker } from "./server-picker"
 import { fuzzyOptions } from "./fuzzy"
-import { dashboardHref, dashboardSearch, isSectionId, isServerId, type DashboardLocation } from "./dashboard-location"
+import {
+    dashboardHref,
+    dashboardSearch,
+    isSectionId,
+    isServerId,
+    parseAuthError,
+    type AuthError,
+    type DashboardLocation,
+} from "./dashboard-location"
 import {
     Icon,
     navigation,
@@ -53,10 +61,26 @@ function isVisibleInContainer(element: HTMLElement, container: HTMLElement): boo
     return true
 }
 
-export { dashboardHref, dashboardSearch, isSectionId, isServerId, type DashboardLocation }
+export {
+    dashboardHref,
+    dashboardSearch,
+    isSectionId,
+    isServerId,
+    parseAuthError,
+    type AuthError,
+    type DashboardLocation,
+}
+export interface NavigateOptions {
+    replace?: boolean | undefined
+}
 interface Navigation {
     location?: DashboardLocation | undefined
-    navigate?: ((location: DashboardLocation) => void) | undefined
+    navigate?: ((location: DashboardLocation, options?: NavigateOptions) => void) | undefined
+}
+
+function readWindowAuthError(): AuthError | undefined {
+    if (typeof window === "undefined") return undefined
+    return parseAuthError(new URLSearchParams(window.location.search).get("authError"))
 }
 
 function readSidebarCollapsed(): boolean {
@@ -78,14 +102,21 @@ function useShortcutLabel(): string {
 export function Dashboard({
     clientFactory,
     catalogClock,
+    authError,
     ...props
 }: Navigation & {
     clientFactory?: ((url: string) => ConvexReactClient) | undefined
     catalogClock?: CatalogClock | undefined
+    authError?: AuthError | undefined
 }) {
     return (
         <SessionProvider>
-            <DashboardSession clientFactory={clientFactory} catalogClock={catalogClock} {...props} />
+            <DashboardSession
+                clientFactory={clientFactory}
+                catalogClock={catalogClock}
+                authError={authError}
+                {...props}
+            />
         </SessionProvider>
     )
 }
@@ -110,14 +141,17 @@ function SessionVerifyingCard({ message }: { message: string }) {
 function DashboardSession({
     location,
     navigate,
+    authError,
     clientFactory,
     catalogClock,
 }: Navigation & {
+    authError?: AuthError | undefined
     clientFactory?: ((url: string) => ConvexReactClient) | undefined
     catalogClock?: CatalogClock | undefined
 }) {
     const session = useSession(),
         motion = useMotionPreference(),
+        [signingOut, setSigningOut] = useState(false),
         [logoutError, setLogoutError] = useState(""),
         [hadSession, setHadSession] = useState(false),
         [awaitingTabCheck, setAwaitingTabCheck] = useState(false)
@@ -138,6 +172,34 @@ function DashboardSession({
         : undefined
     const lastAccountRef = useRef<string | undefined>(activeAccount)
     const [readyAccount, setReadyAccount] = useState<string | undefined>(activeAccount)
+    const resolvedAuthError =
+        authError !== undefined ? parseAuthError(authError) : navigate ? undefined : readWindowAuthError()
+    const navigateRef = useRef(navigate)
+    navigateRef.current = navigate
+    const locationServer = location?.server
+    const locationSection = location?.section
+    const hasActiveSession = Boolean(activeSession)
+
+    useEffect(() => {
+        if (!hasActiveSession || !resolvedAuthError) return
+        if (navigateRef.current) {
+            navigateRef.current(
+                {
+                    ...(locationServer ? { server: locationServer } : {}),
+                    ...(locationSection ? { section: locationSection } : {}),
+                },
+                { replace: true },
+            )
+            return
+        }
+        if (typeof window !== "undefined" && typeof window.history?.replaceState === "function") {
+            const url = new URL(window.location.href)
+            if (url.searchParams.has("authError")) {
+                url.searchParams.delete("authError")
+                window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`)
+            }
+        }
+    }, [hasActiveSession, resolvedAuthError, locationServer, locationSection])
 
     useEffect(() => {
         if (session.data) {
@@ -198,15 +260,20 @@ function DashboardSession({
                     motionEnabled={motion.enabled}
                     onToggleMotion={motion.toggle}
                     onNavigateHome={navigate ? () => navigate({}) : undefined}
+                    signingOut={signingOut}
                     onSignOut={async () => {
+                        if (signingOut) return
+                        setSigningOut(true)
+                        setLogoutError("")
                         try {
                             const response = await fetch("/api/session", { method: "DELETE" })
                             if (!response.ok) throw new Error()
                             clearAllDrafts()
                             clearCatalogCache()
-                            window.location.assign("/")
+                            window.location.replace("/")
                         } catch {
                             setLogoutError("Sign-out failed. Try again")
+                            setSigningOut(false)
                         }
                     }}
                 />
@@ -236,7 +303,10 @@ function DashboardSession({
                                     saving
                                 </p>
                             )}
-                            <SignIn returnTo={dashboardHref(location ?? {})} />
+                            <SignIn
+                                returnTo={dashboardHref(location ?? {})}
+                                authError={navigate ? (resolvedAuthError ?? null) : resolvedAuthError}
+                            />
                         </>
                     )}
                     {activeSession &&
@@ -263,12 +333,14 @@ function AppHeader({
     userName,
     motionEnabled,
     onToggleMotion,
+    signingOut = false,
     onSignOut,
     onNavigateHome,
 }: {
     userName?: string | undefined
     motionEnabled: boolean
     onToggleMotion: () => void
+    signingOut?: boolean
     onSignOut: () => void
     onNavigateHome?: (() => void) | undefined
 }) {
@@ -314,8 +386,8 @@ function AppHeader({
                             <span className="account-dot" aria-hidden="true" />
                             <span className="account-name">{userName}</span>
                         </span>
-                        <button type="button" className="ghost-action" onClick={onSignOut}>
-                            Sign out
+                        <button type="button" className="ghost-action" disabled={signingOut} onClick={onSignOut}>
+                            {signingOut ? "Signing out…" : "Sign out"}
                         </button>
                     </div>
                 )}
@@ -466,6 +538,66 @@ export function ServerDashboard({
             ? ""
             : (memberServers[0]?.id ?? "")
     const section: SectionId = here.section ?? "overview"
+    const memberServer = memberServerId ? memberServers.find((value) => value.id === memberServerId) : undefined
+    const shownMemberFeature = memberServer
+        ? (memberServer.features.find((feature) => feature === section) ?? memberServer.features[0]!)
+        : undefined
+    const pendingSection =
+        multi && !here.server && here.section && here.section !== "overview" && session.servers.length > 0
+            ? here.section
+            : undefined
+    const canonical = useMemo<DashboardLocation | undefined>(() => {
+        if (!navigate) return undefined
+        const normalizedSection = here.section === "overview" ? undefined : here.section
+        if (!session.servers.length && !memberServers.length) {
+            if (here.server || here.section) return {}
+            return undefined
+        }
+        if (memberServer && shownMemberFeature) {
+            const target: DashboardLocation = {
+                server: multi ? memberServerId : undefined,
+                section: shownMemberFeature === memberServer.features[0] ? undefined : shownMemberFeature,
+            }
+            if (here.section !== target.section || here.server !== target.server) return target
+            return undefined
+        }
+        if (!multi && serverId) {
+            if (here.server === serverId || (!here.server && here.section === "overview")) {
+                return { section: normalizedSection }
+            }
+            return undefined
+        }
+        if (multi && !serverId && !memberServerId && !here.server && here.section && session.servers.length === 0) {
+            return {}
+        }
+        return undefined
+    }, [
+        navigate,
+        here.server,
+        here.section,
+        session.servers.length,
+        memberServers.length,
+        memberServer,
+        shownMemberFeature,
+        multi,
+        memberServerId,
+        serverId,
+    ])
+    const canonicalNavigateRef = useRef(navigate)
+    canonicalNavigateRef.current = navigate
+    const canonicalServer = canonical?.server
+    const canonicalSection = canonical?.section
+    const hasCanonical = canonical !== undefined
+    useEffect(() => {
+        if (!hasCanonical || !canonicalNavigateRef.current) return
+        canonicalNavigateRef.current(
+            {
+                ...(canonicalServer ? { server: canonicalServer } : {}),
+                ...(canonicalSection ? { section: canonicalSection } : {}),
+            },
+            { replace: true },
+        )
+    }, [hasCanonical, canonicalServer, canonicalSection, here.server, here.section])
     const {
         catalog,
         loading: catalogLoading,
@@ -620,9 +752,10 @@ export function ServerDashboard({
     const selectServer = useCallback(
         (id: string) => {
             setMenuOpen(false)
-            go({ server: id })
+            const managed = session.servers.some((server) => server.id === id)
+            go(managed && pendingSection ? { server: id, section: pendingSection } : { server: id })
         },
-        [go],
+        [go, session.servers, pendingSection],
     )
     const closePalette = useCallback(() => setPaletteOpen(false), [])
     const invite = multi ? session.inviteUrl : undefined
@@ -675,12 +808,12 @@ export function ServerDashboard({
                 )}
             </section>
         )
-    if (memberServerId) {
-        const server = memberServers.find((value) => value.id === memberServerId)!,
+    if (memberServer && shownMemberFeature) {
+        const server = memberServer,
             live = connected && accessAvailable
         // The member view offers only the server's member features: the role picker, showcases, profiles, the voice room page and private cases, which the backend opens after a live check.
         // The first feature opens without a section in the link
-        const shown = server.features.find((feature) => feature === section) ?? server.features[0]!
+        const shown = shownMemberFeature
         const memberPlace = (id: SectionId) => ({
             server: multi ? memberServerId : undefined,
             section: id === server.features[0] ? undefined : id,
@@ -760,6 +893,7 @@ export function ServerDashboard({
                 <ServerPicker
                     servers={session.servers}
                     memberServers={memberServers}
+                    section={pendingSection}
                     inviteUrl={invite}
                     onInvite={markInvite}
                     onCheckServers={refreshSession}
@@ -838,7 +972,10 @@ export function ServerDashboard({
     // While the search field has text, matching sections replace the groups. The matches are the same links
     const found = sectionQuery.trim()
         ? fuzzyOptions(
-              navigation.flatMap(([, items]) => items.map(([id, name]) => ({ id, name }))),
+              [
+                  { id: "overview", name: "Overview" },
+                  ...navigation.flatMap(([, items]) => items.map(([id, name]) => ({ id, name }))),
+              ],
               sectionQuery,
           )
         : undefined

@@ -96,8 +96,9 @@ https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permiss
 | `NEONFLUX_BOT_API_SECRET` | Exact same secret set in Convex in Step 3 |
 | `NEONFLUX_CUSTOM_STATUS` | Optional status text (up to 128 characters) |
 | `NEONFLUX_BACKUP_KEY` | Optional 32-byte base64 backup key from Step 2 |
+| `NEONFLUX_CACHE_SNAPSHOT_DIR` | Optional local directory for warm structural cache snapshots (guilds, channels and roles only, never members, users, messages or voice states) |
 
-Do not set `NEONFLUX_SERVER_ID`, `NEONFLUX_SERVER_MODE` or `NEONFLUX_WEBSITE_URL` in `bot/.env` when using a backend. The bot reads all three from Convex at startup and refuses to start if they are duplicated
+Do not set `NEONFLUX_SERVER_ID`, `NEONFLUX_SERVER_MODE` or `NEONFLUX_WEBSITE_URL` in `bot/.env` when using a backend. The bot reads all three from Convex at startup, refuses to start if `NEONFLUX_SERVER_MODE` or `NEONFLUX_SERVER_ID` is set in its environment and never reads `NEONFLUX_WEBSITE_URL` from its environment
 
 3. Build and start the bot from `projects/`:
 
@@ -171,6 +172,7 @@ docker build -f projects/web/Dockerfile -t neonflux-dashboard projects
 | `NEONFLUX_SESSION_ENCRYPTION_KEY` | Yes | No | No | No |
 | `WEB_SESSION_SECRET` | No | No | Yes | No |
 | `FLUXER_BOT_TOKEN` | No | Yes | No | No |
+| `NEONFLUX_CACHE_SNAPSHOT_DIR` | No | Optional | No | No |
 | `TRUST_PROXY` | No | No | `cloudflare` or `forwarded` | No |
 
 ### Production guardrails

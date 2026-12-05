@@ -1,6 +1,7 @@
 import type { Client } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import { serverReplyStyle } from "./general-settings.ts"
+import { dashboardUrl } from "./install-note.ts"
 import { renderCard, type Card } from "./reply-style.ts"
 
 // The room controls card in a temporary voice room's chat. Each reaction on it stands for a room command
@@ -21,7 +22,7 @@ export const voicePanelAction = (emoji: { readonly id?: string | null; readonly 
 
 /** The website page where a member controls their room, or undefined while the bot knows no website */
 export const voiceRoomPage = (websiteUrl: string | undefined, serverId: string, multi = false) =>
-    websiteUrl ? (multi ? `${websiteUrl}/servers/${serverId}/voice` : `${websiteUrl}/voice`) : undefined
+    dashboardUrl(websiteUrl, serverId, multi, "voice")
 
 export const voicePanelCard = (page: string | undefined): Card => ({
     title: "Room controls",
