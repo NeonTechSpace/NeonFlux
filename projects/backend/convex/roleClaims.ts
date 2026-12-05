@@ -56,21 +56,32 @@ export async function participationProtection(
     serverId: string,
     userId: string,
     timeoutUntil: string | null,
+    defcon?: number,
 ) {
-    const policy = await rolePolicy(ctx, serverId)
-    if (policy.defcon !== 3 || (timeoutUntil !== null && Date.parse(timeoutUntil) > Date.now()))
+    if (timeoutUntil !== null && Date.parse(timeoutUntil) > Date.now())
         fail(403, "Role participation unavailable", "MEMBER_NOT_READY")
+    const level =
+        defcon ??
+        (
+            await ctx.db
+                .query("moderationSettings")
+                .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                .unique()
+        )?.config.defcon ??
+        3
+    if (level !== 3) fail(403, "Role participation unavailable", "MEMBER_NOT_READY")
     const recoveries = await memberRecoveries(ctx, serverId, userId)
     if (recoveries.cases.some((action) => action?.action === "quarantine"))
         fail(403, "Quarantine blocks role participation", "MEMBER_NOT_READY")
     if (recoveries.count > 10) fail(403, "Role participation unavailable", "MEMBER_NOT_READY")
     // Stored roles come back with the unjail, and no feature may hand a jailed member another way out
     if (await jailHolds(ctx, serverId, userId)) fail(403, "Jail blocks role participation", "MEMBER_NOT_READY")
-    return policy
 }
 export async function participationAvailability(ctx: RolesRead, serverId: string, member: RolesMemberContext) {
     if (!member.botAuthorized || member.userId === member.botId) fail(403, "Role participation unavailable")
-    return participationProtection(ctx, serverId, member.userId, member.timeoutUntil)
+    const policy = await rolePolicy(ctx, serverId)
+    await participationProtection(ctx, serverId, member.userId, member.timeoutUntil, policy.defcon)
+    return policy
 }
 export async function grantEligibility(
     ctx: RolesRead,

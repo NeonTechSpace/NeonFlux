@@ -543,35 +543,36 @@ export async function admitMetadata(
     if (event.category === "messages" && event.channelId) {
         // A message in a thread counts as in its parent channel too, so a ticket's or log destination's threads stay private
         const channels = event.parentChannelId ? [event.channelId, event.parentChannelId] : [event.channelId]
+        const listed = (list: readonly (string | null | undefined)[]) => channels.some((id) => list.includes(id))
+        const suppress = async () => {
+            await ctx.db.patch(state._id, { suppressed: state.suppressed + 1 })
+            return { admitted: false as const, duplicate: false as const, reason: "excluded" as const }
+        }
+        if (
+            event.authorBot === true ||
+            event.privateChannel !== false ||
+            listed(normalized.excludedChannelIds) ||
+            listed([...normalized.routes, ...normalized.eventRoutes].map((r) => r.channelId)) ||
+            (!normalized.allChannels && !listed(normalized.messageChannelIds))
+        )
+            return suppress()
         const moderation = await ctx.db
             .query("moderationSettings")
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .unique()
-        let ticket = false,
-            retainedDestination = false
+        if (listed([moderation?.config.logChannelId])) return suppress()
         for (const channelId of channels) {
-            ticket ||= !!(await ctx.db
-                .query("tickets")
-                .withIndex("by_channel", (q) => q.eq("serverId", serverId).eq("channelId", channelId))
-                .first())
-            retainedDestination ||= !!(await ctx.db
-                .query("metadataLogRecords")
-                .withIndex("by_destination", (q) => q.eq("serverId", serverId).eq("delivery.channelId", channelId))
-                .first())
-        }
-        const listed = (list: readonly (string | null | undefined)[]) => channels.some((id) => list.includes(id))
-        if (
-            listed(normalized.excludedChannelIds) ||
-            listed([...normalized.routes, ...normalized.eventRoutes].map((r) => r.channelId)) ||
-            retainedDestination ||
-            listed([moderation?.config.logChannelId]) ||
-            ticket ||
-            (!normalized.allChannels && !listed(normalized.messageChannelIds)) ||
-            event.authorBot === true ||
-            event.privateChannel !== false
-        ) {
-            await ctx.db.patch(state._id, { suppressed: state.suppressed + 1 })
-            return { admitted: false, duplicate: false, reason: "excluded" }
+            if (
+                (await ctx.db
+                    .query("tickets")
+                    .withIndex("by_channel", (q) => q.eq("serverId", serverId).eq("channelId", channelId))
+                    .first()) ||
+                (await ctx.db
+                    .query("metadataLogRecords")
+                    .withIndex("by_destination", (q) => q.eq("serverId", serverId).eq("delivery.channelId", channelId))
+                    .first())
+            )
+                return suppress()
         }
     }
     if (event.category === "operations" && state.operationNextAt > now) {

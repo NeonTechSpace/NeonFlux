@@ -70,7 +70,7 @@ function challenge(row: Doc<"verificationLinks">): { motionFrames?: string } {
     if (!row.motionSeed) return {}
     return motionChallenge(row.motionSeed)
 }
-function view(row: Doc<"verificationLinks">): VerificationView {
+function view(row: Doc<"verificationLinks">, includeChallenge = true): VerificationView {
     const expired =
         (row.status === "issued" && Date.now() >= row.linkExpiresAt) ||
         (row.status === "started" && Date.now() >= (row.solveExpiresAt ?? 0))
@@ -83,7 +83,7 @@ function view(row: Doc<"verificationLinks">): VerificationView {
         expiresAt: row.solveExpiresAt ?? row.linkExpiresAt,
         attemptsRemaining: Math.max(0, VERIFICATION_ATTEMPTS - row.attempts),
         instruction: MOTION_CAPTCHA_INSTRUCTION,
-        ...(row.status === "started" && !expired ? challenge(row) : {}),
+        ...(includeChallenge && row.status === "started" && !expired ? challenge(row) : {}),
         ...(row.deliveryOutcome ? { deliveryOutcome: row.deliveryOutcome } : {}),
     }
 }
@@ -107,9 +107,9 @@ async function owned(ctx: Read, userId: string, sessionId: string, challengeId?:
     return row
 }
 export const inspectPrivate = internalQuery({
-    args: { ...identityArgs, linkHash: v.string() },
+    args: { ...identityArgs, linkHash: v.string(), includeChallenge: v.optional(v.boolean()) },
     handler: async (ctx, args): Promise<VerificationView> =>
-        view(await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash)),
+        view(await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash), args.includeChallenge ?? true),
 })
 export const startPrivate = internalMutation({
     args: { ...identityArgs, linkHash: v.string() },
@@ -168,7 +168,10 @@ export const start = action({
     handler: async (ctx, args): Promise<VerificationView> => {
         const identity = await verifiedDashboardIdentity(ctx, args.sessionToken)
         const binding = { ...identity, linkHash: await verificationHash(args.linkToken) }
-        const existing = await ctx.runQuery(internal.verification.inspectPrivate, binding)
+        const existing = await ctx.runQuery(internal.verification.inspectPrivate, {
+            ...binding,
+            includeChallenge: false,
+        })
         if (existing.status === "expired") return existing
         await verifyTurnstileToken(args.turnstileToken)
         return ctx.runMutation(internal.verification.startPrivate, binding)

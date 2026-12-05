@@ -227,3 +227,31 @@ test("photosensitivity guard covers all zoom steps and reserves two spark footpr
     const raw = createMotionFrames(sparkRoute(seed), motionRandom(seed))
     assert.equal(raw.length, 240)
 })
+test("motionChallenge fast flash guard matches motionFlashPeaks across passing and retrying seeds", () => {
+    // Seeds 1, 4 and 5 pass on attempts 1, 2 and 3 respectively, exercising both rejections and acceptance
+    const seeds = [
+        "00000000000000000000000000000001",
+        "00000000000000000000000000000004",
+        "00000000000000000000000000000005",
+    ]
+    let rejectedCount = 0
+    for (const candidate of seeds) {
+        const route = sparkRoute(candidate),
+            random = motionRandom(candidate)
+        for (let draw = 0; draw < 6; draw++) random()
+        let expected: string | undefined
+        for (let attempt = 0; attempt < 32; attempt++) {
+            const frames = createMotionFrames(route, random),
+                peaks = motionFlashPeaks(frames)
+            if (peaks.every((peak, index) => peak <= MOTION_CAPTCHA_FLASH_GUARD[index]!.budget)) {
+                expected = encodeMotionFrames(frames, 30)
+                break
+            }
+            rejectedCount++
+        }
+        assert.ok(expected, `Reference flash guard found a field for ${candidate}`)
+        const challenge = motionChallenge(candidate)
+        assert.equal(challenge.motionFrames, expected, `Fast flash guard matched reference for ${candidate}`)
+    }
+    assert.ok(rejectedCount >= 3, "Multi-seed check exercised rejected attempts before acceptance")
+})

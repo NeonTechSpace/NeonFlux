@@ -12,6 +12,7 @@ import { internal } from "./_generated/api.js"
 import { age, publicAttempt, reservePublishing } from "./publishing.ts"
 import { milestoneDeliveryContext, renderMilestone, MILESTONES_BATCH } from "./milestonesDomain.ts"
 import {
+    type MilestoneBatchCache,
     availableMilestone,
     boundMilestoneDelivery,
     deliveryBinding,
@@ -92,11 +93,13 @@ export const delivery = serviceMutation({
                     numItems: MILESTONES_BATCH,
                 })
             const deliveries = [],
-                held = await defconHoldsAutomation(ctx, serverId)
+                held = await defconHoldsAutomation(ctx, serverId),
+                cache: MilestoneBatchCache = { settings: current, routes: new Map() }
             for (const enrollment of page.page) {
-                const row = await progressMilestone(ctx, enrollment)
-                if (!row) continue
-                const status = await availableMilestone(ctx, row)
+                const progressed = await progressMilestone(ctx, enrollment, cache)
+                if (!progressed) continue
+                const { row } = progressed
+                const status = progressed.status ?? (await availableMilestone(ctx, row, cache, enrollment))
                 // A post that is due but not ready is waiting for the route, the module or publishing to be on
                 if ((status === "ready" && held) || (status === "waiting" && now >= row.dueAt))
                     await holdMilestone(ctx, enrollment, row)

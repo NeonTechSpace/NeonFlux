@@ -156,7 +156,8 @@ export const award = serviceMutation({
             return { awarded: false, reason: "membership" }
         if (config.excludedRoleIds.some((id) => member.roleIds.includes(id)))
             return { awarded: false, reason: "excluded" }
-        await participationProtection(ctx, serverId, member.userId, member.timeoutUntil)
+        // admission already verified moderationSettings.config.defcon === 3
+        await participationProtection(ctx, serverId, member.userId, member.timeoutUntil, 3)
         const profile = old ?? (await ensureProfile(ctx, serverId, message.userId)),
             before = currentXp(config, profile),
             xp = Math.min(LEVELING_XP_CAP, before + config.xpPerMessage)

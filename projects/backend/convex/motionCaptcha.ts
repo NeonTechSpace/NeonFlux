@@ -198,6 +198,198 @@ export function motionFlashPeaks(frames: readonly (readonly MotionPoint[])[]): n
     )
 }
 
+const FLASH_GUARD_SCALES = [...MOTION_CAPTCHA_FLASH_GUARD].reverse().map((step, index) => {
+    const grid = MOTION_CAPTCHA_GRID,
+        width = Math.min(grid, step.columns + step.stride - 1),
+        height = Math.min(grid, step.rows + step.stride - 1),
+        xs = Int32Array.from({ length: Math.ceil((grid - step.columns + 1) / step.stride) }, (_, k) =>
+            Math.min(k * step.stride, grid - width),
+        ),
+        ys = Int32Array.from({ length: Math.ceil((grid - step.rows + 1) / step.stride) }, (_, k) =>
+            Math.min(k * step.stride, grid - height),
+        )
+    // Coarser covering blocks bound lower-zoom fine scales in one pass. Any exceeded block falls back to exact windows
+    const block = index === 0 ? 1 : step.stride === 1 ? 4 : step.stride === 2 ? 2 : 1,
+        bxCount = Math.ceil(xs.length / block),
+        byCount = Math.ceil(ys.length / block),
+        bx0 = new Int32Array(bxCount),
+        bx1 = new Int32Array(bxCount),
+        by0 = new Int32Array(byCount),
+        by1 = new Int32Array(byCount)
+    for (let bi = 0; bi < bxCount; bi++) {
+        bx0[bi] = xs[bi * block]!
+        bx1[bi] = xs[Math.min((bi + 1) * block, xs.length) - 1]! + width
+    }
+    for (let bj = 0; bj < byCount; bj++) {
+        by0[bj] = ys[bj * block]!
+        by1[bj] = ys[Math.min((bj + 1) * block, ys.length) - 1]! + height
+    }
+    return { width, height, xs, ys, stride: step.stride, budget: step.budget, block, bx0, bx1, by0, by1 }
+})
+
+type FlashGuardScale = (typeof FLASH_GUARD_SCALES)[number]
+
+function fillPrefixTable(frame: readonly MotionPoint[], table: Int32Array) {
+    const grid = MOTION_CAPTCHA_GRID,
+        line = grid + 1
+    table.fill(0)
+    for (let index = 0; index < frame.length; index++) {
+        const point = frame[index]!
+        table[(point.y + 1) * line + point.x + 1]! += 1
+    }
+    for (let y = 1; y <= grid; y++) {
+        let row = 0
+        const base = y * line,
+            prev = base - line
+        for (let x = 1; x <= grid; x++) {
+            row += table[base + x]!
+            table[base + x] = table[prev + x]! + row
+        }
+    }
+}
+
+function scanExactScale(table: Int32Array, scale: FlashGuardScale, first: Uint16Array, second: Uint16Array): boolean {
+    const line = MOTION_CAPTCHA_GRID + 1,
+        { width, height, xs, ys, budget, stride } = scale,
+        xLen = xs.length,
+        yLen = ys.length,
+        heightOffset = height * line
+    if (stride === 1) {
+        for (let j = 0; j < yLen; j++) {
+            const top = j * line,
+                bottom = top + heightOffset,
+                topW = top + width,
+                bottomW = bottom + width,
+                out = j * xLen
+            for (let i = 0; i < xLen; i++) {
+                const sum = table[bottomW + i]! - table[topW + i]! - table[bottom + i]! + table[top + i]!,
+                    index = out + i
+                if (sum > second[index]!) {
+                    const prevFirst = first[index]!
+                    if (sum > prevFirst) {
+                        second[index] = prevFirst
+                        first[index] = sum
+                        if (sum + prevFirst > budget) return false
+                    } else {
+                        second[index] = sum
+                        if (prevFirst + sum > budget) return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+    for (let j = 0; j < yLen; j++) {
+        const top = ys[j]! * line,
+            bottom = top + heightOffset,
+            topW = top + width,
+            bottomW = bottom + width,
+            out = j * xLen
+        for (let i = 0; i < xLen; i++) {
+            const x = xs[i]!,
+                sum = table[bottomW + x]! - table[topW + x]! - table[bottom + x]! + table[top + x]!,
+                index = out + i
+            if (sum > second[index]!) {
+                const prevFirst = first[index]!
+                if (sum > prevFirst) {
+                    second[index] = prevFirst
+                    first[index] = sum
+                    if (sum + prevFirst > budget) return false
+                } else {
+                    second[index] = sum
+                    if (prevFirst + sum > budget) return false
+                }
+            }
+        }
+    }
+    return true
+}
+
+function scanCoarseScale(table: Int32Array, scale: FlashGuardScale, first: Uint16Array, second: Uint16Array): boolean {
+    const line = MOTION_CAPTCHA_GRID + 1,
+        { bx0, bx1, by0, by1, budget } = scale,
+        xLen = bx0.length,
+        yLen = by0.length
+    for (let j = 0; j < yLen; j++) {
+        const top = by0[j]! * line,
+            bottom = by1[j]! * line,
+            out = j * xLen
+        for (let i = 0; i < xLen; i++) {
+            const x0 = bx0[i]!,
+                x1 = bx1[i]!,
+                sum = table[bottom + x1]! - table[top + x1]! - table[bottom + x0]! + table[top + x0]!,
+                index = out + i
+            if (sum > second[index]!) {
+                const prevFirst = first[index]!
+                if (sum > prevFirst) {
+                    second[index] = prevFirst
+                    first[index] = sum
+                    if (sum + prevFirst > budget) return false
+                } else {
+                    second[index] = sum
+                    if (prevFirst + sum > budget) return false
+                }
+            }
+        }
+    }
+    return true
+}
+
+// Equivalent to motionFlashPeaks(frames).every((peak, index) => peak <= MOTION_CAPTCHA_FLASH_GUARD[index]!.budget),
+// skipping scales whose budget cannot be exceeded by two frames, scanning highest zoom first and returning on the first breach
+function motionPassesFlashGuard(frames: readonly (readonly MotionPoint[])[]): boolean {
+    let max1 = 0,
+        max2 = 0
+    for (const frame of frames) {
+        if (frame.length > max1) {
+            max2 = max1
+            max1 = frame.length
+        } else if (frame.length > max2) {
+            max2 = frame.length
+        }
+    }
+    const maxTwoFrames = max1 + max2
+    const active = FLASH_GUARD_SCALES.filter((scale) => scale.budget < maxTwoFrames)
+    if (active.length === 0) return FLASH_GUARD_SCALES.every((scale) => scale.budget >= 0)
+    if (active.some((scale) => scale.budget < 0)) return false
+
+    const line = MOTION_CAPTCHA_GRID + 1,
+        table = new Int32Array(line * line),
+        states = active.map((scale) => ({
+            scale,
+            first: new Uint16Array(scale.bx0.length * scale.by0.length),
+            second: new Uint16Array(scale.bx0.length * scale.by0.length),
+            needsExact: false,
+        }))
+
+    for (const frame of frames) {
+        fillPrefixTable(frame, table)
+        for (const state of states) {
+            if (state.needsExact) continue
+            if (state.scale.block === 1) {
+                if (!scanExactScale(table, state.scale, state.first, state.second)) return false
+            } else if (!scanCoarseScale(table, state.scale, state.first, state.second)) {
+                state.needsExact = true
+            }
+        }
+    }
+
+    const fallbacks = states.filter((state) => state.needsExact)
+    if (fallbacks.length === 0) return true
+    const exactStates = fallbacks.map(({ scale }) => ({
+        scale,
+        first: new Uint16Array(scale.xs.length * scale.ys.length),
+        second: new Uint16Array(scale.xs.length * scale.ys.length),
+    }))
+    for (const frame of frames) {
+        fillPrefixTable(frame, table)
+        for (const state of exactStates) {
+            if (!scanExactScale(table, state.scale, state.first, state.second)) return false
+        }
+    }
+    return true
+}
+
 // Matches the canvas with scale in device pixels per grid unit: each square around (x + 0.5, y + 0.5) snaps its top-left
 // corner with Math.round, is MOTION_CAPTCHA_DOT_SIZE units wide rounded down to whole pixels, fills [left, right) by
 // [top, bottom) clipped to the canvas and paints in payload order.
@@ -231,8 +423,7 @@ export function motionChallenge(seed: string) {
     for (let draw = 0; draw < SPARK_ROUTE_DRAWS; draw++) random()
     for (let attempt = 0; attempt < 32; attempt++) {
         const frames = createMotionFrames(route, random)
-        if (motionFlashPeaks(frames).every((peak, index) => peak <= MOTION_CAPTCHA_FLASH_GUARD[index]!.budget))
-            return { motionFrames: encodeMotionFrames(frames, MOTION_CAPTCHA_FPS) }
+        if (motionPassesFlashGuard(frames)) return { motionFrames: encodeMotionFrames(frames, MOTION_CAPTCHA_FPS) }
     }
     throw new Error("Motion field exceeds the flash guard")
 }

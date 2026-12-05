@@ -28,6 +28,20 @@ import { civilDayEnd, civilDayEnded } from "./civilDomain.ts"
 import { composerAdmin, eventEligible } from "./publishingContext.ts"
 
 export type MilestonesRead = MutationCtx | QueryCtx
+export type MilestoneBatchCache = {
+    settings: Doc<"milestoneSettings">
+    routes: Map<MilestonesKind, Doc<"milestoneRoutes"> | null>
+    publisher?: Promise<Doc<"publishingSettings"> | null>
+}
+async function cachedRoute(ctx: MilestonesRead, serverId: string, kind: MilestonesKind, cache?: MilestoneBatchCache) {
+    if (!cache) return milestoneRoute(ctx, serverId, kind)
+    if (!cache.routes.has(kind)) cache.routes.set(kind, await milestoneRoute(ctx, serverId, kind))
+    return cache.routes.get(kind) ?? null
+}
+async function cachedPublisher(ctx: MilestonesRead, serverId: string, cache?: MilestoneBatchCache) {
+    if (!cache) return publisherSettings(ctx, serverId)
+    return (cache.publisher ??= publisherSettings(ctx, serverId))
+}
 export const milestoneSettings = (ctx: MilestonesRead, serverId: string) =>
     ctx.db
         .query("milestoneSettings")
@@ -357,11 +371,19 @@ export async function removeMilestoneEnrollment(
     )
         await milestoneCount(ctx, row.serverId, "accounts", -1)
 }
-async function milestoneAvailability(ctx: MilestonesRead, row: Doc<"milestoneDeliveries">) {
-    const route = await milestoneRoute(ctx, row.serverId, row.kind),
-        enrollment = await milestoneEnrollment(ctx, row.serverId, row.userId, row.kind),
-        module = await milestoneSettings(ctx, row.serverId),
-        publisher = await publisherSettings(ctx, row.serverId)
+async function milestoneAvailability(
+    ctx: MilestonesRead,
+    row: Doc<"milestoneDeliveries">,
+    cache?: MilestoneBatchCache,
+    preloadedEnrollment?: Doc<"milestoneEnrollments"> | null,
+) {
+    const route = await cachedRoute(ctx, row.serverId, row.kind, cache),
+        enrollment =
+            preloadedEnrollment !== undefined
+                ? preloadedEnrollment
+                : await milestoneEnrollment(ctx, row.serverId, row.userId, row.kind),
+        module = cache ? cache.settings : await milestoneSettings(ctx, row.serverId),
+        publisher = await cachedPublisher(ctx, row.serverId, cache)
     const consent =
         !!route?.configured &&
         !!enrollment &&
@@ -380,10 +402,15 @@ async function milestoneAvailability(ctx: MilestonesRead, row: Doc<"milestoneDel
         cutoff: Math.max(route?.activatedAt ?? 0, module?.activatedAt ?? 0, publisher?.activatedAt ?? 0),
     }
 }
-export async function availableMilestone(ctx: MutationCtx, row: Doc<"milestoneDeliveries">) {
+export async function availableMilestone(
+    ctx: MutationCtx,
+    row: Doc<"milestoneDeliveries">,
+    cache?: MilestoneBatchCache,
+    enrollment?: Doc<"milestoneEnrollments"> | null,
+) {
     const now = Date.now()
     if (!row.active || row.claimedAt !== undefined) return "terminal" as const
-    const gate = await milestoneAvailability(ctx, row)
+    const gate = await milestoneAvailability(ctx, row, cache, enrollment)
     if (!gate.consent) {
         await closeMilestoneDelivery(ctx, row, "cancelled", "consent")
         return "cancelled" as const
@@ -431,21 +458,26 @@ export async function holdMilestone(
     await ctx.db.patch(enrollment._id, { nextCheckAt })
     await ctx.db.patch(row._id, { nextCheckAt })
 }
-export async function progressMilestone(ctx: MutationCtx, enrollment: Doc<"milestoneEnrollments">) {
-    const route = await milestoneRoute(ctx, enrollment.serverId, enrollment.kind),
+export async function progressMilestone(
+    ctx: MutationCtx,
+    enrollment: Doc<"milestoneEnrollments">,
+    cache?: MilestoneBatchCache,
+) {
+    const route = await cachedRoute(ctx, enrollment.serverId, enrollment.kind, cache),
         now = Date.now()
     let frozen: Doc<"milestoneDeliveries"> | undefined
     if (enrollment.deliveryId) {
-        let old = await ctx.db.get(enrollment.deliveryId)
+        let old = await ctx.db.get(enrollment.deliveryId),
+            oldStatus: Awaited<ReturnType<typeof availableMilestone>> | undefined
         if (old) {
-            await availableMilestone(ctx, old)
-            old = await ctx.db.get(old._id)
+            oldStatus = await availableMilestone(ctx, old, cache, enrollment)
+            if (oldStatus === "cancelled" || oldStatus === "skipped") old = await ctx.db.get(old._id)
         }
         if (old?.active) {
             const nextCheckAt = old.dueAt <= now ? now + 60000 : old.dueAt
             await ctx.db.patch(enrollment._id, { nextCheckAt })
             await ctx.db.patch(old._id, { nextCheckAt })
-            return { ...old, nextCheckAt }
+            return { row: { ...old, nextCheckAt }, status: oldStatus }
         }
         if (old && old.state !== "superseded" && old.state !== "cancelled")
             enrollment = { ...enrollment, nextYear: Math.max(enrollment.nextYear, old.celebrationYear + 1) }
@@ -489,12 +521,16 @@ export async function progressMilestone(ctx: MutationCtx, enrollment: Doc<"miles
         await ctx.db.patch(enrollment._id, { nextYear: year + 1, nextCheckAt: now + 60000, deliveryId: undefined })
         return null
     }
-    const state = await milestoneState(ctx, enrollment.serverId)
+    const state = cache?.settings ?? (await milestoneState(ctx, enrollment.serverId))
     if (state.deliveries >= 4000) {
         await ctx.db.patch(enrollment._id, { nextCheckAt: now + 60000, deliveryId: undefined })
         return null
     }
-    await milestoneCount(ctx, enrollment.serverId, "deliveries", 1)
+    if (cache) {
+        if (state.deliveries + 1 < 0) fail(503, "Milestone accounting unavailable")
+        await ctx.db.patch(state._id, { deliveries: state.deliveries + 1 })
+        cache.settings = { ...state, deliveries: state.deliveries + 1 }
+    } else await milestoneCount(ctx, enrollment.serverId, "deliveries", 1)
     const generation = advanceMilestone(enrollment.generation)
     const id = await ctx.db.insert("milestoneDeliveries", {
         serverId: enrollment.serverId,
@@ -532,7 +568,7 @@ export async function progressMilestone(ctx: MutationCtx, enrollment: Doc<"miles
         nextYear: row.active ? year : year + 1,
         nextCheckAt,
     })
-    return row
+    return { row, status: undefined as Awaited<ReturnType<typeof availableMilestone>> | undefined }
 }
 export async function milestonePublishingFence(ctx: MutationCtx, attempt: Doc<"publishingAttempts">, value: unknown) {
     if (

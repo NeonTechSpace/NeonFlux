@@ -176,26 +176,30 @@ function nestedCall(): never {
 }
 export const inline = <Ctx extends object>(ctx: Ctx): Ctx => ({ ...ctx, runQuery: nestedCall, runMutation: nestedCall })
 
+const WORK_TABLE_LIST = [...WORK_TABLES]
+
 // Watches a mutation's writes to the tables the dispatcher reads, so its answer can tell the bot when the work they created
 // becomes due. The bot then dispatches at that time instead of waiting for its next safety poll
 function observed(ctx: MutationCtx, now: number) {
     let dueAt: number | undefined
+    const immediate = () => dueAt !== undefined && dueAt <= now
     const note = (table: TableNames, row: Record<string, unknown> | null) => {
         const at = row ? rowDueAt(table, row, now) : undefined
         if (at !== undefined) dueAt = Math.min(dueAt ?? at, at)
     }
-    const tableOf = (id: string) => [...WORK_TABLES].find((table) => ctx.db.normalizeId(table, id) !== null)
+    const tableOf = (id: string) => WORK_TABLE_LIST.find((table) => ctx.db.normalizeId(table, id) !== null)
     const db = new Proxy(ctx.db, {
         get: (target, property) => {
             if (property === "insert")
                 return async (table: TableNames, value: Record<string, unknown>) => {
                     const id = await target.insert(table, value as never)
-                    if (WORK_TABLES.has(table)) note(table, value)
+                    if (!immediate() && WORK_TABLES.has(table)) note(table, value)
                     return id
                 }
             if (property === "patch" || property === "replace")
                 return async (...args: unknown[]) => {
                     await (target[property] as (...values: unknown[]) => Promise<void>)(...args)
+                    if (immediate()) return
                     const [table, id] =
                         args.length === 3
                             ? [args[0] as TableNames, args[1] as string]

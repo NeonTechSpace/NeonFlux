@@ -30,6 +30,15 @@ import { staleEvents } from "./eventsStore.ts"
 import { staleSchedules } from "./schedulesStore.ts"
 
 type Read = QueryCtx | MutationCtx
+/** Memoized server-scoped reads reused across items in one read-only backup segment */
+export type BackupImportCache = {
+    rolePolicy?: Promise<Awaited<ReturnType<typeof rolePolicy>>>
+    eventSettings?: Promise<Doc<"eventSettings"> | null>
+    scheduleSettings?: Promise<Doc<"scheduleSettings"> | null>
+    cleanupSettings?: Promise<Doc<"cleanupSettings"> | null>
+    staleEvents?: Promise<number>
+    staleSchedules?: Promise<number>
+}
 /** The rows of one configuration family, which a caller reads once with backupConfigRows */
 type FamilyRows = Awaited<ReturnType<typeof backupConfigRows>>
 async function backupCurrentConfig(
@@ -110,6 +119,7 @@ async function backupConfigurationCapacity(
     planned: BackupConfigObject[],
     rows: FamilyRows,
     earlier = 0,
+    cache?: BackupImportCache,
 ): Promise<string | null> {
     const same = [...planned.filter((x) => x.family === item.family), ...Array.from({ length: earlier }, () => item)]
     if (item.family === "response" || item.family === "automod") {
@@ -140,19 +150,37 @@ async function backupConfigurationCapacity(
     // Events and schedules count their live definitions in the feature's settings counter, which release lowers on cancellation and
     // completion. Definitions that ended before release existed still sit in the counter, so they are left out as the features do
     if (item.family === "event" || item.family === "schedule") {
-        const state = await ctx.db
-            .query(item.family === "event" ? "eventSettings" : "scheduleSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique()
-        const stale = state ? await (item.family === "event" ? staleEvents : staleSchedules)(ctx, serverId) : 0
+        const readEvent = () =>
+            ctx.db
+                .query("eventSettings")
+                .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                .unique()
+        const readSchedule = () =>
+            ctx.db
+                .query("scheduleSettings")
+                .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                .unique()
+        const state =
+            item.family === "event"
+                ? await (cache ? (cache.eventSettings ??= readEvent()) : readEvent())
+                : await (cache ? (cache.scheduleSettings ??= readSchedule()) : readSchedule())
+        const stale = state
+            ? item.family === "event"
+                ? await (cache ? (cache.staleEvents ??= staleEvents(ctx, serverId)) : staleEvents(ctx, serverId))
+                : await (cache
+                      ? (cache.staleSchedules ??= staleSchedules(ctx, serverId))
+                      : staleSchedules(ctx, serverId))
+            : 0
         if ((state?.definitions ?? 0) - stale + same.length >= 50)
             return `The server has reached its limit of 50 ${item.family === "event" ? "events" : "schedules"}`
     }
     if (item.family === "cleanupPolicy") {
-        const state = await ctx.db
-            .query("cleanupSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique()
+        const readCleanup = () =>
+            ctx.db
+                .query("cleanupSettings")
+                .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                .unique()
+        const state = await (cache ? (cache.cleanupSettings ??= readCleanup()) : readCleanup())
         if (
             rows.length + same.length >= CLEANUP_POLICY_LIMIT ||
             (state?.policies ?? 0) + same.length >= CLEANUP_POLICY_LIMIT
@@ -368,28 +396,31 @@ async function backupValidateConfigReferences(
     item: BackupConfigObject,
     proof: BackupNativeProof | null,
     pendingChannels: Map<string, string> = new Map(),
+    cache?: BackupImportCache,
 ): Promise<string | null> {
     const refs = backupConfigReferences(item)
-    if (refs.length && !proof) return "NeonFlux could not check the channels, roles and members this uses"
-    const roles =
-            proof?.references
-                .filter((x) => x.type === "role")
-                .map((x) => ({
-                    roleId: x.id,
-                    permissions: x.permissions,
-                    actorCanManage: x.actorCanManage,
-                    botCanManage: x.botCanManage,
-                })) ?? [],
-        policy = await rolePolicy(ctx, serverId)
+    if (!refs.length) return null
+    if (!proof) return "NeonFlux could not check the channels, roles and members this uses"
+    let roles: { roleId: string; permissions: string; actorCanManage: boolean; botCanManage: boolean }[] | undefined
+    let policy: Awaited<ReturnType<typeof rolePolicy>> | undefined
     for (const ref of refs) {
         if (ref.type !== "role" && ref.type !== "member" && pendingChannels.get(ref.id) === ref.type) continue
-        const evidence = proof?.references.find((x) => x.id === ref.id && x.type === ref.type)
+        const evidence = proof.references.find((x) => x.id === ref.id && x.type === ref.type)
         if (!evidence?.exists || !evidence.actorCanAccess || !evidence.botCanAccess)
             return `The ${referenceName(ref)} is gone, or you or NeonFlux cannot see it`
         // Only a role that members get is assigned, so only it must rank below. A staff role or one that filters or exempts is only read
         if (ref.safeRole) {
             if (!evidence.actorCanManage || !evidence.botCanManage)
                 return `The role <@&${ref.id}> ranks at or above your highest role or NeonFlux's`
+            roles ??= proof.references
+                .filter((x) => x.type === "role")
+                .map((x) => ({
+                    roleId: x.id,
+                    permissions: x.permissions,
+                    actorCanManage: x.actorCanManage,
+                    botCanManage: x.botCanManage,
+                }))
+            policy ??= await (cache ? (cache.rolePolicy ??= rolePolicy(ctx, serverId)) : rolePolicy(ctx, serverId))
             try {
                 safeRole(serverId, ref.id, roles, policy.staffRoleIds, true)
             } catch {

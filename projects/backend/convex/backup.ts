@@ -74,7 +74,7 @@ import {
     canonicalBackupJson,
 } from "./backupDomain.ts"
 import { backupConfigRows, backupFamilyRows, backupPagedFamily, backupSnapshotPage } from "./backupProjections.ts"
-import { backupCapacityKey, backupImports, backupTakesPlace } from "./backupImports.ts"
+import { type BackupImportCache, backupCapacityKey, backupImports, backupTakesPlace } from "./backupImports.ts"
 import { backupAgeItem } from "./backupRetention.ts"
 import { backupWriteConfig, backupWriteXp } from "./backupWrites.ts"
 import { memberDataDeletedSince } from "./memberData.ts"
@@ -617,6 +617,7 @@ async function backupPlanSegment(
         for (const draft of drafts) add(draft.item, draft.changes, draft.bits)
     } else if (segment.kind === "config") {
         if (!header.selected.includes("config")) fail(400, "The archive holds no settings")
+        const hasPriorConfig = (plan.received?.config ?? 0) > 0
         received.config += segment.config.length
         const channels = await channelItems(ctx, plan._id),
             created = new Map(
@@ -629,6 +630,7 @@ async function backupPlanSegment(
             pendingChannels = new Map([...created].map(([id, x]) => [id, x.type]))
         // The settings an earlier segment writes that this one names, such as the voice generator of looking for group
         const earlierConfig = async (object: BackupConfigObject) => {
+            if (!hasPriorConfig) return []
             const ids =
                 object.family === "lfg" && object.value.generatorChannelId
                     ? [object.value.generatorChannelId]
@@ -649,18 +651,24 @@ async function backupPlanSegment(
         const placed: BackupConfigObject[] = []
         // Each family is read once, since every setting of a large family would otherwise read all of its rows again
         const rowsOf = new Map<BackupConfigObject["family"], Awaited<ReturnType<typeof backupConfigRows>>>()
+        const seen = new Set<string>()
+        const importCache: BackupImportCache = {}
         for (const object of [...segment.config].sort(
             (a, b) =>
                 backupConfigFamilies.indexOf(a.family) - backupConfigFamilies.indexOf(b.family) ||
                 a.sourceId.localeCompare(b.sourceId),
         )) {
             backupConfigRule(object)
+            const seenKey = `${object.family}\0${object.sourceId}`
             if (
-                (await planItems(ctx, plan._id, "config", object.sourceId).take(backupConfigFamilies.length)).some(
-                    (x) => x.family === object.family,
-                )
+                seen.has(seenKey) ||
+                (hasPriorConfig &&
+                    (await planItems(ctx, plan._id, "config", object.sourceId).take(backupConfigFamilies.length)).some(
+                        (x) => x.family === object.family,
+                    ))
             )
                 fail(400, "Invalid restore segment")
+            seen.add(seenKey)
             if (!backupPagedFamily(object.family) && !rowsOf.has(object.family))
                 rowsOf.set(object.family, await backupConfigRows(ctx, serverId, object.family))
             const rows = backupPagedFamily(object.family)
@@ -708,7 +716,14 @@ async function backupPlanSegment(
                 : identical
                   ? null
                   : (backupFamilyRefusal(effective, current.value, current.row) ??
-                    (await backupValidateConfigReferences(ctx, serverId, effective, proof, pendingChannels)) ??
+                    (await backupValidateConfigReferences(
+                        ctx,
+                        serverId,
+                        effective,
+                        proof,
+                        pendingChannels,
+                        importCache,
+                    )) ??
                     (await backupDependencyRefusal(ctx, serverId, effective, [
                         ...writes,
                         ...(await earlierConfig(object)),
@@ -726,6 +741,7 @@ async function backupPlanSegment(
                               rows,
                               // The places earlier segments take. This segment's are the placed ones above
                               plan.familyCreates?.[backupCapacityKey(effective)] ?? 0,
+                              importCache,
                           )))
             const disposition = refused
                 ? ("blocked" as const)

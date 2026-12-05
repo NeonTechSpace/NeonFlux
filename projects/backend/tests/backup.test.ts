@@ -2522,9 +2522,14 @@ test("An item whose changes are too large to show is blocked instead of shown in
         const rows: ReturnType<typeof reply>[] = []
         while (ticketCannedBytes([...rows, reply(rows.length, c, 6000)]) <= TICKET_CANNED_BYTES)
             rows.push(reply(rows.length, c, 6000))
-        let length = 6000
-        while (ticketCannedBytes([...rows, reply(rows.length, c, length)]) > TICKET_CANNED_BYTES) length--
-        return [...rows, reply(rows.length, c, length)]
+        let low = 0,
+            high = 6000
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2)
+            if (ticketCannedBytes([...rows, reply(rows.length, c, mid)]) <= TICKET_CANNED_BYTES) low = mid
+            else high = mid - 1
+        }
+        return [...rows, reply(rows.length, c, low)]
     }
     const category = (c: string): BackupConfigObject => ({
         family: "ticketCategory",
