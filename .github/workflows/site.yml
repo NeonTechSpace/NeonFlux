@@ -6,9 +6,12 @@ on:
 permissions:
   contents: read
 
+cache-mode: none
+
 concurrency:
   group: site-deploy
   cancel-in-progress: false
+  queue: max
 
 jobs:
   deploy:
@@ -27,19 +30,77 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           working-directory: projects
-          require-lockfile: true
+          install: false
           cache: false
+      - name: Install static docs site dependencies
+        working-directory: projects
+        run: pnpm install --frozen-lockfile --filter @neonflux/site
       - name: Build and test static docs site
         working-directory: projects
         run: pnpm --filter @neonflux/site run check
       - name: Deploy static site to Cloudflare Pages
+        id: deploy
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: projects/site
-          command: pages deploy dist --project-name=neonflux --branch=main --commit-dirty=false
+          command: pages deploy dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'neonflux' }} --branch=main --commit-dirty=false
+      - name: Verify live site readback
+        id: verify
+        run: |
+          set -euo pipefail
+          check_url() {
+            local url="$1"
+            local code=""
+            for attempt in $(seq 1 12); do
+              code="$(curl -sS -L -o /dev/null -w '%{http_code}' --max-time 15 "$url" || true)"
+              if [ "$code" = "200" ]; then
+                echo "Verified ${url} (HTTP 200 on attempt ${attempt})"
+                return 0
+              fi
+              echo "Attempt ${attempt} for ${url} returned HTTP ${code:-000}, retrying in 5s"
+              sleep 5
+            done
+            echo "Expected HTTP 200 from ${url}, last status was ${code:-000}" >&2
+            return 1
+          }
+          check_url "https://neonflux.neontechspace.com/"
+          check_url "https://neonflux.neontechspace.com/docs/"
+          echo "status=verified" >> "$GITHUB_OUTPUT"
       - name: Notify IndexNow
+        id: indexnow
         continue-on-error: true
         working-directory: projects
         run: pnpm --filter @neonflux/site run indexnow
+      - name: Summarize static site deploy
+        if: always()
+        env:
+          SITE_URL: https://neonflux.neontechspace.com
+          PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'neonflux' }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          VERIFY_STATUS: ${{ steps.verify.outputs.status }}
+          INDEXNOW_STATUS: ${{ steps.indexnow.outputs.status }}
+          INDEXNOW_URL_COUNT: ${{ steps.indexnow.outputs.url_count }}
+          INDEXNOW_HTTP_STATUS: ${{ steps.indexnow.outputs.http_status }}
+        run: |
+          set -euo pipefail
+          commit_sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+          readback="${VERIFY_STATUS:-${VERIFY_OUTCOME:-skipped}}"
+          if [ "${INDEXNOW_STATUS:-}" = "submitted" ]; then
+            indexnow_note="submitted (${INDEXNOW_URL_COUNT} URLs, HTTP ${INDEXNOW_HTTP_STATUS})"
+          else
+            indexnow_note="${INDEXNOW_STATUS:-skipped}"
+          fi
+          {
+            printf '## Static site deploy\n\n'
+            printf '| Field | Value |\n'
+            printf '| --- | --- |\n'
+            printf '| Deployed URL | %s |\n' "$SITE_URL"
+            printf '| Pages project | `%s` |\n' "$PAGES_PROJECT"
+            printf '| Commit SHA | `%s` |\n' "$commit_sha"
+            printf '| Deploy step | `%s` |\n' "${DEPLOY_OUTCOME:-skipped}"
+            printf '| Live readback | `%s` |\n' "$readback"
+            printf '| IndexNow | `%s` |\n' "$indexnow_note"
+          } >> "$GITHUB_STEP_SUMMARY"

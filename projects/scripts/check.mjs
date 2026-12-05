@@ -1,13 +1,39 @@
-// Runs the workspace checks (or --build-only) as one dependency-aware DAG within a polite host CPU budget.
-// Independent checks overlap immediately without phase barriers or nested package-manager wrappers, and each step's
-// output stays buffered so failures print cleanly without interleaved logs
-import { spawn } from "node:child_process"
+// Runs the workspace checks (full, --build-only, --changed or named groups) as one dependency-aware DAG within a polite
+// host CPU budget. Independent checks overlap immediately without phase barriers or nested package-manager wrappers,
+// and each step's output stays buffered so failures print cleanly without interleaved logs
+import { execFileSync, spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { hostBudget, positiveInt } from "./workers.mjs"
 
 const workspace = join(dirname(fileURLToPath(import.meta.url)), "..")
+const repoRoot = join(workspace, "..")
+
+export const CHECK_GROUPS = ["backend", "bot", "web", "site", "contracts", "lint", "format", "scripts", "contributions"]
+const CHECK_GROUP_SET = new Set(CHECK_GROUPS)
+
+const BACKEND_PRIORITY_TESTS = [
+    "backup-scale.test.ts",
+    "verification.test.ts",
+    "backup.test.ts",
+    "milestones.test.ts",
+    "backup-preview.test.ts",
+    "cleanup.test.ts",
+    "moderation.test.ts",
+    "motion-screenshot-eval.test.ts",
+    "events.test.ts",
+    "temporary-roles.test.ts",
+    "backup-contract.test.ts",
+]
+const BOT_PRIORITY_TESTS = ["backup.test.ts", "voice.test.ts", "server-runtime.test.ts", "cost.test.ts"]
+const WEB_PRIORITY_TESTS = [
+    "dashboard.test.ts",
+    "log-settings.test.ts",
+    "configuration-leaves.test.ts",
+    "configuration-shared.test.ts",
+]
+const priorityFlags = (files) => files.flatMap((file) => ["--priority", file])
 
 function binPath(dir, name) {
     const ext = process.platform === "win32" ? `${name}.cmd` : name
@@ -32,11 +58,167 @@ export function expandStepNeed(baseNeed, total, allocation, cap = total) {
     return Math.min(free, Math.max(safeBase, Math.min(spare, clampedCap)))
 }
 
+/** Parses check.mjs CLI flags (--build-only, --changed) and optional explicit group filters */
+export function parseCheckArgs(argv = []) {
+    let buildOnly = false
+    let changed = false
+    const groups = []
+    for (const arg of argv) {
+        if (arg === "--build-only") {
+            buildOnly = true
+        } else if (arg === "--changed") {
+            changed = true
+        } else if (arg.startsWith("-")) {
+            throw new Error(`Unknown check option ${arg}. Expected: --build-only, --changed or group names`)
+        } else if (CHECK_GROUP_SET.has(arg)) {
+            if (!groups.includes(arg)) groups.push(arg)
+        } else {
+            throw new Error(`Unknown check group ${arg}. Groups: ${CHECK_GROUPS.join(", ")}`)
+        }
+    }
+    if (buildOnly && (changed || groups.length > 0)) {
+        throw new Error("Use --build-only without --changed or explicit group names")
+    }
+    if (changed && groups.length > 0) {
+        throw new Error("Use --changed without explicit group names")
+    }
+    return { buildOnly, changed, groups }
+}
+
+/** Filters planned steps to the requested groups and prunes edges to unselected upstream steps */
+export function filterStepsByGroups(steps, groups = []) {
+    if (!groups || groups.length === 0) return steps
+    for (const group of groups) {
+        if (!CHECK_GROUP_SET.has(group)) {
+            throw new Error(`Unknown check group ${group}. Groups: ${CHECK_GROUPS.join(", ")}`)
+        }
+    }
+    const wanted = new Set(groups)
+    const selected = steps.filter((step) => wanted.has(step.group))
+    const selectedNames = new Set(selected.map((step) => step.name))
+    return selected.map((step) => ({
+        ...step,
+        after: (step.after ?? []).filter((dep) => selectedNames.has(dep)),
+    }))
+}
+
+/** Lists changed repository paths since the merge-base with main, uncommitted changes and untracked files */
+export function changedFiles(root = repoRoot) {
+    const read = (args) =>
+        execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+            .split("\0")
+            .filter(Boolean)
+            .map((file) => file.replaceAll("\\", "/"))
+    let from = "HEAD"
+    for (const main of ["origin/main", "main"]) {
+        try {
+            const base = execFileSync("git", ["merge-base", "HEAD", main], {
+                cwd: root,
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+            }).trim()
+            if (base) {
+                from = base
+                break
+            }
+        } catch {
+            // The next candidate, and finally HEAD, still covers uncommitted changes
+        }
+    }
+    const names = new Set([
+        ...(from === "HEAD" ? [] : read(["diff", "--name-only", "-z", from])),
+        ...read(["diff", "--name-only", "-z", "HEAD"]),
+        ...read(["ls-files", "--others", "--exclude-standard", "-z"]),
+    ])
+    return [...names]
+}
+
+const FULL_CHECK_CONFIG_PATTERN =
+    /^projects\/(?:\.oxlintrc\.json|\.prettierrc\.json|\.prettierignore|\.node-version|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/
+
+/** Maps changed repository paths to affected check groups, falling back to full check on shared config changes */
+export function changedGroups(files = changedFiles()) {
+    if (files.length === 0) return []
+    const groups = new Set()
+    for (const rawFile of files) {
+        const file = rawFile.replaceAll("\\", "/")
+        if (
+            FULL_CHECK_CONFIG_PATTERN.test(file) ||
+            file.startsWith("projects/patches/") ||
+            file.startsWith("projects/scripts/") ||
+            file.startsWith(".github/workflows/")
+        ) {
+            return [...CHECK_GROUPS]
+        }
+        if (file.startsWith("projects/contracts/")) {
+            for (const group of ["contracts", "backend", "bot", "web", "lint", "format"]) groups.add(group)
+            continue
+        }
+        if (file.startsWith("projects/backend/")) {
+            groups.add("backend")
+            groups.add("lint")
+            groups.add("format")
+            if (
+                file === "projects/backend/dashboard-contracts.d.ts" ||
+                file === "projects/backend/verification-contracts.d.ts" ||
+                file.startsWith("projects/backend/convex/")
+            ) {
+                groups.add("web")
+            }
+            continue
+        }
+        if (file.startsWith("projects/bot/")) {
+            groups.add("bot")
+            groups.add("lint")
+            groups.add("format")
+            if (file.startsWith("projects/bot/src/")) groups.add("backend")
+            continue
+        }
+        if (file.startsWith("projects/web/")) {
+            groups.add("web")
+            groups.add("lint")
+            groups.add("format")
+            continue
+        }
+        if (file.startsWith("projects/site/")) {
+            groups.add("site")
+            groups.add("lint")
+            groups.add("format")
+            continue
+        }
+        if (file.startsWith("projects/evals/")) {
+            groups.add("scripts")
+            groups.add("format")
+            continue
+        }
+        if (file.startsWith(".github/")) {
+            groups.add("contributions")
+            groups.add("lint")
+            continue
+        }
+        if (file.startsWith("docs/") || file === "AGENTS.md") {
+            groups.add("lint")
+            continue
+        }
+        if (file.startsWith("projects/")) {
+            groups.add("format")
+            groups.add("lint")
+            continue
+        }
+        groups.add("lint")
+    }
+    return CHECK_GROUPS.filter((group) => groups.has(group))
+}
+
 /**
  * Plans the workspace check DAG steps and CPU-token weights for a given host budget.
  * Every step weight and maxWeight is clamped to [1, budget] so small hosts never deadlock.
  */
-export function planCheckSteps(budget, env = process.env, { buildOnly = false, workspaceDir = workspace } = {}) {
+export function planCheckSteps(
+    budget,
+    env = process.env,
+    { buildOnly = false, groups = [], workspaceDir = workspace } = {},
+) {
     const safeBudget = Math.max(1, budget)
     const cap = (n) => clamp(n, 1, safeBudget)
     const userTestConcurrency = positiveInt(env.NEONFLUX_TEST_CONCURRENCY)
@@ -80,6 +262,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         return [
             {
                 name: "bot:build",
+                group: "bot",
                 cwd: botDir,
                 command: process.execPath,
                 args: [
@@ -98,6 +281,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             },
             {
                 name: "web:build",
+                group: "web",
                 cwd: webDir,
                 command: binPath(webDir, "vite"),
                 args: ["build"],
@@ -109,6 +293,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             },
             {
                 name: "site:build",
+                group: "site",
                 cwd: siteDir,
                 command: binPath(siteDir, "astro"),
                 args: ["build"],
@@ -120,6 +305,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             },
             {
                 name: "site:search",
+                group: "site",
                 cwd: siteDir,
                 command: binPath(siteDir, "pagefind"),
                 args: ["--site", "dist"],
@@ -132,54 +318,39 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         ]
     }
 
-    // Split lint across bot and workspace at t=0 while web:build runs, reserving webBuildWeight for lint:web after build.
-    // Scalable heavy steps dynamically expand into freed tokens during dispatch so late suites never idle spare cores
+    // Balance initial t=0 token weights so backend:test, bot:test, web:test, lint:bot and web:build all start
+    // immediately on 13-token local hosts without starving bot:test or bottlenecking backend:test. Scalable steps
+    // still expand into freed tokens during dispatch so late or filtered suites saturate spare polite capacity
     const lintBaseWeight = userLintThreads ? cap(userLintThreads) : cap(safeBudget >= 16 ? 3 : safeBudget >= 4 ? 2 : 1)
     const lintWebWeight = userLintThreads ? cap(userLintThreads) : cap(safeBudget >= 4 ? 2 : 1)
     const lintMaxWeight = userLintThreads ? undefined : cap(6)
-    const webBuildWeight = cap(safeBudget >= 4 ? 2 : 1)
+    const webBuildWeight = cap(1)
+    const formatWeight = cap(safeBudget >= 16 ? 2 : 1)
     const backendWorkers = userTestConcurrency
         ? cap(userTestConcurrency)
-        : cap(safeBudget >= 10 ? Math.min(8, Math.max(5, safeBudget - 7)) : Math.max(1, Math.floor(safeBudget / 2)))
+        : cap(
+              safeBudget >= 16
+                  ? Math.min(8, safeBudget - 10)
+                  : safeBudget >= 13
+                    ? 5
+                    : safeBudget >= 10
+                      ? 4
+                      : Math.max(1, Math.floor(safeBudget / 3)),
+          )
     const botWorkers = userTestConcurrency
         ? cap(userTestConcurrency)
-        : cap(safeBudget >= 16 ? 4 : safeBudget >= 10 ? 3 : Math.max(1, Math.floor(safeBudget / 3)))
-    const webWorkers = userTestConcurrency
-        ? cap(userTestConcurrency)
-        : cap(safeBudget >= 10 ? 2 : Math.max(1, Math.floor(safeBudget / 3)))
+        : cap(safeBudget >= 16 ? 4 : safeBudget >= 13 ? 3 : safeBudget >= 6 ? 2 : 1)
+    const webWorkers = userTestConcurrency ? cap(userTestConcurrency) : cap(safeBudget >= 8 ? 2 : 1)
     const botTypecheckWeight = userTscThreads ? cap(userTscThreads) : cap(safeBudget >= 6 ? 2 : 1)
 
-    return [
-        // Critical builders and longest test/lint streams start immediately at t=0 within the polite host budget
-        {
-            name: "web:build",
-            cwd: webDir,
-            command: binPath(webDir, "vite"),
-            args: ["build"],
-            env,
-            weight: webBuildWeight,
-            priority: 97,
-            after: [],
-            shell: process.platform === "win32",
-        },
-        // Longest test suites start at t=0 and scale worker concurrency when spare tokens open up
+    const allSteps = [
+        // Longest test suites start together at t=0 and scale worker concurrency as spare tokens open up
         {
             name: "backend:test",
+            group: "backend",
             cwd: backendDir,
             command: process.execPath,
-            args: [
-                "../scripts/run-tests.mjs",
-                "--shard",
-                "--priority",
-                "motion-screenshot-eval.test.ts",
-                "--priority",
-                "backup-scale.test.ts",
-                "--priority",
-                "backup.test.ts",
-                "--priority",
-                "milestones.test.ts",
-                "tests/*.test.ts",
-            ],
+            args: ["../scripts/run-tests.mjs", "--shard", ...priorityFlags(BACKEND_PRIORITY_TESTS), "tests/*.test.ts"],
             env: testStepEnv(backendWorkers),
             weight: backendWorkers,
             ...(userTestConcurrency ? {} : { maxWeight: cap(10), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
@@ -188,41 +359,111 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         },
         {
             name: "bot:test",
+            group: "bot",
             cwd: botDir,
             command: process.execPath,
-            args: ["../scripts/run-tests.mjs", "--shard", "--exclude", "main.test.ts", "tests/*.test.ts"],
+            args: [
+                "../scripts/run-tests.mjs",
+                "--shard",
+                "--exclude",
+                "main.test.ts",
+                ...priorityFlags(BOT_PRIORITY_TESTS),
+                "tests/*.test.ts",
+            ],
             env: testStepEnv(botWorkers),
             weight: botWorkers,
             ...(userTestConcurrency ? {} : { maxWeight: cap(10), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
-            priority: 95,
+            priority: 99,
             after: [],
         },
-        // Bot and workspace lint partitions need no generated web route tree and start at t=0 in parallel
+        // Sharded + native web test suite starts at t=0 and scales workers when spare tokens open up
+        {
+            name: "web:test",
+            group: "web",
+            cwd: webDir,
+            command: process.execPath,
+            args: [
+                "../scripts/run-tests.mjs",
+                "--tsx",
+                "--auto-native",
+                "--shard",
+                "--exclude",
+                "router.test.ts",
+                ...priorityFlags(WEB_PRIORITY_TESTS),
+                "tests/*.test.ts",
+            ],
+            env: testStepEnv(webWorkers),
+            weight: webWorkers,
+            ...(userTestConcurrency ? {} : { maxWeight: cap(6), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
+            priority: 98,
+            after: [],
+        },
+        // Bot lint partition runs ~35s and starts at t=0 alongside the three test suites
         {
             name: "lint:bot",
+            group: "lint",
             cwd: workspaceDir,
             command: process.execPath,
             args: ["scripts/lint.mjs", "--only=bot"],
             env: lintStepEnv(lintBaseWeight),
             weight: lintBaseWeight,
             ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
-            priority: 98,
+            priority: 97,
+            after: [],
+        },
+        {
+            name: "web:build",
+            group: "web",
+            cwd: webDir,
+            command: binPath(webDir, "vite"),
+            args: ["build"],
+            env,
+            weight: webBuildWeight,
+            priority: 96,
+            after: [],
+            shell: process.platform === "win32",
+        },
+        // Parallel 4-bucket Prettier starts right behind web:build and finishes in ~1.5s warm
+        {
+            name: "format:check",
+            group: "format",
+            cwd: workspaceDir,
+            command: process.execPath,
+            args: ["scripts/format.mjs", "--check"],
+            env,
+            weight: formatWeight,
+            priority: 95,
+            after: [],
+        },
+        // bot:typecheck covers src, tests and scripts via tsconfig.test.json, so emit skips redundant checking here
+        {
+            name: "bot:build",
+            group: "bot",
+            cwd: botDir,
+            command: process.execPath,
+            args: ["../scripts/tsc.mjs", "--project", "tsconfig.json", "--noCheck"],
+            env: tscEnv,
+            weight: cap(1),
+            ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
+            priority: 94,
             after: [],
         },
         {
             name: "lint:workspace",
+            group: "lint",
             cwd: workspaceDir,
             command: process.execPath,
             args: ["scripts/lint.mjs", "--only=workspace"],
             env: lintStepEnv(lintBaseWeight),
             weight: lintBaseWeight,
             ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
-            priority: 94,
+            priority: 93,
             after: [],
         },
         // Heavy typecheck expands Go compiler threads up to 6 when tokens are free
         {
             name: "bot:typecheck",
+            group: "bot",
             cwd: botDir,
             command: process.execPath,
             args: [
@@ -236,61 +477,25 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: tscStepEnv(Math.max(tscBaseThreads, botTypecheckWeight)),
             weight: botTypecheckWeight,
             ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
-            priority: 93,
+            priority: 92,
             after: [],
         },
         // Only web lint reads routeTree.gen.ts from web:build
         {
             name: "lint:web",
+            group: "lint",
             cwd: workspaceDir,
             command: process.execPath,
             args: ["scripts/lint.mjs", "--only=web"],
             env: lintStepEnv(lintWebWeight),
             weight: lintWebWeight,
             ...(lintMaxWeight !== undefined ? { maxWeight: lintMaxWeight, scaleEnvVars: lintScaleEnvVars } : {}),
-            priority: 92,
+            priority: 91,
             after: ["web:build"],
         },
         {
-            name: "bot:build",
-            cwd: botDir,
-            command: process.execPath,
-            args: [
-                "../scripts/tsc.mjs",
-                "--project",
-                "tsconfig.json",
-                "--incremental",
-                "--tsBuildInfoFile",
-                "dist/.tsbuildinfo",
-            ],
-            env: tscEnv,
-            weight: cap(1),
-            ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
-            priority: 96,
-            after: [],
-        },
-        // Sharded + native web test suite (47 files) starts at t=0 and scales workers when spare tokens open up
-        {
-            name: "web:test",
-            cwd: webDir,
-            command: process.execPath,
-            args: [
-                "../scripts/run-tests.mjs",
-                "--tsx",
-                "--auto-native",
-                "--shard",
-                "--exclude",
-                "router.test.ts",
-                "tests/*.test.ts",
-            ],
-            env: testStepEnv(webWorkers),
-            weight: webWorkers,
-            ...(userTestConcurrency ? {} : { maxWeight: cap(6), scaleEnvVars: ["NEONFLUX_TEST_CONCURRENCY"] }),
-            priority: 99,
-            after: [],
-        },
-        {
             name: "backend:typecheck",
+            group: "backend",
             cwd: backendDir,
             command: process.execPath,
             args: [
@@ -304,11 +509,12 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: tscEnv,
             weight: cap(1),
             ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
-            priority: 91,
+            priority: 90,
             after: [],
         },
         {
             name: "web:typecheck",
+            group: "web",
             cwd: webDir,
             command: process.execPath,
             args: [
@@ -322,35 +528,26 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             env: tscEnv,
             weight: cap(1),
             ...(tscMaxWeight !== undefined ? { maxWeight: tscMaxWeight, scaleEnvVars: tscScaleEnvVars } : {}),
-            priority: 90,
+            priority: 89,
             after: ["web:build"],
         },
         // Public site build, search index and link/SEO tests
         {
             name: "site:build",
+            group: "site",
             cwd: siteDir,
             command: binPath(siteDir, "astro"),
             args: ["build"],
-            env,
-            weight: cap(1),
-            priority: 89,
-            after: [],
-            shell: process.platform === "win32",
-        },
-        // Fast workspace gates and post-build single-file checks fill freed single-token slots
-        {
-            name: "format:check",
-            cwd: workspaceDir,
-            command: binPath(workspaceDir, "prettier"),
-            args: ["--cache", "--cache-strategy", "metadata", "--check", "."],
             env,
             weight: cap(1),
             priority: 88,
             after: [],
             shell: process.platform === "win32",
         },
+        // Fast workspace gates and post-build single-file checks fill freed single-token slots
         {
             name: "scripts:test",
+            group: "scripts",
             cwd: workspaceDir,
             command: process.execPath,
             args: ["--test", `--test-concurrency=${cap(2)}`, "scripts/*.test.mjs"],
@@ -361,6 +558,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         },
         {
             name: "contributions:test",
+            group: "contributions",
             cwd: workspaceDir,
             command: process.execPath,
             args: ["--test", "../.github/tests/*.test.mjs"],
@@ -371,6 +569,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         },
         {
             name: "contracts:typecheck",
+            group: "contracts",
             cwd: contractsDir,
             command: process.execPath,
             args: [
@@ -389,6 +588,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         },
         {
             name: "bot:test:main",
+            group: "bot",
             cwd: botDir,
             command: process.execPath,
             args: ["--test", "tests/main.test.ts"],
@@ -399,6 +599,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         },
         {
             name: "web:test:router",
+            group: "web",
             cwd: webDir,
             command: binPath(webDir, "tsx"),
             args: ["--test", "tests/router.test.ts"],
@@ -410,6 +611,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         },
         {
             name: "site:search",
+            group: "site",
             cwd: siteDir,
             command: binPath(siteDir, "pagefind"),
             args: ["--site", "dist"],
@@ -421,6 +623,7 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
         },
         {
             name: "site:test",
+            group: "site",
             cwd: siteDir,
             command: process.execPath,
             args: ["--test", `--test-concurrency=${cap(3)}`, "tests/*.test.mjs"],
@@ -430,6 +633,8 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             after: ["site:search"],
         },
     ]
+
+    return filterStepsByGroups(allSteps, groups)
 }
 
 function runStep(step) {
@@ -593,9 +798,23 @@ export async function runDag(steps, budget, executor = runStep, onFinish = () =>
 
 async function main() {
     const started = performance.now()
-    const buildOnly = process.argv.includes("--build-only")
+    let parsed
+    try {
+        parsed = parseCheckArgs(process.argv.slice(2))
+    } catch (error) {
+        console.error(error.message)
+        process.exit(1)
+    }
+    const groups = parsed.changed ? changedGroups() : parsed.groups
+    if (parsed.changed) {
+        if (groups.length === 0) {
+            console.log("No changed files to check")
+            process.exit(0)
+        }
+        console.log(`Changed groups: ${groups.join(", ")}`)
+    }
     const budget = hostBudget(process.env)
-    const steps = planCheckSteps(budget, process.env, { buildOnly })
+    const steps = planCheckSteps(budget, process.env, { buildOnly: parsed.buildOnly, groups })
     const results = await runDag(steps, budget, runStep, (result) => {
         if (result.skipped) {
             console.log(`SKIP ${result.name}`)
@@ -609,7 +828,7 @@ async function main() {
     for (const item of failed) {
         console.error(`\n--- ${item.name} ---\n${item.output}`)
     }
-    const totalLabel = buildOnly ? "Total build time" : "Total check time"
+    const totalLabel = parsed.buildOnly ? "Total build time" : "Total check time"
     console.log(`${totalLabel}: ${((performance.now() - started) / 1000).toFixed(1)}s`)
     process.exit(results.some((item) => item.code !== 0) ? 1 : 0)
 }

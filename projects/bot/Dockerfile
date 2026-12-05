@@ -2,25 +2,30 @@ FROM node:26.14.0-slim AS builder
 
 ARG PNPM_VERSION=12.23.0
 
+ENV pnpm_config_store_dir=/root/.local/share/pnpm/store
+
 WORKDIR /workspace
 
 RUN npm install --global --no-audit --no-fund "pnpm@${PNPM_VERSION}"
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY patches ./patches
 COPY backend/package.json ./backend/
 COPY bot/package.json ./bot/
 COPY contracts/package.json ./contracts/
 COPY site/package.json ./site/
 COPY web/package.json ./web/
 
-RUN pnpm install --frozen-lockfile --filter @neonflux/bot...
+RUN --mount=type=cache,id=pnpm-neonflux-bot,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter @neonflux/bot...
 
 COPY contracts/tsconfig.json contracts/tsconfig.build.json ./contracts/
 COPY contracts/src ./contracts/src
 COPY bot/tsconfig.json ./bot/
 COPY bot/src ./bot/src
 
-RUN pnpm --filter @neonflux/bot exec tsc --project tsconfig.json \
+RUN --mount=type=cache,id=pnpm-neonflux-bot,target=/root/.local/share/pnpm/store \
+    pnpm --filter @neonflux/bot exec tsc --project tsconfig.json \
     && pnpm --filter @neonflux/contracts exec tsc --project tsconfig.build.json \
     && node --input-type=module -e ' \
         import { readFileSync, writeFileSync } from "node:fs"; \

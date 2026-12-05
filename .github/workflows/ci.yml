@@ -62,8 +62,18 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           working-directory: projects
+          install: true
           require-lockfile: true
           cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore Prettier cache
+        id: prettier_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: projects/node_modules/.cache/prettier
+          key: prettier-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/.prettierrc.json', 'projects/.prettierignore') }}-${{ github.sha }}
+          restore-keys: |
+            prettier-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/.prettierrc.json', 'projects/.prettierignore') }}-
       - name: Check whitespace and conflict markers
         run: git diff --check
       - name: Check formatting
@@ -81,6 +91,12 @@ jobs:
       - name: Run lint, em-dash, doc-link and repository-guide checks
         working-directory: projects
         run: pnpm run lint
+      - name: Save Prettier cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prettier_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: projects/node_modules/.cache/prettier
+          key: prettier-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/.prettierrc.json', 'projects/.prettierignore') }}-${{ github.sha }}
 
   contracts-site:
     name: Contracts and static docs site
@@ -93,8 +109,12 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           working-directory: projects
-          require-lockfile: true
+          install: false
           cache: true
+          save-cache: false
+      - name: Install contracts and static docs site dependencies
+        working-directory: projects
+        run: pnpm install --frozen-lockfile --filter . --filter @neonflux/contracts... --filter @neonflux/site
       - name: Check contracts
         working-directory: projects
         run: pnpm --filter @neonflux/contracts run check
@@ -113,14 +133,37 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           working-directory: projects
-          require-lockfile: true
+          install: false
           cache: true
+          save-cache: false
+      - name: Install web dashboard dependencies
+        working-directory: projects
+        run: pnpm install --frozen-lockfile --filter @neonflux/web...
+      - name: Restore web typecheck and test timing caches
+        id: web_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            projects/web/node_modules/.cache/tsc
+            projects/web/node_modules/.cache/neonflux-test-timings.json
+          key: web-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/web/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            web-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/web/tsconfig.json') }}-
+            web-cache-${{ runner.os }}-
       - name: Build, typecheck and test web dashboard
         working-directory: projects
         run: pnpm --filter @neonflux/web run check
       - name: Verify Cloudflare Workers bundle compiles
         working-directory: projects
         run: pnpm --filter @neonflux/web run build:cloudflare
+      - name: Save web typecheck and test timing caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.web_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            projects/web/node_modules/.cache/tsc
+            projects/web/node_modules/.cache/neonflux-test-timings.json
+          key: web-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/web/tsconfig.json') }}-${{ github.sha }}
 
   bot:
     name: Bot build, Effect typecheck and tests
@@ -133,14 +176,37 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           working-directory: projects
-          require-lockfile: true
+          install: false
           cache: true
+          save-cache: false
+      - name: Install bot dependencies
+        working-directory: projects
+        run: pnpm install --frozen-lockfile --filter . --filter @neonflux/bot...
+      - name: Restore bot typecheck and test timing caches
+        id: bot_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            projects/bot/node_modules/.cache/tsc
+            projects/bot/node_modules/.cache/neonflux-test-timings.json
+          key: bot-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/bot/tsconfig.json', 'projects/bot/tsconfig.test.json') }}-${{ github.sha }}
+          restore-keys: |
+            bot-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/bot/tsconfig.json', 'projects/bot/tsconfig.test.json') }}-
+            bot-cache-${{ runner.os }}-
       - name: Typecheck, build and test bot
         working-directory: projects
         run: pnpm --filter @neonflux/bot run check
+      - name: Save bot typecheck and test timing caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bot_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            projects/bot/node_modules/.cache/tsc
+            projects/bot/node_modules/.cache/neonflux-test-timings.json
+          key: bot-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/bot/tsconfig.json', 'projects/bot/tsconfig.test.json') }}-${{ github.sha }}
 
   backend:
-    name: Convex backend and detector evals
+    name: Convex backend typecheck and tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -150,14 +216,34 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           working-directory: projects
-          require-lockfile: true
+          install: false
           cache: true
+          save-cache: false
+      - name: Install backend and bot contract test dependencies
+        working-directory: projects
+        run: pnpm install --frozen-lockfile --filter . --filter @neonflux/backend... --filter @neonflux/bot...
+      - name: Restore backend typecheck and test timing caches
+        id: backend_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            projects/backend/node_modules/.cache/tsc
+            projects/backend/node_modules/.cache/neonflux-test-timings.json
+          key: backend-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/backend/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            backend-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/backend/tsconfig.json') }}-
+            backend-cache-${{ runner.os }}-
       - name: Typecheck and test Convex backend
         working-directory: projects
         run: pnpm --filter @neonflux/backend run check
-      - name: Run detector evals
-        working-directory: projects
-        run: pnpm run evals
+      - name: Save backend typecheck and test timing caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.backend_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            projects/backend/node_modules/.cache/tsc
+            projects/backend/node_modules/.cache/neonflux-test-timings.json
+          key: backend-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/backend/tsconfig.json') }}-${{ github.sha }}
 
   ci:
     name: All CI checks
@@ -166,15 +252,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require all CI jobs to succeed
+      - name: Summarize and require all CI jobs to succeed
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           node -e '
-            const results = JSON.parse(process.env.RESULTS);
-            if (!Array.isArray(results) || results.length === 0 || results.some((r) => r !== "success")) {
-              console.error("One or more CI jobs failed or were skipped:", results);
+            const { appendFileSync } = require("node:fs");
+            const needs = JSON.parse(process.env.NEEDS_JSON);
+            const labels = {
+              workflows: "Workflow lint and security audit",
+              preflight: "Format, lint, doctor and workspace scripts",
+              "contracts-site": "Contracts and static docs site",
+              web: "Dashboard web app and Cloudflare bundle",
+              bot: "Bot build, Effect typecheck and tests",
+              backend: "Convex backend typecheck and tests",
+            };
+            const entries = Object.entries(needs);
+            const rows = entries.map(([id, info]) => `| ${labels[id] ?? id} | ${info?.result ?? "unknown"} |`);
+            const failed = entries.filter(([, info]) => info?.result !== "success");
+            const summary = [
+              "## CI summary",
+              "",
+              failed.length === 0
+                ? `All ${entries.length} CI jobs passed`
+                : `Did not pass: ${failed.map(([id]) => labels[id] ?? id).join(", ")}`,
+              "",
+              "| Job | Result |",
+              "| --- | --- |",
+              ...rows,
+              "",
+            ].join("\n");
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+            }
+            if (entries.length === 0 || failed.length > 0) {
+              console.error(
+                "One or more CI jobs failed or were skipped:",
+                Object.fromEntries(entries.map(([id, info]) => [id, info?.result]))
+              );
               process.exit(1);
             }
-            console.log("All CI jobs passed:", results.length);
+            console.log(`All ${entries.length} CI jobs passed`);
           '

@@ -25,6 +25,8 @@ test("isSafeToShard and shardGroupOf keep stateful, global-timer and custom-hook
     assert.equal(isSafeToShard("globalThis.fetch = async () => new Response()\n"), false)
     assert.equal(isSafeToShard("fetch = async () => new Response()\n"), false)
     assert.equal(isSafeToShard("const fetch = respond()\n"), true)
+    assert.equal(isSafeToShard("const customFetch: typeof fetch = async () => new Response()\n"), true)
+    assert.equal(isSafeToShard("if (fetch === other) {}\n"), true)
     assert.equal(isSafeToShard('import { createServer } from "node:http"\n'), false)
     // Scoped test-env helpers shard cleanly when setTestEnv is paired with scopedTest, and stay isolated otherwise
     assert.equal(

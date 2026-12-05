@@ -101,7 +101,7 @@ function writeTimingsCache(cachePath, updates) {
 // tests. test-env.ts helpers (scopedTest, withTestEnv, setTestEnv) snapshot and restore process.env and per-test mocks
 // within each TestContext
 const nodeStatefulPattern =
-    /\b(?:process\.env|globalThis\.|process\.exit|process\.on|setInterval|installBackupEnv|installEnv)\b|(?<![.\w$])mock\.(?:timers|method|getter|setter|restoreAll)\b|Object\.defineProperty\(\s*global(?:This)?\b|\b(?:spawn|execFile)(?:Sync)?\s*\(|["']node:https?["']|^\s*(?:before|after|beforeEach|afterEach)\s*\(|(?<!\b(?:const|let|var)\s+)\bfetch\s*=/m
+    /\b(?:process\.env|globalThis\.|process\.exit|process\.on|setInterval|installBackupEnv|installEnv)\b|(?<![.\w$])mock\.(?:timers|method|getter|setter|restoreAll)\b|Object\.defineProperty\(\s*global(?:This)?\b|\b(?:spawn|execFile)(?:Sync)?\s*\(|["']node:https?["']|^\s*(?:before|after|beforeEach|afterEach)\s*\(|(?<!\b(?:const|let|var|typeof)\s+)\bfetch\s*=(?!=)/m
 
 const adapterFixturePattern = /\badapterFixture\b|adapter-fixture/
 

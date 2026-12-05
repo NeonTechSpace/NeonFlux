@@ -1,7 +1,21 @@
 import assert from "node:assert/strict"
+import { readdirSync } from "node:fs"
+import { dirname, join } from "node:path"
 import test from "node:test"
-import { expandStepNeed, planCheckSteps, runDag } from "./check.mjs"
+import { fileURLToPath } from "node:url"
+import {
+    CHECK_GROUPS,
+    changedGroups,
+    expandStepNeed,
+    filterStepsByGroups,
+    parseCheckArgs,
+    planCheckSteps,
+    runDag,
+} from "./check.mjs"
+import { FORMAT_BUCKET_NAMES, parseFormatArgs, planFormatBuckets, planFormatCommands } from "./format.mjs"
 import { LINT_SCOPES, parseLintScope, planLintCommands } from "./lint.mjs"
+
+const workspaceDir = join(dirname(fileURLToPath(import.meta.url)), "..")
 
 test("planCheckSteps produces a valid acyclic DAG whose step weights and caps never exceed host budget", () => {
     for (const budget of [1, 2, 4, 8, 13, 20]) {
@@ -208,4 +222,148 @@ test("runDag dynamically expands scalable steps into idle slots without exceedin
     // after-build runs once build and sibling finish and expands to its full maxWeight 8
     assert.equal(seen.get("after-build").weight, 8)
     assert.equal(seen.get("after-build").env.NEONFLUX_TEST_CONCURRENCY, "8")
+})
+
+test("on a 13-token host, backend:test, bot:test, web:test, web:build and format:check all launch at t=0 without starving bot:test", async () => {
+    const budget = 13
+    const steps = planCheckSteps(budget, {})
+    const firstWave = []
+    let releaseWave
+    const waveGate = new Promise((resolve) => {
+        releaseWave = resolve
+    })
+
+    const running = runDag(steps, budget, async (step) => {
+        if (firstWave.length < 5) {
+            firstWave.push(step.name)
+            if (firstWave.length === 5) releaseWave()
+            await waveGate
+        }
+        return { name: step.name, code: 0, ms: 1, output: "" }
+    })
+
+    await running
+    assert.deepEqual(
+        [...firstWave].sort((a, b) => a.localeCompare(b)),
+        ["backend:test", "bot:test", "lint:bot", "web:build", "web:test"],
+    )
+})
+
+test("parseCheckArgs and filterStepsByGroups support explicit groups, --changed, --build-only and edge pruning", () => {
+    assert.deepEqual(parseCheckArgs([]), { buildOnly: false, changed: false, groups: [] })
+    assert.deepEqual(parseCheckArgs(["--build-only"]), { buildOnly: true, changed: false, groups: [] })
+    assert.deepEqual(parseCheckArgs(["--changed"]), { buildOnly: false, changed: true, groups: [] })
+    assert.deepEqual(parseCheckArgs(["bot", "lint", "bot"]), {
+        buildOnly: false,
+        changed: false,
+        groups: ["bot", "lint"],
+    })
+    assert.throws(() => parseCheckArgs(["--build-only", "--changed"]), /without --changed/)
+    assert.throws(() => parseCheckArgs(["--build-only", "bot"]), /without --changed/)
+    assert.throws(() => parseCheckArgs(["--changed", "bot"]), /without explicit group names/)
+    assert.throws(() => parseCheckArgs(["unknown"]), /Unknown check group/)
+    assert.throws(() => parseCheckArgs(["--bogus"]), /Unknown check option/)
+
+    const all = planCheckSteps(13, {})
+    for (const step of all) {
+        assert.ok(CHECK_GROUPS.includes(step.group), `${step.name} has unknown group ${step.group}`)
+    }
+    // Filtering to lint alone prunes the unselected web:build dependency from lint:web
+    const lintOnly = new Map(filterStepsByGroups(all, ["lint"]).map((step) => [step.name, step]))
+    assert.deepEqual(
+        [...lintOnly.keys()].sort((a, b) => a.localeCompare(b)),
+        ["lint:bot", "lint:web", "lint:workspace"],
+    )
+    assert.deepEqual(lintOnly.get("lint:web").after, [])
+
+    // Filtering to web + lint preserves the web:build -> lint:web edge
+    const webAndLint = new Map(planCheckSteps(13, {}, { groups: ["web", "lint"] }).map((step) => [step.name, step]))
+    assert.deepEqual(webAndLint.get("lint:web").after, ["web:build"])
+    assert.equal(webAndLint.has("backend:test"), false)
+    assert.equal(webAndLint.has("bot:test"), false)
+
+    // Filtering to bot uses fast --noCheck emit alongside bot:typecheck, while --build-only keeps full checking
+    const botSteps = new Map(planCheckSteps(13, {}, { groups: ["bot"] }).map((step) => [step.name, step]))
+    assert.ok(botSteps.get("bot:build").args.includes("--noCheck"))
+    assert.ok(botSteps.has("bot:typecheck"))
+    const buildOnly = new Map(planCheckSteps(13, {}, { buildOnly: true }).map((step) => [step.name, step]))
+    assert.equal(buildOnly.get("bot:build").args.includes("--noCheck"), false)
+})
+
+test("changedGroups maps changed files to affected groups and falls back to full check on shared config changes", () => {
+    assert.deepEqual(changedGroups([]), [])
+    assert.deepEqual(changedGroups(["projects/web/src/overview.tsx"]), ["web", "lint", "format"])
+    assert.deepEqual(changedGroups(["projects/site/src/pages/index.astro"]), ["site", "lint", "format"])
+    assert.deepEqual(changedGroups(["projects/backend/tests/verification.test.ts"]), ["backend", "lint", "format"])
+    assert.deepEqual(changedGroups(["projects/backend/convex/motionCaptcha.ts"]), ["backend", "web", "lint", "format"])
+    assert.deepEqual(changedGroups(["projects/bot/tests/backup.test.ts"]), ["bot", "lint", "format"])
+    assert.deepEqual(changedGroups(["projects/bot/src/backup.ts"]), ["backend", "bot", "lint", "format"])
+    assert.deepEqual(changedGroups(["projects/contracts/src/common.ts"]), [
+        "backend",
+        "bot",
+        "web",
+        "contracts",
+        "lint",
+        "format",
+    ])
+    assert.deepEqual(changedGroups(["projects/evals/alt-guard/train.json"]), ["format", "scripts"])
+    assert.deepEqual(changedGroups(["docs/REPOSITORY.md"]), ["lint"])
+    assert.deepEqual(changedGroups(["AGENTS.md"]), ["lint"])
+    assert.deepEqual(changedGroups([".github/ISSUE_TEMPLATE/bug_report.yml"]), ["lint", "contributions"])
+
+    // Shared root configs, scripts and workflow definitions fall back to every group
+    for (const fullTrigger of [
+        "projects/package.json",
+        "projects/pnpm-lock.yaml",
+        "projects/.oxlintrc.json",
+        "projects/.prettierrc.json",
+        "projects/scripts/check.mjs",
+        ".github/workflows/ci.yml",
+    ]) {
+        assert.deepEqual(changedGroups([fullTrigger]), CHECK_GROUPS, `${fullTrigger} should trigger full check`)
+    }
+})
+
+test("format.mjs partitions every top-level projects/ entry across four disjoint cached buckets", () => {
+    assert.equal(parseFormatArgs([]), "check")
+    assert.equal(parseFormatArgs(["--check"]), "check")
+    assert.equal(parseFormatArgs(["--write"]), "write")
+    assert.throws(() => parseFormatArgs(["--check", "--write"]), /not both/)
+    assert.throws(() => parseFormatArgs(["--unknown"]), /Unknown format argument/)
+
+    const buckets = planFormatBuckets(workspaceDir)
+    assert.deepEqual(
+        buckets.map((bucket) => bucket.name),
+        FORMAT_BUCKET_NAMES,
+    )
+    // Every bucket uses its own isolated cache location under node_modules/.cache/prettier/
+    const cacheLocations = buckets.map((bucket) => bucket.cacheLocation)
+    assert.equal(new Set(cacheLocations).size, buckets.length)
+    for (const bucket of buckets) {
+        assert.equal(bucket.cacheLocation, `node_modules/.cache/prettier/.${bucket.name}-cache`)
+    }
+
+    // Union of bucket targets matches every top-level entry of projects/ (except node_modules/.git) with zero overlap
+    const allTargets = buckets.flatMap((bucket) => bucket.targets)
+    assert.equal(new Set(allTargets).size, allTargets.length, "Overlapping Prettier bucket target")
+    const expectedEntries = readdirSync(workspaceDir)
+        .filter((entry) => entry !== "node_modules" && entry !== ".git")
+        .sort((a, b) => a.localeCompare(b))
+    assert.deepEqual(
+        [...allTargets].sort((a, b) => a.localeCompare(b)),
+        expectedEntries,
+    )
+
+    // Local runs use metadata cache strategy; CI runs switch to content strategy for fresh checkout mtimes
+    const localCommands = planFormatCommands("check", {}, { workspaceDir })
+    assert.equal(localCommands.length, 4)
+    for (const cmd of localCommands) {
+        assert.ok(cmd.args.includes("--check"))
+        assert.equal(cmd.args[cmd.args.indexOf("--cache-strategy") + 1], "metadata")
+    }
+    const ciCommands = planFormatCommands("write", { CI: "true" }, { workspaceDir })
+    for (const cmd of ciCommands) {
+        assert.ok(cmd.args.includes("--write"))
+        assert.equal(cmd.args[cmd.args.indexOf("--cache-strategy") + 1], "content")
+    }
 })

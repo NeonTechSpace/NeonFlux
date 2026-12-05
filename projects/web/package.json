@@ -9,7 +9,7 @@
         "build:cloudflare": "node ./build-cloudflare.mjs",
         "start": "node --env-file-if-exists=.env .output/server/index.mjs",
         "typecheck": "node ../scripts/heavy.mjs node ../scripts/tsc.mjs --project tsconfig.json --incremental --tsBuildInfoFile node_modules/.cache/tsc/web.tsbuildinfo",
-        "test": "node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --tsx --auto-native --shard tests/*.test.ts",
+        "test": "node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --tsx --auto-native --shard --priority dashboard.test.ts --priority log-settings.test.ts --priority configuration-leaves.test.ts --priority configuration-shared.test.ts tests/*.test.ts",
         "check": "pnpm run build && pnpm run typecheck && pnpm run test"
     },
     "dependencies": {

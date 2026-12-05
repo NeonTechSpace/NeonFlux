@@ -28,3 +28,7 @@ minimumReleaseAgeExclude:
     - "@pagefind/windows-x64@1.6.0"
     - pagefind@1.6.0
     - "@types/node@26.6.7"
+
+patchedDependencies:
+    # Indexes DatabaseFake documents and write layers per table, hoists range filters, and frees query cursors on cleanup
+    convex-test@0.0.60: patches/convex-test@0.0.60.patch

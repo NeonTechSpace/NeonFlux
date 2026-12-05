@@ -6,7 +6,7 @@ import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
 import type { WebSession } from "../src/dashboard-api.ts"
 import { ServerDashboard } from "../src/dashboard.tsx"
-import { preloadSections } from "../src/dashboard-sections.tsx"
+import { sectionLink } from "../src/dashboard-sections.tsx"
 import { tourSteps } from "../src/dashboard-tour.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -18,7 +18,14 @@ for (const [name, value] of Object.entries({
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
 const { render, fireEvent, cleanup, act, within } = await import("@testing-library/react")
-await preloadSections()
+// Only the overview section renders in these tour tests, so prefetch it without loading every lazy section and form
+sectionLink(
+    "overview",
+    () => "/",
+    () => {},
+).onFocus()
+await import("../src/overview.tsx")
+await new Promise((resolve) => setTimeout(resolve, 0))
 afterEach(() => {
     cleanup()
     window.localStorage.clear()

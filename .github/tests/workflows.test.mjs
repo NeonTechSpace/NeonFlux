@@ -15,9 +15,42 @@ const workflows = new Map(workflowFiles.map((file) => [file, parse(readFileSync(
 
 const shaPin = /^[^/]+\/[^@]+@[0-9a-f]{40}$/
 
-test("Every workflow uses read-only top-level permissions, pinned action SHAs and safe checkout and shell rules", () => {
+// The only jobs allowed to hold write scopes, and exactly which scopes they hold
+const writers = {
+    "contributions.yml/permissions": {
+        actions: "write",
+        contents: "write",
+        issues: "write",
+        "pull-requests": "write",
+    },
+    "images.yml/publish-bot-amd64": {
+        packages: "write",
+    },
+    "images.yml/publish-bot-arm64": {
+        packages: "write",
+    },
+    "images.yml/publish-bot": {
+        packages: "write",
+        "id-token": "write",
+        attestations: "write",
+    },
+    "images.yml/publish-dashboard-amd64": {
+        packages: "write",
+    },
+    "images.yml/publish-dashboard-arm64": {
+        packages: "write",
+    },
+    "images.yml/publish-dashboard": {
+        packages: "write",
+        "id-token": "write",
+        attestations: "write",
+    },
+}
+
+test("Workflows default to read-only permissions, grant writes only to reviewed jobs and pin all actions", () => {
     assert.ok(workflowFiles.length >= 4, `Expected at least 4 workflows, found ${workflowFiles.join(", ")}`)
 
+    const seenJobs = new Set()
     for (const [file, workflow] of workflows) {
         assert.deepEqual(
             workflow.permissions,
@@ -33,6 +66,13 @@ test("Every workflow uses read-only top-level permissions, pinned action SHAs an
 
         const jobs = workflow.jobs ?? {}
         for (const [jobId, job] of Object.entries(jobs)) {
+            const key = `${file}/${jobId}`
+            seenJobs.add(key)
+
+            const grantedWrites = Object.fromEntries(
+                Object.entries(job.permissions ?? {}).filter(([, level]) => level === "write"),
+            )
+            assert.deepEqual(grantedWrites, writers[key] ?? {}, `${key} write permissions must match allowlist`)
             assert.notEqual(job.secrets, "inherit", `${file}:${jobId} must not inherit all secrets`)
             assert.ok(typeof job["timeout-minutes"] === "number", `${file}:${jobId} must set timeout-minutes`)
 
@@ -57,9 +97,13 @@ test("Every workflow uses read-only top-level permissions, pinned action SHAs an
             }
         }
     }
+
+    for (const key of Object.keys(writers)) {
+        assert.ok(seenJobs.has(key), `Write-permission allowlist entry ${key} does not match an existing workflow job`)
+    }
 })
 
-test("ci.yml aggregator job waits for every other job with if: always()", () => {
+test("ci.yml aggregator waits for every job and jobs use filtered installs with main-only cache saves", () => {
     const ci = workflows.get("ci.yml")
     assert.ok(ci, "ci.yml must exist")
     const otherJobs = Object.keys(ci.jobs).filter((name) => name !== "ci").sort()
@@ -67,6 +111,55 @@ test("ci.yml aggregator job waits for every other job with if: always()", () => 
     assert.ok(aggregator, "ci.yml must define aggregator job ci")
     assert.equal(aggregator.if, "always()")
     assert.deepEqual([...aggregator.needs].sort(), otherJobs)
+    assert.ok(
+        aggregator.steps.some((step) => typeof step.run === "string" && step.run.includes("GITHUB_STEP_SUMMARY")),
+        "ci aggregator must write GITHUB_STEP_SUMMARY",
+    )
+
+    const preflightSetup = ci.jobs.preflight.steps.find((step) => step.uses?.startsWith("pnpm/setup@"))
+    assert.equal(preflightSetup?.with?.install, true)
+    assert.equal(preflightSetup?.with?.cache, true)
+    assert.equal(preflightSetup?.with?.["save-cache"], "${{ github.ref == 'refs/heads/main' }}")
+
+    const expectedFilters = {
+        "contracts-site": "pnpm install --frozen-lockfile --filter . --filter @neonflux/contracts... --filter @neonflux/site",
+        web: "pnpm install --frozen-lockfile --filter @neonflux/web...",
+        bot: "pnpm install --frozen-lockfile --filter . --filter @neonflux/bot...",
+        backend: "pnpm install --frozen-lockfile --filter . --filter @neonflux/backend... --filter @neonflux/bot...",
+    }
+    for (const [jobId, installCmd] of Object.entries(expectedFilters)) {
+        const steps = ci.jobs[jobId].steps
+        const setup = steps.find((step) => step.uses?.startsWith("pnpm/setup@"))
+        assert.equal(setup?.with?.install, false, `${jobId} pnpm/setup must set install: false`)
+        assert.equal(setup?.with?.cache, true, `${jobId} pnpm/setup must restore pnpm store cache`)
+        assert.equal(setup?.with?.["save-cache"], false, `${jobId} pnpm/setup must not save partial pnpm store`)
+        assert.ok(
+            steps.some((step) => typeof step.run === "string" && step.run.trim() === installCmd),
+            `${jobId} must run ${installCmd}`,
+        )
+    }
+
+    assert.equal(ci.jobs.backend.name, "Convex backend typecheck and tests")
+    assert.equal(
+        ci.jobs.backend.steps.some((step) => typeof step.run === "string" && step.run.includes("pnpm run evals")),
+        false,
+        "backend must not duplicate non-gating pnpm run evals",
+    )
+
+    for (const jobId of ["preflight", "web", "bot", "backend"]) {
+        const steps = ci.jobs[jobId].steps
+        const restoreIdx = steps.findIndex((step) => step.uses?.startsWith("actions/cache/restore@"))
+        const saveIdx = steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@"))
+        assert.ok(restoreIdx !== -1, `${jobId} must restore its build/test cache`)
+        assert.ok(saveIdx > restoreIdx, `${jobId} must save its build/test cache after checks`)
+        const saveStep = steps[saveIdx]
+        assert.match(
+            saveStep.if ?? "",
+            /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/,
+            `${jobId} cache save must only run on pushes to main`,
+        )
+        assert.match(saveStep.if ?? "", /cache-hit != 'true'/, `${jobId} cache save must guard against cache hit`)
+    }
 })
 
 test("contributions.yml enforces trusted default-branch callback invariants", () => {
@@ -98,50 +191,176 @@ test("contributions.yml enforces trusted default-branch callback invariants", ()
     assert.equal(runSteps[0].env?.GH_TOKEN, "${{ github.token }}")
 })
 
-test("images.yml keeps PR verification unprivileged and gates GHCR publishing inside environment image", () => {
+test("images.yml splits parallel PR verification, unprivileged planning and native split-arch GHCR publishing", () => {
     const wf = workflows.get("images.yml")
     assert.ok(wf, "images.yml must exist")
+    assert.equal(wf.jobs?.verify, undefined, "images.yml should split verify into verify-bot and verify-dashboard")
+    assert.equal(wf.jobs?.publish, undefined, "images.yml should split publish into plan and per-target publish jobs")
 
-    const verify = wf.jobs?.verify
-    assert.ok(verify, "images.yml must define verify job")
-    assert.equal(verify.if, "github.event_name == 'pull_request'")
-    assert.equal(verify.environment, undefined)
-    assert.deepEqual(verify.permissions, { contents: "read" })
-    for (const step of verify.steps ?? []) {
-        if (step.uses?.startsWith("docker/build-push-action@")) {
-            assert.equal(step.with?.push, false)
-        }
+    for (const [jobId, job] of Object.entries(wf.jobs ?? {})) {
+        assert.equal(
+            (job.steps ?? []).some((step) => step.uses?.startsWith("docker/setup-qemu-action@")),
+            false,
+            `${jobId} must not use docker/setup-qemu-action`,
+        )
     }
 
-    const publish = wf.jobs?.publish
-    assert.ok(publish, "images.yml must define publish job")
-    assert.equal(publish.if, "github.event_name == 'workflow_dispatch'")
-    assert.equal(publish.environment, "image")
-    assert.deepEqual(publish.permissions, {
+    for (const [jobId, scope] of [
+        ["verify-bot", "verify-bot"],
+        ["verify-dashboard", "verify-dashboard"],
+    ]) {
+        const job = wf.jobs?.[jobId]
+        assert.ok(job, `images.yml must define ${jobId} job`)
+        assert.equal(job.if, "github.event_name == 'pull_request'")
+        assert.equal(job.environment, undefined)
+        assert.deepEqual(job.permissions, { contents: "read" })
+        assert.deepEqual(job.concurrency, {
+            group: `images-${scope}-\${{ github.ref }}`,
+            "cancel-in-progress": true,
+        })
+        const buildSteps = (job.steps ?? []).filter((step) => step.uses?.startsWith("docker/build-push-action@"))
+        assert.equal(buildSteps.length, 1, `${jobId} must build exactly one image`)
+        assert.equal(buildSteps[0].with?.push, false)
+        assert.equal(buildSteps[0].with?.["cache-from"], `type=gha,scope=${scope}`)
+        assert.equal(buildSteps[0].with?.["cache-to"], `type=gha,scope=${scope},mode=max`)
+    }
+
+    const plan = wf.jobs?.plan
+    assert.ok(plan, "images.yml must define plan job")
+    assert.equal(plan.if, "github.event_name == 'workflow_dispatch'")
+    assert.equal(plan.environment, undefined)
+    assert.deepEqual(plan.permissions, {
         contents: "read",
-        packages: "write",
-        "id-token": "write",
-        attestations: "write",
+        actions: "read",
+        packages: "read",
     })
-    for (const step of publish.steps ?? []) {
-        if (step.uses?.startsWith("docker/build-push-action@")) {
-            assert.equal(String(step.with?.["cache-from"] ?? "").includes("type=gha"), false)
-            assert.equal(String(step.with?.["cache-to"] ?? "").includes("type=gha"), false)
+    const planCheckout = plan.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
+    assert.equal(planCheckout?.with?.["fetch-depth"], 0)
+    assert.deepEqual(
+        Object.keys(plan.outputs ?? {}).sort(),
+        ["bot_tags", "dashboard_tags", "oci_version", "publish_bot", "publish_dashboard"],
+    )
+
+    for (const [target, outputFlag, imageName] of [
+        ["bot", "publish_bot", "ghcr.io/neontechspace/neonflux-bot"],
+        ["dashboard", "publish_dashboard", "ghcr.io/neontechspace/neonflux-dashboard"],
+    ]) {
+        for (const [arch, runner, platform] of [
+            ["amd64", "ubuntu-latest", "linux/amd64"],
+            ["arm64", "ubuntu-24.04-arm", "linux/arm64"],
+        ]) {
+            const jobId = `publish-${target}-${arch}`
+            const job = wf.jobs?.[jobId]
+            assert.ok(job, `images.yml must define ${jobId} job`)
+            assert.equal(job.needs, "plan")
+            assert.equal(job.if, `needs.plan.outputs.${outputFlag} == 'true'`)
+            assert.equal(job["runs-on"], runner)
+            assert.equal(job.environment, "image")
+            assert.deepEqual(job.concurrency, {
+                group: `images-${jobId}`,
+                "cancel-in-progress": false,
+                queue: "max",
+            })
+            assert.deepEqual(job.permissions, {
+                contents: "read",
+                packages: "write",
+            })
+            assert.deepEqual(job.outputs, {
+                digest: "${{ steps.build.outputs.digest }}",
+            })
+            const buildSteps = (job.steps ?? []).filter((step) => step.uses?.startsWith("docker/build-push-action@"))
+            assert.equal(buildSteps.length, 1, `${jobId} must build and push exactly one architecture digest`)
+            assert.equal(buildSteps[0].with?.platforms, platform)
+            assert.equal(buildSteps[0].with?.push, undefined)
+            assert.equal(
+                buildSteps[0].with?.outputs,
+                `type=image,name=${imageName},push-by-digest=true,name-canonical=true,push=true`,
+            )
+            assert.equal(String(buildSteps[0].with?.["cache-from"] ?? "").includes("type=gha"), false)
+            assert.equal(String(buildSteps[0].with?.["cache-to"] ?? "").includes("type=gha"), false)
+            assert.equal(buildSteps[0].with?.["cache-from"], `type=registry,ref=${imageName}:buildcache-${arch}`)
+            assert.equal(buildSteps[0].with?.["cache-to"], `type=registry,ref=${imageName}:buildcache-${arch},mode=max`)
         }
+
+        const mergeJobId = `publish-${target}`
+        const mergeJob = wf.jobs?.[mergeJobId]
+        assert.ok(mergeJob, `images.yml must define ${mergeJobId} job`)
+        assert.deepEqual(mergeJob.needs, ["plan", `publish-${target}-amd64`, `publish-${target}-arm64`])
+        assert.equal(mergeJob.if, `needs.plan.outputs.${outputFlag} == 'true'`)
+        assert.equal(mergeJob["runs-on"], "ubuntu-latest")
+        assert.equal(mergeJob.environment, "image")
+        assert.deepEqual(mergeJob.concurrency, {
+            group: `images-${mergeJobId}`,
+            "cancel-in-progress": false,
+            queue: "max",
+        })
+        assert.deepEqual(mergeJob.permissions, {
+            contents: "read",
+            packages: "write",
+            "id-token": "write",
+            attestations: "write",
+        })
+        const mergeBuildSteps = (mergeJob.steps ?? []).filter((step) =>
+            step.uses?.startsWith("docker/build-push-action@"),
+        )
+        assert.equal(mergeBuildSteps.length, 0, `${mergeJobId} must merge digests instead of building images`)
+        const mergeStep = (mergeJob.steps ?? []).find((step) => step.id === "merge")
+        assert.ok(mergeStep, `${mergeJobId} must define merge step`)
+        assert.equal(mergeStep.env?.AMD64_DIGEST, `\${{ needs.publish-${target}-amd64.outputs.digest }}`)
+        assert.equal(mergeStep.env?.ARM64_DIGEST, `\${{ needs.publish-${target}-arm64.outputs.digest }}`)
+        assert.ok(
+            typeof mergeStep.run === "string" && mergeStep.run.includes("docker buildx imagetools create"),
+            `${mergeJobId} must merge manifests with docker buildx imagetools create`,
+        )
+        assert.ok(
+            typeof mergeStep.run === "string" && mergeStep.run.includes("docker buildx imagetools inspect"),
+            `${mergeJobId} must inspect the merged manifest digest`,
+        )
+        const attestStep = (mergeJob.steps ?? []).find((step) =>
+            step.uses?.startsWith("actions/attest-build-provenance@"),
+        )
+        assert.ok(attestStep, `${mergeJobId} must attest build provenance`)
+        assert.equal(attestStep.with?.["subject-name"], imageName)
+        assert.equal(attestStep.with?.["subject-digest"], "${{ steps.merge.outputs.digest }}")
+        assert.equal(attestStep.with?.["push-to-registry"], true)
     }
 })
 
-test("site.yml deploys projects/site independently with full git history for sitemap dates", () => {
+test("site.yml deploys projects/site independently with no cache, filtered install and live readback", () => {
     const wf = workflows.get("site.yml")
     assert.ok(wf, "site.yml must exist")
     assert.deepEqual(Object.keys(wf.on ?? {}), ["workflow_dispatch"])
+    assert.equal(wf["cache-mode"], "none")
+    assert.deepEqual(wf.concurrency, {
+        group: "site-deploy",
+        "cancel-in-progress": false,
+        queue: "max",
+    })
 
     const deploy = wf.jobs?.deploy
     assert.ok(deploy, "site.yml must define deploy job")
     assert.equal(deploy.environment?.name, "website")
     assert.equal(deploy.permissions, undefined)
     const checkout = deploy.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
+    assert.equal(checkout?.with?.ref, "main")
     assert.equal(checkout?.with?.["fetch-depth"], 0)
     const pnpmSetup = deploy.steps.find((step) => step.uses?.startsWith("pnpm/setup@"))
+    assert.equal(pnpmSetup?.with?.install, false)
     assert.equal(pnpmSetup?.with?.cache, false)
+    assert.ok(
+        deploy.steps.some(
+            (step) => typeof step.run === "string" && step.run.trim() === "pnpm install --frozen-lockfile --filter @neonflux/site",
+        ),
+        "site.yml must install only @neonflux/site dependencies",
+    )
+
+    const wranglerIdx = deploy.steps.findIndex((step) => step.uses?.startsWith("cloudflare/wrangler-action@"))
+    const verifyIdx = deploy.steps.findIndex((step) => step.id === "verify")
+    const indexNowIdx = deploy.steps.findIndex((step) => step.id === "indexnow")
+    assert.ok(wranglerIdx !== -1, "site.yml must deploy via cloudflare/wrangler-action")
+    assert.match(
+        deploy.steps[wranglerIdx].with?.command ?? "",
+        /--project-name=\$\{\{ vars\.CLOUDFLARE_PAGES_PROJECT \|\| 'neonflux' \}\}/,
+    )
+    assert.ok(verifyIdx > wranglerIdx && verifyIdx < indexNowIdx, "site.yml must verify live readback before IndexNow")
 })

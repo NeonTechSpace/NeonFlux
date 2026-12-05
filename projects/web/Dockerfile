@@ -2,18 +2,22 @@ FROM node:26.14.0-slim AS builder
 
 ARG PNPM_VERSION=12.23.0
 
+ENV pnpm_config_store_dir=/root/.local/share/pnpm/store
+
 WORKDIR /workspace
 
 RUN npm install --global --no-audit --no-fund "pnpm@${PNPM_VERSION}"
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY patches ./patches
 COPY backend/package.json ./backend/
 COPY bot/package.json ./bot/
 COPY contracts/package.json ./contracts/
 COPY site/package.json ./site/
 COPY web/package.json ./web/
 
-RUN pnpm install --frozen-lockfile --filter @neonflux/web...
+RUN --mount=type=cache,id=pnpm-neonflux-web,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter @neonflux/web...
 
 COPY contracts/tsconfig.json ./contracts/
 COPY contracts/src ./contracts/src

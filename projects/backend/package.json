@@ -14,7 +14,7 @@
     "scripts": {
         "codegen": "node ../scripts/heavy.mjs convex codegen",
         "typecheck": "node ../scripts/heavy.mjs node ../scripts/effect-tsc.mjs --project tsconfig.json --incremental --tsBuildInfoFile node_modules/.cache/tsc/backend.tsbuildinfo",
-        "test": "node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --shard --priority motion-screenshot-eval.test.ts --priority backup-scale.test.ts --priority backup.test.ts --priority milestones.test.ts tests/*.test.ts",
+        "test": "node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --shard --priority backup-scale.test.ts --priority verification.test.ts --priority backup.test.ts --priority milestones.test.ts --priority backup-preview.test.ts --priority cleanup.test.ts --priority moderation.test.ts --priority motion-screenshot-eval.test.ts --priority events.test.ts --priority temporary-roles.test.ts --priority backup-contract.test.ts tests/*.test.ts",
         "check": "pnpm run typecheck && pnpm run test",
         "dev": "convex dev",
         "deploy:dev": "convex dev --once --typecheck disable",

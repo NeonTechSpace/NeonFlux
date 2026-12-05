@@ -10,15 +10,15 @@ export function positiveInt(value) {
 }
 
 export function testWorkers(env = process.env, cpus = availableParallelism()) {
-    return positiveInt(env.NEONFLUX_TEST_CONCURRENCY) ?? (env.CI ? cpus : clamp(Math.floor(cpus / 3), 1, 8))
+    return positiveInt(env.NEONFLUX_TEST_CONCURRENCY) ?? (env.CI ? cpus : clamp(Math.floor(cpus / 2), 1, 10))
 }
 
 export function lintThreads(env = process.env, cpus = availableParallelism()) {
-    return positiveInt(env.NEONFLUX_LINT_THREADS) ?? (env.CI ? cpus : clamp(Math.floor(cpus / 3), 2, 8))
+    return positiveInt(env.NEONFLUX_LINT_THREADS) ?? (env.CI ? cpus : clamp(Math.floor(cpus / 2), 2, 8))
 }
 
 export function tscThreads(env = process.env, cpus = availableParallelism()) {
-    return positiveInt(env.NEONFLUX_TSC_THREADS) ?? (env.CI ? cpus : clamp(Math.floor(cpus / 3), 1, 6))
+    return positiveInt(env.NEONFLUX_TSC_THREADS) ?? (env.CI ? cpus : clamp(Math.floor(cpus / 2), 1, 8))
 }
 
 export function checkLanes(env = process.env, cpus = availableParallelism()) {

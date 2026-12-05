@@ -7,7 +7,7 @@ For operator environment setup, see [the self-hosting guide](SELF_HOSTING.md)
 
 NeonFlux uses two release channels: Nightly and Stable
 
-- **Nightly:** Follows `main` with versions in the form `CORE-nightly.YYYYMMDD.N` (for example `1000.0.1-nightly.20261205.12`). It can include breaking changes at any time and never moves Stable container tags or `/docs/` once a Stable exists
+- **Nightly:** Follows `main` with SemVer prerelease versions in the form `CORE-nightly.YYYYMMDD.N` (for example `1000.0.1-nightly.20261205.12`), while Nightly container image OCI labels use `nightly-YYYYMMDD.N` (UTC build date and workflow run number). It can include breaking changes at any time and never moves Stable container tags or `/docs/` once a Stable exists
 - **Stable:** Promotes reviewed `main` code already verified on Nightly to an exact Epoch SemVer version with no suffix, starting at `1000.0.0`
 
 ## Version bumps
@@ -44,9 +44,18 @@ Container images published to GitHub Container Registry (GHCR) map tags to relea
 | `:latest` | Newest Stable release | Yes |
 | `:sha-<commit>` | Short Git commit SHA tag for traceability | No |
 
-Both `ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard` are published via [Container images](../.github/workflows/images.yml) with `linux/amd64` and `linux/arm64` manifests and build provenance attestations.
-Image OCI version labels carry the bare Epoch SemVer string (`1000.0.0` or `nightly-YYYYMMDD.N`) without `v`.
-Nightly builds never move `:latest`
+Both `ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard` are published via [Container images](../.github/workflows/images.yml) from native `linux/amd64` and `linux/arm64` builds merged into multi-architecture OCI manifests with build provenance attestations.
+Image OCI version labels carry the bare Epoch SemVer string (`1000.0.0`) for Stable builds or `nightly-YYYYMMDD.N` (UTC build date and workflow run number) for Nightly builds, without a leading `v`.
+Stable publishes require a passing CI run on the dispatched `main` commit, a matching `v<VERSION>` Git tag, a registered Stable entry in [versions.js](../projects/site/src/docs/versions.js) and an unused GHCR `:<VERSION>` tag.
+The `:latest` tag moves only when the released version is strictly newer than every other Stable Git tag, and Nightly builds never move `:latest`
+
+## GitHub release controls
+
+Repository environments and tag rulesets guard container and static-site publishing on GitHub:
+
+- **`image` environment:** Gates the per-architecture build jobs (`publish-bot-amd64`, `publish-bot-arm64`, `publish-dashboard-amd64`, `publish-dashboard-arm64`) and manifest merge jobs (`publish-bot`, `publish-dashboard`) in [Container images](../.github/workflows/images.yml) behind a `main`-only deployment branch policy and required maintainer reviewers. Build jobs use `GITHUB_TOKEN` with `packages: write`, and merge jobs add `id-token: write` and `attestations: write`, with no extra registry secrets
+- **`website` environment:** Gates the `deploy` job in [Deploy static site](../.github/workflows/site.yml) behind a `main`-only deployment branch policy and required maintainer reviewers. Holds the `CLOUDFLARE_API_TOKEN` secret alongside the `CLOUDFLARE_ACCOUNT_ID` variable and optional `CLOUDFLARE_PAGES_PROJECT` variable (defaulting to `neonflux`)
+- **`v*` tag ruleset:** Blocks non-fast-forward updates and deletion on tags matching `v*` so published Stable tags such as `v1000.0.0` remain immutable and stay aligned with their GHCR tags and docs snapshots
 
 ## Deployment update order
 

@@ -193,6 +193,9 @@ catalogs:
       specifier: 7.0.2
       version: 7.0.2
 
+patchedDependencies:
+  convex-test@0.0.60: 923bf3ba8f3d425df99fca753f96032d9e8f92aa9af7137ff1acb4a70f28ae31
+
 importers:
 
   .:
@@ -230,7 +233,7 @@ importers:
         version: 26.6.7
       convex-test:
         specifier: 0.0.60
-        version: 0.0.60(convex@1.46.0(react@19.3.1))
+        version: 0.0.60(patch_hash=923bf3ba8f3d425df99fca753f96032d9e8f92aa9af7137ff1acb4a70f28ae31)(convex@1.46.0(react@19.3.1))
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -5103,7 +5106,7 @@ snapshots:
 
   convert-source-map@2.0.0: {}
 
-  convex-test@0.0.60(convex@1.46.0(react@19.3.1)):
+  convex-test@0.0.60(patch_hash=923bf3ba8f3d425df99fca753f96032d9e8f92aa9af7137ff1acb4a70f28ae31)(convex@1.46.0(react@19.3.1)):
     dependencies:
       convex: 1.46.0(react@19.3.1)
 

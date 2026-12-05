@@ -151,7 +151,7 @@ Every Stable release promotes code already verified on Nightly
 
 Git release tags carry a leading `v` prefix, such as `v1000.0.0`.
 Public documentation folders (`projects/site/content/docs/<version>/`) and version strings use the bare Epoch SemVer number without `v`, such as `1000.0.0`.
-Container image tags use bare Epoch SemVer and channel tags (`:nightly`, `:1000.0.0`, `:1000.0`, `:latest`, `:sha-<commit>`), and OCI version labels carry the bare version string (`1000.0.0`).
+Container image tags use bare Epoch SemVer and channel tags (`:nightly`, `:1000.0.0`, `:1000.0`, `:latest`, `:sha-<commit>`), and OCI version labels carry the bare Epoch SemVer string (`1000.0.0`) for Stable builds or `nightly-YYYYMMDD.N` (UTC build date and workflow run number) for Nightly builds.
 See [the releasing guide](RELEASING.md) for promotion, [container image tags](RELEASING.md#container-image-tags) and [public docs snapshots](RELEASING.md#public-docs-snapshots)
 
 ## Version ownership

@@ -7,20 +7,28 @@ test("concurrency budgets stay gentle on small hosts and scale cleanly on multi-
     assert.equal(hostBudget({}, 8), 5)
     assert.equal(hostBudget({}, 20), 13)
     assert.equal(hostBudget({ CI: "true" }, 8), 8)
-    assert.equal(testWorkers({}, 4), 1)
+    assert.equal(testWorkers({}, 4), 2)
     assert.equal(lintThreads({}, 4), 2)
-    assert.equal(tscThreads({}, 4), 1)
+    assert.equal(tscThreads({}, 4), 2)
     assert.equal(checkLanes({}, 4), 1)
 
-    assert.equal(testWorkers({}, 8), 2)
-    assert.equal(lintThreads({}, 8), 2)
-    assert.equal(tscThreads({}, 8), 2)
+    assert.equal(testWorkers({}, 8), 4)
+    assert.equal(lintThreads({}, 8), 4)
+    assert.equal(tscThreads({}, 8), 4)
     assert.equal(checkLanes({}, 8), 2)
 
-    assert.equal(testWorkers({}, 20), 6)
-    assert.equal(lintThreads({}, 20), 6)
-    assert.equal(tscThreads({}, 20), 6)
+    assert.equal(testWorkers({}, 20), 10)
+    assert.equal(lintThreads({}, 20), 8)
+    assert.equal(tscThreads({}, 20), 8)
     assert.equal(checkLanes({}, 20), 3)
+
+    // Standalone caps never exceed the polite host budget on any host size
+    for (const cpus of [1, 2, 4, 8, 12, 16, 20, 32]) {
+        const budget = hostBudget({}, cpus)
+        assert.ok(testWorkers({}, cpus) <= budget)
+        assert.ok(lintThreads({}, cpus) <= budget)
+        assert.ok(tscThreads({}, cpus) <= budget)
+    }
 })
 
 test("explicit overrides and CI runners take precedence, and laneEnv caps combined host usage", () => {

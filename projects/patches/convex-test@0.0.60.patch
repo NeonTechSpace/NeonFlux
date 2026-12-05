@@ -1,0 +1,405 @@
+diff --git a/dist/index.js b/dist/index.js
+index a47e615f487430160d2539b7d5605e913ccefc9e..219ddb5260277a7c5d312ad82df845d8f8963ff1 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -30,6 +30,7 @@ const convexGlobalStorage = new AsyncLocalStorage();
+ class DatabaseFake {
+     _componentPath;
+     _documents = {};
++    _tableDocs = new Map();
+     _storage = {};
+     _nextQueryId = 1;
+     _nextDocId = 10000;
+@@ -62,12 +63,15 @@ class DatabaseFake {
+     }
+     // Called by TransactionManager.begin.
+     startTransaction() {
+-        this._writes.push({});
++        this._writes.push({ byId: Object.create(null), byTable: new Map() });
+     }
+     get(tableName, id) {
+         this._validateId(tableName, id);
++        return this._getUnchecked(id);
++    }
++    _getUnchecked(id) {
+         for (let i = this._writes.length - 1; i >= 0; i--) {
+-            const write = this._writes[i][id];
++            const write = this._writes[i].byId[id];
+             if (write !== undefined) {
+                 return write;
+             }
+@@ -92,11 +96,21 @@ class DatabaseFake {
+         }
+         return this._storage[storageId];
+     }
+-    _addWrite(id, newValue) {
++    _addWrite(id, newValue, tableName) {
+         if (this._writes.length === 0) {
+             throw new Error(`Write outside of transaction ${id}`);
+         }
+-        this._writes[this._writes.length - 1][id] = newValue;
++        const top = this._writes[this._writes.length - 1];
++        top.byId[id] = newValue;
++        const resolvedTable = tableName ?? tableNameFromId(id);
++        if (resolvedTable !== null) {
++            let tableIds = top.byTable.get(resolvedTable);
++            if (tableIds === undefined) {
++                tableIds = new Set();
++                top.byTable.set(resolvedTable, tableIds);
++            }
++            tableIds.add(id);
++        }
+     }
+     insert(table, value) {
+         this._validate(table, value);
+@@ -104,7 +118,7 @@ class DatabaseFake {
+         const now = Date.now();
+         const _creationTime = now <= this._lastCreationTime ? this._lastCreationTime + 0.001 : now;
+         this._lastCreationTime = _creationTime;
+-        this._addWrite(_id, { ...value, _id, _creationTime });
++        this._addWrite(_id, { ...value, _id, _creationTime }, table);
+         return _id;
+     }
+     patch(tableName, id, value) {
+@@ -133,8 +147,9 @@ class DatabaseFake {
+             convexValue[key] = evaluateValue(v);
+         }
+         const merged = { ...fields, ...convexValue };
+-        this._validate(tableNameFromId(_id), merged);
+-        this._addWrite(id, { _id, _creationTime, ...merged });
++        const resolvedTable = tableName ?? tableNameFromId(_id);
++        this._validate(resolvedTable, merged);
++        this._addWrite(id, { _id, _creationTime, ...merged }, resolvedTable);
+     }
+     replace(tableName, id, value) {
+         this._validateId(tableName, id);
+@@ -160,12 +175,13 @@ class DatabaseFake {
+         for (const [key, v] of Object.entries(value)) {
+             convexValue[key] = evaluateValue(v);
+         }
+-        this._validate(tableNameFromId(document._id), convexValue);
++        const resolvedTable = tableName ?? tableNameFromId(document._id);
++        this._validate(resolvedTable, convexValue);
+         this._addWrite(id, {
+             ...convexValue,
+             _id: document._id,
+             _creationTime: document._creationTime,
+-        });
++        }, resolvedTable);
+     }
+     delete(tableName, id) {
+         this._validateId(tableName, id);
+@@ -173,7 +189,7 @@ class DatabaseFake {
+         if (document === null) {
+             throw new Error("Delete on non-existent doc");
+         }
+-        this._addWrite(id, null);
++        this._addWrite(id, null, tableName);
+     }
+     _validateId(expectedTableName, id) {
+         if (typeof id !== "string") {
+@@ -198,19 +214,34 @@ class DatabaseFake {
+         if (!lastWrites) {
+             throw new Error("Transaction already committed or rolled back");
+         }
+-        for (const [id, write] of Object.entries(lastWrites)) {
+-            const _id = id;
+-            if (this._writes.length === 0) {
+-                if (write === null) {
+-                    delete this._documents[_id];
++        const isTopLevel = this._writes.length === 0;
++        for (const [tableName, ids] of lastWrites.byTable) {
++            if (isTopLevel) {
++                let tableMap = this._tableDocs.get(tableName);
++                for (const id of ids) {
++                    const write = lastWrites.byId[id];
++                    if (write === null) {
++                        delete this._documents[id];
++                        tableMap?.delete(id);
++                    }
++                    else {
++                        const doc = commitTs === null ? write : resolveCommittedValues(write, commitTs);
++                        this._documents[id] = doc;
++                        if (tableMap === undefined) {
++                            tableMap = new Map();
++                            this._tableDocs.set(tableName, tableMap);
++                        }
++                        tableMap.set(id, doc);
++                    }
+                 }
+-                else {
+-                    this._documents[_id] =
+-                        commitTs === null ? write : resolveCommittedValues(write, commitTs);
++                if (tableMap !== undefined && tableMap.size === 0) {
++                    this._tableDocs.delete(tableName);
+                 }
+             }
+             else {
+-                this._addWrite(_id, write);
++                for (const id of ids) {
++                    this._addWrite(id, lastWrites.byId[id], tableName);
++                }
+             }
+         }
+     }
+@@ -244,20 +275,20 @@ class DatabaseFake {
+     startQuery(query) {
+         const id = this._nextQueryId;
+         const results = this._evaluateQuery(query);
+-        this._queryResults[id] = results;
++        this._queryResults[id] = { results, index: 0 };
+         this._nextQueryId += 1;
+         return id;
+     }
+     queryNext(queryId) {
+-        const results = this._queryResults[queryId];
+-        if (results === undefined) {
++        const entry = this._queryResults[queryId];
++        if (entry === undefined) {
+             throw new Error("Bad queryId");
+         }
+-        if (results.length === 0) {
++        if (entry.index >= entry.results.length) {
+             return { value: null, done: true };
+         }
+         else {
+-            return { value: results.shift(), done: false };
++            return { value: entry.results[entry.index++], done: false };
+         }
+     }
+     _encodeCursor(doc, fieldPaths) {
+@@ -393,17 +424,45 @@ class DatabaseFake {
+         };
+     }
+     _iterateDocs(tableName, callback) {
+-        const isInTable = (id) => tableNameFromId(id) === tableName;
+-        const ids = new Set(Object.keys(this._documents).filter(isInTable));
++        const committed = this._tableDocs.get(tableName);
++        let pending = null;
++        let pendingOwned = false;
+         for (let i = 0; i < this._writes.length; i++) {
+-            for (const id of Object.keys(this._writes[i]).filter(isInTable)) {
+-                ids.add(id);
++            const layerIds = this._writes[i].byTable.get(tableName);
++            if (layerIds !== undefined) {
++                if (pending === null) {
++                    pending = layerIds;
++                }
++                else {
++                    if (!pendingOwned) {
++                        pending = new Set(pending);
++                        pendingOwned = true;
++                    }
++                    for (const id of layerIds) {
++                        pending.add(id);
++                    }
++                }
+             }
+         }
+-        for (const id of ids) {
+-            const document = this.get(tableName, id);
+-            if (document !== null) {
+-                callback(document);
++        if (pending === null) {
++            if (committed !== undefined) {
++                for (const doc of committed.values()) {
++                    callback(doc);
++                }
++            }
++            return;
++        }
++        if (committed !== undefined) {
++            for (const [id, doc] of committed) {
++                if (!pending.has(id)) {
++                    callback(doc);
++                }
++            }
++        }
++        for (const id of pending) {
++            const doc = this._getUnchecked(id);
++            if (doc !== null) {
++                callback(doc);
+             }
+         }
+     }
+@@ -450,11 +509,23 @@ class DatabaseFake {
+                 }
+                 fieldPathsToSortBy = fields;
+                 validateIndexRangeExpression(source, fields);
+-                this._iterateDocs(tableName, (doc) => {
+-                    if (source.range.every((filter) => evaluateRangeFilter(doc, filter))) {
++                const compiledRange = source.range.map(compileRangeFilter);
++                const rangeLen = compiledRange.length;
++                if (rangeLen === 0) {
++                    this._iterateDocs(tableName, (doc) => {
+                         results.push(doc);
+-                    }
+-                });
++                    });
++                }
++                else {
++                    this._iterateDocs(tableName, (doc) => {
++                        for (let i = 0; i < rangeLen; i++) {
++                            if (!evaluateCompiledRangeFilter(doc, compiledRange[i])) {
++                                return;
++                            }
++                        }
++                        results.push(doc);
++                    });
++                }
+                 break;
+             }
+             case "Search": {
+@@ -541,11 +612,19 @@ class DatabaseFake {
+     }
+ }
+ function tableNameFromId(id) {
+-    const match = id.match(/^[0-9]+/);
+-    if (!match || match[0].length === id.length) {
++    let i = 0;
++    const len = id.length;
++    while (i < len) {
++        const code = id.charCodeAt(i);
++        if (code < 48 || code > 57) {
++            break;
++        }
++        i += 1;
++    }
++    if (i === 0 || i === len) {
+         return null;
+     }
+-    return id.slice(match[0].length);
++    return id.slice(i);
+ }
+ // Reverses `serializeConvexErrorData` from `convex/server/impl/registration_impl`,
+ // which `invokeFunction` applies to every ConvexError thrown from a Convex
+@@ -569,25 +648,29 @@ function deserializeConvexErrorData(thrown) {
+     return thrown;
+ }
+ function isSimpleObject(value) {
+-    const isObject = typeof value === "object";
++    if (typeof value !== "object" || value === null) {
++        return false;
++    }
+     const prototype = Object.getPrototypeOf(value);
+-    const isSimple = prototype === null ||
++    return (prototype === null ||
+         prototype === Object.prototype ||
+         // Objects generated from other contexts (e.g. across Node.js `vm` modules) will not satisfy the previous
+         // conditions but are still simple objects.
+-        prototype?.constructor?.name === "Object";
+-    return isObject && isSimple;
++        prototype?.constructor?.name === "Object");
+ }
+ // Commit timestamp placeholders are resolved to `i64::MAX` before commit.
+ const MAX_COMMIT_TS = 2n ** 63n - 1n;
+ function hasPendingValues(value) {
++    if (value === null || typeof value !== "object") {
++        return false;
++    }
+     if (value instanceof CommitTsPlaceholder) {
+         return true;
+     }
+     if (Array.isArray(value)) {
+         return value.some(hasPendingValues);
+     }
+-    if (value !== null && value !== undefined && isSimpleObject(value)) {
++    if (isSimpleObject(value)) {
+         return Object.values(value).some(hasPendingValues);
+     }
+     return false;
+@@ -616,15 +699,26 @@ function substituteCommitTs(value, commitTs) {
+     ]));
+ }
+ function evaluateFieldPath(fieldPath, document) {
+-    const pathParts = fieldPath.split(".");
+-    let result = document;
+-    for (const p of pathParts) {
++    let result;
++    if (!fieldPath.includes(".")) {
+         result =
+-            result !== undefined && result !== null && isSimpleObject(result)
+-                ? result[p]
++            document !== undefined && document !== null && isSimpleObject(document)
++                ? document[fieldPath]
+                 : undefined;
+     }
+-    return result === undefined ? undefined : resolvePendingValues(result);
++    else {
++        const pathParts = fieldPath.split(".");
++        result = document;
++        for (const p of pathParts) {
++            result =
++                result !== undefined && result !== null && isSimpleObject(result)
++                    ? result[p]
++                    : undefined;
++        }
++    }
++    return result === undefined || result === null || typeof result !== "object"
++        ? result
++        : resolvePendingValues(result);
+ }
+ function evaluateFilter(document, filter) {
+     if (filter.$eq !== undefined) {
+@@ -686,20 +780,46 @@ function evaluateFilter(document, filter) {
+     }
+     throw new Error(`not implemented: ${JSON.stringify(filter)}`);
+ }
+-function evaluateRangeFilter(document, expr) {
+-    const result = evaluateFieldPath(expr.fieldPath, document);
++function compileRangeFilter(expr) {
++    const fieldPath = expr.fieldPath;
+     const value = evaluateQueryValue(expr.value);
++    const valueType = typeof value;
++    const isPrimitiveEq = expr.type === "Eq" &&
++        (valueType === "string" ||
++            valueType === "boolean" ||
++            value === null ||
++            value === undefined ||
++            (valueType === "number" && !Number.isNaN(value)));
++    return {
++        type: expr.type,
++        fieldPath,
++        isSimplePath: !fieldPath.includes("."),
++        value,
++        isPrimitiveEq,
++        isZero: value === 0,
++    };
++}
++function evaluateCompiledRangeFilter(document, expr) {
++    const result = expr.isSimplePath
++        ? document[expr.fieldPath]
++        : evaluateFieldPath(expr.fieldPath, document);
++    if (expr.isPrimitiveEq) {
++        return expr.isZero ? Object.is(result, expr.value) : result === expr.value;
++    }
++    const resolved = expr.isSimplePath && result !== undefined && result !== null && typeof result === "object"
++        ? resolvePendingValues(result)
++        : result;
+     switch (expr.type) {
+         case "Eq":
+-            return compareValues(result, value) === 0;
++            return compareValues(resolved, expr.value) === 0;
+         case "Gt":
+-            return compareValues(result, value) > 0;
++            return compareValues(resolved, expr.value) > 0;
+         case "Gte":
+-            return compareValues(result, value) >= 0;
++            return compareValues(resolved, expr.value) >= 0;
+         case "Lt":
+-            return compareValues(result, value) < 0;
++            return compareValues(resolved, expr.value) < 0;
+         case "Lte":
+-            return compareValues(result, value) <= 0;
++            return compareValues(resolved, expr.value) <= 0;
+     }
+ }
+ // A value used as a written field.
+@@ -946,6 +1066,7 @@ function syscallImpl() {
+                 return JSON.stringify({ queryId });
+             }
+             case "1.0/queryCleanup": {
++                delete db._queryResults[args.queryId];
+                 return JSON.stringify({});
+             }
+             case "1.0/db/normalizeId": {
