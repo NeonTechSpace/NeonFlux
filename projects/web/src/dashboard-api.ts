@@ -19,6 +19,8 @@ export const dashboardApi = {
     save: api.dashboard.save,
     queueRole: api.dashboardRoles.queue,
     catalog: api.dashboard.catalog,
+    catalogView: api.dashboardCatalog.view,
+    requestCatalog: api.dashboardCatalog.request,
     queueMessage: api.dashboardMessages.queue,
     metadataSnapshot: api.dashboardMetadata.snapshot,
     queueMetadata: api.dashboardMetadata.queue,

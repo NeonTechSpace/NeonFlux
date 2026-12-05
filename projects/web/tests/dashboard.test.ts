@@ -21,6 +21,7 @@ import { SearchPicker } from "../src/search-picker.tsx"
 import { parseSearch, stringifySearch } from "../src/search-params.ts"
 import { ConfigForm } from "../src/configuration-form.tsx"
 import { useLiveQuery } from "../src/live-query.ts"
+import { CATALOG_CACHE_PREFIX } from "../src/catalog.tsx"
 import { dashboardApi } from "../src/dashboard-api.ts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -104,6 +105,15 @@ function result(name: string, args: { serverId: string; family?: string }) {
             return args.family === "nickname" ? nickname(args.serverId) : undefined
         case "dashboardPresence:list":
             return []
+        case "dashboardCatalog:view":
+            return {
+                serverId: args.serverId,
+                state: "done",
+                requestedAt: Date.now(),
+                expiresAt: Date.now() + 120000,
+                checkedAt: Date.now(),
+                catalog: { serverId: args.serverId, channels: [], roles: [] },
+            }
     }
 }
 function harness(
@@ -500,7 +510,12 @@ test("An unsaved draft survives leaving its section and switching servers, is ma
     assert.equal(prefix(ui).value, "!")
     assert.ok(!ui.queryByText(/Your earlier changes to this form were restored/), "the note leaves with the draft")
     assert.ok(!nav(ui, "General").textContent?.includes("unsaved draft"))
-    assert.equal(window.sessionStorage.length, 0)
+    assert.deepEqual(
+        Array.from({ length: window.sessionStorage.length }, (_, i) => window.sessionStorage.key(i)).filter((key) =>
+            key?.startsWith("neonflux.draft."),
+        ),
+        [],
+    )
 })
 test("Another account signing in while a form has a draft opens a fresh form, and the draft is not stored for that account", async () => {
     const { ui, rerenderSession } = harness("single", servers.slice(0, 1))
@@ -760,17 +775,79 @@ test("ManagedDashboard clears caches before mounting a switched account so the n
             roles: { id: string; name: string; position: number; managed: boolean }[]
         }) => void
     }> = []
+    const catalogViews = new Map<
+        string,
+        {
+            view: {
+                serverId: string
+                state: "queued" | "done" | "failed"
+                requestedAt: number
+                expiresAt: number
+                checkedAt?: number
+                catalog: {
+                    serverId: string
+                    channels: never[]
+                    roles: { id: string; name: string; position: number; managed: boolean }[]
+                } | null
+            } | null
+            listeners: Set<() => void>
+        }
+    >()
+    const entryFor = (sessionToken: string) => {
+        let entry = catalogViews.get(sessionToken)
+        if (!entry) {
+            entry = { view: null, listeners: new Set() }
+            catalogViews.set(sessionToken, entry)
+        }
+        return entry
+    }
     const client = {
         connectionState: () => ({ isWebSocketConnected: true }),
         subscribeToConnectionState: () => () => {},
         close: async () => {},
-        mutation: async () => null,
-        action: async (_ref: unknown, args: { sessionToken: string; serverId: string }) =>
-            new Promise((resolve) => {
-                catalogCalls.push({ sessionToken: args.sessionToken, resolve })
-            }),
-        watchQuery: (ref: unknown, args: { serverId: string; family?: string }) => {
+        mutation: async (ref: unknown, args: { sessionToken: string; serverId: string }) => {
+            if (getFunctionName(ref as never) !== "dashboardCatalog:request") return null
+            const entry = entryFor(args.sessionToken)
+            const requestedAt = Date.now()
+            entry.view = {
+                serverId: args.serverId,
+                state: "queued",
+                requestedAt,
+                expiresAt: requestedAt + 120000,
+                catalog: null,
+            }
+            for (const listener of [...entry.listeners]) listener()
+            catalogCalls.push({
+                sessionToken: args.sessionToken,
+                resolve: (value) => {
+                    entry.view = {
+                        serverId: args.serverId,
+                        state: "done",
+                        requestedAt,
+                        expiresAt: requestedAt + 120000,
+                        checkedAt: requestedAt,
+                        catalog: value,
+                    }
+                    for (const listener of [...entry.listeners]) listener()
+                },
+            })
+            return { status: "queued", requestedAt, expiresAt: requestedAt + 120000 }
+        },
+        action: async () => new Promise(() => {}),
+        watchQuery: (ref: unknown, args: { sessionToken?: string; serverId: string; family?: string }) => {
             const name = getFunctionName(ref as never)
+            if (name === "dashboardCatalog:view" && args.sessionToken) {
+                const entry = entryFor(args.sessionToken)
+                return {
+                    localQueryResult: () => entry.view,
+                    onUpdate: (listener: () => void) => {
+                        entry.listeners.add(listener)
+                        return () => {
+                            entry.listeners.delete(listener)
+                        }
+                    },
+                }
+            }
             return {
                 localQueryResult: () => result(name, args),
                 onUpdate: () => () => {},
@@ -793,7 +870,7 @@ test("ManagedDashboard clears caches before mounting a switched account so the n
             refreshSession: () => {},
             refreshingSession: false,
             clientFactory: factory,
-            location: { server: "2" },
+            location: { server: "2", section: "rolepicker" },
             navigate: () => {},
         }),
     )
@@ -809,7 +886,7 @@ test("ManagedDashboard clears caches before mounting a switched account so the n
     // Account A catalog is cached in sessionStorage
     const keysAfterA = Array.from({ length: window.sessionStorage.length }, (_, i) =>
         window.sessionStorage.key(i),
-    ).filter((key) => key?.startsWith("neonflux.catalog.v1:"))
+    ).filter((key) => key?.startsWith(CATALOG_CACHE_PREFIX))
     assert.equal(keysAfterA.length, 1)
     // Switch accounts in-place through ManagedDashboard
     ui.rerender(
@@ -819,7 +896,7 @@ test("ManagedDashboard clears caches before mounting a switched account so the n
             refreshSession: () => {},
             refreshingSession: false,
             clientFactory: factory,
-            location: { server: "2" },
+            location: { server: "2", section: "rolepicker" },
             navigate: () => {},
         }),
     )
@@ -837,7 +914,7 @@ test("ManagedDashboard clears caches before mounting a switched account so the n
     // Account B's catalog response was accepted and stored, not discarded by the clear generation
     const keysAfterB = Array.from({ length: window.sessionStorage.length }, (_, i) =>
         window.sessionStorage.key(i),
-    ).filter((key) => key?.startsWith("neonflux.catalog.v1:"))
+    ).filter((key) => key?.startsWith(CATALOG_CACHE_PREFIX))
     assert.equal(keysAfterB.length, 1)
     assert.ok(window.sessionStorage.getItem(keysAfterB[0]!)?.includes("AccountBRole"))
     assert.ok(!window.sessionStorage.getItem(keysAfterB[0]!)?.includes("AccountARole"))
@@ -872,17 +949,79 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
             roles: { id: string; name: string; position: number; managed: boolean }[]
         }) => void
     }> = []
+    const catalogViews = new Map<
+        string,
+        {
+            view: {
+                serverId: string
+                state: "queued" | "done" | "failed"
+                requestedAt: number
+                expiresAt: number
+                checkedAt?: number
+                catalog: {
+                    serverId: string
+                    channels: never[]
+                    roles: { id: string; name: string; position: number; managed: boolean }[]
+                } | null
+            } | null
+            listeners: Set<() => void>
+        }
+    >()
+    const entryFor = (sessionToken: string) => {
+        let entry = catalogViews.get(sessionToken)
+        if (!entry) {
+            entry = { view: null, listeners: new Set() }
+            catalogViews.set(sessionToken, entry)
+        }
+        return entry
+    }
     const client = {
         connectionState: () => ({ isWebSocketConnected: true }),
         subscribeToConnectionState: () => () => {},
         close: async () => {},
-        mutation: async () => null,
-        action: async (_ref: unknown, args: { sessionToken: string; serverId: string }) =>
-            new Promise((resolve) => {
-                catalogCalls.push({ sessionToken: args.sessionToken, resolve })
-            }),
-        watchQuery: (ref: unknown, args: { serverId: string; family?: string }) => {
+        mutation: async (ref: unknown, args: { sessionToken: string; serverId: string }) => {
+            if (getFunctionName(ref as never) !== "dashboardCatalog:request") return null
+            const entry = entryFor(args.sessionToken)
+            const requestedAt = now
+            entry.view = {
+                serverId: args.serverId,
+                state: "queued",
+                requestedAt,
+                expiresAt: requestedAt + 120000,
+                catalog: null,
+            }
+            for (const listener of [...entry.listeners]) listener()
+            catalogCalls.push({
+                sessionToken: args.sessionToken,
+                resolve: (value) => {
+                    entry.view = {
+                        serverId: args.serverId,
+                        state: "done",
+                        requestedAt,
+                        expiresAt: requestedAt + 120000,
+                        checkedAt: requestedAt,
+                        catalog: value,
+                    }
+                    for (const listener of [...entry.listeners]) listener()
+                },
+            })
+            return { status: "queued", requestedAt, expiresAt: requestedAt + 120000 }
+        },
+        action: async () => new Promise(() => {}),
+        watchQuery: (ref: unknown, args: { sessionToken?: string; serverId: string; family?: string }) => {
             const name = getFunctionName(ref as never)
+            if (name === "dashboardCatalog:view" && args.sessionToken) {
+                const entry = entryFor(args.sessionToken)
+                return {
+                    localQueryResult: () => entry.view,
+                    onUpdate: (listener: () => void) => {
+                        entry.listeners.add(listener)
+                        return () => {
+                            entry.listeners.delete(listener)
+                        }
+                    },
+                }
+            }
             return {
                 localQueryResult: () => result(name, args),
                 onUpdate: () => () => {},
@@ -899,11 +1038,15 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
     }) as typeof fetch
     const storageCatalogKeys = () =>
         Array.from({ length: window.sessionStorage.length }, (_, i) => window.sessionStorage.key(i)).filter((key) =>
-            key?.startsWith("neonflux.catalog.v1:"),
+            key?.startsWith(CATALOG_CACHE_PREFIX),
         )
     try {
         const ui = render(
-            createElement(Dashboard, { clientFactory: () => client, location: { server: "2" }, navigate: () => {} }),
+            createElement(Dashboard, {
+                clientFactory: () => client,
+                location: { server: "2", section: "rolepicker" },
+                navigate: () => {},
+            }),
         )
         await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 10))

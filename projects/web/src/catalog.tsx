@@ -1,14 +1,18 @@
 import type { ConvexReactClient } from "convex/react"
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
-import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import type { DashboardCatalog, DashboardCatalogView } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 
-// Each catalog call reads the server from Fluxer with the manager's sign-in, so refreshes wait at least this long after the previous call
+// Each catalog refresh reads the server from Fluxer through the bot, so refreshes wait at least this long after the previous call
 export const CATALOG_REFRESH_MS = 10000
 // Fresh cached catalogs satisfy section/server switches with zero Convex calls; older ones serve stale-while-revalidate
 export const CATALOG_FRESH_MS = 2 * 60 * 1000
 export const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000
-const CATALOG_CACHE_PREFIX = "neonflux.catalog.v1:"
+export const CATALOG_WAIT_MS = 30 * 1000
+export const CATALOG_CACHE_PREFIX = "neonflux.catalog.v2:"
+const LEGACY_CATALOG_CACHE_PREFIX = "neonflux.catalog.v1:"
+const isCatalogStorageKey = (key: string | null) =>
+    Boolean(key && (key.startsWith(CATALOG_CACHE_PREFIX) || key.startsWith(LEGACY_CATALOG_CACHE_PREFIX)))
 const MAX_CACHED_CATALOGS = 10
 const MAX_CATALOG_BYTES = 200_000
 
@@ -34,14 +38,132 @@ const systemClock: CatalogClock = {
     clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }
 
-// Deduplicates simultaneous catalog actions for the same client, session and server
+// Deduplicates simultaneous catalog reads for the same client, session and server
 const inFlightCatalogs = new WeakMap<ConvexReactClient, Map<string, Promise<DashboardCatalog>>>()
+
+function fetchCatalogFromBot(
+    client: ConvexReactClient,
+    sessionToken: string,
+    serverId: string,
+    force: boolean,
+    clock: CatalogClock,
+): Promise<DashboardCatalog> {
+    if (typeof client.watchQuery !== "function" || typeof client.mutation !== "function") {
+        return client.action(dashboardApi.catalog, { sessionToken, serverId })
+    }
+    return new Promise<DashboardCatalog>((resolve, reject) => {
+        let settled = false
+        let requested = false
+        let freshAccepted = false
+        let targetRequestedAt: number | undefined
+        let waitTimer: unknown
+        let unsubscribe: (() => void) | undefined
+
+        const finish = (outcome: { ok: true; catalog: DashboardCatalog } | { ok: false; error: unknown }) => {
+            if (settled) return
+            settled = true
+            clock.clearTimeout(waitTimer)
+            waitTimer = undefined
+            unsubscribe?.()
+            if (outcome.ok) resolve(outcome.catalog)
+            else reject(outcome.error)
+        }
+
+        const armTimeout = (ms: number) => {
+            clock.clearTimeout(waitTimer)
+            waitTimer = clock.setTimeout(
+                () => finish({ ok: false, error: new Error("Bot did not answer catalog request in time") }),
+                Math.max(1000, Math.min(CATALOG_WAIT_MS, ms)),
+            )
+        }
+
+        const watch = client.watchQuery(dashboardApi.catalogView, { sessionToken, serverId })
+        const inspect = () => {
+            if (settled) return
+            let view: DashboardCatalogView | null | undefined
+            try {
+                view = watch.localQueryResult()
+            } catch (error) {
+                finish({ ok: false, error })
+                return
+            }
+            if (view === undefined) return
+            if (!requested) {
+                if (
+                    !force &&
+                    view?.state === "done" &&
+                    view.catalog &&
+                    view.checkedAt !== undefined &&
+                    clock.now() - view.checkedAt < CATALOG_FRESH_MS
+                ) {
+                    finish({ ok: true, catalog: view.catalog })
+                    return
+                }
+                requested = true
+                void client
+                    .mutation(dashboardApi.requestCatalog, {
+                        sessionToken,
+                        serverId,
+                        ...(force ? { force: true } : {}),
+                    })
+                    .then(
+                        (result) => {
+                            if (settled) return
+                            if (!result) {
+                                armTimeout(CATALOG_WAIT_MS)
+                                return
+                            }
+                            if (result.status === "fresh") {
+                                freshAccepted = true
+                                armTimeout(5000)
+                                inspect()
+                                return
+                            }
+                            if (result.status === "cooldown") {
+                                let current: DashboardCatalogView | null | undefined
+                                try {
+                                    current = watch.localQueryResult()
+                                } catch {
+                                    current = undefined
+                                }
+                                if (current?.catalog) finish({ ok: true, catalog: current.catalog })
+                                else finish({ ok: false, error: new Error("Catalog refresh cooling down") })
+                                return
+                            }
+                            targetRequestedAt = result.requestedAt
+                            armTimeout(result.expiresAt - clock.now())
+                            inspect()
+                        },
+                        (error) => finish({ ok: false, error }),
+                    )
+                return
+            }
+            if (freshAccepted && view?.catalog) {
+                finish({ ok: true, catalog: view.catalog })
+                return
+            }
+            if (targetRequestedAt !== undefined && view) {
+                if (view.state === "done" && view.catalog && (view.checkedAt ?? 0) >= targetRequestedAt) {
+                    finish({ ok: true, catalog: view.catalog })
+                    return
+                }
+                if (view.state === "failed" && view.requestedAt >= targetRequestedAt) {
+                    finish({ ok: false, error: new Error("Bot could not read server catalog") })
+                }
+            }
+        }
+
+        unsubscribe = watch.onUpdate(inspect)
+        inspect()
+    })
+}
 
 function fetchCatalogDeduped(
     client: ConvexReactClient,
     sessionToken: string,
     serverId: string,
     bypassInFlight: boolean,
+    clock: CatalogClock,
 ): Promise<DashboardCatalog> {
     const key = `${catalogCacheGeneration}:${sessionFingerprint(sessionToken)}:${serverId}`
     let map = inFlightCatalogs.get(client)
@@ -51,11 +173,31 @@ function fetchCatalogDeduped(
     }
     const existing = !bypassInFlight ? map.get(key) : undefined
     if (existing) return existing
-    const pending = client.action(dashboardApi.catalog, { sessionToken, serverId }).finally(() => {
+    const pending = fetchCatalogFromBot(client, sessionToken, serverId, bypassInFlight, clock).finally(() => {
         if (map?.get(key) === pending) map.delete(key)
     })
     map.set(key, pending)
     return pending
+}
+
+/** Ensures a recent bot-supplied catalog exists in Convex when the bot is online, without failing offline callers */
+export async function ensureFreshCatalog(
+    client: ConvexReactClient,
+    sessionToken: string,
+    serverId: string,
+    clock: CatalogClock = systemClock,
+): Promise<void> {
+    if (!sessionToken || !serverId) return
+    if (typeof client.watchQuery !== "function" || typeof client.mutation !== "function") return
+    const cached = readCachedCatalog(sessionToken, serverId, clock.now())
+    if (cached?.fresh) return
+    const clearGeneration = catalogCacheGeneration
+    try {
+        const result = await fetchCatalogDeduped(client, sessionToken, serverId, false, clock)
+        if (catalogCacheGeneration === clearGeneration) writeCachedCatalog(sessionToken, serverId, result, clock.now())
+    } catch {
+        // Offline bots fall back cleanly to the backend's Fluxer OAuth lookup
+    }
 }
 
 function catalogStorage(): Storage | undefined {
@@ -162,7 +304,7 @@ export function clearCatalogCache(): void {
     const keys: string[] = []
     for (let index = 0; index < store.length; index++) {
         const key = store.key(index)
-        if (key?.startsWith(CATALOG_CACHE_PREFIX)) keys.push(key)
+        if (isCatalogStorageKey(key)) keys.push(key!)
     }
     for (const key of keys) store.removeItem(key)
 }
@@ -175,7 +317,7 @@ export function clearOtherCatalogCaches(sessionToken: string): void {
     const keys: string[] = []
     for (let index = 0; index < store.length; index++) {
         const key = store.key(index)
-        if (key?.startsWith(CATALOG_CACHE_PREFIX) && !key.startsWith(keepPrefix)) keys.push(key)
+        if (isCatalogStorageKey(key) && !key!.startsWith(keepPrefix)) keys.push(key!)
     }
     for (const key of keys) store.removeItem(key)
 }
@@ -238,7 +380,7 @@ export function useCatalog(
                           waiting: false,
                       },
             )
-            void fetchCatalogDeduped(client, sessionToken, serverId, refresh).then(
+            void fetchCatalogDeduped(client, sessionToken, serverId, refresh, clock).then(
                 (result) => {
                     if (call.current.id !== id) return
                     call.current.inFlight = false
@@ -311,6 +453,18 @@ export function useCatalog(
                 refreshed: false,
                 waiting: false,
             })
+        } else if (serverId && accessAvailable && call.current.startedAt === -Infinity && !call.current.inFlight) {
+            const cached = readCachedCatalog(sessionKey, serverId, clock.now())
+            if (cached) {
+                freshHit = cached.fresh
+                if (cached.fresh) call.current.startedAt = cached.at
+                setState((current) => ({
+                    ...current,
+                    catalog: cached.catalog,
+                    loading: false,
+                    error: false,
+                }))
+            }
         }
         if (!serverId || !accessAvailable || freshHit || call.current.startedAt !== -Infinity) return
         load(false)

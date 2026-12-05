@@ -212,6 +212,8 @@ export const backendRoutes = {
     "/dashboard-configuration/fail": "dashboardConfigurationFail",
     "/dashboard-mcp/read-ready": "dashboardMcpReadReady",
     "/dashboard-mcp/read-answer": "dashboardMcpReadAnswer",
+    "/dashboard-catalog/ready": "dashboardCatalogReady",
+    "/dashboard-catalog/answer": "dashboardCatalogAnswer",
     "/dashboard-messages/ready": "dashboardMessagesReady",
     "/dashboard-messages/reserve": "dashboardMessagesReserve",
     "/dashboard-messages/complete": "dashboardMessagesComplete",

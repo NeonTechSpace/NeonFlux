@@ -18,6 +18,7 @@ import { scopedTest } from "./test-env.ts"
 
 const modules = {
     "../convex/dashboard.ts": () => import("../convex/dashboard.ts"),
+    "../convex/dashboardCatalog.ts": () => import("../convex/dashboardCatalog.ts"),
     "../convex/templates.ts": () => import("../convex/templates.ts"),
     "../convex/installations.ts": () => import("../convex/installations.ts"),
     "../convex/auditLog.ts": () => import("../convex/auditLog.ts"),

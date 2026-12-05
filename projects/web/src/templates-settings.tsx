@@ -18,6 +18,7 @@ import {
 } from "@neonflux/contracts/templates"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react"
+import { ensureFreshCatalog } from "./catalog"
 import { capital, FieldChanges } from "./change-table"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
@@ -346,6 +347,7 @@ export function TemplatesSettingsSection({
         setExporting(true)
         setExportError(null)
         try {
+            await ensureFreshCatalog(client, sessionToken, serverId)
             const exported = await client.action(dashboardApi.templateExport, { sessionToken, serverId })
             if (!mountedRef.current) return
             const filename = `neonflux-settings-template-${serverId}.json`
@@ -532,6 +534,7 @@ export function TemplatesSettingsSection({
         setApplyResult(null)
         setApplyError(null)
         try {
+            await ensureFreshCatalog(client, sessionToken, serverId)
             const result = await client.action(dashboardApi.templatePreview, {
                 sessionToken,
                 serverId,
@@ -551,6 +554,7 @@ export function TemplatesSettingsSection({
         setApplying(true)
         setApplyError(null)
         try {
+            await ensureFreshCatalog(client, sessionToken, serverId)
             const result = await client.action(dashboardApi.templateApply, {
                 sessionToken,
                 serverId,

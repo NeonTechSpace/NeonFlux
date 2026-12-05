@@ -85,6 +85,7 @@ export interface ProviderIdentity {
     user: { id: string; name: string }
     servers: Array<{ id: string; name: string; icon: string | null }>
     memberServers: Array<{ id: string; name: string; icon: string | null }>
+    ownedServerIds: string[]
     api: string
 }
 // Same guild icon path as the Fluxer SDK asset helper, static WebP at dashboard tile size
@@ -104,7 +105,15 @@ export interface ProviderGuildTemplateSnapshot {
     serverName?: string
     ownerId?: string
     channels: Array<{ id: string; name: string; type: number; parentId?: string }>
-    roles: Array<{ id: string; name: string; position: number; permissions: string; managed: boolean }>
+    roles: Array<{
+        id: string
+        name: string
+        position: number
+        hoist?: boolean
+        hoistPosition?: number | null
+        permissions: string
+        managed: boolean
+    }>
 }
 async function readProviderGuild(api: string, accessToken: string, serverId: string) {
     const guild = row(await providerJson(`${api}/v1/guilds/${serverId}`, accessToken))
@@ -267,7 +276,8 @@ export async function verifyProvider(accessToken: string): Promise<ProviderIdent
     }
     const scope = configuredServerScope()
     const servers: ProviderIdentity["servers"] = [],
-        memberServers: ProviderIdentity["servers"] = []
+        memberServers: ProviderIdentity["servers"] = [],
+        ownedServerIds: string[] = []
     for (const value of guilds) {
         const guild = row(value)
         // Multi mode keeps every listed server here. Session storage then keeps only active installations
@@ -283,6 +293,7 @@ export async function verifyProvider(accessToken: string): Promise<ProviderIdent
                 ? BigInt(guild.permissions)
                 : 0n
         const server = { id: guild.id, name: guild.name, icon: iconUrl(guild.id, guild.icon) }
+        if (guild.owner_id === user.id) ownedServerIds.push(guild.id)
         if (guild.owner_id === user.id || (permissions & 40n) !== 0n) servers.push(server)
         else memberServers.push(server)
     }
@@ -290,6 +301,7 @@ export async function verifyProvider(accessToken: string): Promise<ProviderIdent
         user,
         servers,
         memberServers,
+        ownedServerIds,
         api,
     }
 }

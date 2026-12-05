@@ -13,6 +13,7 @@ import { RETENTION_PASSES } from "../convex/retention.ts"
 
 const modules = {
     "../convex/dashboard.ts": () => import("../convex/dashboard.ts"),
+    "../convex/dashboardCatalog.ts": () => import("../convex/dashboardCatalog.ts"),
     "../convex/dashboardRoles.ts": () => import("../convex/dashboardRoles.ts"),
     "../convex/dashboardMessages.ts": () => import("../convex/dashboardMessages.ts"),
     "../convex/dashboardMetadata.ts": () => import("../convex/dashboardMetadata.ts"),

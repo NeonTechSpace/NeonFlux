@@ -322,6 +322,19 @@ export interface DashboardCatalog {
     /** hoist shows the role's members as their own member-list group, ordered by hoistPosition, or by position while it is null */
     roles: Array<{ id: string; name: string; position: number; hoist?: boolean; hoistPosition?: number | null }>
 }
+export interface DashboardCatalogView {
+    serverId: string
+    state: "queued" | "done" | "failed"
+    requestedAt: number
+    expiresAt: number
+    checkedAt?: number
+    failure?: "unanswered" | "access" | "error"
+    catalog: DashboardCatalog | null
+}
+export type DashboardCatalogRequestResult =
+    | { status: "fresh"; requestedAt: number; checkedAt: number }
+    | { status: "queued"; requestedAt: number; expiresAt: number }
+    | { status: "cooldown"; requestedAt: number; retryAfterMs: number }
 export interface DashboardMetadataSnapshot {
     serverId: string
     settings: MetadataLogsSettings

@@ -1,5 +1,19 @@
 import { Schema, Struct } from "effect"
-import { Id, Ids, Int, List, Millis, NameInput, STRUCTURE_CHANNELS, Str, Text, Token, origin } from "./common.ts"
+import {
+    Id,
+    Ids,
+    Int,
+    List,
+    Millis,
+    NameInput,
+    PermissionBits,
+    SERVER_ROLES,
+    STRUCTURE_CHANNELS,
+    Str,
+    Text,
+    Token,
+    origin,
+} from "./common.ts"
 import { MemberAccessOperation, ModerationActor, RolesMemberContext, RolesRoleSnapshot } from "./shared.ts"
 import { PublishingAttempt, PublishingContent, PublishingGrant, PublishingKind } from "./publishing-base.ts"
 import { CivilFoldPolicy, CivilLocalMinute, CivilZoneName, civilIntent } from "./civil.ts"
@@ -581,3 +595,68 @@ export const DashboardMetadataExecuteResult = Schema.Struct({
     settings: Schema.NullOr(MetadataLogsSettings),
 })
 export type DashboardMetadataExecuteResult = typeof DashboardMetadataExecuteResult.Type
+
+export const DashboardCatalogChannel = Schema.Struct({
+    id: Id,
+    name: Str(100),
+    type: Int(0, 1000),
+    parentId: optional(Id),
+})
+export type DashboardCatalogChannel = typeof DashboardCatalogChannel.Type
+export const DashboardCatalogRole = Schema.Struct({
+    id: Id,
+    name: Str(100),
+    position: Int(0, 10000),
+    hoist: Schema.Boolean,
+    hoistPosition: Schema.NullOr(Int(-2147483648, 2147483647)),
+    permissions: PermissionBits,
+})
+export type DashboardCatalogRole = typeof DashboardCatalogRole.Type
+export const DashboardCatalogSnapshot = Schema.Struct({
+    serverId: Id,
+    serverName: optional(Str(100)),
+    ownerId: optional(Id),
+    channels: List(DashboardCatalogChannel, STRUCTURE_CHANNELS).check(
+        Schema.makeFilter((channels) => new Set(channels.map((channel) => channel.id)).size === channels.length),
+    ),
+    roles: List(DashboardCatalogRole, SERVER_ROLES).check(
+        Schema.makeFilter((roles) => new Set(roles.map((role) => role.id)).size === roles.length),
+    ),
+})
+export type DashboardCatalogSnapshot = typeof DashboardCatalogSnapshot.Type
+export const DashboardCatalogReadyRequest = Schema.Struct({ serverId: Id })
+export type DashboardCatalogReadyRequest = typeof DashboardCatalogReadyRequest.Type
+export const DashboardCatalogReadyJob = Schema.Struct({
+    userId: Id,
+    requestedAt: Millis,
+})
+export type DashboardCatalogReadyJob = typeof DashboardCatalogReadyJob.Type
+export const DashboardCatalogReadyResult = Schema.Struct({
+    jobs: List(DashboardCatalogReadyJob, 10).check(
+        Schema.makeFilter((jobs) => new Set(jobs.map((job) => job.userId)).size === jobs.length),
+    ),
+})
+export type DashboardCatalogReadyResult = typeof DashboardCatalogReadyResult.Type
+export const DashboardCatalogFailure = Schema.Literals(["access", "error"])
+export type DashboardCatalogFailure = typeof DashboardCatalogFailure.Type
+export const DashboardCatalogAnswerRequest = Schema.Union([
+    Schema.Struct({
+        ...origin,
+        serverId: Id,
+        userId: Id,
+        requestedAt: Millis,
+        ok: Schema.Literal(true),
+        snapshot: DashboardCatalogSnapshot,
+    }),
+    Schema.Struct({
+        ...origin,
+        serverId: Id,
+        userId: Id,
+        requestedAt: Millis,
+        ok: Schema.Literal(false),
+        failure: DashboardCatalogFailure,
+    }),
+])
+export type DashboardCatalogAnswerRequest = typeof DashboardCatalogAnswerRequest.Type
+export const DashboardCatalogAnswerResult = Schema.Struct({ recorded: Schema.Boolean })
+export type DashboardCatalogAnswerResult = typeof DashboardCatalogAnswerResult.Type

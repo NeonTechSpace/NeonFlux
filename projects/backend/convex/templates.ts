@@ -14,14 +14,19 @@ import {
     type TemplatePreviewResult,
     type TemplateRoleRef,
 } from "@neonflux/contracts/templates"
-import { action, internalMutation, internalQuery } from "./_generated/server.js"
+import { action, internalMutation, internalQuery, type ActionCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
 import { recordAudit } from "./auditLog.ts"
 import { backupSnapshotPage } from "./backupProjections.ts"
 import { backupWriteConfig } from "./backupWrites.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
 import { verifiedManager } from "./dashboard.ts"
-import { providerGuildTemplateSnapshot } from "./dashboardProvider.ts"
+import {
+    providerGuildTemplateSnapshot,
+    type ProviderGuildTemplateSnapshot,
+    type ProviderIdentity,
+} from "./dashboardProvider.ts"
+import { CATALOG_FRESH_MS, CATALOG_TEMPLATE_MAX_AGE_MS } from "./dashboardCatalog.ts"
 import { evaluateTemplatePlan, templateReloadFamily, templateRoleSnapshots } from "./templatesDomain.ts"
 import { decode, fail, requireServer } from "./validation.ts"
 
@@ -219,6 +224,25 @@ export const applyInternal = internalMutation({
     },
 })
 
+async function resolveTemplateSnapshot(
+    ctx: ActionCtx,
+    serverId: string,
+    identity: ProviderIdentity,
+    accessToken: string,
+    maxAgeMs: number,
+): Promise<{ snapshot: ProviderGuildTemplateSnapshot; fromBot: boolean }> {
+    const botSnapshot: ProviderGuildTemplateSnapshot | null = await ctx.runQuery(
+        internal.dashboardCatalog.readSnapshot,
+        {
+            serverId,
+            userId: identity.user.id,
+            maxAgeMs,
+        },
+    )
+    if (botSnapshot) return { snapshot: botSnapshot, fromBot: true }
+    return { snapshot: await providerGuildTemplateSnapshot(identity.api, accessToken, serverId), fromBot: false }
+}
+
 /** Exports a server's sanitized, portable settings template containing only referenced role and channel metadata */
 export const exportTemplate = action({
     args: { sessionToken: v.string(), serverId: v.string() },
@@ -234,7 +258,13 @@ export const exportTemplate = action({
         if (!servers.some((server) => server.id === serverId))
             fail(403, "NeonFlux is no longer installed on this server")
 
-        const snapshot = await providerGuildTemplateSnapshot(identity.api, stored.accessToken, serverId)
+        const { snapshot } = await resolveTemplateSnapshot(
+            ctx,
+            serverId,
+            identity,
+            stored.accessToken,
+            CATALOG_TEMPLATE_MAX_AGE_MS,
+        )
         const collected: { items: BackupConfigObject[]; truncated: boolean } = await ctx.runQuery(
             internal.templates.collectConfig,
             { serverId },
@@ -325,15 +355,30 @@ export const preview = action({
         if (!servers.some((server) => server.id === serverId))
             fail(403, "NeonFlux is no longer installed on this server")
 
-        const snapshot = await providerGuildTemplateSnapshot(identity.api, stored.accessToken, serverId)
+        const { snapshot, fromBot } = await resolveTemplateSnapshot(
+            ctx,
+            serverId,
+            identity,
+            stored.accessToken,
+            CATALOG_TEMPLATE_MAX_AGE_MS,
+        )
+        const liveOwner = fromBot
+            ? identity.ownedServerIds.includes(serverId)
+            : snapshot.ownerId !== undefined && snapshot.ownerId === identity.user.id
         return ctx.runQuery(internal.templates.previewInternal, {
             serverId,
-            ownerId: snapshot.ownerId ?? identity.user.id,
-            isOwner: snapshot.ownerId !== undefined && snapshot.ownerId === identity.user.id,
+            ownerId: liveOwner ? identity.user.id : (snapshot.ownerId ?? identity.user.id),
+            isOwner: liveOwner,
             template,
             mapping,
             guildChannels: snapshot.channels,
-            guildRoles: snapshot.roles,
+            guildRoles: snapshot.roles.map(({ id, name, position, permissions, managed }) => ({
+                id,
+                name,
+                position,
+                permissions,
+                managed,
+            })),
         })
     },
 })
@@ -359,9 +404,17 @@ export const apply = action({
         if (!servers.some((server) => server.id === serverId))
             fail(403, "NeonFlux is no longer installed on this server")
 
-        const snapshot = await providerGuildTemplateSnapshot(identity.api, stored.accessToken, serverId)
-        if (!snapshot.ownerId || snapshot.ownerId !== identity.user.id)
-            fail(403, "Only the server owner can apply a settings template")
+        const { snapshot, fromBot } = await resolveTemplateSnapshot(
+            ctx,
+            serverId,
+            identity,
+            stored.accessToken,
+            CATALOG_FRESH_MS,
+        )
+        const isOwner = fromBot
+            ? identity.ownedServerIds.includes(serverId)
+            : snapshot.ownerId !== undefined && snapshot.ownerId === identity.user.id
+        if (!isOwner) fail(403, "Only the server owner can apply a settings template")
 
         return ctx.runMutation(internal.templates.applyInternal, {
             serverId,
@@ -371,7 +424,13 @@ export const apply = action({
             mapping,
             previewToken,
             guildChannels: snapshot.channels,
-            guildRoles: snapshot.roles,
+            guildRoles: snapshot.roles.map(({ id, name, position, permissions, managed }) => ({
+                id,
+                name,
+                position,
+                permissions,
+                managed,
+            })),
         })
     },
 })

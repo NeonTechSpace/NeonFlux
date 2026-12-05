@@ -411,6 +411,46 @@ export default defineSchema({
         .index("by_state", ["state", "createdAt"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_cleanup", ["cleanupAt"]),
+    // On-demand channel and role catalog read by the running bot per manager and server
+    dashboardCatalogJobs: defineTable({
+        serverId: v.string(),
+        userId: v.string(),
+        state: v.union(v.literal("queued"), v.literal("done"), v.literal("failed")),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+        cleanupAt: v.number(),
+        checkedAt: v.optional(v.number()),
+        failure: v.optional(v.union(v.literal("unanswered"), v.literal("access"), v.literal("error"))),
+        snapshot: v.optional(
+            v.object({
+                serverId: v.string(),
+                serverName: v.optional(v.string()),
+                ownerId: v.optional(v.string()),
+                channels: v.array(
+                    v.object({
+                        id: v.string(),
+                        name: v.string(),
+                        type: v.number(),
+                        parentId: v.optional(v.string()),
+                    }),
+                ),
+                roles: v.array(
+                    v.object({
+                        id: v.string(),
+                        name: v.string(),
+                        position: v.number(),
+                        hoist: v.boolean(),
+                        hoistPosition: v.union(v.number(), v.null()),
+                        permissions: v.string(),
+                    }),
+                ),
+            }),
+        ),
+    })
+        .index("by_member", ["serverId", "userId"])
+        .index("by_work", ["serverId", "state", "createdAt"])
+        .index("by_state", ["state", "createdAt"])
+        .index("by_cleanup", ["cleanupAt"]),
     dashboardMessageJobs: defineTable({
         serverId: v.string(),
         actorId: v.string(),

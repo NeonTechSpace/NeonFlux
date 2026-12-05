@@ -488,6 +488,9 @@ export function ManagedDashboard({
         <SessionVerifyingCard message="Connecting to live settings…" />
     )
 }
+// Sections that render no channel or role pickers skip fetching the catalog until a section needs it
+const CATALOG_UNUSED_SECTIONS = new Set<SectionId>(["overview", "general", "private", "export", "presets"])
+
 export function ServerDashboard({
     session,
     accessAvailable,
@@ -598,6 +601,7 @@ export function ServerDashboard({
             { replace: true },
         )
     }, [hasCanonical, canonicalServer, canonicalSection, here.server, here.section])
+    const catalogEnabled = accessAvailable && !CATALOG_UNUSED_SECTIONS.has(section)
     const {
         catalog,
         loading: catalogLoading,
@@ -606,7 +610,7 @@ export function ServerDashboard({
         busy: catalogBusy,
         refreshing: catalogRefreshing,
         refreshed: catalogRefreshed,
-    } = useCatalog(client, session.sessionToken, serverId, accessAvailable, catalogClock)
+    } = useCatalog(client, session.sessionToken, serverId, catalogEnabled, catalogClock)
     const catalogRefresh = useMemo(
         () => ({ refresh: refreshCatalog, busy: catalogBusy, refreshing: catalogRefreshing }),
         [refreshCatalog, catalogBusy, catalogRefreshing],

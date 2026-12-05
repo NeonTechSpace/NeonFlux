@@ -695,6 +695,25 @@ export const catalog = action({
         })
         if (!servers.some((server) => server.id === input.serverId))
             fail(403, "NeonFlux is no longer installed on this server")
+        const botSnapshot = await ctx.runQuery(internal.dashboardCatalog.readSnapshot, {
+            serverId: input.serverId,
+            userId: identity.user.id,
+            maxAgeMs: 2 * 60 * 1000,
+        })
+        if (botSnapshot) {
+            return {
+                serverId: botSnapshot.serverId,
+                channels: botSnapshot.channels,
+                roles: botSnapshot.roles.map(({ id, name, position, hoist, hoistPosition }) => ({
+                    id,
+                    name,
+                    position,
+                    ...(hoist !== undefined ? { hoist } : {}),
+                    ...(hoistPosition !== undefined ? { hoistPosition } : {}),
+                })),
+                ...(botSnapshot.ownerId !== undefined ? { ownerId: botSnapshot.ownerId } : {}),
+            }
+        }
         return providerCatalog(identity.api, stored.accessToken, input.serverId)
     },
 })

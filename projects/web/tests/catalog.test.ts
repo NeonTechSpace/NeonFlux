@@ -6,6 +6,7 @@ import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import {
+    CATALOG_CACHE_PREFIX,
     CATALOG_FRESH_MS,
     CATALOG_REFRESH_MS,
     CatalogRefreshProvider,
@@ -244,7 +245,7 @@ test("Catalog uses short-TTL sessionStorage cache, revalidates when stale, bypas
     await live.answer(3, ["Leaked"])
     assert.equal(
         Array.from({ length: window.sessionStorage.length }, (_, i) => window.sessionStorage.key(i)).some((key) =>
-            key?.startsWith("neonflux.catalog.v1:"),
+            key?.startsWith(CATALOG_CACHE_PREFIX),
         ),
         false,
     )
@@ -286,5 +287,100 @@ test("Catalog immediately hides previous account data on sessionToken change and
     assert.equal(live.calls.length, 4)
     await live.answer(3, ["FreshRole"])
     assert.equal(ui.getByTestId("cat").textContent, "FreshRole")
+    ui.unmount()
+})
+
+test("Bot-supplied catalog reuses fresh Convex snapshots with zero mutations, wakes bot on stale/force, and unsubscribes on answer", async () => {
+    const time = manualClock()
+    let activeWatches = 0
+    const requests: Array<{ serverId: string; force?: boolean }> = []
+    let currentView: {
+        serverId: string
+        state: "queued" | "done" | "failed"
+        requestedAt: number
+        expiresAt: number
+        checkedAt?: number
+        catalog: DashboardCatalog | null
+    } | null = {
+        serverId: "9",
+        state: "done",
+        requestedAt: 0,
+        expiresAt: 120000,
+        checkedAt: 0,
+        catalog: {
+            serverId: "9",
+            channels: [{ id: "150", name: "support-forum", type: 15 }],
+            roles: [{ id: "40", name: "Helper", position: 1 }],
+        },
+    }
+    const listeners = new Set<() => void>()
+    const emit = () => {
+        for (const listener of [...listeners]) listener()
+    }
+    const client = {
+        watchQuery: (ref: unknown) => {
+            assert.equal(getFunctionName(ref as never), "dashboardCatalog:view")
+            return {
+                localQueryResult: () => currentView,
+                onUpdate: (listener: () => void) => {
+                    activeWatches += 1
+                    listeners.add(listener)
+                    return () => {
+                        activeWatches -= 1
+                        listeners.delete(listener)
+                    }
+                },
+            }
+        },
+        mutation: async (ref: unknown, args: { serverId: string; force?: boolean }) => {
+            assert.equal(getFunctionName(ref as never), "dashboardCatalog:request")
+            requests.push({ serverId: args.serverId, ...(args.force ? { force: true } : {}) })
+            const requestedAt = time.clock.now()
+            currentView = {
+                serverId: args.serverId,
+                state: "queued",
+                requestedAt,
+                expiresAt: requestedAt + 120000,
+                ...(currentView?.checkedAt !== undefined ? { checkedAt: currentView.checkedAt } : {}),
+                catalog: currentView?.catalog ?? null,
+            }
+            emit()
+            return { status: "queued", requestedAt, expiresAt: requestedAt + 120000 }
+        },
+    } as unknown as ConvexReactClient
+
+    const ui = render(createElement(Harness, { client, clock: time.clock, serverId: "9" }))
+    await act(async () => {})
+    // Fresh Convex snapshot resolves immediately with 0 mutations and 0 lingering watches
+    assert.equal(requests.length, 0)
+    assert.equal(activeWatches, 0)
+    fireEvent.change(ui.getByRole("combobox", { name: "Reward role" }), { target: { value: "hel" } })
+    assert.ok(ui.getByRole("option", { name: "Helper 40" }))
+
+    // Manual refresh forces a bot catalog request and unsubscribes as soon as the bot answers
+    await time.advance(CATALOG_REFRESH_MS)
+    await act(async () => {
+        fireEvent.click(refreshButton(ui))
+    })
+    assert.deepEqual(requests, [{ serverId: "9", force: true }])
+    assert.equal(activeWatches, 1)
+    await act(async () => {
+        currentView = {
+            serverId: "9",
+            state: "done",
+            requestedAt: time.clock.now(),
+            expiresAt: time.clock.now() + 120000,
+            checkedAt: time.clock.now(),
+            catalog: {
+                serverId: "9",
+                channels: [{ id: "150", name: "support-forum", type: 15 }],
+                roles: [{ id: "41", name: "Moderator", position: 2 }],
+            },
+        }
+        emit()
+    })
+    assert.equal(activeWatches, 0)
+    fireEvent.change(ui.getByRole("combobox", { name: "Reward role" }), { target: { value: "mod" } })
+    assert.ok(ui.getByRole("option", { name: "Moderator 41" }))
     ui.unmount()
 })
