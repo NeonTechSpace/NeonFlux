@@ -4,12 +4,27 @@ import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import { nitro } from "nitro/vite"
 
-type WebNitroPreset = "node-server" | "cloudflare-module" | "cloudflare-pages"
+export type WebNitroPreset = "node-server" | "cloudflare-module" | "cloudflare-pages"
 
-function resolvePreset(raw: string | undefined): WebNitroPreset {
+export const DEFAULT_CLOUDFLARE_WORKER_NAME = "neonflux-dashboard"
+
+const CLOUDFLARE_WORKER_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+export function resolvePreset(raw: string | undefined): WebNitroPreset {
     const value = raw?.trim()
     if (value === "cloudflare-module" || value === "cloudflare-pages") return value
     return "node-server"
+}
+
+export function resolveCloudflareWorkerName(raw: string | undefined): string {
+    const value = raw?.trim()
+    if (!value) return DEFAULT_CLOUDFLARE_WORKER_NAME
+    if (!CLOUDFLARE_WORKER_NAME_PATTERN.test(value)) {
+        throw new Error(
+            `Invalid CLOUDFLARE_WORKER_NAME "${value}". Use 1 to 63 lowercase ASCII letters, digits, or hyphens starting and ending with a letter or digit`,
+        )
+    }
+    return value
 }
 
 export default defineConfig(({ mode }) => {
@@ -25,6 +40,9 @@ export default defineConfig(({ mode }) => {
         if (env[key] && !process.env[key]) process.env[key] = env[key]
     }
     const preset = resolvePreset(process.env.NITRO_PRESET)
+    const cloudflareWorkerName = preset.startsWith("cloudflare")
+        ? resolveCloudflareWorkerName(process.env.CLOUDFLARE_WORKER_NAME)
+        : undefined
     // Generated evaluation output under .local would otherwise keep the dev server's watcher busy
     return {
         plugins: [
@@ -32,13 +50,13 @@ export default defineConfig(({ mode }) => {
             tanstackStart(),
             nitro({
                 preset,
-                ...(preset.startsWith("cloudflare")
+                ...(cloudflareWorkerName
                     ? {
                           cloudflare: {
                               deployConfig: true,
                               nodeCompat: true,
                               wrangler: {
-                                  name: "neonflux-dashboard",
+                                  name: cloudflareWorkerName,
                                   compatibility_date: "2025-11-01",
                                   keep_vars: true,
                               },

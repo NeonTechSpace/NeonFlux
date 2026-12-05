@@ -1,0 +1,81 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import viteConfig, {
+    DEFAULT_CLOUDFLARE_WORKER_NAME,
+    resolveCloudflareWorkerName,
+    resolvePreset,
+} from "../vite.config.ts"
+
+function withEnv(overrides: Record<string, string | undefined>, fn: () => void) {
+    const previous = new Map<string, string | undefined>()
+    for (const [key, value] of Object.entries(overrides)) {
+        previous.set(key, process.env[key])
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
+    try {
+        fn()
+    } finally {
+        for (const [key, value] of previous) {
+            if (value === undefined) delete process.env[key]
+            else process.env[key] = value
+        }
+    }
+}
+
+test("resolvePreset defaults to node-server and accepts trimmed Cloudflare presets", () => {
+    assert.equal(resolvePreset(undefined), "node-server")
+    assert.equal(resolvePreset(""), "node-server")
+    assert.equal(resolvePreset("   "), "node-server")
+    assert.equal(resolvePreset("node-server"), "node-server")
+    assert.equal(resolvePreset("unknown-preset"), "node-server")
+    assert.equal(resolvePreset("cloudflare-module"), "cloudflare-module")
+    assert.equal(resolvePreset("  cloudflare-pages  "), "cloudflare-pages")
+})
+
+test("resolveCloudflareWorkerName defaults when unset or blank and accepts valid worker names", () => {
+    assert.equal(DEFAULT_CLOUDFLARE_WORKER_NAME, "neonflux-dashboard")
+    assert.equal(resolveCloudflareWorkerName(undefined), "neonflux-dashboard")
+    assert.equal(resolveCloudflareWorkerName(""), "neonflux-dashboard")
+    assert.equal(resolveCloudflareWorkerName("   "), "neonflux-dashboard")
+    assert.equal(resolveCloudflareWorkerName("a"), "a")
+    assert.equal(resolveCloudflareWorkerName("ab"), "ab")
+    assert.equal(resolveCloudflareWorkerName("neonflux-dashboard-staging"), "neonflux-dashboard-staging")
+    assert.equal(resolveCloudflareWorkerName("  neonflux-dashboard-1  "), "neonflux-dashboard-1")
+    const maxLen = "a".repeat(63)
+    assert.equal(resolveCloudflareWorkerName(maxLen), maxLen)
+})
+
+test("resolveCloudflareWorkerName rejects malformed or oversized worker names", () => {
+    for (const bad of [
+        "NeonFlux-Dashboard",
+        "-neonflux-dashboard",
+        "neonflux-dashboard-",
+        "neonflux_dashboard",
+        "neonflux.dashboard",
+        "neonflux dashboard",
+        "neonflux/dashboard",
+        "a".repeat(64),
+    ]) {
+        assert.throws(() => resolveCloudflareWorkerName(bad), /Invalid CLOUDFLARE_WORKER_NAME/, bad)
+    }
+})
+
+test("viteConfig validates CLOUDFLARE_WORKER_NAME only when targeting a Cloudflare preset", () => {
+    assert.equal(typeof viteConfig, "function")
+    if (typeof viteConfig !== "function") return
+
+    withEnv({ NITRO_PRESET: undefined, CLOUDFLARE_WORKER_NAME: "INVALID_NAME!" }, () => {
+        const resolved = viteConfig({ command: "build", mode: "production" })
+        assert.ok(resolved)
+    })
+
+    withEnv({ NITRO_PRESET: "cloudflare-module", CLOUDFLARE_WORKER_NAME: "INVALID_NAME!" }, () => {
+        assert.throws(() => viteConfig({ command: "build", mode: "production" }), /Invalid CLOUDFLARE_WORKER_NAME/)
+    })
+
+    withEnv({ NITRO_PRESET: "cloudflare-module", CLOUDFLARE_WORKER_NAME: "neonflux-dashboard-staging" }, () => {
+        const resolved = viteConfig({ command: "build", mode: "production" })
+        assert.ok(resolved)
+    })
+})

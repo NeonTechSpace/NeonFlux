@@ -1,0 +1,34 @@
+# Self-hosting template for NeonFlux containers. Copy to docker-compose.yml and populate bot/.env (and web/.env if
+# running the optional dashboard). Start the bot alone with `docker compose up -d`, or include the dashboard with
+# `docker compose --profile dashboard up -d`
+services:
+    bot:
+        image: ghcr.io/neontechspace/neonflux-bot:nightly
+        env_file:
+            - ./bot/.env
+        volumes:
+            # Optional structural cache snapshot directory. Set NEONFLUX_CACHE_SNAPSHOT_DIR=/var/cache/neonflux in
+            # bot/.env to persist guild, channel and role snapshots across restarts
+            - bot-cache:/var/cache/neonflux
+        read_only: true
+        tmpfs:
+            - /tmp
+        restart: unless-stopped
+
+    dashboard:
+        image: ghcr.io/neontechspace/neonflux-dashboard:nightly
+        profiles:
+            - dashboard
+        env_file:
+            - ./web/.env
+        environment:
+            TRUST_PROXY: forwarded
+        ports:
+            - "127.0.0.1:3000:3000"
+        read_only: true
+        tmpfs:
+            - /tmp
+        restart: unless-stopped
+
+volumes:
+    bot-cache:

@@ -52,7 +52,7 @@ To confirm the checkout is healthy, run `pnpm run check`. It needs no token or n
 ## For experienced operators
 
 - **Backend owns scope and origin:** Set `NEONFLUX_SERVER_MODE`, `NEONFLUX_SERVER_ID`, `NEONFLUX_WEBSITE_URL`, `FLUXER_CLIENT_ID` and `NEONFLUX_SESSION_ENCRYPTION_KEY` in Convex rather than duplicating them into `bot/.env`
-- **Production builds:** Use `pnpm --filter @neonflux/backend exec convex deploy` for production Convex deployments, `pnpm --filter @neonflux/bot run build` for the bot, and `pnpm --filter @neonflux/web run build:cloudflare` for Cloudflare Workers
+- **Production builds:** Use `pnpm run deploy:prod` for production or staging Convex deployments, `ghcr.io/neontechspace/neonflux-bot` (or `pnpm --filter @neonflux/bot run build`) for the bot, and `pnpm --filter @neonflux/web run build:cloudflare` (with optional `CLOUDFLARE_WORKER_NAME` for staging) or `ghcr.io/neontechspace/neonflux-dashboard` for the dashboard
 - **Cost protection:** Set `NEONFLUX_MONTHLY_CALL_BUDGET` in Convex so [the bill guard](./optional-services.md#bill-guard-budget) pauses optional work at 90% before hard provider limits stop moderation
 - **Safe update order:** Publish backend updates before restarting the bot and dashboard, as [Keeping it running](./keeping-it-running.md#update) describes
 
@@ -63,4 +63,4 @@ To confirm the checkout is healthy, run `pnpm run check`. It needs no token or n
 
 [Server modes](./server-modes.md) explains how to choose and what differs
 
-> **Planned:** Packaged bot container images on GitHub Container Registry. Today the bot runs from a source checkout, while the dashboard supports Cloudflare Workers or a source-checkout Node server, as [Keeping it running](./keeping-it-running.md#what-does-not-exist-yet) explains
+Multi-arch container images for the bot and dashboard are published on GitHub Container Registry, alongside Cloudflare Workers and source-checkout hosting, as [Keeping it running](./keeping-it-running.md#container-images-and-hosting-options) explains

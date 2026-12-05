@@ -1,0 +1,290 @@
+name: Container images
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/images.yml
+      - projects/.dockerignore
+      - projects/package.json
+      - projects/pnpm-workspace.yaml
+      - projects/pnpm-lock.yaml
+      - projects/.node-version
+      - projects/bot/Dockerfile
+      - projects/bot/package.json
+      - projects/bot/tsconfig.json
+      - projects/bot/src/**
+      - projects/contracts/package.json
+      - projects/contracts/tsconfig.json
+      - projects/contracts/tsconfig.build.json
+      - projects/contracts/src/**
+      - projects/backend/package.json
+      - projects/backend/dashboard-contracts.d.ts
+      - projects/backend/verification-contracts.d.ts
+      - projects/backend/convex/_generated/**
+      - projects/site/package.json
+      - projects/web/Dockerfile
+      - projects/web/package.json
+      - projects/web/tsconfig.json
+      - projects/web/vite.config.ts
+      - projects/web/public/**
+      - projects/web/src/**
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel for published GHCR tags
+        type: choice
+        default: nightly
+        options:
+          - nightly
+          - stable
+      version:
+        description: Bare Epoch SemVer version such as 1000.0.0, required when channel is stable
+        type: string
+        required: false
+      target:
+        description: Which container image to build and publish
+        type: choice
+        default: all
+        options:
+          - all
+          - bot
+          - dashboard
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify container images
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    concurrency:
+      group: images-verify-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build neonflux-bot image for verification
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: projects
+          file: projects/bot/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: local/neonflux-bot:verify
+      - name: Smoke test neonflux-bot container
+        run: |
+          set -euo pipefail
+          uid="$(docker run --rm --entrypoint id local/neonflux-bot:verify -u)"
+          if [ "$uid" != "1000" ]; then
+            echo "Expected neonflux-bot to run as UID 1000, got ${uid}" >&2
+            exit 1
+          fi
+          set +e
+          output="$(docker run --rm --read-only --tmpfs /tmp local/neonflux-bot:verify 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 1 ]; then
+            echo "Expected exit code 1 without FLUXER_BOT_TOKEN, got ${status}" >&2
+            exit 1
+          fi
+          if printf '%s' "$output" | grep -Fq 'ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING'; then
+            echo "Bot container hit ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$output" | grep -Fq 'Set FLUXER_BOT_TOKEN'; then
+            echo "Expected Set FLUXER_BOT_TOKEN startup message" >&2
+            exit 1
+          fi
+      - name: Build neonflux-dashboard image for verification
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: projects
+          file: projects/web/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: local/neonflux-dashboard:verify
+      - name: Smoke test neonflux-dashboard container
+        run: |
+          set -euo pipefail
+          uid="$(docker run --rm --entrypoint id local/neonflux-dashboard:verify -u)"
+          if [ "$uid" != "1000" ]; then
+            echo "Expected neonflux-dashboard to run as UID 1000, got ${uid}" >&2
+            exit 1
+          fi
+          container_id="$(docker run -d --read-only --tmpfs /tmp -p 127.0.0.1:38421:3000 local/neonflux-dashboard:verify)"
+          cleanup() {
+            docker rm -f "$container_id" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          code=""
+          for _ in $(seq 1 30); do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:38421/ || true)"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$code" != "200" ]; then
+            echo "Expected HTTP 200 from dashboard container, got ${code}" >&2
+            docker logs "$container_id" >&2 || true
+            exit 1
+          fi
+          docker stop -t 10 "$container_id" >/dev/null
+          exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$container_id")"
+          if [ "$exit_code" != "0" ] && [ "$exit_code" != "143" ]; then
+            echo "Expected clean shutdown exit code (0 or 143), got ${exit_code}" >&2
+            docker logs "$container_id" >&2 || true
+            exit 1
+          fi
+
+  publish:
+    name: Publish container images
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    concurrency:
+      group: images-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate release inputs and compute tags
+        id: plan
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+          GITHUB_SHA_FULL: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA_FULL:0:7}"
+          case "$CHANNEL" in
+            nightly)
+              if [ -n "$VERSION" ]; then
+                echo "Omit version when channel is nightly, or choose channel stable" >&2
+                exit 1
+              fi
+              oci_version="nightly-$(date -u +%Y%m%d).${RUN_NUMBER}"
+              bot_tags=$(printf '%s\n' \
+                "ghcr.io/neontechspace/neonflux-bot:nightly" \
+                "ghcr.io/neontechspace/neonflux-bot:sha-${short_sha}")
+              dashboard_tags=$(printf '%s\n' \
+                "ghcr.io/neontechspace/neonflux-dashboard:nightly" \
+                "ghcr.io/neontechspace/neonflux-dashboard:sha-${short_sha}")
+              ;;
+            stable)
+              if ! printf '%s' "$VERSION" | grep -Eq '^[1-9][0-9]{3,}\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+                echo "Stable channel requires a bare Epoch SemVer version such as 1000.0.0" >&2
+                exit 1
+              fi
+              minor_tag="${VERSION%.*}"
+              oci_version="$VERSION"
+              bot_tags=$(printf '%s\n' \
+                "ghcr.io/neontechspace/neonflux-bot:${VERSION}" \
+                "ghcr.io/neontechspace/neonflux-bot:${minor_tag}" \
+                "ghcr.io/neontechspace/neonflux-bot:latest" \
+                "ghcr.io/neontechspace/neonflux-bot:sha-${short_sha}")
+              dashboard_tags=$(printf '%s\n' \
+                "ghcr.io/neontechspace/neonflux-dashboard:${VERSION}" \
+                "ghcr.io/neontechspace/neonflux-dashboard:${minor_tag}" \
+                "ghcr.io/neontechspace/neonflux-dashboard:latest" \
+                "ghcr.io/neontechspace/neonflux-dashboard:sha-${short_sha}")
+              ;;
+            *)
+              echo "Unsupported channel: ${CHANNEL}" >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "oci_version=${oci_version}"
+            echo "bot_tags<<EOF_BOT_TAGS"
+            printf '%s\n' "$bot_tags"
+            echo "EOF_BOT_TAGS"
+            echo "dashboard_tags<<EOF_DASHBOARD_TAGS"
+            printf '%s\n' "$dashboard_tags"
+            echo "EOF_DASHBOARD_TAGS"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Compute neonflux-bot OCI metadata
+        if: inputs.target == 'all' || inputs.target == 'bot'
+        id: meta-bot
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/neontechspace/neonflux-bot
+          labels: |
+            org.opencontainers.image.title=NeonFlux Bot
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.version=${{ steps.plan.outputs.oci_version }}
+      - name: Build and push neonflux-bot
+        if: inputs.target == 'all' || inputs.target == 'bot'
+        id: build-bot
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: projects
+          file: projects/bot/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.plan.outputs.bot_tags }}
+          labels: ${{ steps.meta-bot.outputs.labels }}
+          cache-from: type=registry,ref=ghcr.io/neontechspace/neonflux-bot:buildcache
+          cache-to: type=registry,ref=ghcr.io/neontechspace/neonflux-bot:buildcache,mode=max
+      - name: Attest neonflux-bot build provenance
+        if: inputs.target == 'all' || inputs.target == 'bot'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/neontechspace/neonflux-bot
+          subject-digest: ${{ steps.build-bot.outputs.digest }}
+          push-to-registry: true
+      - name: Compute neonflux-dashboard OCI metadata
+        if: inputs.target == 'all' || inputs.target == 'dashboard'
+        id: meta-dashboard
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/neontechspace/neonflux-dashboard
+          labels: |
+            org.opencontainers.image.title=NeonFlux Dashboard
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.version=${{ steps.plan.outputs.oci_version }}
+      - name: Build and push neonflux-dashboard
+        if: inputs.target == 'all' || inputs.target == 'dashboard'
+        id: build-dashboard
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: projects
+          file: projects/web/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.plan.outputs.dashboard_tags }}
+          labels: ${{ steps.meta-dashboard.outputs.labels }}
+          cache-from: type=registry,ref=ghcr.io/neontechspace/neonflux-dashboard:buildcache
+          cache-to: type=registry,ref=ghcr.io/neontechspace/neonflux-dashboard:buildcache,mode=max
+      - name: Attest neonflux-dashboard build provenance
+        if: inputs.target == 'all' || inputs.target == 'dashboard'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/neontechspace/neonflux-dashboard
+          subject-digest: ${{ steps.build-dashboard.outputs.digest }}
+          push-to-registry: true

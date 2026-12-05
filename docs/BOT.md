@@ -2112,7 +2112,7 @@ One bot token, process and backend serve every server. Each server has its own s
 ### Add the bot to a server
 
 Server owners and managers add NeonFlux from the dashboard's **Add NeonFlux to a server** link, shown only in multi
-mode. It opens Fluxer's bot authorization with the permission mask `9008694793694454`:
+mode. It opens Fluxer's bot authorization with the permission mask `9008694797888758`:
 
 | Permission | Used for |
 | --- | --- |
@@ -2121,7 +2121,7 @@ mode. It opens Fluxer's bot authorization with the permission mask `900869479369
 | Manage messages | Delete and purge actions and message cleanup |
 | Manage channels | Tickets, slowmode, channel structure restore, temporary voice rooms, the dashboard link channel, counter channels and the server structure editor |
 | Manage roles | Role panels, autorole, verification roles, ticket access, lock and unlock overwrites, temporary voice room access and the member list order |
-| Connect to voice, Move members | Moving members into their temporary voice rooms |
+| Connect to voice, Mute members, Move members | Moving members into their temporary voice rooms and ending live stages during lockdown when `!lockdown stages on` is enabled |
 | Add reactions, Manage messages | The controls card of temporary voice rooms |
 | Set voice region | Fixed regions for temporary voice rooms |
 | Kick members, Ban members, Time out members | Kicks, bans, timeouts, warnings and quarantine |

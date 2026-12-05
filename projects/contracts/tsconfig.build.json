@@ -1,0 +1,16 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "allowImportingTsExtensions": false,
+        "rewriteRelativeImportExtensions": true,
+        "noEmit": false,
+        "noEmitOnError": true,
+        "sourceMap": true,
+        "inlineSources": true,
+        "rootDir": "src",
+        "outDir": "dist"
+    },
+    "include": ["src/**/*.ts"]
+}

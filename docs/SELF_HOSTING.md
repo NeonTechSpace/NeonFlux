@@ -9,8 +9,8 @@ NeonFlux has three parts connected by shared secrets:
 | Part | Role | Required | Default runtime |
 | --- | --- | --- | --- |
 | Convex backend | Stores settings, schedules and queues, and serves live updates to the bot and dashboard | Yes | Convex Cloud (or self-hosted Convex) |
-| Bot (`@neonflux/bot`) | Stays connected to Fluxer, handles commands and applies dashboard changes | Yes | Always-on Node 26 process |
-| Dashboard (`@neonflux/web`) | Browser settings UI, member role picker and advanced verification page | Optional | Cloudflare Workers or Node 26 behind HTTPS |
+| Bot (`@neonflux/bot`) | Stays connected to Fluxer, handles commands and applies dashboard changes | Yes | GHCR Docker image (`ghcr.io/neontechspace/neonflux-bot`) or Node 26 process |
+| Dashboard (`@neonflux/web`) | Browser settings UI, member role picker and advanced verification page | Optional | Cloudflare Workers, GHCR Docker image (`ghcr.io/neontechspace/neonflux-dashboard`) or Node 26 behind HTTPS |
 
 The public marketing and docs site (`@neonflux/site`) is static HTML and is not required to run a bot
 
@@ -71,9 +71,11 @@ node -e 'console.log("NEONFLUX_BACKUP_KEY=" + crypto.randomBytes(32).toString("b
 # Development deployment key
 pnpm run deploy:dev
 
-# Production deployment key (advanced)
-pnpm --filter @neonflux/backend exec convex deploy
+# Production or staging deployment key
+pnpm run deploy:prod
 ```
+
+To run a dedicated staging deployment alongside dev and production, create a staging deployment with `pnpm --filter @neonflux/backend exec convex deployment create staging --type prod` (or a separate Convex project), generate its deploy key and deploy with `CONVEX_DEPLOY_KEY=<staging key> pnpm run deploy:prod`
 
 > **Warning:** Never run `convex env set --from-file` on `backend/.env.local`, because that uploads `CONVEX_DEPLOY_KEY` into application environment variables
 
@@ -82,7 +84,7 @@ pnpm --filter @neonflux/backend exec convex deploy
 1. Invite the bot to the server with the Fluxer authorization URL (replace `<application ID>`):
 
 ```text
-https://api.fluxer.app/v1/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694793694454
+https://api.fluxer.app/v1/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
 ```
 
 2. Copy [the bot environment example](../projects/bot/.env.example) to `projects/bot/.env` and fill in the required values:
@@ -119,7 +121,7 @@ pnpm run start
 # Local development
 pnpm run dev:web
 
-# Cloudflare Workers production bundle
+# Cloudflare Workers production bundle (set CLOUDFLARE_WORKER_NAME=neonflux-dashboard-staging for a separate staging Worker)
 pnpm --filter @neonflux/web run build:cloudflare
 
 # Self-hosted Node production server behind an HTTPS reverse proxy
@@ -127,7 +129,31 @@ pnpm --filter @neonflux/web run build
 pnpm --filter @neonflux/web run start
 ```
 
-For Cloudflare Workers, set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` and optionally `TURNSTILE_SITE_KEY` as Worker secrets/variables, then deploy from `projects/web/` with `pnpm dlx wrangler deploy`. For Node behind a reverse proxy, pass the original `Host` header, set `TRUST_PROXY=forwarded` with `X-Forwarded-Proto: https`, and set `NEONFLUX_WEBSITE_URL`
+For Cloudflare Workers, set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` and optionally `TURNSTILE_SITE_KEY` as Worker secrets/variables, then deploy from `projects/web/` with `pnpm dlx wrangler deploy`. Set `CLOUDFLARE_WORKER_NAME` before `build:cloudflare` to deploy a separate staging Worker without touching production. For Node behind a reverse proxy, pass the original `Host` header, set `TRUST_PROXY=forwarded` with `X-Forwarded-Proto: https`, and set `NEONFLUX_WEBSITE_URL`
+
+## Docker and GHCR deployment
+
+Multi-arch container images (`linux/amd64` and `linux/arm64`) are published to GitHub Container Registry:
+
+- Bot: `ghcr.io/neontechspace/neonflux-bot:nightly` (or a Stable tag such as `:1000.0.0` / `:latest`)
+- Dashboard (optional): `ghcr.io/neontechspace/neonflux-dashboard:nightly`
+
+Copy [projects/docker-compose.example.yml](../projects/docker-compose.example.yml) to `projects/docker-compose.yml`, configure `projects/bot/.env` (and `projects/web/.env` if running the dashboard container), and start the stack:
+
+```sh
+# Bot only
+docker compose up -d
+
+# Bot and dashboard container behind an HTTPS reverse proxy
+docker compose --profile dashboard up -d
+```
+
+On managed container hosts such as Railway, point the bot service at `ghcr.io/neontechspace/neonflux-bot:nightly` in a region co-located with the Convex deployment (for example Railway US East Virginia with Convex US East N. Virginia) and provide `FLUXER_BOT_TOKEN`, `CONVEX_URL`, `NEONFLUX_BOT_API_SECRET` and optionally `NEONFLUX_BACKUP_KEY` as service variables. To build images locally from the repository root:
+
+```sh
+docker build -f projects/bot/Dockerfile -t neonflux-bot projects
+docker build -f projects/web/Dockerfile -t neonflux-dashboard projects
+```
 
 ## Operator reference
 
@@ -154,7 +180,7 @@ For Cloudflare Workers, set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_S
 - **Cloudflare edge rate limiting:** Add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*` so rate limits apply across Worker isolates
 - **Single vs multi mode:** Single mode serves `NEONFLUX_SERVER_ID` and keeps data forever. Multi mode serves every server the bot joins and purges departed servers after 30 days
 - **CI and contributor scaling:** `pnpm run check` scales worker concurrency automatically for host core count, with optional `NEONFLUX_CHECK_LANES`, `NEONFLUX_TEST_CONCURRENCY`, `NEONFLUX_LINT_THREADS` and `NEONFLUX_TSC_THREADS` overrides
-- **Planned:** Published bot container images on GHCR and packaged Node hosting
+- **Container images:** Published on GHCR as `ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard` (running as non-root UID 1000 and compatible with read-only root filesystems)
 
 ### Deep-dive documentation
 

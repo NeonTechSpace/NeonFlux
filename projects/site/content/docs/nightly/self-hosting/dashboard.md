@@ -39,7 +39,7 @@ In the Fluxer application's OAuth settings, register the callback for the addres
 1. In the Convex deployment, set `FLUXER_CLIENT_ID` to the application ID
 2. Set `NEONFLUX_SESSION_ENCRYPTION_KEY` to a random 64-character hex key (from [Backend](./backend.md#generate-required-secrets))
 3. Set `NEONFLUX_WEBSITE_URL` to `http://localhost:3000` or to the public origin, with no path
-4. Publish the backend with `pnpm run deploy:dev` (or `pnpm --filter @neonflux/backend exec convex deploy` for production)
+4. Publish the backend with `pnpm run deploy:dev` (or `pnpm run deploy:prod` for production or staging)
 5. Restart the bot, which reads the website origin from the deployment
 
 The bot uses this origin for verification links, the install note and the dashboard link
@@ -56,7 +56,7 @@ Open `http://localhost:3000` and sign in with Fluxer. Localhost links only work 
 
 The dashboard deploys separately from the static homepage and docs (`projects/site`), on its own subdomain such as `https://dashboard.example.com`
 
-1. Build the Cloudflare Workers bundle from `projects/`:
+1. Build the Cloudflare Workers bundle from `projects/` (set `CLOUDFLARE_WORKER_NAME=neonflux-dashboard-staging` to target a separate staging Worker without touching production):
 
     ```sh
     pnpm --filter @neonflux/web run build:cloudflare
@@ -85,7 +85,7 @@ Put a reverse proxy with HTTPS in front of it. The proxy must pass on the origin
 
 The website reads the origin and the application ID once from the deployment, so restart it after changing either
 
-> **Planned:** Packaged Node hosting and containers. Self-hosted Node builds run directly from a source checkout behind a reverse proxy, while Cloudflare Workers is supported through `build:cloudflare`
+To run the dashboard as a container instead of building from source, pull `ghcr.io/neontechspace/neonflux-dashboard:nightly` (or a Stable tag) or run `docker compose --profile dashboard up -d` using `projects/docker-compose.example.yml` behind an HTTPS reverse proxy with `TRUST_PROXY=forwarded`
 
 ## Turn on Turnstile
 

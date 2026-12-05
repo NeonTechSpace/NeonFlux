@@ -1,0 +1,66 @@
+FROM node:26.14.0-slim AS builder
+
+ARG PNPM_VERSION=12.23.0
+
+WORKDIR /workspace
+
+RUN npm install --global --no-audit --no-fund "pnpm@${PNPM_VERSION}"
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY backend/package.json ./backend/
+COPY bot/package.json ./bot/
+COPY contracts/package.json ./contracts/
+COPY site/package.json ./site/
+COPY web/package.json ./web/
+
+RUN pnpm install --frozen-lockfile --filter @neonflux/bot...
+
+COPY contracts/tsconfig.json contracts/tsconfig.build.json ./contracts/
+COPY contracts/src ./contracts/src
+COPY bot/tsconfig.json ./bot/
+COPY bot/src ./bot/src
+
+RUN pnpm --filter @neonflux/bot exec tsc --project tsconfig.json \
+    && pnpm --filter @neonflux/contracts exec tsc --project tsconfig.build.json \
+    && node --input-type=module -e ' \
+        import { readFileSync, writeFileSync } from "node:fs"; \
+        const contractsPkg = JSON.parse(readFileSync("contracts/package.json", "utf8")); \
+        contractsPkg.exports = { "./*": "./dist/*.js" }; \
+        contractsPkg.files = ["dist"]; \
+        writeFileSync("contracts/package.json", `${JSON.stringify(contractsPkg, null, 4)}\n`); \
+        const botPkg = JSON.parse(readFileSync("bot/package.json", "utf8")); \
+        botPkg.files = ["dist"]; \
+        writeFileSync("bot/package.json", `${JSON.stringify(botPkg, null, 4)}\n`); \
+    ' \
+    && pnpm --filter @neonflux/bot deploy --prod --ignore-scripts /deploy/bot \
+    && cd /deploy/bot \
+    && node --input-type=module -e ' \
+        const resolved = import.meta.resolve("@neonflux/contracts/service"); \
+        if (!resolved.startsWith("file:///deploy/bot/node_modules/") || !resolved.endsWith(".js")) { \
+            throw new Error(`Expected compiled JS inside /deploy/bot/node_modules, got ${resolved}`); \
+        } \
+        const service = await import("@neonflux/contracts/service"); \
+        if (typeof service.parseOrigin !== "function") { \
+            throw new Error("Compiled @neonflux/contracts/service is missing parseOrigin"); \
+        } \
+    '
+
+FROM node:26.14.0-slim AS runtime
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+RUN install -d -o node -g node -m 0700 /var/cache/neonflux
+
+COPY --from=builder /deploy/bot ./
+
+LABEL org.opencontainers.image.source="https://github.com/NeonTechSpace/NeonFlux" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.title="NeonFlux Bot"
+
+USER node
+
+STOPSIGNAL SIGTERM
+
+CMD ["node", "dist/main.js"]

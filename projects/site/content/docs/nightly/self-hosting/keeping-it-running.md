@@ -3,7 +3,7 @@ title: Keeping it running
 description: Update safely, watch the right logs, protect keys and secrets and know what a restart does
 ---
 
-These steps run from the source checkout, because NeonFlux has no packaged release yet
+These steps cover both container deployments using the GHCR images (`ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard`) and source-checkout deployments
 
 ## Update
 
@@ -66,10 +66,6 @@ Restart the bot after changing the server mode, server ID or website origin in C
 
 In multi mode, servers start a few at a time. Events wait until their server has started, and a command in a DM may get `This server is still starting. Try again in a moment`
 
-## What does not exist yet
+## Container images and hosting options
 
-There are no published bot container images or packaged Node installers yet. The bot runs from a source checkout, while the dashboard supports Cloudflare Workers (`pnpm --filter @neonflux/web run build:cloudflare`) or a source-checkout Node server behind an HTTPS reverse proxy
-
-> **Planned:** One bot Docker image on GitHub Container Registry, with build and release automation
-
-> **Planned:** Packaged Node distribution for self-hosted dashboard deployments without a source checkout
+Multi-arch container images (`linux/amd64` and `linux/arm64`) are published to GitHub Container Registry as `ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard`. The dashboard also supports Cloudflare Workers (`pnpm --filter @neonflux/web run build:cloudflare`) with optional `CLOUDFLARE_WORKER_NAME` for staging Workers, or running from a source checkout behind an HTTPS reverse proxy

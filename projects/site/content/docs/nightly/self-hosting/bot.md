@@ -11,7 +11,7 @@ The bot is the process that stays connected to Fluxer. Set up [the backend](./ba
 2. Invite the bot to the server it should manage. This link asks for every permission NeonFlux's features use, with `<application ID>` replaced:
 
     ```text
-    https://api.fluxer.app/v1/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694793694454
+    https://api.fluxer.app/v1/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
     ```
 
 An owner can untick permissions when adding the bot. At the very least it needs to read messages and send replies in the channels it should serve. Once it runs, `!health permissions` names anything missing for the features that are on
@@ -40,12 +40,16 @@ Without a backend, leave both backend variables out and set `NEONFLUX_SERVER_ID`
 
 ## Build and start
 
+From a source checkout in `projects/`:
+
 ```sh
 pnpm run build
 pnpm run start
 ```
 
 `pnpm run build` compiles the bot, the website and the public site. `pnpm run start` runs the last build of the bot, so build again after any change
+
+To run the published GHCR container image (`ghcr.io/neontechspace/neonflux-bot:nightly`, or a Stable tag such as `:1000.0.0` / `:latest`) instead of building from source, copy `projects/docker-compose.example.yml` to `projects/docker-compose.yml` and run `docker compose up -d`, or point a container host such as Railway directly at the image with the variables above
 
 ## Check it works
 

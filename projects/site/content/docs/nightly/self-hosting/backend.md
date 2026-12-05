@@ -56,7 +56,7 @@ From `projects/`:
 pnpm run deploy:dev
 ```
 
-This publishes one update to a development deployment and exits. For a production deployment key, run `pnpm --filter @neonflux/backend exec convex deploy` instead. Run the deploy command again after any backend code update
+This publishes one update to a development deployment and exits. For a production or staging deployment key, run `pnpm run deploy:prod` instead (passing `CONVEX_DEPLOY_KEY=<key>` when targeting another deployment without replacing `.env.local`). Run the deploy command again after any backend code update
 
 ## Use the right URL
 

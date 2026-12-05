@@ -5,6 +5,7 @@
     "scripts": {
         "build": "node scripts/heavy.mjs node scripts/check.mjs --build-only",
         "check": "node scripts/heavy.mjs node scripts/check.mjs",
+        "check:contributions": "node --test ../.github/tests/*.test.mjs",
         "doctor": "node scripts/doctor.mjs",
         "format": "prettier --cache --cache-strategy metadata --write .",
         "format:check": "prettier --cache --cache-strategy metadata --check .",
@@ -13,6 +14,7 @@
         "dev:web": "pnpm --filter @neonflux/web run dev",
         "dev:site": "pnpm --filter @neonflux/site run dev",
         "deploy:dev": "pnpm --filter @neonflux/backend run deploy:dev",
+        "deploy:prod": "pnpm --filter @neonflux/backend run deploy:prod",
         "start": "pnpm --filter @neonflux/bot run start",
         "smoke:live": "pnpm --filter @neonflux/bot run smoke:live",
         "evals": "node scripts/evals.mjs"
@@ -24,6 +26,7 @@
         "@effect/tsgo": "0.73.4",
         "oxlint": "1.90.0",
         "oxlint-tsgolint": "7.0.2005",
-        "prettier": "3.9.9"
+        "prettier": "3.9.9",
+        "yaml": "2.9.1"
     }
 }
