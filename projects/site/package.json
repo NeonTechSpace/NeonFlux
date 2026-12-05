@@ -12,8 +12,8 @@
         "indexnow": "node scripts/indexnow.mjs"
     },
     "dependencies": {
-        "@astrojs/markdown-remark": "7.3.5",
-        "astro": "7.4.4"
+        "@astrojs/markdown-remark": "7.3.10",
+        "astro": "7.4.13"
     },
     "devDependencies": {
         "pagefind": "1.6.0"
