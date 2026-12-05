@@ -86,21 +86,29 @@ jobs:
           INDEXNOW_HTTP_STATUS: ${{ steps.indexnow.outputs.http_status }}
         run: |
           set -euo pipefail
-          commit_sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-          readback="${VERIFY_STATUS:-${VERIFY_OUTCOME:-skipped}}"
-          if [ "${INDEXNOW_STATUS:-}" = "submitted" ]; then
-            indexnow_note="submitted (${INDEXNOW_URL_COUNT} URLs, HTTP ${INDEXNOW_HTTP_STATUS})"
-          else
-            indexnow_note="${INDEXNOW_STATUS:-skipped}"
-          fi
-          {
-            printf '## Static site deploy\n\n'
-            printf '| Field | Value |\n'
-            printf '| --- | --- |\n'
-            printf '| Deployed URL | %s |\n' "$SITE_URL"
-            printf '| Pages project | `%s` |\n' "$PAGES_PROJECT"
-            printf '| Commit SHA | `%s` |\n' "$commit_sha"
-            printf '| Deploy step | `%s` |\n' "${DEPLOY_OUTCOME:-skipped}"
-            printf '| Live readback | `%s` |\n' "$readback"
-            printf '| IndexNow | `%s` |\n' "$indexnow_note"
-          } >> "$GITHUB_STEP_SUMMARY"
+          COMMIT_SHA="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+          export COMMIT_SHA
+          node <<'NODE'
+          const { appendFileSync } = require("node:fs");
+          const readback = process.env.VERIFY_STATUS || process.env.VERIFY_OUTCOME || "skipped";
+          const indexnowNote =
+            process.env.INDEXNOW_STATUS === "submitted"
+              ? `submitted (${process.env.INDEXNOW_URL_COUNT} URLs, HTTP ${process.env.INDEXNOW_HTTP_STATUS})`
+              : process.env.INDEXNOW_STATUS || "skipped";
+          const summary = [
+            "## Static site deploy",
+            "",
+            "| Field | Value |",
+            "| --- | --- |",
+            `| Deployed URL | ${process.env.SITE_URL} |`,
+            `| Pages project | \`${process.env.PAGES_PROJECT}\` |`,
+            `| Commit SHA | \`${process.env.COMMIT_SHA}\` |`,
+            `| Deploy step | \`${process.env.DEPLOY_OUTCOME || "skipped"}\` |`,
+            `| Live readback | \`${readback}\` |`,
+            `| IndexNow | \`${indexnowNote}\` |`,
+            "",
+          ].join("\n");
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          }
+          NODE

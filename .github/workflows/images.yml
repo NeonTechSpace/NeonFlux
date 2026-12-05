@@ -624,26 +624,26 @@ jobs:
           AMD64_DIGEST: ${{ needs.publish-bot-amd64.outputs.digest }}
           ARM64_DIGEST: ${{ needs.publish-bot-arm64.outputs.digest }}
         run: |
-          node -e '
-            const { appendFileSync } = require("node:fs");
-            const tags = (process.env.TAGS ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-            const summary = [
-              "## Published neonflux-bot image",
-              "",
-              "| Field | Value |",
-              "| --- | --- |",
-              `| Image | \`${process.env.IMAGE}\` |`,
-              `| OCI version | \`${process.env.OCI_VERSION}\` |`,
-              `| Manifest digest | \`${process.env.DIGEST}\` |`,
-              `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
-              `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
-              `| Tags | ${tags.map((tag) => `\`${tag}\``).join(", ")} |`,
-              "",
-            ].join("\n");
-            if (process.env.GITHUB_STEP_SUMMARY) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-            }
-          '
+          node <<'NODE'
+          const { appendFileSync } = require("node:fs");
+          const tags = (process.env.TAGS ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+          const summary = [
+            "## Published neonflux-bot image",
+            "",
+            "| Field | Value |",
+            "| --- | --- |",
+            `| Image | \`${process.env.IMAGE}\` |`,
+            `| OCI version | \`${process.env.OCI_VERSION}\` |`,
+            `| Manifest digest | \`${process.env.DIGEST}\` |`,
+            `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
+            `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
+            `| Tags | ${tags.map((tag) => `\`${tag}\``).join(", ")} |`,
+            "",
+          ].join("\n");
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          }
+          NODE
 
   publish-dashboard-amd64:
     name: Build neonflux-dashboard image (linux/amd64)
@@ -832,23 +832,23 @@ jobs:
           AMD64_DIGEST: ${{ needs.publish-dashboard-amd64.outputs.digest }}
           ARM64_DIGEST: ${{ needs.publish-dashboard-arm64.outputs.digest }}
         run: |
-          node -e '
-            const { appendFileSync } = require("node:fs");
-            const tags = (process.env.TAGS ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-            const summary = [
-              "## Published neonflux-dashboard image",
-              "",
-              "| Field | Value |",
-              "| --- | --- |",
-              `| Image | \`${process.env.IMAGE}\` |`,
-              `| OCI version | \`${process.env.OCI_VERSION}\` |`,
-              `| Manifest digest | \`${process.env.DIGEST}\` |`,
-              `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
-              `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
-              `| Tags | ${tags.map((tag) => `\`${tag}\``).join(", ")} |`,
-              "",
-            ].join("\n");
-            if (process.env.GITHUB_STEP_SUMMARY) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-            }
-          '
+          node <<'NODE'
+          const { appendFileSync } = require("node:fs");
+          const tags = (process.env.TAGS ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+          const summary = [
+            "## Published neonflux-dashboard image",
+            "",
+            "| Field | Value |",
+            "| --- | --- |",
+            `| Image | \`${process.env.IMAGE}\` |`,
+            `| OCI version | \`${process.env.OCI_VERSION}\` |`,
+            `| Manifest digest | \`${process.env.DIGEST}\` |`,
+            `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
+            `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
+            `| Tags | ${tags.map((tag) => `\`${tag}\``).join(", ")} |`,
+            "",
+          ].join("\n");
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          }
+          NODE

@@ -256,41 +256,41 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
-          node -e '
-            const { appendFileSync } = require("node:fs");
-            const needs = JSON.parse(process.env.NEEDS_JSON);
-            const labels = {
-              workflows: "Workflow lint and security audit",
-              preflight: "Format, lint, doctor and workspace scripts",
-              "contracts-site": "Contracts and static docs site",
-              web: "Dashboard web app and Cloudflare bundle",
-              bot: "Bot build, Effect typecheck and tests",
-              backend: "Convex backend typecheck and tests",
-            };
-            const entries = Object.entries(needs);
-            const rows = entries.map(([id, info]) => `| ${labels[id] ?? id} | ${info?.result ?? "unknown"} |`);
-            const failed = entries.filter(([, info]) => info?.result !== "success");
-            const summary = [
-              "## CI summary",
-              "",
-              failed.length === 0
-                ? `All ${entries.length} CI jobs passed`
-                : `Did not pass: ${failed.map(([id]) => labels[id] ?? id).join(", ")}`,
-              "",
-              "| Job | Result |",
-              "| --- | --- |",
-              ...rows,
-              "",
-            ].join("\n");
-            if (process.env.GITHUB_STEP_SUMMARY) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-            }
-            if (entries.length === 0 || failed.length > 0) {
-              console.error(
-                "One or more CI jobs failed or were skipped:",
-                Object.fromEntries(entries.map(([id, info]) => [id, info?.result]))
-              );
-              process.exit(1);
-            }
-            console.log(`All ${entries.length} CI jobs passed`);
-          '
+          node <<'NODE'
+          const { appendFileSync } = require("node:fs");
+          const needs = JSON.parse(process.env.NEEDS_JSON);
+          const labels = {
+            workflows: "Workflow lint and security audit",
+            preflight: "Format, lint, doctor and workspace scripts",
+            "contracts-site": "Contracts and static docs site",
+            web: "Dashboard web app and Cloudflare bundle",
+            bot: "Bot build, Effect typecheck and tests",
+            backend: "Convex backend typecheck and tests",
+          };
+          const entries = Object.entries(needs);
+          const rows = entries.map(([id, info]) => `| ${labels[id] ?? id} | ${info?.result ?? "unknown"} |`);
+          const failed = entries.filter(([, info]) => info?.result !== "success");
+          const summary = [
+            "## CI summary",
+            "",
+            failed.length === 0
+              ? `All ${entries.length} CI jobs passed`
+              : `Did not pass: ${failed.map(([id]) => labels[id] ?? id).join(", ")}`,
+            "",
+            "| Job | Result |",
+            "| --- | --- |",
+            ...rows,
+            "",
+          ].join("\n");
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          }
+          if (entries.length === 0 || failed.length > 0) {
+            console.error(
+              "One or more CI jobs failed or were skipped:",
+              Object.fromEntries(entries.map(([id, info]) => [id, info?.result]))
+            );
+            process.exit(1);
+          }
+          console.log(`All ${entries.length} CI jobs passed`);
+          NODE
