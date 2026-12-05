@@ -1,0 +1,6 @@
+# actionlint 1.7.12 predates these GitHub Actions features. Ignore only their unknown-syntax reports
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+      - 'unexpected key "cache-mode" for "workflow" section'

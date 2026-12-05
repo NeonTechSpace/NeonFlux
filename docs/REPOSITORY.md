@@ -8,12 +8,13 @@ For the selected stack and version pins, see [technology choices](TECHNOLOGY.md)
 | Path | Contents |
 | --- | --- |
 | Repository root | The [license](../LICENSE), the `AGENTS.md` navigation file and the Git attribute settings |
+| `.github/` | Contribution policy ([contribution-policy.json](../.github/contribution-policy.json)), issue/PR/discussion forms, labels, `CODEOWNERS`, contribution checks and GitHub Actions workflows (`ci.yml`, `contributions.yml`, `images.yml`, `site.yml`) |
 | `docs/` | All repository documentation, including the public [README](README.md). The README is a regular file, with no root copy or symlink |
-| [projects/](../projects/) | The pnpm development workspace |
-| [projects/bot/](../projects/bot/) | The Fluxer bot package `@neonflux/bot` |
+| [projects/](../projects/) | The pnpm development workspace, shared [.dockerignore](../projects/.dockerignore) and [docker-compose.example.yml](../projects/docker-compose.example.yml) |
+| [projects/bot/](../projects/bot/) | The Fluxer bot package `@neonflux/bot` and its [Dockerfile](../projects/bot/Dockerfile) |
 | [projects/backend/](../projects/backend/) | The Convex backend package `@neonflux/backend` |
-| [projects/contracts/](../projects/contracts/) | The shared contracts package `@neonflux/contracts` |
-| [projects/web/](../projects/web/) | The dashboard and web verification package `@neonflux/web` |
+| [projects/contracts/](../projects/contracts/) | The shared contracts package `@neonflux/contracts` and its container build config [tsconfig.build.json](../projects/contracts/tsconfig.build.json) |
+| [projects/web/](../projects/web/) | The dashboard and web verification package `@neonflux/web` and its [Dockerfile](../projects/web/Dockerfile) |
 | [projects/site/](../projects/site/) | The public site package `@neonflux/site`, with the homepage, feature pages and public docs |
 | [projects/evals/](../projects/evals/) | Labeled cases for the deceptive link judge, the lookalike name check, the alt-account join guard, the typo hints, the feed post selection, anti-nuke and board visibility, and the [baseline](../projects/evals/baseline.json) of cases they fail today, as [the contributing guide](CONTRIBUTING.md#detector-evals) describes |
 | [projects/scripts/](../projects/scripts/) | The [heavy-task gate](../projects/scripts/heavy.mjs) that limits concurrent machine-heavy package scripts, with [its test](../projects/scripts/heavy.test.mjs), the [workspace doctor](../projects/scripts/doctor.mjs) with [its test](../projects/scripts/doctor.test.mjs), the [Effect typecheck runner](../projects/scripts/effect-tsc.mjs), the [lint runner](../projects/scripts/lint.mjs) and the repository scans it runs, each with a test that plants a violation |
@@ -179,7 +180,7 @@ Use `pnpm run build` to compile the bot, website and public site and `pnpm run s
 During development, `pnpm run dev:bot` runs the bot from its source and restarts it on changes, `pnpm run dev:web` runs the website, `pnpm run dev:site` runs the public site and `pnpm run deploy:dev` publishes the backend once to the development deployment.
 The bot and website read a private `.env` described by their `.env.example`, and the backend's `.env.example` is a template for the Convex CLI's `.env.local` with only the deploy key.
 See [the bot guide](BOT.md), [the backend guide](BACKEND.md) and [the dashboard guide](WEB.md) for environment setup.
-There are no production deployment or container commands yet
+Use `pnpm run deploy:prod` to deploy the backend to production or staging Convex deployments, `projects/bot/Dockerfile` and `projects/web/Dockerfile` (build context `projects/`) to build the GHCR container images, and `CLOUDFLARE_WORKER_NAME` with `pnpm --filter @neonflux/web run build:cloudflare` to target separate staging and production Cloudflare Workers
 
 ## Generated and local files
 

@@ -1,11 +1,21 @@
 // Every docs version the site serves, each with its own folder under content/docs/.
-// A Stable release joins with an entry such as { folder: "v1.0.0", channel: "stable" } and a copy of the docs in that folder
+// A Stable release joins with an entry such as { folder: "1000.0.0", channel: "stable" } and a copy of the docs in that folder
 export const versions = [{ folder: "nightly", channel: "nightly" }]
 
-const numbers = (folder) => folder.slice(1).split(".").map(Number)
-const newestFirst = (a, b) => {
-    const [x, y] = [numbers(a.folder), numbers(b.folder)]
-    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2]
+const stableVersionPattern = /^([1-9]\d{3,})\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+
+/** Parses a strict Epoch SemVer stable folder such as "1000.0.0", rejecting pre-1000 or v-prefixed folders */
+export function parseStableVersion(folder) {
+    if (typeof folder !== "string") {
+        throw new Error(`Invalid stable docs version folder: ${String(folder)}`)
+    }
+    const match = stableVersionPattern.exec(folder)
+    if (!match) {
+        throw new Error(
+            `Invalid stable docs version folder "${folder}". Expected an Epoch SemVer version such as "1000.0.0"`,
+        )
+    }
+    return [Number(match[1]), Number(match[2]), Number(match[3])]
 }
 
 /**
@@ -13,7 +23,11 @@ const newestFirst = (a, b) => {
  * at /docs/nightly/, and older Stable versions at their own number. Each keeps its own address working as `alias`
  */
 export function docsTargets(list = versions) {
-    const stable = list.filter((entry) => entry.channel === "stable").toSorted(newestFirst)
+    const stable = list
+        .filter((entry) => entry.channel === "stable")
+        .map((entry) => ({ entry, parts: parseStableVersion(entry.folder) }))
+        .toSorted((a, b) => b.parts[0] - a.parts[0] || b.parts[1] - a.parts[1] || b.parts[2] - a.parts[2])
+        .map(({ entry }) => entry)
     const nightly = list.filter((entry) => entry.channel === "nightly")
     return [...stable, ...nightly].map((entry, index) => {
         const isDefault = index === 0

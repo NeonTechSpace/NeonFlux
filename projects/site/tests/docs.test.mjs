@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, posix } from "node:path"
 import { test } from "node:test"
-import { buildNav, docsTargets, pageHref, versionLinks, versions } from "../src/docs/versions.js"
+import { buildNav, docsTargets, pageHref, parseStableVersion, versionLinks, versions } from "../src/docs/versions.js"
 import { collapseLongCode, longCodeLines, remarkLongCode, shownCodeLines } from "../src/docs/long-code.mjs"
 import remarkEntries from "../src/docs/remark-entries.mjs"
 import rehypeTables from "../src/docs/rehype-tables.mjs"
@@ -17,18 +17,49 @@ test("Nightly holds /docs/ until a Stable exists, and its own address still work
 })
 
 test("The newest Stable takes /docs/, Nightly moves to its own address and old versions keep theirs", () => {
-    assert.deepEqual(where([nightly, stable("v1.2.0"), stable("v1.10.0")]), [
-        ["Stable (v1.10.0)", "/docs/", "/docs/v1.10.0/"],
-        ["v1.2.0", "/docs/v1.2.0/", undefined],
-        ["Nightly", "/docs/nightly/", undefined],
-    ])
+    assert.deepEqual(
+        where([nightly, stable("1000.2.0"), stable("1000.10.0"), stable("1001.0.0"), stable("2000.0.0")]),
+        [
+            ["Stable (2000.0.0)", "/docs/", "/docs/2000.0.0/"],
+            ["1001.0.0", "/docs/1001.0.0/", undefined],
+            ["1000.10.0", "/docs/1000.10.0/", undefined],
+            ["1000.2.0", "/docs/1000.2.0/", undefined],
+            ["Nightly", "/docs/nightly/", undefined],
+        ],
+    )
+})
+
+test("Stable docs versions require strict Epoch SemVer folders and reject pre-1000 or v-prefixed names", () => {
+    assert.deepEqual(parseStableVersion("1000.0.0"), [1000, 0, 0])
+    assert.deepEqual(parseStableVersion("1000.10.0"), [1000, 10, 0])
+    assert.deepEqual(parseStableVersion("2000.0.0"), [2000, 0, 0])
+    for (const bad of [
+        "v1.0.0",
+        "v1000.0.0",
+        "1.0.0",
+        "999.0.0",
+        "01000.0.0",
+        "1000.01.0",
+        "1000.0.01",
+        "1000.0.0-nightly.1",
+        "nightly",
+        "",
+    ]) {
+        assert.throws(() => parseStableVersion(bad), /Invalid stable docs version folder/, bad)
+        assert.throws(() => docsTargets([nightly, stable(bad)]), /Invalid stable docs version folder/, bad)
+        assert.throws(
+            () => docsTargets([nightly, stable("1000.0.0"), stable(bad)]),
+            /Invalid stable docs version folder/,
+            bad,
+        )
+    }
 })
 
 test("The version menu keeps the same page when the other version has it, and otherwise opens that version's home", () => {
-    const targets = docsTargets([nightly, stable("v1.0.0")])
+    const targets = docsTargets([nightly, stable("1000.0.0")])
     const slugs = new Map([
         ["nightly", new Set(["index", "features/new"])],
-        ["v1.0.0", new Set(["index"])],
+        ["1000.0.0", new Set(["index"])],
     ])
     const links = versionLinks(targets, slugs, targets[1], "features/new")
     assert.deepEqual(

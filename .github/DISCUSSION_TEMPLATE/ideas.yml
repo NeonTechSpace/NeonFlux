@@ -1,0 +1,103 @@
+title: "[Idea]: "
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Propose one idea per discussion and describe the problem before proposing a solution. Opening a discussion does not approve implementation or grant permission to submit a PR
+
+        Bug reports belong in Issues and usage questions belong in Q&A. Security vulnerabilities must be reported privately through the [security policy](https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md)
+  - type: checkboxes
+    id: before-posting
+    attributes:
+      label: Before posting
+      options:
+        - label: Existing discussions and issues have been searched for the same idea
+          required: true
+        - label: The current documentation has been checked for an existing way to address the need
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Bot commands, setup, or runtime
+        - Moderation, automod, security, anti-nuke, or lockdown
+        - Roles, welcome, tickets, leveling, or community features
+        - Web verification or motion captcha
+        - Dashboard, OAuth, or MCP endpoint
+        - Convex backend, retention, or background work
+        - Backups, exports, or settings templates
+        - Self-hosting, Docker, or deployment
+        - Public site or documentation
+        - Other or not sure
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or missing workflow
+      description: Describe the task that is difficult or impossible today, who encounters it, and the practical consequence
+      placeholder: When moderating a server that ..., staff currently have to ...
+    validations:
+      required: true
+  - type: textarea
+    id: current-approach
+    attributes:
+      label: Current approach
+      description: Describe the existing approach or workaround and its limitations. If no workable approach is known, state what was investigated
+    validations:
+      required: true
+  - type: textarea
+    id: desired-outcome
+    attributes:
+      label: Desired outcome
+      description: Explain what a server admin, moderator, or self-hoster should be able to accomplish. A proposed implementation is optional
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed approach
+      description: Suggest an approach and explain how it fits NeonFlux. Identify new settings, stored data, permissions, dependencies, or changes to existing behavior
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and tradeoffs
+      description: Describe other approaches considered and explain what makes the proposed approach preferable
+    validations:
+      required: false
+  - type: textarea
+    id: example
+    attributes:
+      label: Example use case
+      description: Include a concrete server moderation, dashboard, or self-hosting workflow showing the desired use. Use synthetic data and exclude credentials
+    validations:
+      required: false
+  - type: dropdown
+    id: contribution-interest
+    attributes:
+      label: Contribution interest
+      options:
+        - Suggesting the idea only
+        - Willing to clarify requirements or test an implementation
+        - Interested in implementing it after explicit approval
+    validations:
+      required: false
+  - type: textarea
+    id: prose-attribution
+    attributes:
+      label: Model-written prose note
+      description: Required when this discussion contains model-written prose. Leave blank if no model was used. Use the first line for text a model wrote on its own, or the second line for text the author edited, with the actual values. Only human-written text is exempt, even if a model posts it
+      placeholder: |
+        > [!NOTE]
+        > Sent by (model) on behalf of (username)
+        > Reviewed by author, aided by (model)
+    validations:
+      required: false
+  - type: markdown
+    attributes:
+      value: |
+        Maintainers may request clarification, defer the idea, or decline it. If accepted for implementation, the agreed scope and contributor permission are recorded in an issue before a PR is submitted

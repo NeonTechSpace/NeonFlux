@@ -75,6 +75,9 @@ jobs:
       - name: Run workspace script tests
         working-directory: projects
         run: node --test scripts/*.test.mjs
+      - name: Run contribution and workflow tests
+        working-directory: projects
+        run: pnpm run check:contributions
       - name: Run lint, em-dash, doc-link and repository-guide checks
         working-directory: projects
         run: pnpm run lint

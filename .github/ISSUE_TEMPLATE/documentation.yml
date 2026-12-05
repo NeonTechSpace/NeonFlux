@@ -1,0 +1,93 @@
+name: Documentation problem
+description: Report incorrect guidance, broken examples or links, missing explanations, or public site documentation problems
+title: "[Docs]: "
+labels: [documentation, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report problems with existing documentation here. Requests for new NeonFlux capabilities belong in Ideas discussions
+
+        Security vulnerabilities must be reported privately through the [security policy](https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md). Reporting a problem does not grant permission to submit a PR
+  - type: checkboxes
+    id: before-submitting
+    attributes:
+      label: Before submitting
+      options:
+        - label: This issue concerns a Stable release in the current major, not a previous major or any nightly
+          required: true
+        - label: Existing issues have been searched for the same problem
+          required: true
+        - label: Examples and attachments have been checked for credentials and private data
+          required: true
+  - type: dropdown
+    id: problem-type
+    attributes:
+      label: Problem type
+      options:
+        - Incorrect or outdated explanation
+        - Command, configuration, or self-hosting step does not work
+        - Missing or unclear guidance
+        - Broken link or missing page
+        - Public site navigation, search, accessibility, or display problem
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: affected-page
+    attributes:
+      label: Affected page and documentation version
+      description: Include the page URL or repository file, heading, and exact documentation version
+      placeholder: |
+        Page URL or repository file:
+        Heading:
+        Documentation version:
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and expected correction
+      description: Identify the incorrect, missing, or unusable part and explain the expected information or behavior. A proposed rewrite is welcome but not required
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction or supporting example
+      description: For a failing command or self-hosting step, include the exact step, NeonFlux version, runtime version, and error. For a public site problem, include steps, browser, device or viewport, and relevant accessibility settings
+    validations:
+      required: false
+  - type: upload
+    id: supporting-files
+    attributes:
+      label: Screenshots, recordings, or supporting files
+      description: Upload evidence that clarifies the documentation problem. Remove credentials and private data before uploading
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Include related pages, conflicting guidance, or a known workaround
+    validations:
+      required: false
+  - type: textarea
+    id: models-used
+    attributes:
+      label: Models used
+      description: Required without general vouch status, optional for vouched contributors and maintainers. Write None if no model was used. Otherwise list one main model per line from the [allowed model list](https://github.com/NeonTechSpace/NeonFlux/blob/main/.github/contribution-policy.json), with its exact version and harness. Do not list subagents
+      placeholder: "- Model: (model id) | Harness: (harness)"
+    validations:
+      required: false
+  - type: textarea
+    id: prose-attribution
+    attributes:
+      label: Model-written prose note
+      description: Required when this report contains model-written prose. Use the first line for text a model wrote on its own, or the second line for text the author edited, with the actual values. Only human-written text is exempt, even if a model posts it
+      placeholder: |
+        > [!NOTE]
+        > Sent by (model) on behalf of (username)
+        > Reviewed by author, aided by (model)
+    validations:
+      required: false

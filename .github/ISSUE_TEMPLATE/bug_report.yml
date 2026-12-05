@@ -1,0 +1,172 @@
+name: Bug report
+description: Report unexpected bot, backend, dashboard, web verification, or self-hosting behavior
+title: "[Bug]: "
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report one concrete problem per issue. Feature ideas belong in Ideas discussions and usage questions belong in Q&A
+
+        Security vulnerabilities must be reported privately through the [security policy](https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md). Reporting a bug does not grant permission to submit a PR
+  - type: checkboxes
+    id: before-submitting
+    attributes:
+      label: Before submitting
+      options:
+        - label: This issue concerns a Stable release in the current major, not a previous major or any nightly
+          required: true
+        - label: Existing issues have been searched for the same problem
+          required: true
+        - label: This report describes one problem
+          required: true
+        - label: Code, logs, and attachments have been checked for credentials and private data
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      description: Select the closest area. A confirmed diagnosis is not required
+      options:
+        - Bot commands, setup, or runtime
+        - Moderation, automod, security, anti-nuke, or lockdown
+        - Roles, welcome, tickets, leveling, or community features
+        - Web verification or motion captcha
+        - Dashboard, OAuth, or MCP endpoint
+        - Convex backend, retention, or background work
+        - Backups, exports, or settings templates
+        - Self-hosting, Docker, or deployment
+        - Public site or documentation
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      description: Select the package or surface where the failure appears
+      options:
+        - "Bot (@neonflux/bot)"
+        - "Convex backend (@neonflux/backend)"
+        - "Dashboard and verification (@neonflux/web)"
+        - "Shared contracts (@neonflux/contracts)"
+        - "Public site (@neonflux/site)"
+        - Multiple components
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NeonFlux version
+      description: Copy the exact release tag, container image tag, or commit hash
+      placeholder: Exact release version or image tag
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include exact versions and hosting details where available
+      placeholder: |
+        Node.js:
+        Deployment mode: Single-server or multi-server
+        Bot hosting: Docker image, Node.js directly, or other
+        Convex hosting: Convex Cloud or self-hosted Convex
+        Dashboard hosting: Cloudflare Workers, Node.js behind reverse proxy, or disabled
+        Browser and OS, if dashboard or verification:
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Where does the failure occur?
+      description: For a self-hosted Fluxer instance, include its software version if known. Private hostnames need not be disclosed
+      options:
+        - The public fluxer.com instance
+        - Another live Fluxer instance
+        - Local development checkout
+        - Automated tests or simulator
+        - Before connecting to Fluxer or Convex
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Describe the failure and its practical effect. Name the affected command, dashboard section, or worker when known and separate observations from suspected causes
+      placeholder: After enabling lockdown from the dashboard, the bot logs a permission error and leaves channels unlocked
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Describe the expected result. Link documentation when it establishes that behavior
+      placeholder: The bot should lock every configured channel and confirm completion in the audit log
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Provide the smallest numbered sequence, relevant settings or environment variables, and start command. Use synthetic identifiers and never real credentials. For an intermittent failure, describe conditions, frequency, and isolation attempts
+      placeholder: |
+        Relevant settings or environment flags:
+        Command or UI steps:
+        Frequency and conditions, if intermittent:
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant errors or diagnostic output
+      description: Include relevant errors, stacks, !health or !setup output, Convex function logs, or browser console errors. Exclude bot tokens, deploy keys, OAuth client secrets, backup keys, session cookies, server exports, private message bodies, and member data
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: checks
+    attributes:
+      label: Regression, workaround, and additional checks
+      description: Include the last version known to work, any workaround, and checks attempted with their results. Note whether restarting the bot or redeploying Convex changes the outcome
+    validations:
+      required: false
+  - type: upload
+    id: supporting-files
+    attributes:
+      label: Screenshots, recordings, or supporting files
+      description: Upload relevant evidence or a minimal reproduction. Remove credentials and private data, including from screenshots and recordings, before uploading
+    validations:
+      required: false
+  - type: dropdown
+    id: contribution-interest
+    attributes:
+      label: Contribution interest
+      description: Reporting a problem creates no obligation to investigate or implement a fix. Implementation requires permission
+      options:
+        - Reporting only
+        - Willing to help investigate
+        - Interested in implementing a fix after permission is granted
+    validations:
+      required: false
+  - type: textarea
+    id: models-used
+    attributes:
+      label: Models used
+      description: Required without general vouch status, optional for vouched contributors and maintainers. Write None if no model was used. Otherwise list one main model per line from the [allowed model list](https://github.com/NeonTechSpace/NeonFlux/blob/main/.github/contribution-policy.json), with its exact version and harness. Do not list subagents
+      placeholder: "- Model: (model id) | Harness: (harness)"
+    validations:
+      required: false
+  - type: textarea
+    id: prose-attribution
+    attributes:
+      label: Model-written prose note
+      description: Required when this report contains model-written prose. Use the first line for text a model wrote on its own, or the second line for text the author edited, with the actual values. Only human-written text is exempt, even if a model posts it
+      placeholder: |
+        > [!NOTE]
+        > Sent by (model) on behalf of (username)
+        > Reviewed by author, aided by (model)
+    validations:
+      required: false

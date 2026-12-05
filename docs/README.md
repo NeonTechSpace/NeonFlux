@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  Built with TypeScript 7 and Fluxerly's native Effect API, backed by Convex (chosen for its best-in-class live-sync UX and self-hostable FSL-1.1-Apache-2.0 backend, converting to Apache 2.0 after two years), with a reactive configuration dashboard, single-server defaults and a public multi-server mode that serves every server the bot joins. Docker distribution through GHCR is planned
+  Built with TypeScript 7 and Fluxerly's native Effect API, backed by Convex (chosen for its best-in-class live-sync UX and self-hostable FSL-1.1-Apache-2.0 backend, converting to Apache 2.0 after two years), with a reactive configuration dashboard, single-server defaults, multi-server mode and GHCR container images for self-hosting
 </p>
 
 <p align="center">
@@ -28,9 +28,11 @@
 - [Run the dashboard](WEB.md): Fluxer sign-in, server settings and web verification
 - [Server export format](EXPORT.md): The fields of the readable JSON export that other bots can load
 - [Motion challenge evaluation](CAPTCHA.md): How the verification challenge was evaluated and its limits
-- [Technology choices](TECHNOLOGY.md): Selected stack, version ownership and planned delivery
+- [Technology choices](TECHNOLOGY.md): Selected stack, Epoch Semantic Versioning, version ownership and delivery
+- [Releasing](RELEASING.md): Epoch SemVer release channels, GHCR container image tags and public docs snapshots
 - [Repository guide](REPOSITORY.md): File ownership and workspace setup
-- [Contributing](CONTRIBUTING.md): Checks, generated files, documentation style and where a new feature is registered
+- [Contributing](CONTRIBUTING.md): Contribution policy, model disclosure rules, checks, documentation style and feature registration
+- [Contribution administration](CONTRIBUTIONS.md): Maintainer guide for permissions, vouches and moderation workflows
 - [Security policy](SECURITY.md): How to report a vulnerability privately
 - [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js): The selected bot SDK
 

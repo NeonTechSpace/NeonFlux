@@ -86,20 +86,20 @@ test("Per-route lastmod resolution and version disallow prefixes stay accurate a
 
     const multiTargets = docsTargets([
         { folder: "nightly", channel: "nightly" },
-        { folder: "v1.0.0", channel: "stable" },
-        { folder: "v1.1.0", channel: "stable" },
+        { folder: "1000.0.0", channel: "stable" },
+        { folder: "1000.1.0", channel: "stable" },
     ])
-    assert.deepEqual(nonDefaultDocsPrefixes(multiTargets), ["/docs/nightly/", "/docs/v1.0.0/", "/docs/v1.1.0/"])
+    assert.deepEqual(nonDefaultDocsPrefixes(multiTargets), ["/docs/1000.0.0/", "/docs/1000.1.0/", "/docs/nightly/"])
     const slugs = new Map([
-        ["v1.1.0", new Set(["index"])],
-        ["v1.0.0", new Set(["index"])],
+        ["1000.1.0", new Set(["index"])],
+        ["1000.0.0", new Set(["index"])],
         ["nightly", new Set(["index"])],
     ])
     assert.deepEqual(
         versionLinks(multiTargets, slugs, multiTargets[0], "index").map((link) => [link.href, link.isDefault]),
         [
             ["/docs/", true],
-            ["/docs/v1.0.0/", false],
+            ["/docs/1000.0.0/", false],
             ["/docs/nightly/", false],
         ],
     )

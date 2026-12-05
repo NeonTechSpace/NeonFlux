@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Feature ideas
+    url: https://github.com/NeonTechSpace/NeonFlux/discussions/categories/ideas
+    about: Propose features in Ideas
+  - name: Usage questions
+    url: https://github.com/NeonTechSpace/NeonFlux/discussions/categories/q-a
+    about: Ask usage questions in Q&A
+  - name: Private security report
+    url: https://github.com/NeonTechSpace/NeonFlux/security/advisories/new
+    about: Report vulnerabilities privately rather than opening a public issue

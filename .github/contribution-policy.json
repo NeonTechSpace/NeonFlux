@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "enabled": true,
+  "repository": "NeonTechSpace/NeonFlux",
+  "repositoryId": 1359379866,
+  "maintainerIds": [118444485],
+  "automationIds": [41898282, 49699333],
+  "permissionWriterId": 41898282,
+  "commitIdentity": {
+    "name": "Neonsy",
+    "email": "118444485+Neonsy@users.noreply.github.com"
+  },
+  "allowedModels": [
+    { "id": "claude-fable-5-2", "name": "Claude Fable 5.2", "aliases": ["Fable 5.2"] },
+    { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "aliases": ["Opus 5.5"] },
+    { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "aliases": ["Sonnet 5.5"] },
+    { "id": "gemini-4-neon", "name": "Gemini 4 Neon", "aliases": ["Gemini Neon", "Neon 4"] }
+  ]
+}

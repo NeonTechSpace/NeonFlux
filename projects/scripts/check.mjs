@@ -360,6 +360,16 @@ export function planCheckSteps(budget, env = process.env, { buildOnly = false, w
             after: [],
         },
         {
+            name: "contributions:test",
+            cwd: workspaceDir,
+            command: process.execPath,
+            args: ["--test", "../.github/tests/*.test.mjs"],
+            env,
+            weight: cap(1),
+            priority: 87,
+            after: [],
+        },
+        {
             name: "contracts:typecheck",
             cwd: contractsDir,
             command: process.execPath,

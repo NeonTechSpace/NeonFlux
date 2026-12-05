@@ -8,7 +8,7 @@ Feature behavior and its limits are documented in [the bot guide](BOT.md), [the 
 
 | Area | Selection |
 | --- | --- |
-| Bot SDK | [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js) as `@neontechspace/fluxerly` 1005.0.1, through its `@neontechspace/fluxerly/effect` entry point |
+| Bot SDK | [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js) as `@neontechspace/fluxerly` 1006.0.0, through its `@neontechspace/fluxerly/effect` entry point |
 | Runtime composition | Effect 4 |
 | Language and modules | TypeScript 7 with ECMAScript modules in the bot, backend, contracts and dashboard packages, and JavaScript modules in the public site |
 | Runtime | Node.js 26 |
@@ -16,7 +16,7 @@ Feature behavior and its limits are documented in [the bot guide](BOT.md), [the 
 | Website | React 19, TanStack Start, TanStack Router, TanStack Query, Vite 8, Nitro 3 release candidate and Tailwind CSS 4 |
 | Public site and docs | Astro 7 with static output, Pagefind for search |
 | Package manager | pnpm 12 workspace |
-| Bot distribution (planned) | One bot Docker image on GitHub Container Registry (GHCR) |
+| Container distribution | Multi-arch Docker images (`ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard`) published through GHCR |
 
 ## Bot
 
@@ -86,7 +86,7 @@ The [contracts package](../projects/contracts/) `@neonflux/contracts` holds one 
 The backend decodes each bot request with its schema, which refuses unknown keys, and the bot decodes each answer with its schema, so each data shape is written once and both sides check it.
 Both take their TypeScript types from the schemas. Rules that need stored state, such as authorization, freshness and uniqueness, stay in the backend's functions.
 The package exports its TypeScript source as `@neonflux/contracts/<module>`, with no build step. Node runs it through type stripping, Convex bundles it into the backend functions and Vite bundles it for the website.
-Node does not strip types in files under `node_modules`, so the planned bot image must build or bundle the package rather than copy its source there
+Node does not strip types in files under `node_modules`, so [the bot Dockerfile](../projects/bot/Dockerfile) compiles `@neonflux/contracts` with [tsconfig.build.json](../projects/contracts/tsconfig.build.json) into `dist/*.js` and rewrites the staged manifest before `pnpm deploy --prod` packages the runtime image
 
 ## Backend
 
@@ -110,6 +110,49 @@ See [the dashboard guide](WEB.md) for setup
 
 The homepage, feature pages and public docs show every visitor the same thing, so Astro builds them into static files that any static host can serve. Only the dashboard and the verification page need a server, so they stay on TanStack Start at their own address. `compressHTML` is off because Astro's compression joins a word to an inline tag on the next line. The homepage's WebGL2 animation is written without a library. Each feature page has its own address and first HTML for search engines, and moving between them stays inside the page so the animation keeps running.
 The docs are Markdown rendered with Astro's own Markdown tools and a custom code colour theme, and Pagefind builds their search index after the site build. Each version sits in its own folder, so a version's text never changes when a newer one is written. See [the dashboard guide](WEB.md#public-site) for running it and [the contributing guide](CONTRIBUTING.md#public-docs) for changing the docs
+
+## Versioning and release stages
+
+NeonFlux uses [Epoch Semantic Versioning](https://antfu.me/posts/epoch-semver), with this SemVer-compatible version format:
+
+```text
+(EPOCH * 1000 + MAJOR).MINOR.PATCH[-nightly.YYYYMMDD.N]
+```
+
+The epoch identifies a major project generation.
+Within an epoch, MAJOR increases for breaking changes to schema, contracts, configuration, environment variables, or deployment behavior, MINOR for backward-compatible features and PATCH for backward-compatible fixes.
+MAJOR ranges from 0 to 999 with this mapping.
+The suffix identifies the release channel separately from the core numbers
+
+| Suffix | Meaning |
+| --- | --- |
+| `-nightly.YYYYMMDD.N` | Continuous build of `main`, where `YYYYMMDD` is the UTC build date and `N` is the monotonic build or workflow run number. It can include breaking changes at any time |
+| No suffix | Stable release supported for public use |
+
+There is no literal `-none` suffix.
+The next Stable version is measured against the last Stable release, not the last nightly.
+The first Stable public generation is called Epoch 1 and starts at `1000.0.0`, not `1.0.0`, whatever breaking changes its nightlies carried along the way.
+Later cycles accumulate compatibility changes against their Stable starting version, so repeated breaking changes before the next Stable increase MAJOR once rather than once per commit.
+A larger change can raise the target version, while an intentionally chosen epoch target never drops
+
+Nightlies can include breaking changes against any earlier nightly, including after the first Stable.
+Only between Stable releases does the version communicate compatibility: MAJOR for breaking changes, MINOR for compatible features and PATCH for compatible fixes.
+Under SemVer precedence, prerelease nightlies such as `1000.1.0-nightly.20261205.12` sort below their corresponding Stable `1000.1.0` and sort chronologically by UTC date and run number.
+Every Stable release promotes code already verified on Nightly
+
+| Example release | Version string |
+| --- | --- |
+| First stable release | `1000.0.0` |
+| Nightly build after the first stable release | `1000.0.1-nightly.20261205.12` |
+| Compatible bug fix | `1000.0.1` |
+| Compatible feature | `1000.1.0` |
+| Breaking change within Epoch 1 | `1001.0.0` |
+| Next major project generation | `2000.0.0` |
+
+Git release tags carry a leading `v` prefix, such as `v1000.0.0`.
+Public documentation folders (`projects/site/content/docs/<version>/`) and version strings use the bare Epoch SemVer number without `v`, such as `1000.0.0`.
+Container image tags use bare Epoch SemVer and channel tags (`:nightly`, `:1000.0.0`, `:1000.0`, `:latest`, `:sha-<commit>`), and OCI version labels carry the bare version string (`1000.0.0`).
+See [the releasing guide](RELEASING.md) for promotion, [container image tags](RELEASING.md#container-image-tags) and [public docs snapshots](RELEASING.md#public-docs-snapshots)
 
 ## Version ownership
 
@@ -141,7 +184,8 @@ Web source checking is strict, with `skipLibCheck` in the web package only, for 
 
 Typechecks of the bot, backend and contracts also report the Effect language service's diagnostics, which each package turns on as a plugin in its `tsconfig.json`. `@effect/tsgo` ships a TypeScript 7 build with those rules, and their typecheck scripts run it through [effect-tsc.mjs](../projects/scripts/effect-tsc.mjs) instead of `tsc`. Nothing in `node_modules` is changed, so `tsc` stays the plain TypeScript the bot's build and the website use. Effect errors and warnings fail a typecheck, and the `schemaNumber` rule is raised to a warning, so schemas keep to finite numbers. Editors show the Effect diagnostics, suggestions included, only after `pnpm --filter @neonflux/contracts exec effect-tsgo patch --typescript` in `projects/` puts the Effect build in place of the workspace's TypeScript binary. The same command with `unpatch` restores the original
 
-## Planned
+## Delivery
 
-- Bot container image: One Docker image published to GHCR, with build and release automation. It must build or bundle the [shared contracts](#shared-contracts)
-- Website hosting and packaging: Cloudflare Workers and source-checkout Node builds are supported, while packaged Node hosting remains planned
+- Container images: [projects/bot/Dockerfile](../projects/bot/Dockerfile) builds `ghcr.io/neontechspace/neonflux-bot` (compiling [shared contracts](#shared-contracts) to JavaScript before staging production dependencies) and [projects/web/Dockerfile](../projects/web/Dockerfile) builds `ghcr.io/neontechspace/neonflux-dashboard` (Nitro `node-server` output), published through [images.yml](../.github/workflows/images.yml)
+- Dashboard hosting: Cloudflare Workers (`build:cloudflare` with optional `CLOUDFLARE_WORKER_NAME` for staging and production Workers), GHCR container image, or source-checkout Node server behind HTTPS
+- Public site hosting: [site.yml](../.github/workflows/site.yml) builds and deploys `projects/site/` independently to Cloudflare Pages
