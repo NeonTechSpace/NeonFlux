@@ -694,8 +694,8 @@ export function appealCard(value: Appeal, staffView: boolean, command: SafetyCom
         ],
         footer:
             staffView && value.status === "accepted"
-                ? `Approving does not undo the sanction. Check it with ${command("mod", `show ${value.caseNo}`)}, then reverse it with the matching command and case ${value.caseNo}, such as unban, untimeout, security release or mod void`
-                : "A decision does not undo the sanction. Staff reverse it separately",
+                ? `Approving does not undo the action. Check it with ${command("mod", `show ${value.caseNo}`)}, then reverse it with the matching command and case ${value.caseNo}, such as unban, untimeout, security release or mod void`
+                : "A decision does not undo the action. Staff reverse it separately",
     }
 }
 export function appealListCard(

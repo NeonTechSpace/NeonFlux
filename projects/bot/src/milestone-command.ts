@@ -54,7 +54,9 @@ export function milestonePersonal(command: MilestoneCommand | { error: string })
     return !("error" in command) && ["help", "me", "remove", "enroll"].includes(command.type)
 }
 export function parseMilestoneCommand(args: readonly string[]): MilestoneCommand | { error: string } {
-    const error = { error: "Check the syntax. Use !milestone help. Personal commands require a verified one-to-one DM" }
+    const error = {
+        error: "Check the command format with !milestone help. Personal milestone commands only work in a direct message with NeonFlux",
+    }
     const verb = args[0]?.toLowerCase()
     if (!verb || (verb === "help" && args.length === 1)) return { type: "help" }
     if (verb === "me" && args.length === 1) return { type: "me" }

@@ -337,7 +337,7 @@ test("An unknown timezone is refused in words the bot shows", () => {
         (error: { data?: { status?: number; code?: string; error?: string } }) =>
             error.data?.status === 400 &&
             error.data.code === "REFUSED" &&
-            /valid IANA timezone/.test(error.data.error!),
+            /timezone like Europe\/Berlin/.test(error.data.error!),
     )
     assert.equal(milestoneCivil({ zone: "Europe/Berlin", time: "12:00", fold: "reject" }).zone, "Europe/Berlin")
 })

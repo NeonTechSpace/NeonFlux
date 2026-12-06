@@ -126,7 +126,7 @@ function SessionVerifyingCard({ message }: { message: string }) {
             <div className="status-card-emblem">
                 <BrandMark size="md" />
             </div>
-            <p className="eyebrow">Session security check</p>
+            <p className="eyebrow">NeonFlux</p>
             <p role="status" className="verifying-label">
                 {message}
             </p>
@@ -283,10 +283,8 @@ function DashboardSession({
                             {logoutError}
                         </p>
                     )}
-                    {session.isPending && <SessionVerifyingCard message="Checking sign-in…" />}
-                    {!session.isPending && verifyingReturn && (
-                        <SessionVerifyingCard message="Verifying your sign-in and permissions…" />
-                    )}
+                    {session.isPending && <SessionVerifyingCard message="Checking your sign-in…" />}
+                    {!session.isPending && verifyingReturn && <SessionVerifyingCard message="Checking your sign-in…" />}
                     {session.isError && !verifyingReturn && (
                         <div role="alert" className="notice error">
                             <span>Unable to refresh your sign-in. Your drafts stay in this tab</span>
@@ -322,7 +320,7 @@ function DashboardSession({
                                 navigate={navigate}
                             />
                         ) : (
-                            <SessionVerifyingCard message="Connecting to live settings…" />
+                            <SessionVerifyingCard message="Loading dashboard…" />
                         ))}
                 </main>
             </div>
@@ -485,7 +483,7 @@ export function ManagedDashboard({
             {...props}
         />
     ) : (
-        <SessionVerifyingCard message="Connecting to live settings…" />
+        <SessionVerifyingCard message="Loading dashboard…" />
     )
 }
 // Sections that render no channel or role pickers skip fetching the catalog until a section needs it
@@ -788,9 +786,8 @@ export function ServerDashboard({
                 {invite ? (
                     <>
                         <p className="status-card-copy">
-                            You need to own a server with NeonFlux, or have Manage community permission in it, to edit
-                            its settings. After you add NeonFlux, the server appears here when you come back to this
-                            tab, within a few minutes or when you reload
+                            Add NeonFlux to a server you manage to configure it here. It will appear automatically when
+                            you return
                         </p>
                         <div className="status-card-actions">
                             <a
@@ -806,8 +803,7 @@ export function ServerDashboard({
                     </>
                 ) : (
                     <p className="status-card-copy">
-                        You need to own a configured NeonFlux server or have Manage community permission to edit its
-                        settings
+                        You need Manage community permission in a server with NeonFlux to edit its settings
                     </p>
                 )}
             </section>
@@ -1139,8 +1135,8 @@ export function ServerDashboard({
                         <p className="notice error" role="alert">
                             <span>
                                 {catalog
-                                    ? "Channel and role choices could not be refreshed. The lists loaded earlier are still shown, and you can enter an exact ID"
-                                    : "Channel and role choices could not be loaded. Existing selections are kept. You can enter an exact ID while choices are unavailable"}
+                                    ? "Could not refresh channels and roles. Showing earlier lists, or enter an ID manually"
+                                    : "Could not load channels and roles. Existing selections are kept, or enter an ID manually"}
                             </span>
                             <button type="button" className="secondary" disabled={catalogBusy} onClick={refreshCatalog}>
                                 {catalogRefreshing ? "Retrying…" : "Retry choices"}

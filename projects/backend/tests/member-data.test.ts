@@ -140,7 +140,7 @@ test("A member sees their own data per server and feature and exports it in boun
     )
     const ten = new Map(list.servers[0]!.features.map((feature) => [feature.feature, feature]))
     assert.equal(ten.get("AFK status")!.count, 1)
-    assert.equal(ten.get("Leveling message receipts")!.count, 50)
+    assert.equal(ten.get("Messages counted for XP")!.count, 50)
     assert.match(ten.get("Moderation cases")!.kept!, /kept for the period the server chose, or until erased/)
     assert.equal(ten.get("AFK status")!.kept, null)
     assert.deepEqual(
@@ -150,7 +150,7 @@ test("A member sees their own data per server and feature and exports it in boun
 
     const { records, pages } = await exportAll(t, "70", "10")
     assert.deepEqual(pages, [100, 32])
-    assert.equal(records.filter((record) => record.feature === "Leveling message receipts").length, 130)
+    assert.equal(records.filter((record) => record.feature === "Messages counted for XP").length, 130)
     assert.deepEqual(records.find((record) => record.feature === "AFK status")!.data, {
         reason: "Synthetic away reason",
         since: now,

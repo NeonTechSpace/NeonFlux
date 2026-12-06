@@ -203,7 +203,7 @@ test("An add that fails names what to do, without a raw status", async () => {
         manage: () => Effect.fail(new FeedStoreError({ operation: "manage", status })),
     })
     for (const [status, text] of [
-        [503, /not set up an X key/],
+        [503, /not set up on this NeonFlux yet/],
         [429, /at most 10 accounts/],
         [507, /as many accounts as it can/],
     ] as const)
@@ -262,12 +262,12 @@ test("Without an X key status shows X accounts as off and Bluesky as on", () => 
         off = { xConfigured: false, xPaused: false }
     const list = feedAccounts({ ...off, subscriptions: [followed(), x] }, "!").description!.split("\n")
     assert.match(list[0]!, /: On$/)
-    assert.match(list[1]!, /: Off \(no X key\)$/)
+    assert.match(list[1]!, /: Off \(not set up\)$/)
     const detail = feedDetail(x, off, "!")
     assert.match(detail.description!, /: Off$/)
     assert.deepEqual(detail.fields!.at(-1), [
         "Problem",
-        "This NeonFlux has no X key, so NeonFlux does not read this account",
+        "X feeds are not set up on this NeonFlux yet, so this account is paused",
     ])
     assert.match(feedDetail(followed(), off, "!").description!, /: On$/)
 })

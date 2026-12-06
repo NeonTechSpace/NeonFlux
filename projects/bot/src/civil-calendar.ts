@@ -30,7 +30,7 @@ export const calendarFailure = <A>(create: () => A) =>
 
 function civil(local: string): DateTime.DateTime.Parts {
     const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(local)
-    if (!match) throw new CivilCalendarError("Use an exact local minute: YYYY-MM-DDTHH:mm")
+    if (!match) throw new CivilCalendarError("Use a date and time in YYYY-MM-DDTHH:mm format")
     const [year, month, day, hour, minute] = match.slice(1).map(Number)
     const parts = { year: year!, month: month!, day: day!, hour: hour!, minute: minute!, second: 0, millisecond: 0 }
     if (
@@ -66,7 +66,7 @@ export function expandCivilCalendar(
     repeat?: CivilRepeat,
 ): CivilResolvedDate[] {
     if (!["reject", "earlier", "later"].includes(foldPolicy))
-        throw new CivilCalendarError("Choose reject, earlier or later for repeated local minutes")
+        throw new CivilCalendarError("Choose reject, earlier or later for times that repeat during a clock change")
     if (
         repeat &&
         (!["daily", "weekly"].includes(repeat.frequency) ||
@@ -97,7 +97,7 @@ export function expandCivilCalendar(
     try {
         timeZone = DateTime.zoneMakeNamedUnsafe(zone)
     } catch {
-        throw new CivilCalendarError("Use a valid IANA timezone")
+        throw new CivilCalendarError("Use a valid timezone name, such as UTC or America/New_York")
     }
     if (repeat?.until !== undefined && local.slice(0, 10) > repeat.until)
         throw new CivilCalendarError("The end date must not be before the first date")

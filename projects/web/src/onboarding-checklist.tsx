@@ -53,9 +53,8 @@ export function OnboardingSettings(props: ConfigSectionProps<"onboarding">) {
             <section className="panel" aria-labelledby="onboarding-summary">
                 <h2 id="onboarding-summary">Newcomer checklist</h2>
                 <p className="muted">
-                    New members see these steps with their welcome or DM greeting and check what is left with
-                    !onboarding. They finish steps through rules verification, reaction role panels and the role picker,
-                    and a member who finishes every step can receive a completion role
+                    New members see these steps in their greeting and can check progress with !onboarding. Finishing all
+                    steps can award a completion role
                 </p>
                 <p>{`Members who finished it in the last 7 days: ${data.completions}`}</p>
             </section>

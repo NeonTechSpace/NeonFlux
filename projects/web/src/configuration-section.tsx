@@ -430,11 +430,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
             {retention?.missing.length ? (
                 <div className="notice" role="alert">
                     {identitiesOf(configurationSections[section].family) ? (
-                        <p>
-                            Definitions are no longer in the loaded pages. They may have been removed or moved to a
-                            later page. Their forms and drafts are kept below for copying, with saves disabled until
-                            those definitions are loaded again
-                        </p>
+                        <p>Some items are not on this page anymore. Your drafts stay below to copy</p>
                     ) : (
                         <p>
                             Items were removed. Their forms and drafts are kept below for copying, with saves disabled
@@ -455,15 +451,14 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                                 })
                         }}
                     >
-                        Dismiss unavailable definitions and their drafts
+                        Dismiss
                     </button>
                 </div>
             ) : null}
             {state.skipped.map((collection) => (
                 <p className="notice" role="status" key={collection}>
                     <span>
-                        Earlier pages of {collection} are hidden, so only {PAGE_WINDOW} later pages stay loaded and
-                        live. Drafts on hidden pages are kept
+                        Showing the latest {PAGE_WINDOW} pages of {collection}. Drafts on earlier pages are kept
                     </span>
                     <button
                         type="button"
@@ -533,7 +528,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
             )}
             {remote && (
                 <section className="panel">
-                    <h2>Recent configuration requests</h2>
+                    <h2>Recent changes</h2>
                     {remote.jobs.length ? (
                         <ul className="request-list">
                             {remote.jobs.map((job) => {
@@ -550,14 +545,11 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                             })}
                         </ul>
                     ) : (
-                        <p className="muted">No recent requests</p>
+                        <p className="muted">No recent changes</p>
                     )}
                     <p className="field-help">
-                        The running bot rechecks current permissions before applying a change. Requests expire after two
-                        minutes
-                        {remote.family === "events"
-                            ? ". Applied confirms configuration, while native card delivery follows its own status"
-                            : ""}
+                        Changes apply through the bot within 2 minutes
+                        {remote.family === "events" ? ". Event card delivery updates separately" : ""}
                     </p>
                 </section>
             )}

@@ -35,10 +35,8 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
             <section className="panel">
                 <h2>Anti-nuke</h2>
                 <p className="muted">
-                    Anti-nuke watches the activity log for one account destroying the server faster than a person works.
-                    It starts off and in dry-run, and needs View activity log. It only alerts about the owner, NeonFlux,
-                    trusted accounts and anyone ranked at or above NeonFlux, and cannot stop them. Only the server owner
-                    or an Administrator can change it. The chat command !antinuke changes the same settings
+                    Watches the activity log for rapid bans, kicks, or deletions. Starts off in dry-run mode (Owner or
+                    Admin only)
                 </p>
             </section>
             <ConfigForm<"antinuke">

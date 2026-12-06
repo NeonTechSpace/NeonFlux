@@ -591,7 +591,7 @@ function manageMetadataLogs(
                           (error.status === 409
                               ? "Metadata log settings changed while this command ran. Check !logs metadata status, then send the command again"
                               : error.status === 403
-                                ? "Metadata log change denied by current permissions or policy"
+                                ? "Current permissions or server restrictions do not allow this metadata log change"
                                 : "The metadata log change was not confirmed. Check !logs metadata status before another change"))
                     : error instanceof MetadataLogPermissionError && error.stage === "channelType"
                       ? "Use a text or announcement channel for this command. A thread, forum post or voice channel does not work. Nothing was changed"

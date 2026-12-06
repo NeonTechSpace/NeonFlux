@@ -184,7 +184,10 @@ test("A member with a staff role and no right gets exactly today's refusal, and 
                 assert.equal(requests[0]?.actor.nativePermissionAuthorized, false)
                 assert.equal(kicks.requests().length, 0)
                 assert.equal(outcomes.length, 0)
-                assert.equal(replies(p).at(-1), "Your current permissions or DEFCON mode do not allow this operation")
+                assert.equal(
+                    replies(p).at(-1),
+                    "Current permissions or the server's DEFCON level do not allow this action",
+                )
             }),
     )
 })
@@ -612,7 +615,10 @@ test("A purge goes on only when memory shows the right, and the backend still de
                 yield* emit(bot, `!mod purge 5 ${p.targetId}`)
                 assert.ok(scan.requests().length > 0)
                 assert.equal(deletes.requests().length, 0)
-                assert.equal(replies(p).at(-1), "Your current permissions or DEFCON mode do not allow this operation")
+                assert.equal(
+                    replies(p).at(-1),
+                    "Current permissions or the server's DEFCON level do not allow this action",
+                )
                 forgetRights(f.ids.guild)
             }),
     )

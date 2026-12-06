@@ -316,20 +316,20 @@ test("Unknown logins reach status and recovery, and both credentials are require
 })
 test("Revocations record reasons, retry delivery failures and stop for removed users and versions", async () => {
     const f = await subscribed()
-    for (const reason of [
-        "user_removed",
-        "version_removed",
-        "authorization_revoked",
-        "notification_failures_exceeded",
-    ]) {
+    for (const [reason, expected] of [
+        ["user_removed", "Twitch removed or closed this channel"],
+        ["version_removed", "Twitch retired this alert subscription version"],
+        ["authorization_revoked", "Twitch revoked authorization for this alert"],
+        ["notification_failures_exceeded", "Twitch stopped sending alerts after repeated delivery errors"],
+    ] as const) {
         assert.equal(
             (await f.notify("revocation", { subscription: { ...f.subscription, status: reason } })).status,
             204,
         )
         const row = (await f.source())!
-        assert.ok(row.lastError?.includes(reason))
+        assert.equal(row.lastError, expected)
         assert.equal(row.stopped, reason !== "notification_failures_exceeded")
-        assert.match(JSON.stringify(await f.call("/recovery/list", { serverId: "10" })), new RegExp(reason))
+        assert.ok(JSON.stringify(await f.call("/recovery/list", { serverId: "10" })).includes(expected))
     }
     const before = requests.length
     const retryDueAt = (await f.source())!.dueAt

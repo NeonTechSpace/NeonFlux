@@ -218,7 +218,7 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
             return yield* Effect.fail(new LockdownHandlingError({ problem: "A lockdown needs Manage roles" }))
         if (target.requiresManageRoles && !authority.nativePermissionAuthorized)
             return yield* Effect.fail(
-                new DashboardActionProblemError({ problem: "Managing temporary role grants needs Manage roles" }),
+                new DashboardActionProblemError({ problem: "Managing temporary roles needs Manage roles" }),
             )
         yield* readDashboardHumanIdentity(client, job.actorId)
         const self = yield* readNativeAccount(client)

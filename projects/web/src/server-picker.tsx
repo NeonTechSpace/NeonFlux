@@ -153,10 +153,7 @@ export function ServerPicker({
     const members = joined.length > 0 && (
         <section className="server-select" aria-labelledby="member-select-title">
             <h2 id="member-select-title">Your member features</h2>
-            <p className="muted">
-                Servers where you can claim or drop roles yourself with the role picker, post showcases, edit your
-                profile, control your voice room, or view private cases when the server gives you its private data role
-            </p>
+            <p className="muted">Servers where you can use self-serve roles, showcases, profiles, or voice rooms</p>
             <ul className="server-grid">
                 {joined.map((server) => {
                     const roles = server.features.includes("rolepicker"),

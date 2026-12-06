@@ -138,7 +138,7 @@ export const withPrefix = (text: string, prefix: string) =>
         : text
               .split("\n")
               .map((line) =>
-                  /\b(?:in|require) a (?:[\w-]+ ){0,3}DM\b/.test(line)
+                  /\b(?:in|require) a (?:[\w-]+ ){0,3}(?:DM|direct message)\b/.test(line)
                       ? line
                       : line.replace(/(?<![\w!])!(?=[a-z])/g, () => prefix),
               )

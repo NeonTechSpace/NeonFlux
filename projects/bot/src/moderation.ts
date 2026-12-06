@@ -501,8 +501,8 @@ const threadPermissions = ["SendMessagesInThreads", "CreatePublicThreads", "Crea
 function lockSummary(owned: bigint) {
     const missing = permissionBits.missing(owned, threadPermissions).map(permissionBits.label)
     return missing.length === 0
-        ? "The everyone overwrite now denies sending, sending in threads and starting threads"
-        : `The everyone overwrite now denies sending${owned === Permissions.SendMessages ? "" : " and the thread permissions NeonFlux holds"}. NeonFlux lacks ${missing.join(", ")} in this server, so those stay open. Grant them to NeonFlux to lock threads too`
+        ? "The @everyone role can no longer send messages, reply in threads or start threads in this channel"
+        : `The @everyone role can no longer send messages${owned === Permissions.SendMessages ? "" : " or use the thread permissions NeonFlux holds"} in this channel. NeonFlux lacks ${missing.join(", ")} here, so those stay open. Grant them to lock threads too`
 }
 
 /** Whether a member outranks every one of these roles that still exists */
@@ -723,7 +723,7 @@ export function handleSafetyCommand(
         }
         if (command.kind === "member-appeal" && !privateInvocation) {
             yield* respond(
-                `Send ${code("!appeal")} commands in a private one-to-one DM with NeonFlux${dmServerHint(config)}`,
+                `Send ${code("!appeal")} commands in a private direct message with NeonFlux${dmServerHint(config)}`,
             )
             return
         }
@@ -1149,7 +1149,7 @@ export function handleSafetyCommand(
                 : ""
             const lock =
                 c.action === "lock"
-                    ? `. ${lockSummary(ownedPostingBits(result.grant))}. Other role or member grants may still permit them`
+                    ? `. ${lockSummary(ownedPostingBits(result.grant))}. Other role or member permissions may still allow posting`
                     : ""
             // A ban, timeout or quarantine says how long it lasts, since a length that was not read would otherwise leave a permanent
             // ban unnoticed

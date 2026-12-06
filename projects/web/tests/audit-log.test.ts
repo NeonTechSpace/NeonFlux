@@ -413,7 +413,7 @@ test("Masked moderation cases reveal details only after a live passed check, ope
 
     // Clicking Unmask runs a live check, then completes once access updates to passed
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+        fireEvent.click(ui.getByRole("button", { name: "Show private cases" }))
     })
     assert.ok(ui.getByText(/Checking your access with NeonFlux/))
     assert.deepEqual(privateCalls, [{ type: "timeline-unmask", caseNos: [12] }])
@@ -425,7 +425,7 @@ test("Masked moderation cases reveal details only after a live passed check, ope
         check: { state: "passed", requestedAt: Date.now(), checkedAt: Date.now(), validUntil: Date.now() + 120_000 },
     })
     assert.ok(ui.getByText(/Member 55: Synthetic spam warning \(Spam guard\)/))
-    assert.ok(ui.getByRole("button", { name: "Re-mask" }))
+    assert.ok(ui.getByRole("button", { name: "Hide private cases" }))
 
     // Opening the inline Case details drawer fetches the case and shows corrections
     await act(async () => {
@@ -451,7 +451,7 @@ test("Unauthorized manager unmask attempt shows a refusal alert and leaves cases
         onPrivateView: () => ({ status: "refused" }),
     })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+        fireEvent.click(ui.getByRole("button", { name: "Show private cases" }))
     })
     assert.match(ui.getByRole("alert").textContent ?? "", /private data role/)
     assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
@@ -549,7 +549,7 @@ test("Paging to older cases while unmasked enters checking before Convex pushes 
 
     // 1. Unmask Page 1 (case #12)
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+        fireEvent.click(ui.getByRole("button", { name: "Show private cases" }))
     })
     assert.ok(ui.getByText(/Checking your access with NeonFlux/))
     checkPassNo = 1
@@ -714,7 +714,7 @@ test("Access refusal clears an open case drawer even after switching to a zero-c
 
         // Unmask Page 1 and open the Case 12 drawer
         await act(async () => {
-            fireEvent.click(ui.getByRole("button", { name: "Unmask private cases" }))
+            fireEvent.click(ui.getByRole("button", { name: "Show private cases" }))
         })
         checkPassNo = 1
         await act(async () => {

@@ -61,7 +61,7 @@ const groups: Record<MetadataLogsGroupCategory, GroupMeta> = {
     settings: {
         title: "Bot Config",
         tier: "staff",
-        summary: "Config saves, presets and backup restores mirrored from the audit hook",
+        summary: "Setting changes, presets, and backup restores",
         colors: ["#fbbf24", "#f59e0b", "#d97706", "#b45309"],
     },
     moderation: {
@@ -79,7 +79,7 @@ const groups: Record<MetadataLogsGroupCategory, GroupMeta> = {
     operations: {
         title: "Bot Health",
         tier: "staff",
-        summary: "Backend, delivery and gateway health notices (capped at one per minute)",
+        summary: "Bot connection and delivery issues (at most one per minute)",
         colors: ["#fb7f6b", "#f25d50", "#dc443c", "#b92f2d"],
     },
     messages: {
@@ -331,8 +331,8 @@ function DestinationFields({
                 />
             </label>
             <p className="field-help">
-                Leave blank to default to the server owner automatically, or enter another Administrator's ID. The
-                running bot verifies permissions before applying the override
+                Leave blank to use the server owner, or enter another admin's ID. The bot checks permissions before
+                applying
             </p>
         </>
     )
@@ -476,7 +476,7 @@ export function LogSettings(props: LogSettingsProps) {
             <LogForm
                 {...common}
                 title="Channel logs"
-                description="Post server events to staff channels. Unrouted categories generate zero gateway traffic"
+                description="Post server events to staff channels"
                 snapshot={{
                     revision,
                     values: { enabled: settings.enabled },
@@ -501,8 +501,7 @@ export function LogSettings(props: LogSettingsProps) {
                             Logging enabled
                         </label>
                         <p className="field-help">
-                            Turning logging off keeps stored records and waiting posts. Changes apply once the bot
-                            confirms them. A route that is on does not prove that posts arrive
+                            Turning logging off keeps existing records. Changes take effect once the bot confirms them
                         </p>
                     </>
                 )}
@@ -510,7 +509,7 @@ export function LogSettings(props: LogSettingsProps) {
             <LogForm
                 {...common}
                 title="Log routing"
-                description="Choose a preset or configure all eight groups across Bot & Staff and Server Activity in one atomic save. Route ownership defaults automatically to the server owner"
+                description="Pick a preset or choose a channel for each log category"
                 snapshot={{ revision, values: routeValues }}
                 submitLabel="Save log routes"
                 operation={(values) => {
@@ -615,12 +614,12 @@ export function LogSettings(props: LogSettingsProps) {
                         )}
                         {values.preset === "custom" && (
                             <>
-                                <h3>Tier 1: Bot &amp; Staff</h3>
+                                <h3>Bot &amp; Staff</h3>
                                 <p className="field-help">
-                                    Bot configuration, moderation cases, security alerts and operational health
+                                    Bot settings, moderation cases, security alerts, and health notices
                                 </p>
                                 {staffCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
-                                <h3>Tier 2: Server Activity (Fluxer only)</h3>
+                                <h3>Server Activity (Fluxer only)</h3>
                                 <p className="field-help">
                                     Fluxer-only server events that never appear in the Dashboard Audit Log
                                 </p>
@@ -656,9 +655,8 @@ export function LogSettings(props: LogSettingsProps) {
                             Log what webhooks post
                         </label>
                         <p className="field-help">
-                            At most 30 posts at once and then 30 a minute are recorded per server, and posts past that
-                            are skipped. The channel filters below apply, and NeonFlux pauses this while the bill guard
-                            pauses optional work
+                            Records up to 30 webhook posts per minute per server. The channel filters below apply, and
+                            logging may pause briefly during heavy load
                         </p>
                     </>
                 )}

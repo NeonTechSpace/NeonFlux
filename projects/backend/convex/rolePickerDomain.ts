@@ -48,7 +48,7 @@ export function memberOperation(value: unknown): RolePickerMemberOperation {
     if (input.type !== "lookup" && Object.hasOwn(input, "menu"))
         decode(menu, input.menu, "Menu names use up to 32 lowercase letters, digits, underscores or hyphens")
     if (input.type !== "lookup" && Object.hasOwn(input, "roleId")) decode(roleId, input.roleId)
-    return decode(RolePickerMemberOperation, input, "Invalid publishing input")
+    return decode(RolePickerMemberOperation, input, "Invalid role picker request")
 }
 // Fixed backend refusals from the shared role rules, worded for the member who asked
 export function memberRefusal(error: string): string {

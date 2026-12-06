@@ -289,7 +289,7 @@ function exchange(bot: TestBot, sent: { requests(): readonly { body: unknown }[]
         return replies[0]
     })
 }
-const notServed = "Select an allowed server immediately after the command name with --server <serverId>"
+const notServed = "Name a server NeonFlux serves right after the command with --server <server ID>"
 
 test("multi-mode startup serves zero servers and shows only the configured status", async () => {
     const backendState = scriptedBackend([])
@@ -369,11 +369,11 @@ test("replies in a multi-mode server never print the server's ID, and commands t
                 // A command that only works in a DM says to add the selector once, without the ID
                 assert.equal(
                     yield* exchange(bot, sent, "!backup", serverB),
-                    "Use !backup help in a one-to-one DM with NeonFlux, adding --server with this server's ID. Backup and restore require the current server Owner",
+                    "Use !backup help in a direct message with NeonFlux, adding --server with this server's ID. Backup and restore require the current server Owner",
                 )
                 assert.equal(
                     yield* exchange(bot, sent, "!export", serverB),
-                    "Use !export in a one-to-one DM with NeonFlux, adding --server with this server's ID. Only the server owner can export the server's data",
+                    "Use !export in a direct message with NeonFlux, adding --server with this server's ID. Only the server owner can export the server's data",
                 )
                 // A hint for a command typed in the server shows it as typed there
                 yield* bot.emit("MESSAGE_CREATE", f.message({ content: "!appeal status", guild_id: serverB }))
@@ -1031,7 +1031,7 @@ test(
                         .pipe(Effect.forkChild({ startImmediately: true }))
                     yield* Fiber.join(handler)
                     assert.equal(replies.length, 1)
-                    assert.match(replies[0]!.content ?? "", /Select an allowed server/)
+                    assert.match(replies[0]!.content ?? "", /Name a server NeonFlux serves/)
                     release.open()
                     yield* bot.idle({ timeoutMs: 30000 })
                 }),

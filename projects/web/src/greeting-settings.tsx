@@ -22,7 +22,7 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
             <ConfigForm<"greetings">
                 {...common}
                 title="Greeting limits"
-                description="Set the shared delivery rate and history retention for all three routes"
+                description="Limit how fast greetings send and how long history is kept"
                 snapshot={{
                     revision,
                     values: {
@@ -32,13 +32,13 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
                 }}
                 operation={(values) => ({
                     type: "settings",
-                    claimsPerMinute: numberValue(values.claimsPerMinute, 1, 60, "greeting claims per minute"),
+                    claimsPerMinute: numberValue(values.claimsPerMinute, 1, 60, "max greetings per minute"),
                     retentionDays: numberValue(values.retentionDays, 30, 3650, "greeting retention days"),
                 })}
                 fields={(values, edit, disabled) => (
                     <>
                         <NumberField
-                            label="Greeting claims per minute"
+                            label="Max greetings per minute"
                             value={String(values.claimsPerMinute)}
                             onChange={(value) => edit("claimsPerMinute", value)}
                             disabled={disabled}
@@ -68,7 +68,7 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
                             <ConfigForm<"greetings">
                                 {...common}
                                 title={`${title} enabled`}
-                                description="This switch controls future greeting admissions for the configured route"
+                                description="Turn this greeting on or off for future members"
                                 snapshot={{ revision, values: { enabled: current.enabled } }}
                                 operation={(values) => ({ type: "module", route, enabled: Boolean(values.enabled) })}
                                 fields={(values, edit, disabled) => (
@@ -162,7 +162,7 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
                             <ConfigForm<"greetings">
                                 {...common}
                                 title={`Clear ${title.toLowerCase()}`}
-                                description="Disable the route and remove its configured template snapshot"
+                                description="Turn off this greeting and clear its template"
                                 submitUnchanged
                                 snapshot={{ revision, values: {}, context: current }}
                                 submitLabel="Clear greeting route"

@@ -73,7 +73,7 @@ function intakeCard(intake: TicketIntake, invoke: string): Card {
     const { questions, visibility } = intake.category,
         draft = intake.state === "draft"
     return {
-        title: `Ticket intake #${intake.intakeNo}`,
+        title: `Ticket request #${intake.intakeNo}`,
         description: `${intakeStates[intake.state]} in category ${intake.category.name}${draft ? `. Sending opens a ${visibility} conversation` : ""}`,
         fields: questions.map(
             (question, index) => [`${index + 1}. ${question}`, intake.answers[index] || "Not answered"] as const,
@@ -267,7 +267,7 @@ function audience(category: TicketIntakeCategory) {
             ? "Public conversation that every member can see"
             : "Private conversation that only the requester, the support roles, the owner and administrators can see"
     const roles = supportRoles(category.supportRoleIds) || "None, so only the owner and administrators"
-    return `${scope}. Support roles: ${roles}. Intake answers stay private and never appear in the conversation channel. NeonFlux saves a transcript of this channel when the ticket closes`
+    return `${scope}. Support roles: ${roles}. Opening answers stay private and never appear in the conversation channel. NeonFlux saves a transcript of this channel when the ticket closes`
 }
 
 /** The emoji members react with on a ticket panel */
@@ -317,7 +317,7 @@ export function openDmIntake(
             label = yield* serverLabel(client, serverId)
         return {
             intake,
-            text: `Intake #${intake.intakeNo} for ${intake.category.name} on **${label}**\n${intake.category.questions.length ? `${audience(intake.category)}\n` : ""}${intakeStep(intake, `!ticket${serverOption(config)}`)}`,
+            text: `Ticket request #${intake.intakeNo} for ${intake.category.name} on **${label}**\n${intake.category.questions.length ? `${audience(intake.category)}\n` : ""}${intakeStep(intake, `!ticket${serverOption(config)}`)}`,
         }
     })
 }
@@ -334,7 +334,7 @@ function mayAnswerHere(destination: TicketChannelSnapshot, audience: TicketAudie
 }
 function destinationRefusal(command: TicketCommand) {
     if (command.type === "intake")
-        return "Intake answers show only in a DM with NeonFlux or in a channel that only this ticket's support roles can see. They never appear in a ticket channel"
+        return "Opening answers show only in a DM with NeonFlux or in a channel that only this ticket's support roles can see. They never appear in a ticket channel"
     if (ticketDestinationCommand(command) === "staff")
         return "Staff notes answer only in a DM with NeonFlux or in a channel that only this ticket's support roles can see, so the requester never reads them"
     if (command.type === "list") return "Ticket lists answer in a DM with NeonFlux or in a server text channel"
@@ -392,7 +392,7 @@ export function handleTicketCommand(
             return
         }
         if (ticketDmOnlyCommand(command) && !privateInvocation) {
-            yield* reply("Answer intake questions only in a one-to-one DM with NeonFlux, never in a server channel")
+            yield* reply("Answer ticket questions only in a direct message with NeonFlux, never in a server channel")
             return
         }
         if (command.type === "help") {
@@ -526,14 +526,14 @@ export function handleTicketCommand(
                         total = intake.category.questions.length
                     yield* command.type === "answer"
                         ? reply(
-                              `Answer ${command.index} saved for intake #${intake.intakeNo}, ${answered(intake)} of ${total} answered${
+                              `Answer ${command.index} saved for ticket request #${intake.intakeNo}, ${answered(intake)} of ${total} answered${
                                   unanswered(intake) >= 0
                                       ? ""
                                       : `. Send ${code(`${invoke} submit ${intake.intakeNo} ${intake.category.visibility}`)} to open a ${intake.category.visibility} conversation`
                               }`,
                           )
                         : intake.state === "cancelled"
-                          ? reply(`Intake #${intake.intakeNo} cancelled`)
+                          ? reply(`Ticket request #${intake.intakeNo} cancelled`)
                           : card(intakeCard(intake, invoke))
                 }
                 // A new category shows its whole card, and a change to one names what changed
@@ -547,7 +547,7 @@ export function handleTicketCommand(
                         if (panels) yield* panels.removed(result.panel)
                     }
                     yield* reply(
-                        `Ticket category ${result.name} deleted${result.panel ? " with its panel" : ""}. Existing tickets keep their audience`,
+                        `Ticket category ${result.name} deleted${result.panel ? " with its panel" : ""}. Existing tickets keep who can see them`,
                     )
                 } else if (result.type === "panel" || result.type === "panel-removed")
                     return yield* Effect.fail(new TicketHandlingError({ stage: "identity" }))
@@ -745,8 +745,8 @@ export function handleTicketCommand(
                     )
                 yield* reply(
                     sent
-                        ? `Intake #${intake.intakeNo} for ${intake.category.name} started in your DMs with NeonFlux. Answer the questions there`
-                        : `Intake #${intake.intakeNo} opened, but NeonFlux could not send the first question. Send ${code(`!ticket${serverOption(config)} review ${intake.intakeNo}`)} to NeonFlux in a DM to continue`,
+                        ? `Ticket request #${intake.intakeNo} for ${intake.category.name} started in your DMs with NeonFlux. Answer the questions there`
+                        : `Ticket request #${intake.intakeNo} opened, but NeonFlux could not send the first question. Send ${code(`!ticket${serverOption(config)} review ${intake.intakeNo}`)} to NeonFlux in a DM to continue`,
                 )
                 return
             }
@@ -763,7 +763,7 @@ export function handleTicketCommand(
             if (opened.duplicate || opened.type !== "intake") yield* display(opened)
             else
                 yield* reply(
-                    `Intake #${opened.intake.intakeNo} opened in category ${opened.intake.category.name}\n${opened.intake.category.questions.length ? `${audience(opened.intake.category)}\n` : ""}${intakeStep(opened.intake, invoke)}`,
+                    `Ticket request #${opened.intake.intakeNo} opened in category ${opened.intake.category.name}\n${opened.intake.category.questions.length ? `${audience(opened.intake.category)}\n` : ""}${intakeStep(opened.intake, invoke)}`,
                 )
             return
         }
@@ -891,7 +891,7 @@ export function handleTicketCommand(
                     return
                 } else if (message.attachments.length || message.stickers.length || !command.text) {
                     yield* reply(
-                        "Send each answer as text. Attachments and stickers cannot be kept in an intake answer",
+                        "Send each answer as text. Attachments and stickers cannot be saved in a ticket answer",
                     )
                     return
                 } else if (command.text.length > 2000) {
@@ -925,7 +925,7 @@ export function handleTicketCommand(
                 yield* display(changed)
                 return
             }
-            if (operation.type === "cancel") yield* reply(`Intake #${intake.intakeNo} cancelled`)
+            if (operation.type === "cancel") yield* reply(`Ticket request #${intake.intakeNo} cancelled`)
             else
                 yield* reply(
                     `${operation.type === "clear" ? `Previous answer: ${intake.answers[operation.question - 1]}\n` : ""}${intakeStep(changed.intake, invoke)}`,
@@ -1056,11 +1056,11 @@ export function handleTicketCommand(
         if (command.type === "intake") {
             const result = yield* query({ type: "private-intake", ticketNo: ticket.ticketNo })
             if (result.type !== "private-intake") return
-            if (result.erased) yield* reply(`The stored intake answers of ticket #${ticket.ticketNo} were erased`)
-            else if (!result.questions.length) yield* reply(`Ticket #${ticket.ticketNo} had no intake questions`)
+            if (result.erased) yield* reply(`The stored opening answers of ticket #${ticket.ticketNo} were erased`)
+            else if (!result.questions.length) yield* reply(`Ticket #${ticket.ticketNo} had no opening questions`)
             else
                 yield* card({
-                    title: `Intake answers for ticket #${ticket.ticketNo}`,
+                    title: `Opening answers for ticket #${ticket.ticketNo}`,
                     fields: result.questions.map(
                         (question, index) =>
                             [`${index + 1}. ${question}`, result.answers[index] || "Not answered"] as const,
@@ -1282,7 +1282,7 @@ const unknownTicketResult =
     "The ticket action could not be confirmed. Check the ticket's status before you try again. NeonFlux never repeats an action whose result is unknown"
 const ticketRefusals = (invoke: string): Record<number, string> => ({
     400: `Some values in the command are not valid. Check them with ${code(`${invoke} help`)} and try again`,
-    403: "You can't do that with this ticket. Check your roles, the ticket's audience and the server's DEFCON level",
+    403: "You can't do that with this ticket. Check your roles, who can see this ticket and the server's DEFCON level",
     404: "NeonFlux could not find that ticket, category or saved reply. Check the number or name",
     409: `The ticket changed or does not allow that right now. Check it with ${code(`${invoke} show <number>`)} before you try again`,
     429: "A ticket limit was reached. Close tickets you no longer need, or wait a minute and try again",
@@ -1325,8 +1325,8 @@ export function findTicketIntake(
         )
         yield* replyText(
             event,
-            `You have ${open.length} open ticket intakes: ${names.join(", ")}. A plain reply cannot tell which one it answers, so answer with ` +
-                `${code(`!ticket${option} answer <intake> <question> "answer"`)}, or cancel the ones you do not need with ${code(`!ticket${option} cancel <intake>`)}`,
+            `You have ${open.length} open ticket requests: ${names.join(", ")}. A plain reply cannot tell which one it answers, so answer with ` +
+                `${code(`!ticket${option} answer <number> <question> "answer"`)}, or cancel the ones you do not need with ${code(`!ticket${option} cancel <number>`)}`,
         )
         return undefined
     })

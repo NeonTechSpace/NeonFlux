@@ -76,7 +76,7 @@ test("A removed role panel keeps its mapping draft and blocks mutation until exp
         ui.rerender(tree(changed))
     })
     assert.equal((form.getByRole("textbox", { name: "Emoji for mapping 1" }) as HTMLInputElement).value, "⭐")
-    assert.equal(form.getByRole("button", { name: "Request panel change" }).hasAttribute("disabled"), true)
+    assert.equal(form.getByRole("button", { name: "Save panel" }).hasAttribute("disabled"), true)
     assert.ok(
         ui.getByText(
             "A panel was removed elsewhere. Its form and draft are kept below for copying, with saves disabled",
@@ -195,7 +195,7 @@ test("Autorole configuration queues a concrete native request and never claims a
     fireEvent.change(picker, { target: { value: "vstr" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.equal(requests.length, 1)
     const sent = requests[0] as Record<string, unknown>
@@ -212,7 +212,7 @@ test("Autorole configuration queues a concrete native request and never claims a
             requestId: undefined,
         },
     )
-    assert.ok(ui.getByText("Change queued. Waiting for bot confirmation"))
+    assert.ok(ui.getByText("Waiting for the bot to apply this change"))
     assert.ok(ui.queryByText("Change applied") === null)
 })
 test("Autorole saves more than twenty default roles, as many as chat may set", async () => {
@@ -240,7 +240,7 @@ test("Autorole saves more than twenty default roles, as many as chat may set", a
     // Turning autorole for bots on keeps the saved list of 30, which once failed the whole form
     fireEvent.click(ui.getByLabelText("Human accounts only"))
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.equal(ui.queryByRole("alert")?.textContent, undefined)
     assert.equal(requests.length, 1)
@@ -271,14 +271,14 @@ test("Reservations queue exact absent-user IDs and preserve role names with emoj
     fireEvent.keyDown(picker, { key: "Enter" })
     assert.ok(ui.getByRole("button", { name: "Remove ⭐ VIP Member" }))
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.deepEqual(requests[0]?.operation, {
         type: "settings",
         patch: { reservations: [{ userId: "789", roleIds: ["123"] }] },
     })
     assert.ok(ui.getByText(/Saving a reservation does not assign roles immediately/))
-    assert.ok(ui.getByText("Change queued. Waiting for bot confirmation"))
+    assert.ok(ui.getByText("Waiting for the bot to apply this change"))
     assert.ok(ui.queryByText("Change applied") === null)
 })
 test("Editing and removing existing reservations queues the updated future join mapping", async () => {
@@ -315,7 +315,7 @@ test("Editing and removing existing reservations queues the updated future join 
     fireEvent.click(ui.getByRole("button", { name: "Remove reservation 2" }))
     assert.equal(requests.length, 0)
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.deepEqual((requests[0]?.operation as { patch: unknown }).patch, {
         reservations: [{ userId: "888", roleIds: ["123"] }],
@@ -344,12 +344,12 @@ test("Reservations reject duplicate users and empty roles before a request is qu
     fireEvent.click(ui.getByRole("button", { name: "Add reserved user" }))
     fireEvent.change(ui.getByRole("textbox", { name: "Reserved user ID 2" }), { target: { value: "789" } })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.ok(ui.getByRole("alert").textContent?.includes("Each user can have only one role reservation"))
     fireEvent.change(ui.getByRole("textbox", { name: "Reserved user ID 2" }), { target: { value: "999" } })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.ok(ui.getByRole("alert").textContent?.includes("Choose at least one role for each reserved user"))
     assert.equal(requests.length, 0)
@@ -373,10 +373,10 @@ test("Remote reservation changes preserve dirty rows until reviewed and queue ag
     ui.rerender(createElement(RoleSettings, { ...props, remote: changed }))
     assert.equal((ui.getByRole("textbox", { name: "Reserved user ID 1" }) as HTMLInputElement).value, "888")
     assert.ok(ui.getByText("Changed elsewhere"))
-    assert.equal((ui.getByRole("button", { name: "Request change" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, true)
     fireEvent.click(ui.getByRole("button", { name: "Keep my draft after review" }))
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.equal(requests[0]?.expectedRevision, 5)
     assert.deepEqual((requests[0]?.operation as { patch: { reservations: unknown } }).patch.reservations, [
@@ -412,7 +412,7 @@ test("A panel enable switch preserves unchanged mappings and exclusive semantics
     )
     fireEvent.click(ui.getByLabelText("Panel enabled"))
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request panel change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save panel" }).closest("form")!)
     })
     assert.deepEqual(requests[0]?.operation, {
         type: "panel-update",
@@ -611,7 +611,7 @@ test("A posted reaction panel keeps, edits or replaces its posted message", asyn
         const form = within(ui.getByRole("region", { name: "Panel: colors" }))
         const submit = () =>
             act(async () => {
-                fireEvent.submit(form.getByRole("button", { name: "Request panel change" }).closest("form")!)
+                fireEvent.submit(form.getByRole("button", { name: "Save panel" }).closest("form")!)
             })
         const choose = (value: string) =>
             fireEvent.change(form.getByRole("combobox", { name: "Posted message" }), { target: { value } })
@@ -680,10 +680,10 @@ test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects
     )
     fireEvent.click(ui.getByLabelText("Enabled"))
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request change" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.equal(seenIds.length, 2)
     assert.equal(seenIds[0], seenIds[1])

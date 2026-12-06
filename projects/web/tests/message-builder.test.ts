@@ -315,7 +315,7 @@ test("Import and preview never send, and a failed queue retry reuses the request
     })
     fireEvent.click(ui.getByRole("button", { name: "Import JSON" }))
     assert.equal(requests.length, 0)
-    const form = ui.getByRole("button", { name: "Request send" }).closest("form")!
+    const form = ui.getByRole("button", { name: "Send message" }).closest("form")!
     await act(async () => {
         fireEvent.submit(form)
     })
@@ -328,7 +328,7 @@ test("Import and preview never send, and a failed queue retry reuses the request
     assert.equal(requests.length, 2)
     assert.equal(requests[0]?.requestId, requests[1]?.requestId)
     assert.deepEqual(requests[1]?.content, { content: "Hello", embed: { title: "Notice" } })
-    assert.ok(ui.getByText("Message request queued. Check the delivery status below"))
+    assert.ok(ui.getByText("Sending message. Check the status below"))
     assert.equal(leaveWarns(), false)
     await act(async () => {
         fireEvent.submit(form)
@@ -339,7 +339,10 @@ test("Import and preview never send, and a failed queue retry reuses the request
 test("A send the backend refuses shows the backend's reason", async () => {
     const client = {
         action: async () => {
-            throw new ConvexError({ status: 403, error: "Publishing disabled by current policy" })
+            throw new ConvexError({
+                status: 403,
+                error: "Sending messages is turned off or paused while DEFCON 1 is active",
+            })
         },
     } as unknown as ConvexReactClient
     const ui = render(
@@ -355,7 +358,7 @@ test("A send the backend refuses shows the backend's reason", async () => {
         }),
     )
     await requestNotice(ui)
-    assert.equal(ui.getByRole("alert").textContent, "Publishing disabled by current policy")
+    assert.equal(ui.getByRole("alert").textContent, "Sending messages is turned off or paused while DEFCON 1 is active")
 })
 
 test("A request list that failed to load shows no loading message", () => {
@@ -383,8 +386,8 @@ test("A request list that failed to load shows no loading message", () => {
             openSection: () => {},
         }),
     )
-    assert.ok(ui.getByText(/Recent message requests are unavailable/))
-    assert.ok(ui.queryByText("Loading recent message requests…") === null)
+    assert.ok(ui.getByText(/Recent messages are unavailable/))
+    assert.ok(ui.queryByText("Loading recent messages…") === null)
 })
 
 // The composer in its dashboard section, with the jobs the bot reports, and a queue that records every request
@@ -429,17 +432,17 @@ async function requestNotice(ui: ReturnType<typeof render>) {
     fireEvent.keyDown(picker, { key: "Enter" })
     fireEvent.change(ui.getByRole("textbox", { name: "Message text" }), { target: { value: "Synthetic notice" } })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Request send" }))
+        fireEvent.click(ui.getByRole("button", { name: "Send message" }))
     })
 }
 
 test("A message request that failed can be requested again unchanged, with a new request ID", async () => {
     const { requests, view, ui } = composer()
     await requestNotice(ui)
-    assert.ok(ui.getByRole("button", { name: "Request queued" }))
+    assert.ok(ui.getByRole("button", { name: "Sent to bot" }))
     ui.rerender(view([failedJob("job1")]))
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Request send" }))
+        fireEvent.click(ui.getByRole("button", { name: "Send message" }))
     })
     assert.equal(requests.length, 2)
     assert.notEqual(requests[0]?.requestId, requests[1]?.requestId)
@@ -556,7 +559,7 @@ test("A saved message is previewed, queued exactly as shown with the chosen chan
     ])
     assert.ok(ui.getByText("Sent"))
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Request queued" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Sent to bot" }).closest("form")!)
     })
     assert.equal(requests.length, 1)
     await act(async () => {

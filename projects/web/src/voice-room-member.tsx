@@ -228,10 +228,7 @@ export function VoiceRoomMember({
         <>
             <section className="panel" aria-label="Your voice room">
                 <h2>Your voice room</h2>
-                <p className="muted">
-                    The bot checks that the room is yours before each change, so a change shows as pending until it is
-                    applied. The chat commands under !voice do the same
-                </p>
+                <p className="muted">Manage your temporary voice room below, or use !voice commands in chat</p>
                 {!remote.rooms.length && (
                     <p className="muted">You own no temporary voice room. Join a generator channel to create one</p>
                 )}

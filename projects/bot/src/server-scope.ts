@@ -26,10 +26,10 @@ export function selectServerCommand(
     const remainder = selector ? tail.slice(selector[0].length) : tail
     // This reserved option cannot occur later or be repeated. Quoted user text is preserved.
     if (hasReservedSelector(remainder) || (/^\s+--server(?:\s|$)/.test(tail) && !selector))
-        return { error: "Use --server <serverId> once, immediately after the command name" }
+        return { error: "Use --server <server ID> once, right after the command name" }
     const selected = selector?.[1]
     if (!validServerId(selected) || !active(selected))
-        return { error: "Select an allowed server immediately after the command name with --server <serverId>" }
+        return { error: "Name a server NeonFlux serves right after the command with --server <server ID>" }
     return { serverId: selected, content: selector ? invocation[0] + remainder : content }
 }
 

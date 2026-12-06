@@ -291,7 +291,7 @@ export function moderationErrorMessage(error: ModerationStoreError) {
         case 400:
             return "Some values in the command are not valid. Check them and try again"
         case 403:
-            return "Your current permissions or DEFCON mode do not allow this operation"
+            return "Current permissions or the server's DEFCON level do not allow this action"
         case 404:
             return "NeonFlux could not find that case, appeal, rule or entry. Check the number or name"
         case 409:

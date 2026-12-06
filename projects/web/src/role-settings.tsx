@@ -335,7 +335,7 @@ export function RoleSettings(props: Props) {
                         ? "Let members choose safe roles by reacting to published panels"
                         : section === "autorole"
                           ? "Assign default and reserved roles when members join or rejoin. Reservations stay configured until removed"
-                          : "Use a published reaction panel to request an access role. Advanced verification adds a Turnstile browser check and a timed visual challenge in a private link"
+                          : "Use a reaction panel to grant an access role. Advanced mode adds a Turnstile check and a timed visual challenge"
                 }
                 snapshot={{
                     revision,
@@ -346,7 +346,7 @@ export function RoleSettings(props: Props) {
                 fresh={fresh}
                 jobs={jobs}
                 resetAfterApplied
-                submitLabel="Request change"
+                submitLabel="Save changes"
                 save={(draft, expectedRevision, meta) => {
                     const { patch, expectedBase } = settingsPatch(draft, section, meta)
                     let expectedFieldRevs: Record<string, number> | undefined
@@ -409,8 +409,8 @@ export function RoleSettings(props: Props) {
                                     onChange={(ids) => edit("roleIds", JSON.stringify(ids))}
                                 />
                                 <p className="field-help">
-                                    Up to {ROLES_AUTOROLES} default roles, as many as Fluxer allows. The bot checks
-                                    native permissions and hierarchy before applying changes
+                                    Up to {ROLES_AUTOROLES} default roles. The bot checks Fluxer permissions and role
+                                    order before applying
                                 </p>
                                 <ReservationFields
                                     values={draft}
@@ -424,10 +424,9 @@ export function RoleSettings(props: Props) {
                         )}
                         {section === "autorole" && (
                             <p className="field-help">
-                                Configured verification also gates reserved roles. Existing role ownership is retained
-                                after a configuration change. The existing{" "}
-                                <code>{remote.general.prefix}autorole history</code> and{" "}
-                                <code>{remote.general.prefix}autorole retire</code> commands remain available
+                                Verification also gates reserved roles. Existing member roles stay as they are when you
+                                change these settings. The <code>{remote.general.prefix}autorole history</code> and{" "}
+                                <code>{remote.general.prefix}autorole retire</code> commands stay available
                             </p>
                         )}
                         {section === "verification" && (
@@ -442,9 +441,8 @@ export function RoleSettings(props: Props) {
                                     Advanced visual challenge
                                 </label>
                                 <p className="muted">
-                                    Advanced mode sends a private timed challenge link after a panel reaction. This is
-                                    experimental and has no measured resistance to automated solving. Members who cannot
-                                    use it should contact server staff
+                                    Advanced mode sends a private timed challenge link when a member reacts. Members who
+                                    cannot use it can ask server staff for help
                                 </p>
                             </>
                         )}
@@ -532,7 +530,7 @@ export function RoleSettings(props: Props) {
                                     fresh={fresh}
                                     jobs={jobs}
                                     resetAfterApplied
-                                    submitLabel="Request panel change"
+                                    submitLabel="Save panel"
                                     save={(draft, expectedRevision, meta) => {
                                         const { patch, expectedBase } = panelPatch(draft, panel, section, meta),
                                             posted = postedInPlace(panel),
@@ -658,7 +656,7 @@ export function RoleSettings(props: Props) {
                         : !livePanels.some((panel) => panel.kind === "verification")) && (
                         <SettingsForm
                             title={section === "reaction" ? "Create a reaction panel" : "Create a verification panel"}
-                            description="Configure the role mapping and optionally publish it to a channel. Publication waits for the running bot's fresh native checks"
+                            description="Set up the role mapping and optionally post the panel to a channel. Posting runs live Fluxer permission checks"
                             snapshot={{ revision, values: panelValues() }}
                             connected={connected}
                             fresh={fresh}
@@ -730,8 +728,8 @@ export function RoleSettings(props: Props) {
                     </ul>
                 )}
                 <p className="muted">
-                    The bot must be running. Requests expire after two minutes. Native permissions, role safety and
-                    provider delivery can prevent a change from completing
+                    The bot must be online. Changes expire after 2 minutes. Fluxer permissions or role hierarchy can
+                    block a change
                 </p>
             </section>
         </div>

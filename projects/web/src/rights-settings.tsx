@@ -55,14 +55,8 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                 <h2>Bot-only staff rights</h2>
                 <p>{settings.enabled ? "On" : "Off. Staff roles need the real Fluxer permission"}</p>
                 <p className="muted">
-                    A staff role with no real permission can act only through NeonFlux, which limits it, so a hacked
-                    staff account cannot do more than these limits allow and cannot act in Fluxer itself. Going over a
-                    limit refuses the action and suspends that member's rights until the owner clears them, and
-                    anti-nuke firing on a member suspends them too. It cannot limit a hacked owner or Administrator, or
-                    a member holding real permissions, who acts in Fluxer directly. NeonFlux's own token becomes the
-                    higher value target. Moderating runs only in chat, never from here. Only the server owner turns this
-                    on, grants, changes limits and clears a suspension, and the owner or an Administrator can turn it
-                    off or revoke. Backups leave this out. The chat command !mod rights does the same
+                    Let staff moderate through NeonFlux with rate limits, without giving them real Fluxer permissions.
+                    Only the server owner can turn this on, change grants or limits, or clear suspensions
                 </p>
                 {settings.grants.length ? (
                     <ul>

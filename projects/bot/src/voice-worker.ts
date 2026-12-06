@@ -318,7 +318,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                         : notice(
                               generator,
                               state.userId,
-                              `NeonFlux could not move you into your room ${format.channelMention(channelId)}. Fluxer refuses some moves, such as of the server owner or members ranked at or above the bot, or into a room where everyone uses peer-to-peer voice. Join it directly. An empty room is removed after ${duration(voiceGraceMs / 1000)}`,
+                              `NeonFlux could not move you into ${format.channelMention(channelId)} (Fluxer blocks moving higher-ranked members or into some voice rooms). Join it directly. Empty rooms close after ${duration(voiceGraceMs / 1000)}`,
                           ),
                 ),
             )

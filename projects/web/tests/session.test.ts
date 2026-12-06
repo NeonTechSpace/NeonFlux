@@ -121,16 +121,17 @@ test("a 503 with Retry-After retries across a multi-second token rotation withou
     assert.equal(calls, 4)
 })
 
-test("SignIn discloses the strictly necessary OAuth session cookie lifetime and !mydata DM rights", () => {
+test("SignIn shows the clean !mydata note without session cookie jargon", () => {
     const ui = render(createElement(SignIn, { returnTo: "/" }))
     const text = ui.container.textContent ?? ""
-    assert.match(text, /strictly necessary OAuth session cookie/i)
-    assert.match(text, /30-day idle/)
-    assert.match(text, /90-day maximum/)
-    assert.match(text, /!mydata/)
+    assert.match(text, /DM !mydata to NeonFlux to export or delete your data/)
+    assert.doesNotMatch(text, /strictly necessary/i)
+    assert.doesNotMatch(text, /OAuth session cookie/i)
+    assert.doesNotMatch(text, /30-day idle/)
+    assert.doesNotMatch(text, /90-day maximum/)
 })
 
-test("SignIn validates authError and ignores empty or unknown values", () => {
+test("SignIn validates authError, differentiates each error notice, and ignores empty or unknown values", () => {
     window.history.replaceState(null, "", "/?authError=")
     let ui = render(createElement(SignIn, { returnTo: "/" }))
     assert.equal(ui.queryByRole("alert"), null)
@@ -143,7 +144,10 @@ test("SignIn validates authError and ignores empty or unknown values", () => {
 
     window.history.replaceState(null, "", "/?authError=configuration")
     ui = render(createElement(SignIn, { returnTo: "/" }))
-    assert.match(ui.getByRole("alert").textContent ?? "", /not set up correctly/)
+    assert.equal(
+        ui.getByRole("alert").textContent,
+        "Sign-in is not set up right on this site. Check the server log for the missing setting",
+    )
     cleanup()
 
     // Explicit authError={null} suppresses window.location.search fallback
@@ -152,7 +156,15 @@ test("SignIn validates authError and ignores empty or unknown values", () => {
     cleanup()
 
     ui = render(createElement(SignIn, { returnTo: "/", authError: "denied" }))
-    assert.match(ui.getByRole("alert").textContent ?? "", /Sign-in did not complete/)
+    assert.equal(ui.getByRole("alert").textContent, "Sign-in was cancelled. Try signing in again")
+    cleanup()
+
+    ui = render(createElement(SignIn, { returnTo: "/", authError: "state" }))
+    assert.equal(ui.getByRole("alert").textContent, "Your sign-in link expired. Try signing in again")
+    cleanup()
+
+    ui = render(createElement(SignIn, { returnTo: "/", authError: "unavailable" }))
+    assert.equal(ui.getByRole("alert").textContent, "Could not finish signing in with Fluxer. Try again shortly")
 })
 
 test("Dashboard clears stale authError with replace once signed in so it never reappears on later expiry", async (context) => {

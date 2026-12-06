@@ -50,7 +50,7 @@ const limitText = (limits: AntiNukeLimits) =>
         .join(", ")
 const ruleText = (incident: AntiNukeIncident) => antiNukeRuleText(incident.rule, incident.response === "alert")
 const responseText = (incident: AntiNukeIncident) => {
-    if (incident.mode === "dry-run") return "Dry run, recorded only"
+    if (incident.mode === "dry-run") return "Test mode, recorded only"
     const what = {
         alert: "Alert only",
         strip: `Remove ${incident.removedRoleIds.length} ${incident.removedRoleIds.length === 1 ? "role" : "roles"}`,
@@ -125,7 +125,7 @@ export function antiNukeCard(settings: AntiNukeSettings, prefix: string): Card {
         description: settings.enabled
             ? settings.mode === "enforce"
                 ? "On and acting on what it finds"
-                : "On in dry-run: It records and alerts only"
+                : "On in test mode (records and alerts only)"
             : "Off",
         fields: [
             ["Response", settings.response],
@@ -135,7 +135,7 @@ export function antiNukeCard(settings: AntiNukeSettings, prefix: string): Card {
         ],
         note: settings.enabled
             ? `See what it found with ${code(`${prefix}antinuke incidents`)}. It cannot stop the owner or anyone ranked above NeonFlux, and only alerts about them`
-            : `Turn it on with ${code(`${prefix}antinuke module on`)}. It starts in dry-run`,
+            : `Turn it on with ${code(`${prefix}antinuke module on`)}. It starts in test mode`,
     }
 }
 
@@ -333,7 +333,12 @@ export function handleAntiNukeCommand(
                 : 0n
         const fix = missing ? `. ${fixSentence({ permissions: permissionNames(missing) })}` : ""
         const said = {
-            module: () => (result.settings.enabled ? `Anti-nuke on in ${result.settings.mode}` : "Anti-nuke off"),
+            module: () =>
+                result.settings.enabled
+                    ? result.settings.mode === "enforce"
+                        ? "Anti-nuke on and enforcing"
+                        : "Anti-nuke on in test mode"
+                    : "Anti-nuke off",
             mode: () =>
                 result.settings.mode === "enforce"
                     ? `Anti-nuke now acts: ${result.settings.response}. It cannot stop the owner or anyone ranked above NeonFlux`

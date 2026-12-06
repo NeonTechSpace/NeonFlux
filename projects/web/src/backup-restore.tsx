@@ -14,8 +14,8 @@ import { capital, FieldChanges } from "./change-table"
 const failures = (dm: (command: string) => string): Record<BackupPreviewFailure, string> => ({
     owner: "NeonFlux found that you no longer own this server or that its DM with you is no longer private. A check you had not confirmed was removed, and a running restore stopped",
     archive: `NeonFlux could not read the archive again. Its DM message may be deleted or its attachment expired, or the recovery key changed. Send ${dm("!backup preview")} with the archive attached again`,
-    key: "Backups are off because the bot has no backup key, so the archive cannot be read. The bot operator sets NEONFLUX_BACKUP_KEY",
-    refused: "A restore refuses this archive as a whole, because it does not hold what its header says",
+    key: "Backups are not configured on this bot yet. Contact the bot operator",
+    refused: "This backup file is invalid or corrupted",
     error: `NeonFlux could not read the archive or the server, or could not continue a restore. Check again, or send ${dm("!backup status")} in the DM and continue there with ${dm("!backup confirm")}`,
     unanswered: "NeonFlux did not answer. Check that the bot is online, then check again",
     paused: `DEFCON 1 pauses restores, so nothing more was restored. Check again, or continue in the DM with ${dm("!backup confirm")} once DEFCON is lower`,
@@ -325,14 +325,12 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
             <section className="panel" aria-labelledby="backup-title">
                 <h2 id="backup-title">Backup restore</h2>
                 <p className="muted">
-                    What restoring your latest checked archive would do to the server as it is now. Only the server
-                    owner who made it sees it here and can restore from it
+                    Preview and restore your latest backup archive. Only the server owner who created it can view or
+                    restore it
                 </p>
                 <p className="muted">
-                    Make an encrypted backup in a DM with NeonFlux:{" "}
-                    <code>{dm("!backup export config xp structure")}</code> (leave out any of the three categories you
-                    do not want). Check an archive: send <code>{dm("!backup preview")}</code> with the archive attached.
-                    The archive arrives in your DM. Store the archive and backup key offline
+                    DM NeonFlux <code>{dm("!backup export config xp structure")}</code> to create an encrypted backup,
+                    or <code>{dm("!backup preview")}</code> with the file attached to inspect one
                 </p>
                 {wait && (
                     <p className="notice" role="status">
@@ -423,7 +421,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                             disabled={busy || !connected || reconcilingAction}
                                             onClick={reconcile}
                                         >
-                                            Reconcile unconfirmed channels
+                                            Check unconfirmed channels
                                         </button>
                                     )}
                                     {forgettable && (
@@ -510,8 +508,8 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                         <>
                             <p role="status">
                                 Restore started {localTime(plan.confirmedAt!)}: {plan.settled} of {plan.itemCount} items
-                                have an outcome
-                                {data?.state === "waiting" && ". NeonFlux is waiting to confirm channel writes"}
+                                finished
+                                {data?.state === "waiting" && ". Waiting to confirm channel updates"}
                             </p>
                             {!busy && (
                                 <p>

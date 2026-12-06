@@ -43,7 +43,7 @@ type Edit = (key: string, value: string | boolean) => void
 function OwnerField({ value, edit, disabled }: { value: string; edit: Edit; disabled: boolean }) {
     return (
         <label>
-            Action owner ID
+            Responsible admin ID
             <input
                 required
                 inputMode="numeric"
@@ -52,7 +52,7 @@ function OwnerField({ value, edit, disabled }: { value: string; edit: Edit; disa
                 disabled={disabled}
                 onChange={(event) => edit("ownerId", event.target.value)}
             />
-            <span className="field-help">A current Owner or Administrator with access to the selected channel</span>
+            <span className="field-help">Server owner or admin with access to the selected channel</span>
         </label>
     )
 }
@@ -278,7 +278,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                         calendarLocked
                                             ? "A cancelled or completed event keeps its dates"
                                             : event.state === "draft"
-                                              ? "Set explicit local dates. Native calendar validation resolves daylight-saving transitions before saving"
+                                              ? "Choose the date, time, and timezone"
                                               : event.resume?.count === 0
                                                 ? NEW_END
                                                 : "Dates that have started stay as they were, and the start shows the next date that has not. Upcoming dates keep their numbers and replies, and members who replied Going or Maybe are told by DM"
@@ -361,7 +361,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                                                 />
                                                             </label>
                                                             <label>
-                                                                Daylight-saving fold for occurrence #
+                                                                If clocks turn back (DST) for occurrence #
                                                                 {occurrence.occurrenceNo}
                                                                 <select
                                                                     value={String(values.fold)}
@@ -371,10 +371,10 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                                                     }
                                                                 >
                                                                     <option value="reject">
-                                                                        Reject ambiguous time
+                                                                        Ask for a different time
                                                                     </option>
-                                                                    <option value="earlier">Use earlier offset</option>
-                                                                    <option value="later">Use later offset</option>
+                                                                    <option value="earlier">First time</option>
+                                                                    <option value="later">Second time</option>
                                                                 </select>
                                                             </label>
                                                         </>
@@ -434,7 +434,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                 <ConfigForm<"events">
                                     {...card}
                                     title={`Event reminders ${event.name}`}
-                                    description="Up to 20 distinct reminder offsets in minutes before the event starts. A single date takes any lead, and a reminder whose time has already passed is skipped. A repeat takes up to 257760 minutes (179 days), and less when it runs more often than weekly with more than 26 dates, since NeonFlux stores its next 26 dates"
+                                    description="Send reminders before the event starts (in minutes, up to 20)"
                                     snapshot={{
                                         revision,
                                         values: { offsets: JSON.stringify(event.reminderOffsets.map(String)) },
@@ -503,7 +503,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                 <ConfigForm<"events">
                                     {...card}
                                     title={`Event destination ${event.name}`}
-                                    description="Change the authored destination. Current permission and event lifecycle checks run before applying"
+                                    description="Change the channel where this event is posted"
                                     snapshot={{ revision, values: { channelId: event.channelId } }}
                                     operation={(values) => ({
                                         type: "destination",
@@ -515,7 +515,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                 <ConfigForm<"events">
                                     {...card}
                                     title={`Publish event ${event.name}`}
-                                    description="Publish the configured draft and activate RSVP handling"
+                                    description="Publish this draft so members can RSVP"
                                     submitLabel="Publish event"
                                     submitUnchanged
                                     snapshot={{ revision, values: {}, context: event.revision }}
@@ -530,7 +530,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                         description={
                                             action === "cancel"
                                                 ? "Cancel future event participation and reminders"
-                                                : "Forget this terminal event configuration and its eligible retained records. Unresolved work prevents removal, and a partial cleanup can need another request"
+                                                : "Delete this finished event and its records"
                                         }
                                         snapshot={{ revision, values: { confirm: false }, context: event.revision }}
                                         submitLabel={`${action[0]!.toUpperCase() + action.slice(1)} event`}
@@ -702,7 +702,7 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                                 description={
                                     schedule.resume?.count === 0
                                         ? NEW_END
-                                        : "Changing the calendar creates a new plan. Already admitted work keeps its original bindings"
+                                        : "Updates upcoming dates. Posts already in progress will not change"
                                 }
                                 snapshot={{
                                     revision,
@@ -724,7 +724,7 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                             <ConfigForm<"schedules">
                                 {...card}
                                 title={`Schedule destination ${schedule.name}`}
-                                description="Choose the destination for future publications"
+                                description="Choose the channel where scheduled messages post"
                                 snapshot={{ revision, values: { channelId: schedule.channelId } }}
                                 operation={(values) => ({
                                     type: "destination",
@@ -736,7 +736,7 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                             <ConfigForm<"schedules">
                                 {...card}
                                 title={`Schedule enabled ${schedule.name}`}
-                                description="Enabling activates future eligible dates. Missed dates are not replayed"
+                                description="Turn this schedule on for future dates. Missed dates are skipped"
                                 snapshot={{ revision, values: { enabled: schedule.enabled } }}
                                 operation={(values) => ({ type: values.enabled ? "enable" : "disable", ...binding })}
                                 fields={(values, edit, disabled) => (
@@ -766,8 +766,8 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                                         title={`${action === "cancel" ? "Cancel" : "Forget"} schedule ${schedule.name}`}
                                         description={
                                             action === "cancel"
-                                                ? "Cancel future publication dates for this schedule"
-                                                : "Forget this cancelled or terminal schedule and eligible retained records, or pick specific settled occurrences to forget while keeping the schedule. Unresolved deliveries prevent removal, and a partial cleanup can need another request"
+                                                ? "Cancel future scheduled posts"
+                                                : "Delete this ended schedule and its history, or select specific past runs to clear"
                                         }
                                         snapshot={{
                                             revision,
@@ -840,10 +840,9 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                                                                 }
                                                             />
                                                             <span className="field-help">
-                                                                Select recent settled occurrences or enter up to{" "}
-                                                                {SCHEDULES_BATCH} positive occurrence numbers, split by
-                                                                commas or spaces. Leave blank and unchecked to forget
-                                                                the whole schedule
+                                                                Select past runs or enter up to {SCHEDULES_BATCH}{" "}
+                                                                occurrence numbers, separated by commas or spaces. Leave
+                                                                blank and unchecked to clear the whole schedule
                                                             </span>
                                                         </label>
                                                     </>

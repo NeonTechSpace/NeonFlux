@@ -100,7 +100,7 @@ function memberDataStore(
                 const count = Math.min(100, remaining)
                 remaining -= count
                 return {
-                    deleted: [{ feature: "Leveling message receipts", count }],
+                    deleted: [{ feature: "Messages counted for XP", count }],
                     kept: [{ feature: "Moderation cases", count: 2, reason: "Moderation cases protect the server" }],
                     cursor: remaining ? { table: 3, after: 2 } : null,
                 }
@@ -229,7 +229,7 @@ test("!mydata in a private conversation lists, exports and deletes only after co
                 )
                 assert.match(
                     done,
-                    /^Deleted in \*\*Unknown server\*\*:\n- Leveling message receipts: 150\nKept:\n- Moderation cases: 4\. Moderation cases protect the server/,
+                    /^Deleted in \*\*Unknown server\*\*:\n- Messages counted for XP: 150\nKept:\n- Moderation cases: 4\. Moderation cases protect the server/,
                 )
                 assert.equal(bot.failures().length, 0)
             }),
@@ -387,7 +387,7 @@ test("!mydata marks every count of an incomplete list as a lower bound and says 
                 const card = (sent.requests().at(-1)!.body as { embeds: { description: string }[] }).embeds[0]!
                 const lines = card.description.split("\n")
                 assert.equal(lines.filter((line) => /: 3 or more records$/.test(line)).length, 2)
-                assert.match(card.description, /Counts stop at 50 rows of a kind, so they can be low/)
+                assert.match(card.description, /Counts stop at 50 items per feature, so totals can be low/)
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -438,7 +438,7 @@ test("!mydata export searches every table for servers in bounded calls and says 
     const endless = memberDataStore(() => ({ serverIds: ["10"], cursor: { table: 1, after: "10" } }))
     assert.equal(
         await exportInPrivate(endless.store),
-        "The search for servers that hold your data stopped after 20 rounds, so servers it did not reach are missing. Export such a server with `!mydata export <server ID>`",
+        "The full server search reached its limit, so some servers may be missing. Export a missing server directly with `!mydata export <server ID>`",
     )
     assert.equal(endless.calls.filter((call) => call.operation === "servers").length, 20)
 })

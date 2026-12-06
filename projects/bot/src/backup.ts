@@ -1125,8 +1125,7 @@ export function markManagedChannels(
         return objects.map((o) => (kinds.has(o.sourceId) ? { ...o, managed: kinds.get(o.sourceId)! } : o))
     })
 }
-const keyMissing =
-    "Backups are off because NeonFlux has no NEONFLUX_BACKUP_KEY. Set one in the bot's configuration and keep a copy offline. Never send keys in chat"
+const keyMissing = "Backups are not set up on this NeonFlux yet. The bot operator needs to configure a backup key"
 /** Decrypts every part of an archive and checks that it belongs to this server. An older format and a missing part each have their reason */
 function readArchive(config: BotConfig, parts: readonly Uint8Array[], provider: string) {
     return Effect.gen(function* () {
@@ -1480,19 +1479,19 @@ function previewFailure(error: unknown): BackupPreviewFailedRequest["failure"] {
 }
 // NeonFlux accepts only the name pattern of the archives it sends, so a renamed copy is refused
 const attachmentName =
-    "Attach every .nfb part as NeonFlux sent it to one message, with its name unchanged, such as neonflux-backup-0123abcd-1of2.nfb. After neonflux-backup- a name may hold only letters, digits, - and _, so rename a copy such as neonflux-backup-0123abcd-1of2 (1).nfb first"
+    "Attach every .nfb file to one message with its original filename (remove browser suffixes such as (1))"
 const previewFailureText: Record<BackupPreviewFailedRequest["failure"], string> = {
-    owner: "Only the current server Owner can preview a restore, in a one-to-one DM with NeonFlux",
-    archive: `The archive could not be read. Check that it belongs to this server and was made with the current backup key. ${attachmentName}`,
+    owner: "Only the current server Owner can preview a restore, in a direct message with NeonFlux",
+    archive: `The backup file could not be read. Check that it belongs to this server and was made with the current backup key. ${attachmentName}`,
     key: keyMissing,
-    refused: "A restore refuses this archive as a whole, because it does not hold what its header says",
+    refused: "This backup file is damaged or incomplete, so nothing was restored",
     error: "The preview could not be made right now. Try again shortly",
 }
 const olderArchive =
     "This backup was made by an older NeonFlux and can no longer be restored. Make a new one with !backup export"
 const allParts = (count: number) => `Attach all ${count} parts of this backup to one message`
 const restoreRunning = "A restore is running. Preview again when it ends"
-const planCapacity = `This server already has ${BACKUP_RESTORE_LIMITS.plans} restore plans that are not finished, the most it may have. A plan nobody confirmed is replaced by the next check, and a plan frees its place when its restore finishes or you forget it with !backup forget`
+const planCapacity = `This server reached the limit of ${BACKUP_RESTORE_LIMITS.plans} open restore plans. Finish a restore or clear one with !backup forget`
 const itemStates: Record<BackupItemState, string> = {
     planned: "Waiting",
     reserved: "Starting",
@@ -1510,7 +1509,7 @@ const itemStates: Record<BackupItemState, string> = {
 const resolutions: Record<NonNullable<BackupItem["resolution"]>, string> = {
     match: "Created, found by a later check",
     absent: "Not created, a later check found it missing. It is not created again",
-    conflict: "A later check found it, but it differs from the archive",
+    conflict: "A later check found it, but it differs from the backup",
 }
 function itemLine(i: BackupItem) {
     if (i.resolution) return `${itemTarget(i)}: ${resolutions[i.resolution]}`
@@ -1575,7 +1574,7 @@ function planCard(plan: BackupPlan, now: number, config: BotConfig): Card {
     const state = plan.forgotten
         ? "Forgotten"
         : plan.state === "building"
-          ? "NeonFlux is still checking the archive"
+          ? "NeonFlux is still checking the backup"
           : confirmed
             ? `Confirmed ${ago(plan.confirmedAt!)}${toDo ? "" : ". Every item is done"}`
             : !open
@@ -1590,7 +1589,7 @@ function planCard(plan: BackupPlan, now: number, config: BotConfig): Card {
                         ? `If it stopped, ${command("!backup confirm")} continues it`
                         : `Send ${command("!backup confirm")} to start`,
                 ]
-              : [`Attach the archive to ${command("!backup preview")} again to make a new plan`]),
+              : [`Attach the backup to ${command("!backup preview")} again to make a new plan`]),
         ...(plan.states.uncertain
             ? [`${command("!backup reconcile")} checks the channels that were not confirmed`]
             : []),
@@ -1610,7 +1609,7 @@ function planCard(plan: BackupPlan, now: number, config: BotConfig): Card {
         ...(steps.length ? { note: steps.slice(0, 2).join(". ") } : {}),
         footer: confirmed
             ? "Finished items stay in place and nothing is rolled back"
-            : `Blocked items stay untouched. Settings, XP and channels that differ change to match the archive${plan.match ? ", and the channels and categories it does not hold are deleted" : ", and nothing is deleted"}`,
+            : `Blocked items stay untouched. Settings, XP and channels that differ change to match the backup${plan.match ? ", and the channels and categories it does not hold are deleted" : ", and nothing is deleted"}`,
     }
 }
 /** One page of a restore preview, which is the plan a confirmation runs, problems first, with the command for the next page */
@@ -1680,7 +1679,7 @@ function outcomeCard(plan: BackupPlan, failure: BackupPreviewFailure | undefined
 const reconcileWords: Record<NonNullable<BackupItem["resolution"]>, string> = {
     match: "found as planned",
     absent: "missing and not created again",
-    conflict: "found but different from the archive",
+    conflict: "found but different from the backup",
 }
 export function handleBackupCommand(
     store: BackupStore | undefined,
@@ -1693,7 +1692,7 @@ export function handleBackupCommand(
         if (message.guildId !== undefined) {
             if (message.guildId === config.serverId)
                 yield* context.reply({
-                    content: `Use !backup help in a one-to-one DM with NeonFlux${dmServerHint(config)}. Backup and restore require the current server Owner`,
+                    content: `Use !backup help in a direct message with NeonFlux${dmServerHint(config)}. Backup and restore require the current server Owner`,
                 })
             return
         }
@@ -1817,7 +1816,7 @@ export function handleBackupCommand(
                     rememberPosition(planKey, undefined)
                     yield* send(
                         serverCommands(
-                            "That preview was replaced. Send !backup status to pick up the newest plan, or attach the archive to !backup preview again",
+                            "That preview was replaced. Send !backup status to pick up the newest plan, or attach the backup to !backup preview again",
                             config,
                         ),
                     )
@@ -1848,7 +1847,7 @@ export function handleBackupCommand(
                 if (command.match && !message.attachments.length) {
                     yield* send(
                         serverCommands(
-                            "Match needs the archive. Attach every part of the encrypted .nfb archive to !backup preview match",
+                            "Match needs the backup. Attach every part of the encrypted .nfb backup to !backup preview match",
                             config,
                         ),
                     )
@@ -1864,7 +1863,7 @@ export function handleBackupCommand(
                             serverCommands(
                                 command.next
                                     ? noNextPage("!backup preview")
-                                    : "No restore preview yet. Attach an encrypted .nfb archive to !backup preview, or send !backup status to pick up your latest plan",
+                                    : "No restore preview yet. Attach an encrypted .nfb backup to !backup preview, or send !backup status to pick up your latest plan",
                                 config,
                             ),
                         )
@@ -1912,14 +1911,14 @@ export function handleBackupCommand(
             if (command.type === "inspect") {
                 if (!message.attachments.length || message.attachments.length > BACKUP_RESTORE_LIMITS.parts) {
                     yield* send(
-                        serverCommands("Attach every part of one encrypted .nfb archive to !backup inspect", config),
+                        serverCommands("Attach every part of one encrypted .nfb backup to !backup inspect", config),
                     )
                     return
                 }
                 const parts = yield* downloadBackupAttachments(client, { serverId: config.serverId, message })
                 const { manifest } = yield* readArchive(config, parts, provider)
                 yield* card({
-                    title: "Backup archive",
+                    title: "Backup",
                     fields: [
                         [
                             "Contains",
@@ -1968,7 +1967,7 @@ export function handleBackupCommand(
                 if (!latest) {
                     yield* send(
                         serverCommands(
-                            "No restore plans yet. Attach an encrypted .nfb archive to !backup preview",
+                            "No restore plans yet. Attach an encrypted .nfb backup to !backup preview",
                             config,
                         ),
                     )
@@ -1988,7 +1987,7 @@ export function handleBackupCommand(
             if (!binding) {
                 yield* send(
                     serverCommands(
-                        "There is no restore plan to work on here. Attach the archive to !backup preview again, or send !backup status to pick up your latest plan",
+                        "There is no restore plan to work on here. Attach the backup to !backup preview again, or send !backup status to pick up your latest plan",
                         config,
                     ),
                 )
@@ -2046,7 +2045,7 @@ export function handleBackupCommand(
                 if (found.state === "building") {
                     yield* send(
                         serverCommands(
-                            "NeonFlux is still checking this archive. Send !backup status in a moment",
+                            "NeonFlux is still checking this backup. Send !backup status in a moment",
                             config,
                         ),
                     )
@@ -2059,7 +2058,7 @@ export function handleBackupCommand(
                 ) {
                     yield* send(
                         serverCommands(
-                            `This restore plan ${found.forgotten ? "was forgotten" : `expired ${ago(found.expiresAt)}`}. Attach the archive to !backup preview again to make a new one`,
+                            `This restore plan ${found.forgotten ? "was forgotten" : `expired ${ago(found.expiresAt)}`}. Attach the backup to !backup preview again to make a new one`,
                             config,
                         ),
                     )
@@ -2093,7 +2092,7 @@ export function handleBackupCommand(
             if (command.type === "forget") {
                 rememberPosition(planKey, undefined)
                 yield* send(
-                    "Restore plan forgotten. Created channels stay, and NeonFlux still knows which archive channels they came from",
+                    "Restore plan forgotten. Created channels stay, and NeonFlux still knows which backup channels they came from",
                 )
                 return
             }
@@ -2123,15 +2122,15 @@ export function handleBackupCommand(
                             )
                           : error instanceof BackupHandlingError && error.reason === "capacity"
                             ? send(
-                                  "This backup is larger than an archive holds, 40 MiB in at most 10 parts. Export fewer categories at a time",
+                                  "This backup is over the 40 MB limit across 10 files. Export fewer categories at a time",
                               )
                             : error instanceof BackupHandlingError && error.reason === "archive"
                               ? send(
-                                    "NeonFlux cannot read that file as a backup. Send an archive that NeonFlux made, with the current backup key",
+                                    "NeonFlux cannot read that file as a backup. Send a backup that NeonFlux made with the current backup key",
                                 )
                               : send(
                                     serverCommands(
-                                        "The backup command was refused or could not be checked. Make sure you still own the server, this is a one-to-one DM, and the archive was made with the current backup key. " +
+                                        "The backup command was refused or could not be checked. Make sure you still own the server, this is a direct message with NeonFlux, and the backup was made with the current backup key. " +
                                             "Run !backup status to see where a restore stands. A channel whose creation was not confirmed is never created again",
                                         config,
                                     ),

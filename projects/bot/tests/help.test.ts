@@ -524,7 +524,7 @@ test("withPrefix only skips lines instructing invocation in a DM, not lines desc
     const sample = [
         "!backup: Back up and restore server settings, in a DM, server owner only",
         "!appeal cases [next]: Your cases, in a DM",
-        "Check the syntax. Use !milestone help. Personal commands require a verified one-to-one DM",
+        "Check the command format with !milestone help. Personal milestone commands only work in a direct message with NeonFlux",
         "!remind <duration> <text>: Get a DM after a duration from 1m to 1y, such as !remind 2h take out the bins",
         "!remind list [next]: Your reminders on this server, sent to you by DM",
         "!welcome dm help: The DM greeting",
@@ -537,7 +537,7 @@ test("withPrefix only skips lines instructing invocation in a DM, not lines desc
         [
             "!backup: Back up and restore server settings, in a DM, server owner only",
             "!appeal cases [next]: Your cases, in a DM",
-            "Check the syntax. Use !milestone help. Personal commands require a verified one-to-one DM",
+            "Check the command format with !milestone help. Personal milestone commands only work in a direct message with NeonFlux",
             "?remind <duration> <text>: Get a DM after a duration from 1m to 1y, such as ?remind 2h take out the bins",
             "?remind list [next]: Your reminders on this server, sent to you by DM",
             "?welcome dm help: The DM greeting",

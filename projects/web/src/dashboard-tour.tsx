@@ -5,23 +5,23 @@ import { useEffect, useRef, useState } from "react"
 export const tourSteps: ReadonlyArray<{ title: string; text: string }> = [
     {
         title: "Setup progress",
-        text: "The Overview shows which features are on, on but needing setup, such as a channel or a first entry, or off. Its permission check asks NeonFlux to check its own permissions and role position, and names the fix for each problem",
+        text: "Overview shows which features are active, need setup, or are off, plus a live permission check",
     },
     {
         title: "Sections",
-        text: "The sidebar groups every feature into sections, and the Overview links to each one. Every server and section has its own address, so reloading, the back button and shared links return to the same place. Server structure under Basics shows the categories, channels and threads, where you can rename and reorder them",
+        text: "Use the sidebar to jump between features, or open Server structure to rename and reorder channels",
     },
     {
         title: "Drafts and saving",
-        text: "Unsaved changes stay as drafts in this browser tab until you save or discard them, and the sidebar marks sections that hold one. After you save, NeonFlux applies the change and the section shows whether it was applied, or why it failed",
+        text: "Unsaved edits stay as drafts in this tab until you save or discard them",
     },
     {
         title: "The audit log",
-        text: "Audit log under Insights lists every setting change, whether it was made here or with a chat command, with who made it and what changed",
+        text: "Audit log under Insights tracks every setting change from the dashboard or chat",
     },
     {
         title: "Chat commands",
-        text: "In the server, !setup sums up the same setup progress, and a feature after it, as in !setup tickets, shows that feature's next step. !health runs the permission check, and !help lists the commands you can use. The prefix may differ if the server changed it",
+        text: "In chat, run !setup to check progress, !health to check permissions, or !help for commands",
     },
 ]
 const storageKey = (userId: string) => `neonflux:dashboard-tour:${userId}`

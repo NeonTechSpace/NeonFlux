@@ -404,11 +404,8 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
             <section className="panel" aria-labelledby="structure-title">
                 <h2 id="structure-title">Server structure</h2>
                 <p className="muted">
-                    Categories, channels and their threads as NeonFlux reads them for you, with your own access. Rename
-                    categories and channels and change their order or category by dragging them, or with Up, Down and
-                    the category choice. Review the changes, then save. NeonFlux reads the server again and checks each
-                    change with your permissions before it saves with its own access. A moved channel keeps its own
-                    permissions. Permissions, new channels and deleting channels stay in Fluxer
+                    Rename categories and channels, or drag them to reorder and move between categories. Create, delete,
+                    and edit permissions in Fluxer
                 </p>
                 {error && (
                     <p className="notice error" role="alert">

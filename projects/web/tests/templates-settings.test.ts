@@ -338,7 +338,7 @@ test("Importing a template auto-matches roles and channels, filters compatible t
         }),
     )
 
-    assert.equal(ui.getByRole("status").textContent, "Loaded ID map (inverted for staging to production)")
+    assert.equal(ui.getByRole("status").textContent, "Loaded ID map (reversed)")
     assert.equal(vipSelect.value, "2002")
     assert.equal(legacySelect.value, "2004")
     assert.equal(generalSelect.value, "2104")
@@ -515,7 +515,7 @@ test("Owner confirmation checkbox gates Apply template, sends exact previewToken
 
     const status = ui.getByRole("status").textContent ?? ""
     assert.match(status, /Applied 2 settings: 1 created, 1 updated, 1 unchanged, 0 skipped, 0 blocked/)
-    assert.match(status, /Reloaded bot families: General settings, Suggestions/)
+    assert.match(status, /Updated features: General settings, Suggestions/)
 })
 
 test("Editing a role mapping, channel mapping or family filter invalidates stale preview until preview runs again", async () => {

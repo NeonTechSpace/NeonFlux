@@ -40,6 +40,6 @@ export function parseBackupCommand(args: readonly string[]): BackupCommand {
     )
         return { type, selected: rest as BackupCategory[] }
     return {
-        error: "Invalid backup command. Use !backup help privately. Keys, pasted URLs and filesystem paths are never accepted",
+        error: "Invalid backup command. Use !backup help in a DM. Attach backup files directly instead of sending keys, links or file paths",
     }
 }

@@ -2306,7 +2306,7 @@ test("a member Fluxer refuses to move, such as the server owner, is told where t
             assert.equal(notice.path, `/channels/${generatorId}/messages`)
             assert.equal(
                 (notice.body as { content: string }).content,
-                `<@${ownerId}> NeonFlux could not move you into your room <#${roomId}>. Fluxer refuses some moves, such as of the server owner or members ranked at or above the bot, or into a room where everyone uses peer-to-peer voice. Join it directly. An empty room is removed after 45 seconds`,
+                `<@${ownerId}> NeonFlux could not move you into <#${roomId}> (Fluxer blocks moving higher-ranked members or into some voice rooms). Join it directly. Empty rooms close after 45 seconds`,
             )
             assert.equal(native.created.length, 1)
         }),

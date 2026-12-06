@@ -19,8 +19,8 @@ export const SERVER_EXPORT_PART_BYTES = 4 * 1024 * 1024
 const EVIDENCE_MS = 45000
 const help = [
     "!export sends this server's NeonFlux data to you as readable JSON: settings, leveling profiles, member showcases and profiles, moderation cases with their corrections and appeals",
-    "Other bots can load it. It is separate from !backup, whose encrypted archive only restores into NeonFlux",
-    "Only the server owner can export, in a one-to-one DM with NeonFlux, because the export holds private moderation data. The server's audit log records each export",
+    "Other bots can load it. It is separate from !backup, whose encrypted backups only restore into NeonFlux",
+    "Only the server owner can export, in a direct message with NeonFlux, because the export holds private moderation data. The server's audit log records each export",
 ].join("\n")
 
 // The bytes a value adds to the file, printed with two spaces per level at the depth it sits in the file
@@ -62,7 +62,7 @@ export function handleServerExportCommand(
         if (message.guildId !== undefined) {
             if (message.guildId === config.serverId)
                 yield* context.reply({
-                    content: `Use !export in a one-to-one DM with NeonFlux${dmServerHint(config)}. Only the server owner can export the server's data`,
+                    content: `Use !export in a direct message with NeonFlux${dmServerHint(config)}. Only the server owner can export the server's data`,
                 })
             return
         }

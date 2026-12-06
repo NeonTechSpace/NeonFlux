@@ -91,9 +91,7 @@ function pick(form: ReturnType<typeof within>, channel: string) {
 
 test("Following a channel takes its ID or /channel/ link, refuses handles and offers only channels that can hold alerts", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [] })
-    assert.ok(
-        ui.getByText(/without a YouTube API key, so livestreams, premieres and Shorts arrive as ordinary new videos/),
-    )
+    assert.ok(ui.getByText(/Posts new uploads from followed channels/))
     assert.equal(
         ui.getByRole("link", { name: "YouTube's Terms of Service" }).getAttribute("href"),
         "https://www.youtube.com/t/terms",

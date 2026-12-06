@@ -501,11 +501,11 @@ export function handleSuggestionCommand(
                           (error.status === 409
                               ? "The suggestion changed while this command ran. Send the command again"
                               : error.status === 403
-                                ? `You can't do that here. Suggestions must be on, they are sent in the suggestions channel, which you must be able to see, and with rules verification set up you must have accepted the rules. Owners and Administrators see that channel with ${code(`${prefix}suggest settings`)}`
+                                ? `That action is not allowed here. Check that suggestions are on, rules verification is complete, and the command is in the suggestions channel (admins check with ${code(`${prefix}suggest settings`)})`
                                 : error.status === 404
                                   ? "That suggestion was not found. Check the number"
                                   : error.status === 429
-                                    ? "Suggestions here have reached their daily limit of 1000 staff or 10000 member commands. Try again later"
+                                    ? "Suggestions reached the daily command limit for this server. Try again later"
                                     : "The change could not be confirmed. Check the suggestion before you try again"))
                     : "NeonFlux could not check your access, the suggestion channel or the posted card, so nothing changed",
             ),

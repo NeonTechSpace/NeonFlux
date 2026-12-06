@@ -107,15 +107,12 @@ export function ServerExportSection({
         <section className="panel" aria-labelledby="export-title">
             <h2 id="export-title">Server export</h2>
             <p className="muted">
-                A readable JSON file of this server's NeonFlux data: The settings of every feature, leveling XP and
-                levels, member showcases and profiles, moderation cases with their corrections and appeals. Text the
-                owner erased stays out. Other bots can load it, and the export guide in the NeonFlux documentation
-                describes every field. It is separate from the encrypted backup, which only restores into NeonFlux
+                Download a readable JSON file of this server's settings, XP, profiles, and moderation cases. Separate
+                from encrypted backups
             </p>
             <p className="muted">
-                Only the server owner can export, because the file holds private moderation data. NeonFlux checks with
-                Fluxer that you own the server, and the audit log records each export. You can also send{" "}
-                <code>{dmCommand("!export", serverId, multi)}</code> to NeonFlux in a DM
+                Server owner only. Every export is logged in the audit log, or DM{" "}
+                <code>{dmCommand("!export", serverId, multi)}</code> to NeonFlux
             </p>
             {state.phase === "checking" && <p role="status">Checking with NeonFlux that you own this server…</p>}
             {state.phase === "reading" && <p role="status">Reading the export… {state.records} records so far</p>}

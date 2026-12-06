@@ -141,7 +141,8 @@ export const enqueue = internalMutation({
             .query("dashboardMetadataJobs")
             .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
             .take(201)
-        if (retained.length >= 200) fail(429, "Dashboard configuration capacity reached")
+        if (retained.length >= 200)
+            fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
         const createdAt = Date.now(),
             scopeKeys = configurationScopes("metadata", resolvedOperation)
         if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "metadata", scopeKeys, createdAt))
@@ -154,7 +155,7 @@ export const enqueue = internalMutation({
                 .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
                 .unique()
             if (moderation?.config.defcon === 1 && !metadataConfigurationCritical(resolvedOperation))
-                fail(403, "DEFCON restriction")
+                fail(403, "This setting cannot be changed while DEFCON 1 is active")
             const id = await ctx.db.insert("dashboardMetadataJobs", {
                 serverId: input.serverId,
                 actorId: session.userId,
@@ -222,7 +223,7 @@ export const expire = internalMutation({
         if (row && row.state === "queued" && row.expiresAt <= Date.now())
             await ctx.db.patch(id, {
                 state: "failed",
-                error: "Bot did not complete this change before its permission grant expired",
+                error: "The bot did not finish this change in time. Check that it is online and try again",
             })
     },
 })
@@ -264,7 +265,7 @@ export const execute = serviceMutation({
         if (!session) {
             await ctx.db.patch(job._id, {
                 state: "failed",
-                error: "Manage community permission grant expired or was revoked",
+                error: "Manage community permission or sign-in expired. Refresh the page and try again",
             })
             return { job: publicDashboardMetadataJob((await ctx.db.get(job._id))!), settings: null }
         }
@@ -326,7 +327,9 @@ export const failJob = serviceMutation({
         if (job.state === "queued")
             await ctx.db.patch(job._id, {
                 state: "failed",
-                error: input.reason ?? "Fresh manager or logging destination permissions could not be verified",
+                error:
+                    input.reason ??
+                    "NeonFlux could not check manager permissions or the log channel right now. Try again shortly",
             })
         return null
     },

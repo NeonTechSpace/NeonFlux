@@ -65,7 +65,7 @@ export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind
                     <ConfigForm<"responses">
                         {...common}
                         title={kind === "custom" ? "Custom commands" : "Autoresponders"}
-                        description="Configure stored replies, restrictions and cooldowns here. Existing chat commands remain available"
+                        description="Set up saved replies, limits, and cooldowns. Built-in chat commands stay available"
                         snapshot={{
                             revision,
                             values: {
@@ -111,7 +111,7 @@ export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind
                                         <ConfigForm<"responses">
                                             {...card}
                                             title={`Response: ${definition.name}`}
-                                            description="Save the full definition atomically, including the reply, restrictions and trigger"
+                                            description="Edit the reply, trigger, and channel or role limits"
                                             snapshot={{ revision, values: values(definition) }}
                                             operation={(draft) => saveOperation(draft, kind, "definition-update")}
                                             fields={(draft, edit, disabled) => (
@@ -128,7 +128,7 @@ export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind
                                         <ConfigForm<"responses">
                                             {...card}
                                             title={`Delete response: ${definition.name}`}
-                                            description="Remove this stored definition from future evaluation"
+                                            description="Delete this response"
                                             submitUnchanged
                                             snapshot={{
                                                 revision,
@@ -149,7 +149,7 @@ export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind
                     <ConfigForm<"responses">
                         {...common}
                         title={kind === "custom" ? "Create custom command" : "Create autoresponder"}
-                        description="Choose a name and compose the supported text or basic embed reply"
+                        description="Choose a name and write a text or embed reply"
                         snapshot={{ revision, values: values() }}
                         submitLabel="Create response"
                         operation={(draft) => saveOperation(draft, kind, "definition-create")}

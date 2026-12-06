@@ -20,7 +20,7 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
             <ConfigForm<"publishing">
                 {...common}
                 title="Publishing"
-                description="Publishing controls messages and template consumers such as greetings, events and schedules"
+                description="Turn on scheduled messages, greetings, and event posts"
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({ type: "settings", patch: { enabled: Boolean(values.enabled) } })}
                 fields={(values, edit, disabled) => (
@@ -52,7 +52,7 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                             <ConfigForm<"publishing">
                                 {...card}
                                 title={`${draft.kind === "draft" ? "Draft" : "Template"}: ${draft.name}`}
-                                description="Edit all text and embed properties using the shared message builder. Saving creates a new version"
+                                description="Edit text and embeds below. Saving creates a new version"
                                 snapshot={{ revision, values: { content: JSON.stringify(draft.content) } }}
                                 operation={(values) => ({
                                     type: "draft-set",
@@ -108,10 +108,10 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                             <ConfigForm<"publishing">
                                 {...card}
                                 title={`Delete ${draft.kind}: ${draft.name}`}
-                                description="Delete this saved definition. Existing copied template consumers retain their own snapshots"
+                                description="Delete this draft or template. Schedules and events using it keep their copy"
                                 submitUnchanged
                                 snapshot={{ revision, values: {}, context: draft.revision }}
-                                submitLabel="Delete saved definition"
+                                submitLabel="Delete"
                                 operation={() => ({
                                     type: "draft-delete",
                                     kind: draft.kind,
@@ -127,9 +127,9 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
             <ConfigForm<"publishing">
                 {...common}
                 title="Create draft or template"
-                description="Create a named message definition for publishing or another configured module"
+                description="Create a reusable draft or template message"
                 snapshot={{ revision, values: { name: "", kind: "draft", content: JSON.stringify({ content: "" }) } }}
-                submitLabel="Create saved definition"
+                submitLabel="Create"
                 operation={(values) => ({
                     type: "draft-create",
                     kind: values.kind as PublishingKind,
@@ -139,7 +139,7 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                 fields={(values, edit, disabled) => (
                     <>
                         <label>
-                            Saved definition name
+                            Name
                             <input
                                 required
                                 maxLength={32}
@@ -149,7 +149,7 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                             />
                         </label>
                         <ChoiceField
-                            label="Saved definition kind"
+                            label="Type"
                             value={String(values.kind)}
                             onChange={(value) => edit("kind", value)}
                             disabled={disabled}
@@ -167,8 +167,8 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                 <section className="panel" aria-labelledby="published-posts-title">
                     <h2 id="published-posts-title">Published posts</h2>
                     <p className="muted">
-                        Edit standalone published posts from a saved draft or template, resolve unconfirmed outcomes or
-                        forget settled posts. Posts owned by another feature are managed from that feature
+                        Edit standalone published posts, confirm uncertain posts, or clear finished ones. Posts owned by
+                        another feature are managed there
                     </p>
                     <div className="role-section">
                         {(data.posts ?? []).map((post) => {

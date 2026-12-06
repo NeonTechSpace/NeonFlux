@@ -21,7 +21,7 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                 connected={props.connected}
                 jobs={jobs}
                 title="Showcases"
-                description="Members post a title, text and up to three links on this website, and NeonFlux posts each one as an embed in the showcase channel, or as its own post in a forum or media channel. The server's automod word, domain, invite and deceptive link rules check every post and edit. The chat command !showcase changes the same settings"
+                description="Members can post showcases with up to 3 links to the showcase channel. Automod word and link rules check every post"
                 snapshot={{
                     revision,
                     values: {
@@ -107,7 +107,7 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
                 connected={props.connected}
                 jobs={jobs}
                 title="Profiles"
-                description="Members write a short bio, add up to three links and pick an accent color on this website. !profile shows a member's profile as an embed, and the server's automod word, domain, invite and deceptive link rules check it. The chat command !profile changes the same settings"
+                description="Members can set a bio, up to 3 links, and an accent color to display with !profile. Automod word and link rules apply"
                 snapshot={{
                     revision,
                     values: {

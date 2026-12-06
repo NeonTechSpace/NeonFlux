@@ -271,7 +271,7 @@ export const tick = internalAction({
 const failureText = (result: ReadResult) => {
     const service = feedProviderNames[result.provider]
     if (result.kind === "shape-change")
-        return `${service} changed the form of its answers, so NeonFlux cannot read this account`
+        return `${service} changed its format, so NeonFlux cannot read this account right now`
     if (result.provider === "x" && (result.status === 401 || result.status === 403))
         return "X turned down this NeonFlux's key"
     return result.status === 429 ? `${service} asks NeonFlux to wait` : `${service} could not be read`

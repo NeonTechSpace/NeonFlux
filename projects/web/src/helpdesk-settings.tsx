@@ -67,10 +67,8 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
             <section className="panel">
                 <h2>Help desk</h2>
                 <p className="muted">
-                    NeonFlux greets new posts in the chosen forums, closes a post with its solved tag when its author or
-                    staff send !solved and reminds an author once when nobody replied. Staff post saved answers with
-                    !answer and open a ticket for a post's author with !escalate. The chat command !helpdesk changes the
-                    same settings
+                    Greets new forum posts, closes solved ones with !solved, and reminds unanswered authors. Use !answer
+                    for saved replies and !escalate to open a ticket
                 </p>
             </section>
             {settings.forumIds.map((id) => (

@@ -172,7 +172,7 @@ export const enqueue = internalMutation({
                 op.patch.exclusive === undefined &&
                 panel.published?.revision === panel.revision
             )
-                fail(409, "Panel is already posted at this revision. Change its roles or mode first")
+                fail(409, "This panel is already posted with these settings. Change its roles or mode first")
             // An edit changes the posted message of a panel that changes in place
             if (
                 input.publication?.edit &&
@@ -244,7 +244,7 @@ export const expire = internalMutation({
         if (row && (row.state === "queued" || row.state === "configured") && row.expiresAt <= Date.now())
             await ctx.db.patch(id, {
                 state: "failed",
-                error: "Bot did not complete this change before its permission grant expired",
+                error: "The bot did not finish this change in time. Check that it is online and try again",
             })
     },
 })
@@ -290,7 +290,7 @@ export const execute = serviceMutation({
         if (!grant) {
             await ctx.db.patch(job._id, {
                 state: "failed",
-                error: "Manage community permission grant expired or was revoked",
+                error: "Manage community permission or sign-in expired. Refresh the page and try again",
             })
             return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result: null }
         }
@@ -347,10 +347,11 @@ export const failJob = serviceMutation({
             await ctx.db.patch(job._id, {
                 state: "failed",
                 error: job.attemptId
-                    ? "Panel publication could not be confirmed. Its exact attempt is retained without replay"
+                    ? "NeonFlux could not confirm whether the panel posted. Check the channel before trying again"
                     : job.state === "configured" && job.publication
                       ? `The panel was not published${input.reason ? `: ${input.reason}` : ""}. Publish it from the panel's own form`
-                      : (input.reason ?? "Fresh native role or channel permissions could not be verified"),
+                      : (input.reason ??
+                        "NeonFlux could not check the role or channel permissions right now. Try again shortly"),
             })
         return null
     },
@@ -380,7 +381,7 @@ async function publicationJob(ctx: MutationCtx, serverId: string, jobId: string)
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .unique()
     if (moderation?.config.defcon === 1 || publishing?.enabled === false)
-        fail(403, "Publishing disabled by current policy")
+        fail(403, "Sending messages is turned off or paused while DEFCON 1 is active")
     return { job, panel }
 }
 export async function dashboardPublishingFence(ctx: MutationCtx, attempt: Doc<"publishingAttempts">, value: unknown) {
@@ -481,8 +482,8 @@ export const complete = serviceMutation({
                 state: "failed",
                 error:
                     attempt.outcome === "uncertain"
-                        ? "Native panel delivery is uncertain and will not be replayed"
-                        : "Native panel delivery failed",
+                        ? "NeonFlux could not confirm whether the panel posted and will not send it again"
+                        : "The panel message could not be sent",
             })
             return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!) }
         }
@@ -507,7 +508,7 @@ export const complete = serviceMutation({
         if (!panel || panel.revision !== result.panel.revision || panel.withdrawing) {
             await ctx.db.patch(job._id, {
                 state: "conflict",
-                error: "Panel was delivered, but its configuration changed before binding",
+                error: "The panel message posted, but the panel settings changed before it could be linked",
             })
             return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!) }
         }

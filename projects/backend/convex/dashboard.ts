@@ -174,7 +174,7 @@ export async function verifiedDashboardIdentity(
     })
     const stored = await unsealProviderSession(ctx, session, accessToken, legacy)
     const identity = await verifyProviderUser(stored.accessToken)
-    if (identity.user.id !== stored.userId) fail(403, "Identity changed")
+    if (identity.user.id !== stored.userId) fail(403, "The signed-in Fluxer account changed. Sign in again")
     return { userId: stored.userId, sessionId: stored._id }
 }
 // The stored session and what the provider says about its user now. A user whose identity changed loses the session,
@@ -544,7 +544,7 @@ type Renewal = {
 // Every caller checked the user with Fluxer first, so a session whose read access ran out is renewed too
 export async function renewSession(ctx: MutationCtx, args: Renewal) {
     const row = await storedSession(ctx, args.sessionToken)
-    if (row.userId !== args.user.id) fail(403, "Identity changed")
+    if (row.userId !== args.user.id) fail(403, "The signed-in Fluxer account changed. Sign in again")
     const now = Date.now(),
         lease = Math.min(now + ADMISSION_MS, row.lifetimeAt),
         servers = await installedServers(ctx, args.servers)
@@ -610,7 +610,7 @@ export const rotate = action({
         const key = await sessionEncryptionKey()
         const { session: stored } = await ctx.runQuery(internal.dashboard.secretCookie, { sessionToken })
         const identity = await verifyProvider(accessToken)
-        if (identity.user.id !== stored.userId) fail(403, "Identity changed")
+        if (identity.user.id !== stored.userId) fail(403, "The signed-in Fluxer account changed. Sign in again")
         await ctx.runMutation(internal.dashboard.replaceToken, {
             sessionToken,
             userId: stored.userId,
@@ -623,7 +623,7 @@ export const replaceToken = internalMutation({
     args: { sessionToken: v.string(), userId: v.string(), accessToken: v.string() },
     handler: async (ctx, { sessionToken, userId, accessToken }) => {
         const row = await storedCookieSession(ctx, sessionToken)
-        if (row.userId !== userId) fail(403, "Identity changed")
+        if (row.userId !== userId) fail(403, "The signed-in Fluxer account changed. Sign in again")
         const existing = await ctx.db
             .query("dashboardSessionSecrets")
             .withIndex("by_session", (q) => q.eq("sessionId", row._id))
@@ -732,7 +732,7 @@ export const apply = internalMutation({
     handler: async (ctx, { identity, ...args }): Promise<DashboardSaveResult> => {
         const stored = await renewedDashboardSession(ctx, args.sessionToken, args.serverId, identity)
         if (!Number.isSafeInteger(args.expectedRevision) || args.expectedRevision < 0)
-            fail(400, "Invalid settings revision")
+            fail(400, "Settings state is out of date. Refresh the page and try again")
         const result = await writeGeneral(
             ctx,
             args.serverId,

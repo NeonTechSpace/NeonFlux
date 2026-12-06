@@ -493,7 +493,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         ["Moderation", "Every case logged, appeals built in"],
         ["Community", "Welcomes, roles, tickets, events, voice"],
         ["Privacy", "Counts-only stats, members manage data"],
-        ["Backups", "Full server snapshots sent privately"],
+        ["Backups", "Full server backups sent privately"],
     ]
     const WALL_MOMENTS = [
         "14:02  Welcome checklist sent to @Maya",

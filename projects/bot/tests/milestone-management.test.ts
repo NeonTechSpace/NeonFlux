@@ -401,7 +401,7 @@ test("delivery status pages with next and says when no next page is remembered",
                             `${member} Queued`,
                             `${member} Not confirmed yet, post #4`,
                             `${member} Posted (post #3)`,
-                            "Check a post that is not confirmed with `!milestone reconcile birthday <post>`. Forget a settled post with `!milestone forget birthday <post> confirm`",
+                            "Check a post that is not confirmed with `!milestone reconcile birthday <post>`. Forget a finished post with `!milestone forget birthday <post> confirm`",
                         ].join("\n"),
                         [{ name: "Next", value: "`!milestone status birthday next`" }],
                     ],
@@ -566,7 +566,7 @@ test("milestone replies in-channel when DM cannot be opened and wraps multi-mode
                 yield* bot.idle()
                 assert.match(
                     (syntax.body as { content: string }).content,
-                    new RegExp(`Use !milestone --server ${bot.fixtures.ids.guild} help`),
+                    new RegExp(`!milestone --server ${bot.fixtures.ids.guild} help`),
                 )
                 assert.equal(bot.failures().length, 0)
             }),

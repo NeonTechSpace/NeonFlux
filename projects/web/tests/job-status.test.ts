@@ -76,7 +76,7 @@ test("Message requests say whether anything was sent, and an uncertain send asks
             jobs: [job("a", "queued"), job("b", "uncertain"), job("c", "failed", "Missing Send messages permission")],
         }),
     )
-    const items = within(ui.getByRole("heading", { name: "Recent message requests" }).parentElement!)
+    const items = within(ui.getByRole("heading", { name: "Recent messages" }).parentElement!)
         .getAllByRole("listitem")
         .map((item) => item.textContent)
     assert.match(items[0]!, /^general: Waiting for the bot.*nothing is sent$/)

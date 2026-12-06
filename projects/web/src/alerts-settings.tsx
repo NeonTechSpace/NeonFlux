@@ -11,7 +11,7 @@ const alerts: ReadonlyArray<readonly [AlertKind, string, string]> = [
     [
         "invites",
         "Invite logs",
-        "Log each invite created or deleted with its code, flagging invites that never expire or have unlimited uses, and report staff-only invite-use attribution on member joins (automatically paused during join bursts)",
+        "Log created and deleted invites (flagging never-expiring or unlimited ones) and show staff which invite each new member used (paused during join bursts)",
     ],
     ["bots", "Unexpected bots", "Alert when a bot joins that is not marked expected below"],
     [
@@ -71,10 +71,8 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
             <section className="panel">
                 <h2>Security alerts</h2>
                 <p className="muted">
-                    Every alert starts off. Alerts go to the Security alerts group in Channel logs, so turn on logging
-                    and route that group to a staff-only channel, since invite logs show invite codes. NeonFlux acts on
-                    an alert only where its action below is on, and only while the alert is on. The chat command !alerts
-                    changes the same settings
+                    Route the Security group in Channel logs to a staff-only channel so invite codes stay private.
+                    Actions below only run when their alert is on
                 </p>
             </section>
             {alerts.map(([kind, title, description]) => {

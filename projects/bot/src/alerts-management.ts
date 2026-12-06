@@ -94,7 +94,7 @@ function revokeInvite(client: Client, serverId: string, picks: (code: string) =>
 function describe(error: unknown) {
     if (error instanceof AlertsStoreError) {
         if (error.status === 429)
-            return `A server can mark up to ${ALERT_EXPECTED_LIMIT.toLocaleString("en-US")} expected bots and as many webhooks, the most one stored list holds. Remove one first`
+            return `A server can mark up to ${ALERT_EXPECTED_LIMIT.toLocaleString("en-US")} expected bots and as many webhooks. Remove one first`
         if (error.status === 409)
             return "Alert settings changed on the website while this command ran. Check `!alerts status` and try again"
         if (error.status === 403) return managerOnly

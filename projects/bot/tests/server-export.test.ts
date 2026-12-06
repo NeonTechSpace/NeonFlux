@@ -139,7 +139,7 @@ test("!export sends the owner the server's data as one JSON file in a DM, gives 
                 yield* bot.idle()
                 assert.match(
                     (p.replies.requests()[0]!.body as { content: string }).content,
-                    /one-to-one DM with NeonFlux\. Only the server owner/,
+                    /direct message with NeonFlux\. Only the server owner/,
                 )
                 assert.equal(calls.length, 0)
 

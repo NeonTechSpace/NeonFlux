@@ -19,12 +19,8 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                 <h2>Jail</h2>
                 <p>{settings.enabled ? "On" : "Off. Members already jailed stay jailed"}</p>
                 <p className="muted">
-                    !mod jail takes a member's roles and leaves them only the jail role, which is denied every channel
-                    but the jail channel. !mod unjail gives the roles back in one edit. A role deleted meanwhile or
-                    ranked above NeonFlux stays out and is named. A member who leaves and comes back is jailed again
-                    right away. It does not hold against a member overwrite someone adds by hand, or a channel created
-                    while the bot was down, until the next start closes it. The chat command !jail changes the same
-                    settings, and jailing itself runs only in chat
+                    Run !mod jail in chat to swap a member's roles for the jail role and restrict them to the jail
+                    channel. Run !mod unjail to restore their roles
                 </p>
                 <ul>
                     <li>Role: {settings.roleId ? roleName(settings.roleId) : "None"}</li>

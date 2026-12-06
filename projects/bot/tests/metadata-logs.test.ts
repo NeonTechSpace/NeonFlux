@@ -1271,7 +1271,7 @@ test("a metadata change whose write fails gets a reply that says what to do", as
                 )
                 assert.equal(
                     yield* say("!logs metadata module on"),
-                    "Metadata log change denied by current permissions or policy",
+                    "Current permissions or server restrictions do not allow this metadata log change",
                 )
                 assert.equal(
                     yield* say("!logs metadata module on"),

@@ -14,7 +14,7 @@ export type LockdownCommand =
 export const lockdownHelp = [
     "!lockdown on [reason]: Stop posting in every text, announcement, forum, media, voice and stage channel the everyone role can see",
     "!lockdown off [reason]: Give every channel back what it had, except what changed since",
-    "!lockdown status: How many channels are locked, failed or uncertain, and names up to 10 problem channels",
+    "!lockdown status: How many channels are locked, failed or unconfirmed, and names up to 10 problem channels",
     "!lockdown exempt add|remove #channel: Leave a channel out of the next lockdown",
     "!lockdown exempt list [next]: The channels a lockdown leaves out",
     "!lockdown stages on|off: Also end live stages in stage channels a lockdown locks, disconnecting everyone in them. It starts off",

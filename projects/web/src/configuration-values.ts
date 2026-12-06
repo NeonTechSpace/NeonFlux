@@ -192,6 +192,6 @@ export function calendarValue(
         return timed
     } catch (error) {
         if (error instanceof FormInputError) throw error
-        throw new FormInputError("Choose an explicit local date, time, timezone and fold policy")
+        throw new FormInputError("Choose a valid date, time, and timezone")
     }
 }

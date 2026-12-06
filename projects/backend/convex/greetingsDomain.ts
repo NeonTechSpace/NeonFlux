@@ -79,7 +79,8 @@ export function greetingTemplate(value: unknown, destination: GreetingsRoute): P
         e?.image?.url,
         e?.thumbnail?.url,
     ])
-        if (value && /[{}]/.test(value)) fail(400, "Greeting interpolation is text only")
+        if (value && /[{}]/.test(value))
+            fail(400, "Placeholders like {user.name} can only be used in message text, not in links or image URLs")
     return result
 }
 export function renderGreeting(

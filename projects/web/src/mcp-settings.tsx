@@ -173,14 +173,13 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
             <section className="panel" aria-labelledby="mcp-title">
                 <h2 id="mcp-title">MCP access</h2>
                 <p className="muted">
-                    Connect MCP v2 (2026-07-28) AI clients directly to this server's NeonFlux dashboard over stateless
-                    Streamable HTTP. Each token stays bound to this server, records every change in the audit log and
-                    stops working immediately when revoked or expired
+                    Connect AI clients to this server's settings. Each token only works for this server, logs changes to
+                    the audit log, and stops working when revoked or expired
                 </p>
                 <p className="muted">
-                    Security-sensitive controls stay blocked over MCP regardless of token scope: Anti-nuke, bot-only
-                    staff rights, server lockdown, jail, moderation rules, security alerts, setup presets and private
-                    moderation cases still require the dashboard or chat
+                    Security controls stay blocked over MCP regardless of access level: Anti-nuke, staff rights,
+                    lockdown, jail, moderation rules, security alerts, setup presets, and private cases still require
+                    the dashboard or chat
                 </p>
 
                 <div className="field-row">
@@ -199,7 +198,7 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                             <strong>
                                 New {revealedToken.scope} token "{revealedToken.name}" created
                             </strong>{" "}
-                            Copy it now because NeonFlux stores only its hash and never displays it again
+                            Copy it now. It will not be shown again
                         </p>
                         <div className="field-row">
                             <input
@@ -257,9 +256,7 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                             onChange={(event) => setScope(event.target.value === "read-write" ? "read-write" : "read")}
                         >
                             <option value="read">Read only (overview, health checks, settings, audit log)</option>
-                            <option value="read-write">
-                                Read and configure (also edits allowed bot features through revision-checked jobs)
-                            </option>
+                            <option value="read-write">Read and edit (can change allowed bot settings)</option>
                         </select>
                         {readMessages && (
                             <span className="field-help">
@@ -414,10 +411,7 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
 
             <section className="panel" aria-labelledby="mcp-client-title">
                 <h3 id="mcp-client-title">Client setup example</h3>
-                <p className="muted">
-                    Use this configuration with MCP v2 (2026-07-28) clients that support stateless Streamable HTTP
-                    servers, replacing the placeholder with a token created above
-                </p>
+                <p className="muted">Add this to your MCP client config and replace the placeholder with your token</p>
                 <pre className="code-block">{clientConfigSnippet(endpoint, "<your-mcp-token>")}</pre>
             </section>
         </>

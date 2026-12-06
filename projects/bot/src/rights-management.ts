@@ -87,7 +87,7 @@ const said = (operation: RightsOperation) => {
         case "module":
             return operation.enabled
                 ? "Bot-only rights on. Roles act through NeonFlux only with a right you grant, within limits"
-                : "Bot-only rights off. Staff need the real Fluxer permission again, and the grants stay stored"
+                : "Bot-only rights off. Staff need the real Fluxer permission again, and saved rights stay stored"
         case "grant":
             return `${format.roleMention(operation.roleId)} now holds ${operation.rights.join(", ")}`
         case "revoke":

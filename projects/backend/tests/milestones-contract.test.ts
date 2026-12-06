@@ -1469,7 +1469,7 @@ test("actual private command handlers let a departed DM account inspect and with
             const text = JSON.stringify(replies.requests().map((request: { body: unknown }) => request.body))
             assert.match(text, /on 01-02 \(month and day\)/)
             assert.match(text, /Removed 1 of your milestone sign-ups/)
-            assert.match(text, /Past celebration posts and these DMs stay/)
+            assert.match(text, /Past posts stay/)
             assert.match(text, /400 days/)
             assert(
                 replies

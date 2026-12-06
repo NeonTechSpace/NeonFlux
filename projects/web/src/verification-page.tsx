@@ -377,16 +377,15 @@ export function VerificationChallenge({
                     </p>
                     <aside className="verification-privacy" aria-label="Verification privacy notice">
                         <p>
-                            Verification uses{" "}
+                            Protected by{" "}
                             <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noreferrer">
                                 Cloudflare Turnstile
-                            </a>{" "}
-                            to check a one-time challenge token for this server only. NeonFlux saves no raw IP address
-                            and keeps no cross-server profile
+                            </a>
+                            . NeonFlux does not save your IP or track you across servers
                         </p>
                         <p>
-                            Prefer human review? Ask server staff to run <code>!verify review</code> in the server. Send{" "}
-                            <code>!mydata</code> in a DM to NeonFlux to export or delete your member data
+                            Prefer human review? Ask staff to run <code>!verify review</code>. DM <code>!mydata</code>{" "}
+                            to NeonFlux to export or delete your data
                         </p>
                     </aside>
                     {view.turnstileSiteKey ? (
@@ -515,10 +514,7 @@ export function VerificationChallenge({
                 onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}
             >
                 <summary>Request staff assistance</summary>
-                <p>
-                    If you cannot use the visual challenge, contact the server's staff through their available support
-                    channel. Staff can review your request using their normal moderation process
-                </p>
+                <p>Cannot complete the challenge? Send server staff your code below for manual review</p>
                 {view && !solved && !final && (
                     <>
                         <p className="verification-ref-row">
@@ -529,9 +525,8 @@ export function VerificationChallenge({
                         </p>
                         <p className="verification-ref-row">
                             <span>
-                                If you ask the server's staff for help, give them this reference. The server owner or an
-                                Administrator can review it with <code>!verify review {view.challengeId}</code>. The
-                                prefix may differ if the server changed it
+                                Give them this reference, or ask an admin to run{" "}
+                                <code>!verify review {view.challengeId}</code>
                             </span>
                             <CopyButton value={`!verify review ${view.challengeId}`} label="review command" />
                         </p>

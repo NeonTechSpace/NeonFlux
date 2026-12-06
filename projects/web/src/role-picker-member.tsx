@@ -98,10 +98,7 @@ export function RolePickerMember({
         <>
             <section className="panel" aria-label={title}>
                 <h2>{title}</h2>
-                <p className="muted">
-                    Claim or drop roles from the menus below. The bot checks your current roles and permissions before
-                    each change, so a change shows as pending until it is applied
-                </p>
+                <p className="muted">Choose or remove your roles below</p>
                 {!snapshot && (
                     <p role="status" className="notice">
                         {pendingLookup ? "Checking your current roles…" : "Your current roles are not loaded yet"}

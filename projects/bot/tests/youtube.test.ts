@@ -72,7 +72,10 @@ test("Commands take a channel ID, a link that holds one or a followed channel's 
     ]) {
         const parsed = parseYoutubeCommand(["add", handle, "<#5001>"])
         assert.ok(
-            "error" in parsed && /without a YouTube API key.*Share channel and Copy channel ID/.test(parsed.error),
+            "error" in parsed &&
+                /Use the YouTube channel ID instead of an @handle or custom name.*Share channel and Copy channel ID/.test(
+                    parsed.error,
+                ),
             handle,
         )
     }
@@ -172,7 +175,7 @@ test("Managers follow channels and see their status in chat by name, while other
                     .requests()
                     .slice(1)
                     .map((request) => (request.body as { content?: string }).content)
-                assert.match(replies[0]!, /needs the channel ID/)
+                assert.match(replies[0]!, /Use the YouTube channel ID/)
                 // A channel whose name is known is named, and its ID shows only where a command needs it
                 assert.match(
                     replies[1]!,

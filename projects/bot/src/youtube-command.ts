@@ -38,7 +38,7 @@ export function youtubeChannelArgument(value: string): { youtubeChannelId: strin
     if (link?.youtubeChannelId) return { youtubeChannelId: link.youtubeChannelId }
     if (text.startsWith("@") || (link && /^\/(?:@|c\/|user\/)/.test(link.path)))
         return {
-            error: `NeonFlux needs the channel ID, because without a YouTube API key it cannot look up @handles or custom names. ${YOUTUBE_FIND_CHANNEL_ID}, then send !youtube add UC… #channel`,
+            error: `Use the YouTube channel ID instead of an @handle or custom name. ${YOUTUBE_FIND_CHANNEL_ID}, then send !youtube add UC… #channel`,
         }
     return link || /^https?:\/\//i.test(text)
         ? { error: `That is not a YouTube channel link. ${channelIdHint}` }

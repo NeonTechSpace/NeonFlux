@@ -501,7 +501,7 @@ test("a refused submission says where suggestions go and that accepting the rule
                 yield* bot.idle()
                 assert.equal(
                     (reply.body as { content: string }).content,
-                    "You can't do that here. Suggestions must be on, they are sent in the suggestions channel, which you must be able to see, and with rules verification set up you must have accepted the rules. Owners and Administrators see that channel with `!suggest settings`",
+                    "That action is not allowed here. Check that suggestions are on, rules verification is complete, and the command is in the suggestions channel (admins check with `!suggest settings`)",
                 )
             }),
         ),
@@ -772,7 +772,7 @@ test("a reached daily command limit is named", async () => {
                 yield* bot.idle()
                 assert.equal(
                     (reply.body as { content: string }).content,
-                    "Suggestions here have reached their daily limit of 1000 staff or 10000 member commands. Try again later",
+                    "Suggestions reached the daily command limit for this server. Try again later",
                 )
             }),
         ),

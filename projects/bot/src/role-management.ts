@@ -138,7 +138,7 @@ function jobsCard(jobs: readonly RolesReactionJob[], prefix: string): Card {
     }
 }
 const claimStates: Record<RolesClaim["status"], string> = {
-    idle: "Settled",
+    idle: "Up to date",
     pending: "In progress",
     uncertain: "Not confirmed yet",
 }
@@ -157,7 +157,7 @@ function requestText(result: RolesEvaluateResult, outcome?: { outcome: string; a
     return result.status === "blocked"
         ? "You can't get that role right now"
         : result.status === "ambiguous"
-          ? "That request could not be settled. Try again"
+          ? "That role request could not be completed. Try again"
           : result.status === "acknowledged"
             ? "Rules accepted"
             : result.status === "unchanged"
@@ -927,7 +927,7 @@ export function handleRoleCommand(
         if (command.type === "advanced") {
             if (command.enabled && !config.websiteUrl) {
                 yield* reply(
-                    "Set NEONFLUX_WEBSITE_URL in the Convex deployment first and restart the bot, so web verification has a website address",
+                    "Web verification is not set up on this NeonFlux yet. The bot operator needs to configure the website address",
                 )
                 return
             }
@@ -1135,7 +1135,7 @@ export function handleRoleCommand(
             // panel's fresh message takes a new revision
             if (panel.kind === "verification" && panel.published?.revision === panel.revision) {
                 yield* reply(
-                    `Panel ${panel.name} is already posted at its current revision. Change its roles or mode first`,
+                    `Panel ${panel.name} is already posted with its current settings. Change its roles or mode first`,
                 )
                 return
             }
@@ -1213,7 +1213,7 @@ export function handleRoleCommand(
         if (command.type === "verify" || command.type === "choose") {
             const member = yield* memberState
             if (command.type === "verify" && member.settings.advancedVerificationEnabled) {
-                yield* reply("Web verification is not set up on this deployment")
+                yield* reply("Web verification is not set up on this NeonFlux")
                 return
             }
             const panel =

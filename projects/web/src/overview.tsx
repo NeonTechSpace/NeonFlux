@@ -23,7 +23,7 @@ const staffCommands: Record<StaffClass, string> = {
 /** One problem from the bot as a sentence that names its fix, worded like the bot's !health reply */
 export function problemText(problem: SetupProblem) {
     if (problem.kind === "gateway")
-        return `Gateway: ${problem.state}. NeonFlux reconnects on its own. If this lasts, the bot operator should check the host's network and the bot's logs`
+        return `Connection: ${problem.state}. NeonFlux reconnects automatically. If this lasts, check the bot's network and logs`
     const permissions =
         "permissions" in problem ? list(problem.permissions.map((name) => permissionKeyTitles[name] ?? name)) : ""
     const them = "permissions" in problem && problem.permissions.length > 1 ? "them" : "it"

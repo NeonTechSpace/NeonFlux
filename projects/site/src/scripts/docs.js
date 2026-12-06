@@ -389,7 +389,7 @@ const openSearch = () => {
     input.select()
     const list = hitLinks()
     if (list.length > 0 && activeHit < 0) setActiveHit(0, false)
-    loadEngine().catch(() => (state.textContent = "Search works on the built site"))
+    loadEngine().catch(() => (state.textContent = "Search could not load right now. Reload the page and try again"))
 }
 const findKey = $("find-key")
 if (findKey && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)) {
@@ -535,6 +535,6 @@ input.addEventListener("input", () => {
     pendingEnter = false
     showResults(input.value).catch(() => {
         pendingEnter = false
-        state.textContent = "Search works on the built site"
+        state.textContent = "Search could not load right now. Reload the page and try again"
     })
 })

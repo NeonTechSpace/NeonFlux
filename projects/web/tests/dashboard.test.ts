@@ -380,7 +380,7 @@ test("Multi-server mode offers the bot invite after the servers and in the empty
     assert.equal(empty.getByRole("link", { name: "Add NeonFlux to a server" }).getAttribute("href"), invite)
     cleanup()
     const single = harness("single", [], { inviteUrl: invite }).ui
-    assert.ok(single.getByText(/own a configured NeonFlux server/))
+    assert.ok(single.getByText(/Manage community permission in a server with NeonFlux/))
     assert.ok(single.queryByRole("link") === null)
 })
 test("Coming back to the tab after opening the bot invitation reloads the server list once", () => {
@@ -1069,7 +1069,7 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
         activeSession = sessionFor("2", "Account B", "tab-tok-b")
         visibility = "visible"
         fireEvent(document, new window.Event("visibilitychange"))
-        assert.ok(ui.getByText("Verifying your sign-in and permissions…"))
+        assert.ok(ui.getByText("Checking your sign-in…"))
         assert.ok(resolvePendingSession)
         await act(async () => {
             resolvePendingSession!(Response.json(activeSession))

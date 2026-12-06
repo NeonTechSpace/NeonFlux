@@ -103,7 +103,7 @@ export const MEMBER_DATA: readonly Entry[] = [
     entry(
         "levelingAwardReceipts",
         "userId",
-        "Leveling message receipts",
+        "Messages counted for XP",
         (row) => ({ messageId: row.messageId, createdAt: row.createdAt }),
         deleteRow,
     ),
@@ -182,7 +182,7 @@ export const MEMBER_DATA: readonly Entry[] = [
     entry(
         "milestoneMembers",
         "userId",
-        "Birthday and anniversary command order",
+        "Birthday and anniversary command history",
         (row) => ({ acceptedCreatedAt: row.acceptedCreatedAt }),
         deleteRow,
     ),

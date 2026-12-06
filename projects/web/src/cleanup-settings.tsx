@@ -74,7 +74,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                 use the smallest required unit
             </p>
             <label>
-                Cleanup action owner ID
+                Responsible admin ID
                 <input
                     required
                     inputMode="numeric"
@@ -91,7 +91,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
             <ConfigForm<"cleanup">
                 {...common}
                 title="Cleanup"
-                description="Configure automatic message cleanup. Policy actions require an Owner or Administrator and current channel permissions"
+                description="Set up automatic message cleanup. Requires Owner or Admin access to the channel"
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({
                     type: "module",
@@ -113,7 +113,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
             <ConfigForm<"cleanup">
                 {...common}
                 title="Create cleanup policy"
-                description="New policies start disabled. Configure exclusions before enabling deletion"
+                description="New rules start off. Add exclusions before turning deletion on"
                 resetAfterApplied
                 snapshot={{
                     revision,
@@ -161,7 +161,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                             <ConfigForm<"cleanup">
                                 {...card}
                                 title={`Cleanup policy ${policy.channelId}`}
-                                description="Age and ownership changes apply to future cleanup work"
+                                description="Age and admin changes apply to future cleanup runs"
                                 snapshot={{ revision, values: { ...ageDraft(policy.ageMs), ownerId: policy.ownerId } }}
                                 operation={(values) => ({
                                     type: "configure",
@@ -175,7 +175,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                             <ConfigForm<"cleanup">
                                 {...card}
                                 title={`Enable cleanup ${policy.channelId}`}
-                                description="Enabling authorizes deletion of eligible old messages in the channel and its active threads. Pinned, protected and excluded messages stay protected"
+                                description="Deletes old messages in this channel and its active threads. Pinned and excluded messages stay safe"
                                 snapshot={{
                                     revision,
                                     values: { enabled: policy.enabled, confirm: false },
@@ -220,7 +220,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                             <ConfigForm<"cleanup">
                                 {...card}
                                 title={`Cleanup exclusions ${policy.channelId}`}
-                                description={`Messages by these authors and these messages are never deleted. Paste many IDs at once, apart or split by commas or lines, replace the list or remove all. Each list keeps up to ${CLEANUP_EXCLUSIONS_PER_LIST}, and the server up to ${CLEANUP_SERVER_EXCLUSIONS} across its cleanup channels`}
+                                description={`Messages by these authors and these messages are never deleted. Paste IDs separated by spaces, commas, or new lines. Up to ${CLEANUP_EXCLUSIONS_PER_LIST} per list, and ${CLEANUP_SERVER_EXCLUSIONS} across the server`}
                                 snapshot={{
                                     revision,
                                     values: {
@@ -258,7 +258,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                             <ConfigForm<"cleanup">
                                 {...card}
                                 title={`Delete inactive policy ${policy.channelId}`}
-                                description="Disable the policy first. Pending or unresolved deletion evidence prevents removal and stays retained"
+                                description="Turn off cleanup first before deleting this rule"
                                 submitUnchanged={!policy.enabled}
                                 snapshot={{ revision, values: {}, context: policy.revision }}
                                 submitLabel="Delete inactive policy"

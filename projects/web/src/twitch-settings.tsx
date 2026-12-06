@@ -79,10 +79,8 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
             <section className="panel">
                 <h2>Twitch alerts</h2>
                 <p className="muted">
-                    Twitch channels {saved.length}/{TWITCH_LIMIT}. NeonFlux posts each new live stream of a followed
-                    channel with its title, game, thumbnail and a link to Twitch. It hears about live streams through
-                    Twitch's notifications, so streams started before a channel was added are not posted. The chat
-                    command !twitch changes the same settings
+                    Twitch channels {saved.length}/{TWITCH_LIMIT}. Posts live notifications for followed channels with
+                    title, game, thumbnail, and link
                 </p>
                 {!data.configured && (
                     <p className="notice" role="status">

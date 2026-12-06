@@ -2918,7 +2918,7 @@ test("A category refuses canned replies past 256 KiB with the reason and keeps t
             assert.equal(response.status, 409)
             assert.equal(
                 (await response.json()).error,
-                "This category's canned replies would pass 256 KiB, the most one category holds. Remove a canned reply or choose a shorter template",
+                "This category's saved replies are over the 256 KB limit. Remove one or use a shorter template",
             )
             break
         }

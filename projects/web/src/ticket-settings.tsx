@@ -38,7 +38,7 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
             <ConfigForm<"tickets">
                 {...common}
                 title="Tickets"
-                description="Configure intake categories and the retention of private ticket bodies"
+                description="Set up ticket categories and how long closed ticket messages are kept"
                 snapshot={{
                     revision,
                     values: { enabled: settings.enabled, retentionDays: String(settings.retentionDays) },
@@ -94,7 +94,7 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                             <ConfigForm<"tickets">
                                 {...card}
                                 title={`Ticket category: ${category.name}`}
-                                description="Changes configure future intakes. Existing ticket audiences retain their immutable access snapshot"
+                                description="Applies to new tickets only. Open tickets keep their current access"
                                 snapshot={{ revision, values: categoryValues(category) }}
                                 operation={(values) => ({
                                     type: "category-update",
@@ -279,7 +279,7 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                             <ConfigForm<"tickets">
                                 {...card}
                                 title={`Delete ticket category: ${category.name}`}
-                                description="Remove this category from future intakes. Active ticket protections remain with their owning tickets"
+                                description="Delete this category. Open tickets stay accessible"
                                 submitUnchanged
                                 snapshot={{ revision, values: {}, context: category.revision }}
                                 submitLabel="Delete ticket category"
@@ -297,7 +297,7 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
             <ConfigForm<"tickets">
                 {...common}
                 title="Create ticket category"
-                description="Create the audience, parent category and support-role configuration. Add intake questions and canned replies after creation"
+                description="Choose visibility, parent category, and support roles. Add questions and saved replies after creating"
                 snapshot={{ revision, values: categoryValues() }}
                 submitLabel="Create ticket category"
                 operation={(values) => ({

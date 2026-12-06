@@ -365,7 +365,7 @@ export const applyDashboard = internalMutation({
     handler: async (ctx, { identity, ...input }): Promise<DashboardSaveResult> => {
         const stored = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
         if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
-            fail(400, "Invalid settings revision")
+            fail(400, "Settings state is out of date. Refresh the page and try again")
         return writeAnalyticsEnabled(
             ctx,
             input.serverId,

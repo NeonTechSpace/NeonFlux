@@ -372,7 +372,7 @@ export function MessagePreview({
     return (
         <section className="message-preview" aria-label="Message preview">
             <h3>{heading}</h3>
-            <p className="field-help">Approximate layout. Provider formatting may differ</p>
+            <p className="field-help">Approximate preview. Appearance in Fluxer may vary</p>
             {message.content && <div className="preview-text">{message.content}</div>}
             {embed && (
                 <div

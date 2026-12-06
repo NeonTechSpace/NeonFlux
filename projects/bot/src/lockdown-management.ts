@@ -80,7 +80,7 @@ export function lockdownCard(status: LockdownStatus, prefix: string): Card {
         .slice(0, LOCKDOWN_PROBLEM_LIMIT)
         .map(
             (problem) =>
-                `${format.channelMention(problem.channelId)}: ${problem.state === "uncertain" ? "Uncertain" : "Failed"}`,
+                `${format.channelMention(problem.channelId)}: ${problem.state === "uncertain" ? "Not confirmed" : "Failed"}`,
         )
     const on = row.state === "locking" || row.state === "active"
     const paused = row.pausedToggles?.map((toggle) => toggleNames[toggle]) ?? []
@@ -94,14 +94,14 @@ export function lockdownCard(status: LockdownStatus, prefix: string): Card {
             ...(busy ? [["Waiting", String(busy)] as const] : []),
             ...(c.restored ? [["Restored", String(c.restored)] as const] : []),
             ...(c.failed ? [["Failed", String(c.failed)] as const] : []),
-            ...(c.uncertain ? [["Uncertain", String(c.uncertain)] as const] : []),
+            ...(c.uncertain ? [["Not confirmed", String(c.uncertain)] as const] : []),
             ...(paused.length ? [["Paused", paused.join(", ")] as const] : []),
             ...(problems.length ? [["Problems", problems.join("\n")] as const] : []),
         ],
         note: c.failed
             ? `Fix what stopped them, then send ${code(`${prefix}lockdown ${on ? "on" : "off"}`)} again to repeat those channels`
             : c.uncertain
-              ? "NeonFlux reads each uncertain channel with this command and never repeats a write on its own"
+              ? "NeonFlux checks each unconfirmed channel with this command and never retries channel changes on its own"
               : on
                 ? `Lift it with ${code(`${prefix}lockdown off`)}`
                 : `Start one with ${code(`${prefix}lockdown on [reason]`)}`,

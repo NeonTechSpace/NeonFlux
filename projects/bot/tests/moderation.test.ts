@@ -2127,7 +2127,7 @@ test("lock and unlock grants own the thread bits too and keep unrelated overwrit
                     )
                     assert.match(
                         bodies(p).at(-1)!.content,
-                        action === "lock" ? /succeeded.*sending in threads and starting threads/ : /succeeded/,
+                        action === "lock" ? /succeeded.*reply in threads or start threads/ : /succeeded/,
                     )
                     assert.equal(bot.failures().length, 0)
                 }),
@@ -2183,7 +2183,7 @@ test("a lock owns only the thread permissions NeonFlux holds and says which stay
                 )
                 assert.match(
                     bodies(p).at(-1)!.content,
-                    /NeonFlux lacks Create public threads, Create private threads in this server, so those stay open/,
+                    /NeonFlux lacks Create public threads, Create private threads here, so those stay open/,
                 )
                 assert.equal(bot.failures().length, 0)
             }),
@@ -3221,7 +3221,7 @@ test("staff appeal decisions and text are delivered privately while guild confir
                 assert.match(shown(dm[0]!.body), /confidential appeal narrative/)
                 assert.match(
                     shown(dm[0]!.body),
-                    /Approving does not undo the sanction\. Check it with !mod show 2, then reverse it with the matching command and case 2, such as unban, untimeout, security release or mod void$/,
+                    /Approving does not undo the action\. Check it with !mod show 2, then reverse it with the matching command and case 2, such as unban, untimeout, security release or mod void$/,
                 )
                 assert.equal(guild.length, 1)
                 assert.equal((guild[0]!.body as Body).content, "Appeal #3 accepted. Details sent by DM")
@@ -3312,7 +3312,7 @@ test("staff review appeals with !appeal in a server channel or a verified DM, th
                 yield* emit(bot, "!appeal cases")
                 assert.equal(
                     sent(f.ids.channel).at(-1),
-                    "Send `!appeal` commands in a private one-to-one DM with NeonFlux",
+                    "Send `!appeal` commands in a private direct message with NeonFlux",
                 )
                 assert.equal(
                     b.calls.some((call) => call.method === "memberAppeal"),
@@ -3376,7 +3376,7 @@ test("!appeal review open lists only waiting appeals oldest first, pages with ne
                 yield* emit(bot, "!appeal review open next")
                 assert.equal(sent(p.dmId)[1]!, "Appeals waiting\nNo appeals wait for review")
                 yield* emit(bot, "!appeal reject 4 not enough")
-                assert.match(sent(p.dmId)[2]!, /A decision does not undo the sanction\. Staff reverse it separately$/)
+                assert.match(sent(p.dmId)[2]!, /A decision does not undo the action\. Staff reverse it separately$/)
                 assert.deepEqual(
                     requests.map((input) => input.operation),
                     [
@@ -4002,7 +4002,7 @@ test("cases and appeals staff without timeout permission can read their class an
                         ),
                     )
                     yield* emit(bot, staffClass === "cases" ? "!appeal review" : "!mod list")
-                    assert.match(bodies(p).at(-1)!.content, /current permissions/)
+                    assert.match(bodies(p).at(-1)!.content, /current permissions/i)
                     assert.equal(bot.failures().length, 0)
                 }),
             ),

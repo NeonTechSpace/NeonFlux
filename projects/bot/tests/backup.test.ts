@@ -652,7 +652,7 @@ test("production pipeline keeps server backup commands to a private hint and res
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!backup export xp" }))
                 yield* bot.idle()
                 assert.equal(p.replies.requests().length, 1)
-                assert.match((p.replies.requests()[0]!.body as { content: string }).content, /one-to-one DM/)
+                assert.match((p.replies.requests()[0]!.body as { content: string }).content, /direct message/)
                 assert.equal(p.open.requests().length, 0)
                 assert.equal(p.self.requests().length, 0)
                 assert.equal(bot.failures().length, 0)
@@ -707,7 +707,7 @@ test("an export larger than an archive holds names the 40 MiB limit instead of t
                 assert.equal(p.replies.requests().length, 1)
                 assert.match(
                     (p.replies.requests()[0]!.body as { content: string }).content,
-                    /^This backup is larger than an archive holds, 40 MiB in at most 10 parts\. Export fewer categories at a time$/,
+                    /^This backup is over the 40 MB limit across 10 files\. Export fewer categories at a time$/,
                 )
             }),
         ),
@@ -821,7 +821,7 @@ test("in multi mode a syntax hint carries the server selector", async () => {
                 yield* bot.ready()
                 const say = ownerDm(bot, p)
                 const hint = yield* say(`!backup --server ${server} export nope`)
-                assert.match(hint, new RegExp(`Use !backup --server ${server} help privately`))
+                assert.match(hint, new RegExp(`Use !backup --server ${server} help in a DM`))
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
@@ -884,7 +884,7 @@ test("a file that is not a backup gets its own reply instead of the general refu
                 const say = ownerDm(bot, p)
                 assert.match(
                     yield* say("!backup inspect", attachArchive(bot, p, [junk], "!backup inspect")()),
-                    /^NeonFlux cannot read that file as a backup\. Send an archive that NeonFlux made, with the current backup key$/,
+                    /^NeonFlux cannot read that file as a backup\. Send a backup that NeonFlux made with the current backup key$/,
                 )
             }),
         ),
@@ -906,7 +906,7 @@ test("inspect without exactly one attached file asks for the archive instead of 
                 const say = ownerDm(bot, p)
                 assert.match(
                     yield* say("!backup inspect"),
-                    /^Attach every part of one encrypted \.nfb archive to !backup inspect$/,
+                    /^Attach every part of one encrypted \.nfb backup to !backup inspect$/,
                 )
                 assert.equal(bot.failures().length, 0)
             }),
@@ -1221,7 +1221,7 @@ test("a preview is the plan a confirmation runs: it shows what each item will do
                     attached = attachArchive(bot, p, archive)
                 assert.equal(
                     yield* say("!backup preview"),
-                    "No restore preview yet. Attach an encrypted .nfb archive to !backup preview, or send !backup status to pick up your latest plan",
+                    "No restore preview yet. Attach an encrypted .nfb backup to !backup preview, or send !backup status to pick up your latest plan",
                 )
                 const first = (yield* say("!backup preview", attached())).split("\n")
                 // The time comes from the stored plan, never from the clock before the call
@@ -1313,7 +1313,7 @@ test("a match preview asks for deletions and the card says what will be deleted,
                 // Match needs the archive, since it makes a new plan
                 assert.equal(
                     yield* say("!backup preview match"),
-                    "Match needs the archive. Attach every part of the encrypted .nfb archive to !backup preview match",
+                    "Match needs the backup. Attach every part of the encrypted .nfb backup to !backup preview match",
                 )
                 assert.equal(previews.length, 0)
                 const lines = (yield* say("!backup preview match", attached())).split("\n")
@@ -1349,7 +1349,7 @@ test("a match preview asks for deletions and the card says what will be deleted,
                     attachedBig = attachArchive(big, q, archive)
                 assert.match(
                     yield* sayBig("!backup preview", attachedBig()),
-                    /^A restore refuses this archive as a whole/,
+                    /^This backup file is damaged or incomplete, so nothing was restored$/,
                 )
                 // A check made while a restore runs says why it is refused
                 const running = yield* createTestBot(
@@ -1389,7 +1389,7 @@ test("a match preview asks for deletions and the card says what will be deleted,
                 forgetShown(c)
                 assert.equal(
                     yield* ownerDm(full, c)("!backup preview", attachArchive(full, c, archive)()),
-                    "This server already has 10 restore plans that are not finished, the most it may have. A plan nobody confirmed is replaced by the next check, and a plan frees its place when its restore finishes or you forget it with !backup forget",
+                    "This server reached the limit of 10 open restore plans. Finish a restore or clear one with !backup forget",
                 )
                 assert.equal(bot.failures().length, 0)
             }),
@@ -1425,14 +1425,14 @@ test("confirm starts the restore plan shown last with its exact hashes in the ba
                 const say = ownerDm(bot, p),
                     attached = attachArchive(bot, p, archive)
                 const refusal =
-                    "There is no restore plan to work on here. Attach the archive to !backup preview again, or send !backup status to pick up your latest plan"
+                    "There is no restore plan to work on here. Attach the backup to !backup preview again, or send !backup status to pick up your latest plan"
                 // Before any plan is shown, nothing is confirmed
                 assert.equal(yield* say("!backup confirm"), refusal)
                 assert.equal(managed.length, 0)
                 // A browser's renamed copy is refused with the name rule
                 assert.match(
                     yield* say("!backup preview", attached("neonflux-backup-archive (1).nfb")),
-                    /^NeonFlux cannot use the attached file\. Check its name, size and type\. .+ rename a copy such as neonflux-backup-0123abcd-1of2 \(1\)\.nfb first$/,
+                    /^NeonFlux cannot use the attached file\. Check its name, size and type\. .+ original filename \(remove browser suffixes such as \(1\)\)$/,
                 )
                 // Each preview replaces the plan nobody confirmed, so the first plan is gone after the second
                 assert.match(yield* say("!backup preview", attached()), /^Restore preview\n/)
@@ -1502,14 +1502,14 @@ test("confirm starts the restore plan shown last with its exact hashes in the ba
                 plans.set("synthetic-plan-3", { ...plans.get("synthetic-plan-3")!, expiresAt: Date.now() - 1000 })
                 assert.match(
                     yield* say("!backup confirm"),
-                    /^This restore plan expired <t:\d+:R>\. Attach the archive to !backup preview again to make a new one$/,
+                    /^This restore plan expired <t:\d+:R>\. Attach the backup to !backup preview again to make a new one$/,
                 )
                 assert.equal(managed.length, 1)
                 // A plan that is gone says so
                 plans.delete("synthetic-plan-3")
                 assert.equal(
                     yield* say("!backup confirm"),
-                    "That preview was replaced. Send !backup status to pick up the newest plan, or attach the archive to !backup preview again",
+                    "That preview was replaced. Send !backup status to pick up the newest plan, or attach the backup to !backup preview again",
                 )
                 assert.equal(yield* say("!backup confirm"), refusal)
                 assert.equal(bot.failures().length, 0)
@@ -1580,7 +1580,10 @@ test("production private disabled backup commands check actual Owner before reve
                 yield* p.replies.next()
                 yield* bot.idle()
                 assert.equal(p.replies.requests().length, 1)
-                assert.match((p.replies.requests()[0]!.body as { content: string }).content, /no NEONFLUX_BACKUP_KEY/)
+                assert.equal(
+                    (p.replies.requests()[0]!.body as { content: string }).content,
+                    "Backups are not set up on this NeonFlux yet. The bot operator needs to configure a backup key",
+                )
                 assert.equal(bot.failures().length, 0)
                 p.guildRoute.remove()
                 bot.rest.respond(`GET /guilds/${f.ids.guild}`, {

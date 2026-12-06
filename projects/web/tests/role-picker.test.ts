@@ -473,7 +473,7 @@ test("Access lists take pasted member IDs at once, are replaced or cleared whole
     const ui = render(settings(7, ["500"], ["600"]))
     const access = within(ui.getByRole("region", { name: "Who may use the role picker" }))
     const box = (label: string) =>
-        access.getByLabelText(`Add several ${label}, apart or split by commas or lines`) as HTMLTextAreaElement
+        access.getByLabelText(`Add several ${label}, separated by spaces, commas, or new lines`) as HTMLTextAreaElement
     const listed = (label: string) =>
         access.queryAllByLabelText(new RegExp(`^${label} \\d+$`)).map((input) => (input as HTMLInputElement).value)
     const click = (name: string, index = 0) =>

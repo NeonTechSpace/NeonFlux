@@ -114,7 +114,7 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
                     )
                     .join("\n"),
                 fields: next === undefined ? [] : [["Next", code("!mydata next")]],
-                note: `${code("!mydata <number>")} shows one server and how to delete there. ${code("!mydata export")} sends a copy${list.complete ? "" : ". Counts stop at 50 rows of a kind, so they can be low and a server can be missing. The export searches every server"}`,
+                note: `${code("!mydata <number>")} shows one server and how to delete there. ${code("!mydata export")} sends a copy${list.complete ? "" : ". Counts stop at 50 items per feature, so totals can be low and some servers may be missing. Exporting checks every server"}`,
                 footer: SECURITY_NOTE,
             })
             rememberPosition(numbersKey, {
@@ -173,7 +173,7 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
                 ...(searched
                     ? []
                     : [
-                          `The search for servers that hold your data stopped after ${SERVER_CALLS} rounds, so servers it did not reach are missing. Export such a server with ${code("!mydata export <server ID>")}`,
+                          `The full server search reached its limit, so some servers may be missing. Export a missing server directly with ${code("!mydata export <server ID>")}`,
                       ]),
             ]
             const file = JSON.stringify(

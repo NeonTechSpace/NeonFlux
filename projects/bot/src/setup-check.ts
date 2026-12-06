@@ -101,7 +101,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Rules verification",
         permissions: Permissions.ManageRoles | Permissions.AddReactions,
         on: "Turn it on with `!verify module on`",
-        setup: "Set it up with `!verify configure @role <emoji>`, then `!verify publish #channel <draft>` and `!verify module on`, and `!roles enable rules` if the panel was turned off. Until members can accept the rules, a configured rules panel holds back role grants",
+        setup: "Run `!verify configure @role <emoji>`, `!verify publish #channel <draft>`, then `!verify module on`. Automatic roles wait until members accept the rules",
     },
     rolepicker: {
         name: "Role picker",
@@ -220,7 +220,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
     antinuke: {
         name: "Anti-nuke",
         permissions: Permissions.ViewAuditLog | Permissions.ManageRoles | Permissions.KickMembers,
-        on: "Turn it on with `!antinuke module on`, which starts in dry-run. It needs View activity log to see what accounts do",
+        on: "Turn it on with `!antinuke module on`, which starts in test mode. It needs View activity log to see what accounts do",
         setup: "Choose where its alerts go with `!logs channel #channel`, or turn on metadata logs and send the security category to a staff channel with `!logs metadata route security`",
     },
     // Alerts need permissions only in their channels, which NeonFlux checks before each alert
@@ -640,16 +640,16 @@ export function handleHealthCommand(
                         (view === "permissions"
                             ? status
                                 ? "NeonFlux has the permissions and role position the features that are on need"
-                                : "NeonFlux has the permissions needed to reply. Feature permissions and role position can't be checked without the data service"
+                                : "NeonFlux has the permissions needed to reply. Feature permissions and role position can't be checked without storage"
                             : status
                               ? "No safety warnings"
-                              : "Safety can't be checked while NeonFlux can't reach its data service"),
+                              : "Safety can't be checked while NeonFlux can't reach its storage"),
                     prefix,
                 ),
                 fields: page < pages ? [["Next", code(`${prefix}health ${view} next`)]] : [],
                 ...(view === "permissions" && fix
                     ? {
-                          note: `${fix[0]!.toUpperCase()}${fix.slice(1)}${status ? "" : ". Feature permissions and role position can't be checked without the data service"}`,
+                          note: `${fix[0]!.toUpperCase()}${fix.slice(1)}${status ? "" : ". Feature permissions and role position can't be checked without storage"}`,
                       }
                     : {}),
             })
@@ -658,8 +658,8 @@ export function handleHealthCommand(
         const gateway = context.client.diagnostics().state
         const connection = !status
             ? store
-                ? "NeonFlux can't reach its data service. Tell the bot operator"
-                : "NeonFlux has no data service yet, so features that store data are unavailable. Tell the bot operator"
+                ? "NeonFlux can't reach its storage right now. Tell the bot operator"
+                : "Storage is not set up on this NeonFlux yet, so features that save settings are unavailable. Tell the bot operator"
             : gateway !== "Connected"
               ? `NeonFlux's connection to Fluxer is ${gateway.toLowerCase()}. It reconnects on its own`
               : "OK"
@@ -685,14 +685,14 @@ export function handleHealthCommand(
                     "Permissions",
                     !status
                         ? permissions
-                            ? `${permissions}. Feature permissions not checked without the data service`
-                            : "Replies OK. Feature permissions not checked without the data service"
+                            ? `${permissions}. Feature permissions not checked without storage`
+                            : "Replies OK. Feature permissions not checked without storage"
                         : permissions || "OK",
                 ],
                 [
                     "Safety",
                     !status
-                        ? "Not checked without the data service"
+                        ? "Not checked without storage"
                         : safety.length
                           ? plural(safety.length, "warning")
                           : "No warnings",

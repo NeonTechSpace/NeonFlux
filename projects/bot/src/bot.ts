@@ -2694,7 +2694,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                 if (!verification) {
                                                     yield* reply({
                                                         content: withPrefix(
-                                                            "Web verification is not set up on this deployment",
+                                                            "Web verification is not set up on this NeonFlux",
                                                             invocationPrefix!,
                                                         ),
                                                     })

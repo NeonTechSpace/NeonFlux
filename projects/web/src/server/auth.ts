@@ -43,6 +43,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 class ClientMismatch extends Error {}
+class LoggedAuthError extends Error {}
 
 const isHttpsOrigin = (origin: string) => origin.startsWith("https:")
 export function sessionCookieName(origin: string): string {
@@ -131,12 +132,15 @@ async function sessionHash(sessionToken: string): Promise<string> {
     return bytesToHex(await sha256Bytes(sessionToken))
 }
 
-const derivedKeys = new Map<string, Promise<CryptoKey>>()
-function deriveAesGcmKey(secret: string, info: string): Promise<CryptoKey> {
+const derivedKeys = new Map<string, CryptoKey | Promise<CryptoKey>>()
+async function deriveAesGcmKey(secret: string, info: string): Promise<CryptoKey> {
     const cacheKey = `${info}\0${secret}`
     const cached = derivedKeys.get(cacheKey)
-    if (cached) return cached
-    const derived = (async () => {
+    if (cached) {
+        if (!(cached instanceof Promise)) return cached
+        if (!isWorkersRuntime()) return cached
+    }
+    const derive = async () => {
         const keyMaterial = await globalThis.crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, [
             "deriveKey",
         ])
@@ -147,13 +151,31 @@ function deriveAesGcmKey(secret: string, info: string): Promise<CryptoKey> {
             false,
             ["encrypt", "decrypt"],
         )
-    })()
-    if (derivedKeys.size >= MAX_DERIVED_KEYS) {
-        const oldest = derivedKeys.keys().next().value
-        if (oldest !== undefined) derivedKeys.delete(oldest)
     }
-    derivedKeys.set(cacheKey, derived)
-    return derived
+    const cacheSet = (value: CryptoKey | Promise<CryptoKey>) => {
+        if (!derivedKeys.has(cacheKey) && derivedKeys.size >= MAX_DERIVED_KEYS) {
+            const oldest = derivedKeys.keys().next().value
+            if (oldest !== undefined) derivedKeys.delete(oldest)
+        }
+        derivedKeys.set(cacheKey, value)
+    }
+    if (isWorkersRuntime()) {
+        const key = await derive()
+        cacheSet(key)
+        return key
+    }
+    const pending = derive().then(
+        (key) => {
+            if (derivedKeys.get(cacheKey) === pending) derivedKeys.set(cacheKey, key)
+            return key
+        },
+        (error: unknown) => {
+            if (derivedKeys.get(cacheKey) === pending) derivedKeys.delete(cacheKey)
+            throw error
+        },
+    )
+    cacheSet(pending)
+    return pending
 }
 async function sealJson(payload: unknown, secret: string, info: string): Promise<string> {
     const key = await deriveAesGcmKey(secret, info)
@@ -329,6 +351,19 @@ function validatedFluxerApi(raw: string): string | undefined {
     return undefined
 }
 
+/** Sends a fetch request without following redirects, compatible with Cloudflare Workers where redirect: "error" requires a compatibility flag */
+async function fetchNoRedirect(
+    fetcher: typeof fetch,
+    input: string | URL | Request,
+    init: Omit<RequestInit, "redirect"> = {},
+): Promise<Response> {
+    const response = await fetcher(input, { ...init, redirect: "manual" })
+    if (response.status >= 300 && response.status < 400) {
+        throw new TypeError(`Unexpected redirect response (${response.status})`)
+    }
+    return response
+}
+
 async function fetchProviderDiscovery(fetcher: typeof fetch): Promise<string> {
     let response = await fetcher(HOSTED_DISCOVERY_URL, {
         signal: AbortSignal.timeout(5000),
@@ -337,7 +372,7 @@ async function fetchProviderDiscovery(fetcher: typeof fetch): Promise<string> {
     if ([301, 302, 307, 308].includes(response.status)) {
         const location = new URL(response.headers.get("location") ?? "", HOSTED_DISCOVERY_URL).href
         if (!ALLOWED_DISCOVERY_REDIRECTS.has(location)) throw new Error("Provider discovery unavailable")
-        response = await fetcher(location, { signal: AbortSignal.timeout(5000), redirect: "error" })
+        response = await fetchNoRedirect(fetcher, location, { signal: AbortSignal.timeout(5000) })
     }
     if (!response.ok) throw new Error("Provider discovery unavailable")
     const body = (await response.json()) as { endpoints?: { api_public?: string } }
@@ -393,7 +428,7 @@ export function createDefaultAuthRateLimiters(): AuthRateLimiters {
 }
 
 export function createAuthHandlers(deps: AuthDependencies) {
-    const { config } = deps
+    const { config, fetch: fetcher } = deps
     const limiters = deps.rateLimiters ?? createDefaultAuthRateLimiters()
     const baseHeaders = apiSecurityHeaders(config.origin)
     const json = (data: unknown, status = 200, extra: HeadersInit = {}) => {
@@ -430,16 +465,15 @@ export function createAuthHandlers(deps: AuthDependencies) {
     async function renewAccess(sessionToken: string, state: RefreshState): Promise<RefreshOutcome> {
         let api: string
         try {
-            api = await discoverProvider(deps.fetch, deps.now)
+            api = await discoverProvider(fetcher, deps.now)
         } catch {
             // Nothing was sent yet, so the refresh token is unspent and a later call tries again
             return { keep: true }
         }
         let data: { access_token?: unknown; token_type?: unknown; refresh_token?: unknown; expires_in?: unknown }
         try {
-            const response = await deps.fetch(`${api}/v1/oauth2/token`, {
+            const response = await fetchNoRedirect(fetcher, `${api}/v1/oauth2/token`, {
                 method: "POST",
-                redirect: "error",
                 signal: AbortSignal.timeout(10000),
                 headers: { "Content-Type": "application/x-www-form-urlencoded" },
                 body: new URLSearchParams({
@@ -487,11 +521,10 @@ export function createAuthHandlers(deps: AuthDependencies) {
     // failure leaves only a token no one holds
     async function revoke(refreshToken: string): Promise<void> {
         try {
-            const api = await discoverProvider(deps.fetch, deps.now)
+            const api = await discoverProvider(fetcher, deps.now)
             const credentials = bytesToBase64(encoder.encode(`${config.clientId}:${config.clientSecret}`))
-            await deps.fetch(`${api}/v1/oauth2/token/revoke`, {
+            await fetchNoRedirect(fetcher, `${api}/v1/oauth2/token/revoke`, {
                 method: "POST",
-                redirect: "error",
                 signal: AbortSignal.timeout(5000),
                 headers: {
                     Authorization: `Basic ${credentials}`,
@@ -564,11 +597,14 @@ export function createAuthHandlers(deps: AuthDependencies) {
                 code_challenge_method: "S256",
             })
             try {
-                const api = await discoverProvider(deps.fetch, deps.now)
+                const api = await discoverProvider(fetcher, deps.now)
                 return redirect(authorizeUrl(api, query), [
                     cookie(config, handshakeCookieName(config.origin), sealed, 600),
                 ])
-            } catch {
+            } catch (error) {
+                console.error("OAuth sign-in discovery failed", {
+                    errorName: error instanceof Error ? error.name : typeof error,
+                })
                 return redirect(withAuthError(returnTo, "unavailable"), [])
             }
         },
@@ -577,28 +613,47 @@ export function createAuthHandlers(deps: AuthDependencies) {
             if (limited) return limited
             const handshakeName = handshakeCookieName(config.origin)
             const clear = cookie(config, handshakeName, "", 0)
-            const handshake = await openHandshakeCookie(cookieValue(request, handshakeName), config)
+            const rawHandshake = cookieValue(request, handshakeName)
+            const handshake = await openHandshakeCookie(rawHandshake, config)
             const params = new URL(request.url).searchParams
             const returnedState = params.get("state")
-            if (
-                !sameHost(request, config.origin) ||
-                !handshake ||
-                typeof handshake.issuedAt !== "number" ||
-                deps.now() < handshake.issuedAt ||
-                deps.now() - handshake.issuedAt > maxHandshakeAge ||
-                returnedState === null ||
-                !constantTimeEqualString(returnedState, handshake.state)
-            ) {
+            const nowAtCallback = deps.now()
+            const stateFailure = !sameHost(request, config.origin)
+                ? "host_mismatch"
+                : !rawHandshake
+                  ? "missing_cookie"
+                  : !handshake || typeof handshake.issuedAt !== "number"
+                    ? "invalid_cookie"
+                    : handshake.issuedAt - nowAtCallback > 5000
+                      ? "clock_skew"
+                      : nowAtCallback - handshake.issuedAt > maxHandshakeAge
+                        ? "expired"
+                        : returnedState === null
+                          ? "missing_state"
+                          : !constantTimeEqualString(returnedState, handshake.state)
+                            ? "state_mismatch"
+                            : undefined
+            if (stateFailure || !handshake) {
+                console.error("OAuth callback state check failed", { reason: stateFailure ?? "invalid_cookie" })
                 return redirect("/?authError=state", [clear])
             }
             const code = params.get("code")
-            if (params.has("error") || !code || code.length > 256)
+            const providerError = params.get("error")
+            if (params.has("error") || !code || code.length > 256) {
+                console.error("OAuth callback denied", {
+                    reason: params.has("error") ? "provider_error" : !code ? "missing_code" : "code_too_long",
+                    ...(providerError
+                        ? { providerError: providerError.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 64) }
+                        : {}),
+                })
                 return redirect(withAuthError(handshake.returnTo, "denied"), [clear])
+            }
+            let stage = "discovery"
             try {
-                const api = await discoverProvider(deps.fetch, deps.now)
-                const response = await deps.fetch(`${api}/v1/oauth2/token`, {
+                const api = await discoverProvider(fetcher, deps.now)
+                stage = "token_exchange"
+                const response = await fetchNoRedirect(fetcher, `${api}/v1/oauth2/token`, {
                     method: "POST",
-                    redirect: "error",
                     signal: AbortSignal.timeout(10000),
                     headers: { "Content-Type": "application/x-www-form-urlencoded" },
                     body: new URLSearchParams({
@@ -610,18 +665,31 @@ export function createAuthHandlers(deps: AuthDependencies) {
                         code_verifier: handshake.verifier,
                     }),
                 })
-                if (
-                    response.status === 401 ||
-                    (response.status === 400 &&
-                        (
-                            (await response
-                                .clone()
-                                .json()
-                                .catch(() => ({}))) as { error?: unknown }
-                        ).error === "invalid_client")
-                )
-                    throw new ClientMismatch()
-                if (!response.ok) throw new Error("Sign-in unavailable")
+                if (!response.ok) {
+                    const errorBody = (await response
+                        .clone()
+                        .json()
+                        .catch(() => ({}))) as { error?: unknown; code?: unknown }
+                    const oauthError =
+                        typeof errorBody.error === "string"
+                            ? errorBody.error.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 64)
+                            : undefined
+                    const apiCode =
+                        typeof errorBody.code === "string" || typeof errorBody.code === "number"
+                            ? String(errorBody.code)
+                                  .replace(/[^a-zA-Z0-9_.-]/g, "")
+                                  .slice(0, 64)
+                            : undefined
+                    if (response.status === 401 || (response.status === 400 && oauthError === "invalid_client"))
+                        throw new ClientMismatch()
+                    console.error("OAuth token exchange rejected", {
+                        status: response.status,
+                        ...(oauthError ? { oauthError } : {}),
+                        ...(apiCode ? { apiCode } : {}),
+                    })
+                    throw new LoggedAuthError("Sign-in unavailable")
+                }
+                stage = "token_parse"
                 const data = (await response.json()) as {
                     access_token?: unknown
                     token_type?: unknown
@@ -634,11 +702,23 @@ export function createAuthHandlers(deps: AuthDependencies) {
                     typeof data.token_type !== "string" ||
                     data.token_type.toLowerCase() !== "bearer" ||
                     typeof data.scope !== "string"
-                )
-                    throw new Error("Sign-in unavailable")
+                ) {
+                    console.error("OAuth token response had unexpected shape", {
+                        hasAccessToken: typeof data.access_token === "string",
+                        tokenType:
+                            typeof data.token_type === "string" ? data.token_type.slice(0, 32) : typeof data.token_type,
+                        scopeType: typeof data.scope,
+                    })
+                    throw new LoggedAuthError("Sign-in unavailable")
+                }
                 const scopes = data.scope.split(/\s+/)
-                if (!["identify", "guilds"].every((scope) => scopes.includes(scope)))
-                    throw new Error("Sign-in unavailable")
+                if (!["identify", "guilds"].every((scope) => scopes.includes(scope))) {
+                    console.error("OAuth token response missing required scopes", {
+                        grantedScopes: scopes.filter((scope) => /^[a-z0-9_.-]{1,32}$/i.test(scope)).slice(0, 10),
+                    })
+                    throw new LoggedAuthError("Sign-in unavailable")
+                }
+                stage = "admit"
                 const session = await deps.admit(data.access_token),
                     now = deps.now()
                 // Without a refresh token the session ends when the access token stops working
@@ -667,6 +747,21 @@ export function createAuthHandlers(deps: AuthDependencies) {
                         "Fluxer refused the sign-in for this application. Set FLUXER_CLIENT_SECRET to the secret of the Convex deployment's FLUXER_CLIENT_ID application",
                     )
                     return redirect(withAuthError(handshake.returnTo, "configuration"), [clear])
+                }
+                if (!(error instanceof LoggedAuthError)) {
+                    if (error instanceof ConvexError) {
+                        const data = error.data as { status?: unknown; code?: unknown } | null
+                        console.error("OAuth sign-in admit rejected", {
+                            stage,
+                            ...(typeof data?.status === "number" ? { status: data.status } : {}),
+                            ...(typeof data?.code === "string" ? { code: data.code.slice(0, 64) } : {}),
+                        })
+                    } else {
+                        console.error("OAuth callback failed", {
+                            stage,
+                            errorName: error instanceof Error ? error.name : typeof error,
+                        })
+                    }
                 }
                 return redirect(withAuthError(handshake.returnTo, "unavailable"), [clear])
             }

@@ -176,7 +176,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
             <ConfigForm<"leveling">
                 {...common}
                 title="Level reward roles"
-                description="Configure safe roles earned at distinct levels. Mapping changes may withdraw obsolete roles owned by the bot"
+                description="Give roles at set levels. Removing a reward may remove that role from members"
                 snapshot={{ revision, values: { mappings: JSON.stringify(settings.mappings) } }}
                 operation={(values) => {
                     const rows = JSON.parse(String(values.mappings)) as Array<{
@@ -378,7 +378,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
             <ConfigForm<"leveling">
                 {...common}
                 title="Reset server XP"
-                description="Clear all member XP scores across the server and start a new score epoch. Needs Owner or Administrator"
+                description="Reset all member XP in this server to zero (Owner or Admin only)"
                 submitLabel="Reset server XP"
                 resetAfterApplied
                 snapshot={{ revision, values: { reason: "", confirmText: "" } }}
@@ -514,7 +514,7 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
             <ConfigForm<"milestones">
                 {...common}
                 title="Milestones"
-                description="Birthday and join-anniversary routes require member consent and enabled publishing"
+                description="Birthday and join-anniversary announcements require member opt-in and publishing enabled"
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({
                     type: "settings",
@@ -610,14 +610,14 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                                             />
                                         </label>
                                         <ChoiceField
-                                            label={`${title} repeated local time`}
+                                            label={`${title} if clocks turn back (DST)`}
                                             value={String(values.fold)}
                                             onChange={(value) => edit("fold", value)}
                                             disabled={disabled}
                                             options={[
-                                                { value: "reject", label: "Reject ambiguous time" },
-                                                { value: "earlier", label: "Earlier offset" },
-                                                { value: "later", label: "Later offset" },
+                                                { value: "reject", label: "Ask for a different time" },
+                                                { value: "earlier", label: "First time" },
+                                                { value: "later", label: "Second time" },
                                             ]}
                                         />
                                         <TemplatePicker
@@ -629,8 +629,8 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                                             disabled={disabled}
                                         />
                                         <p className="field-help">
-                                            Use a current Owner or Administrator with destination access. Template
-                                            placeholders: {"{user}, {server}"}
+                                            Requires Owner or Admin access to the channel. Template placeholders:{" "}
+                                            {"{user}, {server}"}
                                             {kind === "anniversary" && ", {years}"}
                                         </p>
                                     </>
@@ -641,7 +641,7 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                                     <ConfigForm<"milestones">
                                         {...card}
                                         title={`${title} enabled`}
-                                        description="Enabling starts future delivery eligibility at the new activation time"
+                                        description="Sends announcements for upcoming dates after you turn this on"
                                         snapshot={{ revision, values: { enabled: route.enabled } }}
                                         operation={(values) => ({
                                             type: values.enabled ? "enable" : "disable",
@@ -663,7 +663,7 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                                     <ConfigForm<"milestones">
                                         {...card}
                                         title={`Clear ${title.toLowerCase()} route`}
-                                        description="Remove the configured route. Existing retained delivery outcomes stay with their owning lifecycle"
+                                        description="Remove this announcement route"
                                         submitUnchanged
                                         snapshot={{ revision, values: {}, context: route.revision }}
                                         submitLabel="Clear milestone route"
@@ -688,7 +688,7 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
             <ConfigForm<"suggestions">
                 {...common}
                 title="Suggestions"
-                description="Configure future suggestion cards. Existing suggestions retain their destination"
+                description="Set up new suggestion cards. Existing suggestions stay in their current channel"
                 snapshot={{ revision, values: { enabled: settings.enabled } }}
                 operation={(values) => ({
                     type: "settings",
@@ -710,7 +710,7 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
             <ConfigForm<"suggestions">
                 {...common}
                 title="Suggestion destination"
-                description="Choose the channel. In a forum or media channel each suggestion becomes its own post with a status tag, new member posts become tracked suggestions automatically, and NeonFlux adds the tags it needs. A current Owner or Administrator with destination access confirms it"
+                description="Choose the suggestion channel. In a forum or media channel, each suggestion becomes its own post with a status tag"
                 snapshot={{
                     revision,
                     values: { channelId: settings.channelId ?? "", ownerId: props.defaultOwnerId ?? "" },
@@ -734,7 +734,7 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                             disabled={disabled}
                         />
                         <label>
-                            Confirming administrator ID
+                            Confirming admin ID
                             <input
                                 required
                                 inputMode="numeric"
@@ -763,8 +763,8 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                 <section className="panel" aria-labelledby="tracked-suggestions-title">
                     <h2 id="tracked-suggestions-title">Tracked suggestions</h2>
                     <p className="muted">
-                        Review member suggestions, update their status with a reason or forget closed ones. Updating a
-                        status queues a card refresh automatically
+                        Review member suggestions, update their status, or clear closed ones. Status updates refresh the
+                        card automatically
                     </p>
                     <div className="role-section">
                         {(data.suggestions ?? []).map((row) => {
@@ -857,7 +857,7 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                                                     {...card}
                                                     draftKey={`suggestion-forget:${row.suggestionNo}`}
                                                     title={`Forget suggestion #${row.suggestionNo}`}
-                                                    description="Remove this tracked suggestion and its vote records once settled. Needs Owner or Administrator"
+                                                    description="Remove this closed suggestion and its votes (Owner or Admin only)"
                                                     submitLabel="Forget suggestion"
                                                     snapshot={{
                                                         revision,

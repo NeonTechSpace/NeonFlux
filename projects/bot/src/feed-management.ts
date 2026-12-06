@@ -27,7 +27,7 @@ function describe(error: unknown) {
             return "Feeds changed on the website while this command ran. Check !feed status and try again"
         if (error.status === 403) return managers
         if (error.status === 400) return "Check the feed command values. Use !feed help"
-        if (error.status === 503) return "X feeds are not available here. The bot operator has not set up an X key"
+        if (error.status === 503) return "X feeds are not set up on this NeonFlux yet. Ask the bot operator"
         return "Feeds are unavailable right now. Try again shortly"
     }
     if (error instanceof SafetyPermissionError) return "Current permissions could not be read. Try again shortly"
@@ -54,13 +54,13 @@ const matching = (rows: readonly FeedSubscription[], target: FeedTarget) => {
         : rows.filter((row) => fold(`${target.provider} ${target.name}`) === fold(row.status.name ?? ""))
 }
 /** Without an X key nothing reads an X account, whatever its follow says */
-const NO_X_KEY = "This NeonFlux has no X key, so NeonFlux does not read this account"
+const NO_X_KEY = "X feeds are not set up on this NeonFlux yet, so this account is paused"
 type FeedKey = Pick<FeedView, "xConfigured" | "xPaused">
 const xOff = (row: FeedSubscription, view: FeedKey) => row.provider === "x" && !view.xConfigured
 const state = (row: FeedSubscription, view: FeedKey) =>
     row.enabled
         ? xOff(row, view)
-            ? "Off (no X key)"
+            ? "Off (not set up)"
             : (row.status.error ?? "On")
         : `Off (${row.problem === "permission" ? "missing permission" : "channel gone"})`
 

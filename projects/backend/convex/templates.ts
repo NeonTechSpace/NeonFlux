@@ -322,7 +322,11 @@ export const exportTemplate = action({
             items: sanitizedItems,
             stripped: [...strippedSet].map((entry) => entry.slice(0, 200)),
         }
-        const validated = decode(SettingsTemplateFile, candidate, "Exported template failed validation")
+        const validated = decode(
+            SettingsTemplateFile,
+            candidate,
+            "The settings template could not be exported right now",
+        )
 
         await ctx.runMutation(internal.templates.recordExportAudit, {
             serverId,

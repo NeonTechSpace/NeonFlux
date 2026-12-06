@@ -81,10 +81,8 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
         <section className="panel" aria-labelledby="recovery-title">
             <h2 id="recovery-title">Recovery inbox</h2>
             <p className="muted">
-                Work that failed, stalled or has an unknown outcome, features that are on but cannot act yet and the
-                problems of the latest permission check, current state first and then newest first. Each source shows
-                its newest 10 entries, and stopped role removals page on past them. The chat command{" "}
-                <code>!recovery</code> lists the same entries
+                Failed or stalled actions, features that need setup, and recent permission problems. Run{" "}
+                <code>!recovery</code> in chat for the same list
             </p>
             {error && (
                 <p className="notice error" role="alert">

@@ -26,11 +26,19 @@ export function milestoneCivil(value: { zone: unknown; time: unknown; fold: unkn
     fold: CivilFoldPolicy
 } {
     try {
-        const civil = decode(MilestonesCivil, value, "Explicit IANA timezone, HH:mm and fold policy required")
+        const civil = decode(
+            MilestonesCivil,
+            value,
+            "Use a timezone like Europe/Berlin, a 24-hour time like 09:00 and a daylight-saving choice",
+        )
         resolveCivilInstant(`2026-01-15T${civil.time}`, civil.zone, civil.fold)
         return civil
     } catch {
-        fail(400, "Use a valid IANA timezone such as Europe/Berlin, a time as HH:mm and a fold policy", "REFUSED")
+        fail(
+            400,
+            "Use a timezone like Europe/Berlin, a 24-hour time like 09:00 and a daylight-saving choice",
+            "REFUSED",
+        )
     }
 }
 export function milestoneParticipant(value: unknown): MilestonesParticipantContext {
@@ -108,14 +116,14 @@ export function validateMilestoneTemplate(content: PublishingContent, kind: Mile
         if (!["user", "server", ...(kind === "anniversary" ? ["years"] : [])].includes(match[1]!))
             fail(400, "Unsupported milestone template placeholder")
     for (const media of [content.embed?.image, content.embed?.thumbnail])
-        if (media?.url.includes("{")) fail(400, "Milestone media must be static")
+        if (media?.url.includes("{")) fail(400, "Image links cannot contain placeholders")
     for (const url of [
         content.embed?.url,
         content.embed?.author?.url,
         content.embed?.author?.iconUrl,
         content.embed?.footer?.iconUrl,
     ])
-        if (url?.includes("{")) fail(400, "Milestone URLs must be static")
+        if (url?.includes("{")) fail(400, "Links cannot contain placeholders")
 }
 export function renderMilestone(
     content: PublishingContent,

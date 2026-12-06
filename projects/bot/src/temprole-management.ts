@@ -101,7 +101,7 @@ export function handleTemporaryRoleCommand(
         ) {
             yield* reply(
                 command.type === "reconcile"
-                    ? "Only the server owner or an administrator can reconcile temporary roles"
+                    ? "Only the server owner or an administrator can check unconfirmed temporary roles"
                     : defaults
                       ? "You need Manage community to change temporary role defaults"
                       : "You need Manage roles to manage temporary roles",
@@ -209,7 +209,7 @@ export function handleTemporaryRoleCommand(
             const work = Effect.gen(function* () {
                 const current = yield* readSafetyAuthority(client, serverId, actorId)
                 if (!current.isOwner && !current.isAdmin) {
-                    yield* reply("Only the server owner or an administrator can reconcile temporary roles")
+                    yield* reply("Only the server owner or an administrator can check unconfirmed temporary roles")
                     return
                 }
                 const manages =
@@ -275,10 +275,10 @@ export function handleTemporaryRoleCommand(
                 settled.state === "removed"
                     ? `Removed ${mentionRole(roleId)} from ${mentionUser(userId)}`
                     : settled.state === "problem"
-                      ? `Ended the grant, but ${mentionRole(roleId)} is still on ${mentionUser(userId)}. ${temporaryRoleProblemText(settled.problem, roleId, prefix)}`
+                      ? `Ended the temporary role, but ${mentionRole(roleId)} is still on ${mentionUser(userId)}. ${temporaryRoleProblemText(settled.problem, roleId, prefix)}`
                       : settled.state === "ended"
-                        ? "Ended the grant. The member left or the role was deleted, so there was nothing to remove"
-                        : `Ended the grant. NeonFlux left ${mentionRole(roleId)} in place because the member no longer had it from this grant or another feature still gives it`,
+                        ? "Ended the temporary role. The member left or the role was deleted, so nothing was removed"
+                        : `Ended the temporary role. ${mentionRole(roleId)} stayed in place because another feature still manages it or it was not given here`,
             )
             return
         }
@@ -330,7 +330,9 @@ export function handleTemporaryRoleCommand(
             return
         }
         if (settled.state === "problem" && settled.problem === "uncertain") {
-            yield* reply(`Saved the grant ${until}, but ${temporaryRoleProblemText("uncertain", roleId, prefix)}`)
+            yield* reply(
+                `Saved the temporary role ${until}, but ${temporaryRoleProblemText("uncertain", roleId, prefix)}`,
+            )
             return
         }
         // A role that could not be given is not left as a grant
@@ -348,9 +350,9 @@ export function handleTemporaryRoleCommand(
         // Nothing is retried before the grant ends, and a cancelled add leaves nothing to retry
         yield* reply(
             settled.state !== "problem"
-                ? "The member left or the role was deleted, so the grant ended"
+                ? "The member left or the role was deleted, so the temporary role ended"
                 : command.type === "add"
-                  ? `Could not give ${mentionRole(roleId)}, so no grant was kept. ${temporaryRoleProblemText(settled.problem, roleId, prefix, false)}. Run the command again once it is fixed`
+                  ? `Could not give ${mentionRole(roleId)}, so no temporary role was saved. ${temporaryRoleProblemText(settled.problem, roleId, prefix, false)}. Run the command again once it is fixed`
                   : `Could not give ${mentionRole(roleId)}. ${temporaryRoleProblemText(settled.problem, roleId, prefix, false)}`,
         )
     }).pipe(

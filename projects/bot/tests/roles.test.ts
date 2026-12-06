@@ -2770,7 +2770,7 @@ test("member reconciliation continues with next from the remembered cursor and n
                 assert.deepEqual(replies().at(-1)!.embeds![0], {
                     color: 0x5560e6,
                     title: "Role check",
-                    description: `<@&${p.role.id}>: Settled, not confirmed as given by NeonFlux`,
+                    description: `<@&${p.role.id}>: Up to date, not confirmed as given by NeonFlux`,
                     fields: [...checked, { name: "Next", value: `\`!roles reconcile colors ${p.targetId} next\`` }],
                     footer: { text: "NeonFlux removes a role only when it confirmed that it gave it" },
                 })
@@ -4518,7 +4518,10 @@ test("verify advanced on requires NEONFLUX_WEBSITE_URL and !verify reports missi
                 yield* bot.ready()
                 const replies = () => p.send.requests().map((r) => r.body as Body)
                 yield* emit(bot, "!verify advanced on")
-                assert.match(replies().at(-1)!.content!, /NEONFLUX_WEBSITE_URL/)
+                assert.equal(
+                    replies().at(-1)!.content,
+                    "Web verification is not set up on this NeonFlux yet. The bot operator needs to configure the website address",
+                )
                 assert.equal(remote.calls.filter((c) => c.method === "manage").length, 0)
                 // Turning advanced verification off stays allowed without a website URL
                 yield* emit(bot, "!verify advanced off")
@@ -4527,7 +4530,7 @@ test("verify advanced on requires NEONFLUX_WEBSITE_URL and !verify reports missi
                 remote.current.advancedVerificationEnabled = true
                 remote.current.verificationEnabled = true
                 yield* emit(bot, "!verify")
-                assert.equal(replies().at(-1)!.content, "Web verification is not set up on this deployment")
+                assert.equal(replies().at(-1)!.content, "Web verification is not set up on this NeonFlux")
                 assert.equal(bot.failures().length, 0)
             }),
         ),

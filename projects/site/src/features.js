@@ -102,7 +102,7 @@ export const FE = [
         f: [
             "Saved answers, posted with !answer",
             "The author or staff close a post with !solved, and the solved tag is created automatically",
-            "Suggestions in text, forum and media channels, including native forum posts",
+            "Suggestions in text, forum and media channels, including regular forum posts",
         ],
         d: "help-desk",
         e: 7,
@@ -208,11 +208,11 @@ export const homeFaqs = [
     },
     {
         question: "What do I need to run it?",
-        answer: "Node, pnpm, a Fluxer bot account and a Convex deployment for the backend, either on Convex Cloud or self-hosted",
+        answer: "Node, pnpm, a Fluxer bot account and a Convex backend, either on Convex Cloud or self-hosted",
     },
     {
         question: "Why Convex for the backend?",
-        answer: "Convex gives the dashboard instant live updates and reliable state for best-in-class UX, with open-source SDKs and a source-available, self-hostable backend (FSL-1.1-Apache-2.0, converting to Apache 2.0 after two years) so you are never locked into a closed platform",
+        answer: "Convex keeps the dashboard updated live without page refreshes. You can use Convex Cloud or host it yourself, and its source is public under FSL-1.1-Apache-2.0, so you are never locked in",
     },
     {
         question: "Are there slash commands?",

@@ -762,7 +762,7 @@ test("A problem before a grant ends is listed without a retry promise, and a fai
                 yield* send(`!temprole add <@${p.targetId}> <@&${p.role.id}> 7d`)
                 assert.equal(
                     replies().at(-1),
-                    `Could not give <@&${p.role.id}>, so no grant was kept. NeonFlux could not read the member or the server's roles. Run the command again once it is fixed`,
+                    `Could not give <@&${p.role.id}>, so no temporary role was saved. NeonFlux could not read the member or the server's roles. Run the command again once it is fixed`,
                 )
                 assert.equal(bot.failures().length, 0)
             }),
@@ -1169,7 +1169,7 @@ test(
                     yield* bot.idle()
                     assert.equal(
                         replies.at(-1),
-                        "Only the server owner or an administrator can reconcile temporary roles",
+                        "Only the server owner or an administrator can check unconfirmed temporary roles",
                     )
                     assert.equal(
                         roles.calls.some((call) => call.method === "query" || call.method === "reconcile"),
@@ -1299,7 +1299,7 @@ test(
                     yield* bot.idle()
                     assert.equal(
                         replies().at(-1),
-                        "Only the server owner or an administrator can reconcile temporary roles",
+                        "Only the server owner or an administrator can check unconfirmed temporary roles",
                     )
                     assert.equal(reconciled.length, 2)
                     assert.equal(bot.failures().length, 0, JSON.stringify(bot.failures()))
@@ -1449,7 +1449,7 @@ test("An administrator's reconcile records the member's current role once, then 
                 yield* bot.idle()
                 assert.deepEqual(
                     p.replies.requests().map((row) => (row.body as { content: string }).content),
-                    ["Only the server owner or an administrator can reconcile temporary roles"],
+                    ["Only the server owner or an administrator can check unconfirmed temporary roles"],
                 )
                 assert.equal(
                     roles.calls.some((call) => call.method === "query" || call.method === "reconcile"),

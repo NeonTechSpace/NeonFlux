@@ -92,7 +92,7 @@ function pick(form: ReturnType<typeof within>, channel: string) {
 test("Following accepts a Twitch login or link and only channels that hold alerts", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [] })
     assert.ok(ui.getByText(/Twitch channels 0\/10/))
-    assert.ok(ui.getByText(/chat command !twitch changes the same settings/))
+    assert.ok(ui.getByText(/Posts live notifications for followed channels/))
     assert.equal(
         ui.getByRole("link", { name: "Twitch's Terms of Service" }).getAttribute("href"),
         "https://www.twitch.tv/p/en/legal/terms-of-service/",

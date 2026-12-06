@@ -71,11 +71,8 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
             <section className="panel">
                 <h2>YouTube alerts</h2>
                 <p className="muted">
-                    YouTube channels {saved.length}/{YOUTUBE_LIMIT}. NeonFlux posts each new upload of a followed
-                    channel with its title, thumbnail and a link to the video. It hears about uploads from YouTube's own
-                    notifications, without a YouTube API key, so livestreams, premieres and Shorts arrive as ordinary
-                    new videos. Videos published before a channel was added are not posted. The chat command !youtube
-                    changes the same settings
+                    YouTube channels {saved.length}/{YOUTUBE_LIMIT}. Posts new uploads from followed channels with
+                    title, thumbnail, and link. Older videos are skipped
                 </p>
                 {!data.configured && (
                     <p className="notice" role="status">

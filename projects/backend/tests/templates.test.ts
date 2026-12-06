@@ -550,11 +550,11 @@ test("cross-server preview computes dispositions, field diffs, warnings and owne
     assert.equal(byFamily("antinuke").disposition, "create")
     assert.ok(byFamily("antinuke").warning?.includes("enforce"))
     assert.equal(byFamily("alerts").disposition, "create")
-    assert.ok(byFamily("alerts").warning?.includes("kickBots"))
+    assert.ok(byFamily("alerts").warning?.includes("Kick unknown bots"))
     assert.equal(byFamily("sticky").disposition, "blocked")
     assert.ok(byFamily("sticky").reason?.includes(SRC_CHAN_GENERAL))
     assert.equal(byFamily("responses").disposition, "skipped")
-    assert.equal(byFamily("responses").reason, "Family excluded by selection")
+    assert.equal(byFamily("responses").reason, "Skipped because this section was not selected")
     assert.ok(ownerPreview.warnings.length >= 3)
 
     // Non-owner manager sees identical plan with canApply === false
@@ -1295,7 +1295,7 @@ test("channel type mismatches, @everyone restrictions and duplicate remapped tar
     assert.equal(stickies.length, 2)
     assert.equal(stickies[0]!.disposition, "create")
     assert.equal(stickies[1]!.disposition, "blocked")
-    assert.ok(stickies[1]!.reason?.includes("already maps onto target"))
+    assert.ok(stickies[1]!.reason?.includes("already targets the same setting"))
 })
 
 test("backup and template round-trip preserves alt-guard, probation, probationExemptRoleIds and lockdown toggle settings", async () => {

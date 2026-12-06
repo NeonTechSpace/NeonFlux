@@ -83,7 +83,7 @@ test("The jail section states its limits, shows setup problems and runs setup, w
             count: 1,
         }),
     )
-    assert.ok(ui.getByText(/a member overwrite someone adds by hand/))
+    assert.ok(ui.getByText(/swap a member's roles for the jail role/))
     assert.ok(ui.getByText("Role: Jailed"))
     assert.ok(ui.getByText("Setup: 3 of 4 channels"))
     assert.ok(ui.getByText("general: Failed"))
@@ -141,8 +141,8 @@ test("The rights section states what it cannot limit and sends each change as on
             suspendedCount: 2,
         }),
     )
-    assert.ok(ui.getByText(/cannot limit a hacked owner or Administrator/))
-    assert.ok(ui.getByText(/NeonFlux's own token becomes the higher value\s+target/))
+    assert.ok(ui.getByText(/without giving them real Fluxer permissions/))
+    assert.ok(ui.getByText(/Only the server owner can turn this on/))
     assert.ok(ui.getByText("Staff: Kick, Ban and unban"))
     // Any manager reads this section, so it counts who is suspended and names nobody
     assert.ok(ui.getByText("2"))

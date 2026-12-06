@@ -277,7 +277,7 @@ test("The assistance block gives the request reference until the request is solv
     })
     const assistance = ui.container.querySelector(".verification-assistance")!
     assert.equal(assistance.querySelector("code")?.textContent, "spark1")
-    assert.ok(assistance.textContent?.includes("give them this reference"))
+    assert.ok(assistance.textContent?.includes("Give them this reference"))
     assert.deepEqual(
         [...assistance.querySelectorAll("code")].map((code) => code.textContent),
         ["spark1", "!verify review spark1"],
@@ -516,9 +516,8 @@ test("Verification page shows upfront Art. 13 privacy disclosure with Cloudflare
     assert.equal(link.textContent, "Cloudflare Turnstile")
     assert.equal(link.target, "_blank")
     assert.equal(link.rel, "noreferrer")
-    assert.match(privacy.textContent ?? "", /one-time challenge token/i)
-    assert.match(privacy.textContent ?? "", /no raw IP/i)
-    assert.match(privacy.textContent ?? "", /no cross-server profile/i)
+    assert.match(privacy.textContent ?? "", /does not save your IP/i)
+    assert.match(privacy.textContent ?? "", /track you across servers/i)
     assert.match(privacy.textContent ?? "", /!verify review/)
     assert.match(privacy.textContent ?? "", /!mydata/)
 })
@@ -663,7 +662,7 @@ test("VerificationPage lets signed-in users sign out in place without losing the
     // Validated authError is passed into SignIn on /verify
     const errUi = render(createElement(VerificationPage, { token, authError: "denied" }))
     await until(() => errUi.container.textContent?.includes("Sign in to continue") ?? false)
-    assert.match(errUi.getByRole("alert").textContent ?? "", /Sign-in did not complete/)
+    assert.match(errUi.getByRole("alert").textContent ?? "", /Sign-in was cancelled/)
 })
 
 test("VerificationPage refetches session and shows SignIn when /api/verification returns HTTP 401", async (context) => {

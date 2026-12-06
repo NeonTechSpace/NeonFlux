@@ -9,10 +9,8 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
             <section className="panel" aria-labelledby="presets-summary">
                 <h2 id="presets-summary">Setup presets</h2>
                 <p className="muted">
-                    A preset sets several settings at once as a starting point. It changes only the settings listed
-                    under it, adds or updates its own automod rules named preset-, deletes nothing and never changes
-                    channels or roles. Applying one needs the server owner or an Administrator, and every change appears
-                    in the audit log
+                    Apply a bundle of recommended settings at once without changing channels or roles (Owner or Admin
+                    only)
                 </p>
             </section>
             {data.presets.map((plan) => (

@@ -274,7 +274,7 @@ export function startLfgGroup(
             return {
                 ok: true as const,
                 text: recorded
-                    ? `Group #${groupNo} started in ${format.channelMention(created.id)}, but NeonFlux lost the confirmation, so it did not call the group or limit who sees the room. Share the room with your group`
+                    ? `Group #${groupNo} started in ${format.channelMention(created.id)}, but NeonFlux could not finish inviting the group or locking access. Share the room directly`
                     : `NeonFlux could not confirm whether group #${groupNo} started. Its new room ${format.channelMention(created.id)} stays and is removed once it is empty. Check !lfg list before starting the group again`,
             }
         }

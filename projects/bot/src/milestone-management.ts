@@ -43,7 +43,7 @@ const milestoneRouteField = (route: MilestonesRoute): readonly [string, string] 
     `${onOff(route.enabled)}. Posted in ${format.channelMention(route.channelId)} at ${route.time} ${route.zone} time, using template ${route.template.name}`,
 ]
 const retention =
-    "Removing deletes your sign-up and birthday date. Past celebration posts and these DMs stay. NeonFlux keeps the record of a posted celebration for 30 days, and that a year was celebrated for 400 days"
+    "Removing deletes the sign-up and date. Past posts stay, and NeonFlux keeps post records for 30 days and annual celebration flags for 400 days"
 const reasons: Record<MilestonesDeliveryReason, string> = {
     "activation-cutoff": "it came due while celebrations were off",
     "late-window": "NeonFlux could not post it in time",
@@ -175,7 +175,7 @@ export function handleMilestoneCommand(
                             ]),
                             ...result.routes.map(milestoneRouteField),
                         ],
-                        footer: `Signing up confirms a public celebration in that channel, at its local time. If the channel changes, you sign up again. ${retention}`,
+                        footer: "Celebrations post at the channel's local time. If the channel changes, members sign up again",
                     })
                 return
             }
@@ -223,7 +223,7 @@ export function handleMilestoneCommand(
                               ]
                             : []),
                         ...(settled
-                            ? [`Forget a settled post with ${command$(`forget ${command.route} <post> confirm`)}`]
+                            ? [`Forget a finished post with ${command$(`forget ${command.route} <post> confirm`)}`]
                             : []),
                     ].join(". ")
                     yield* card({

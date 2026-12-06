@@ -45,8 +45,7 @@ const ruleTypeDescriptions: Partial<Record<AutomodRule["type"], string>> = {
         "Flags one member posting across at least the threshold number of distinct channels within the window",
     attachments:
         "Checks attachment filenames without downloading files. Block mode blocks built-in dangerous extensions plus any listed extensions, and allow mode allows only listed extensions",
-    "raid-wave":
-        "Flags several distinct accounts posting the same message text or attachment hash together within the window",
+    "raid-wave": "Flags several accounts posting the same message or file together within the window",
 }
 /** Only the settings the user edited relative to base, so untouched remote changes are never reverted or falsely sent as staff changes */
 function changedSettings(
@@ -415,7 +414,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             <ConfigForm<"moderation">
                 {...common}
                 title="Automod policy"
-                description="Choose dry-run or enforcement before configuring rules"
+                description="Choose dry run or enforce before adding rules"
                 snapshot={{
                     revision,
                     values: {
@@ -578,7 +577,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             <ConfigForm<"moderation">
                 {...common}
                 title="Alt-account guard"
-                description="Screen new joins using zero-REST Fluxer account signals and server-local recent ban names. Starts off"
+                description="Flag suspicious new accounts by age, missing avatar, spam flags, or names matching recent bans"
                 snapshot={{
                     revision,
                     values: {
@@ -761,7 +760,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             <ConfigForm<"moderation">
                 {...common}
                 title="DEFCON"
-                description="Set the effective security level with current Owner or Administrator permission. Level 1 pauses ordinary command and delivery work"
+                description="Set the server security level (Owner or Admin only). Level 1 pauses normal commands and deliveries"
                 snapshot={{ revision, values: { defcon: String(settings.defcon) } }}
                 operation={(values) => ({
                     type: "settings",
@@ -831,7 +830,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             <ConfigForm<"moderation">
                                 {...card}
                                 title={`Delete rule: ${rule.name}`}
-                                description="Remove this rule from future automod evaluation"
+                                description="Delete this rule"
                                 submitUnchanged
                                 snapshot={{ revision, values: {}, context: rule }}
                                 operation={() => ({ type: "rule-delete", name: rule.name })}
@@ -845,7 +844,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             <ConfigForm<"moderation">
                 {...common}
                 title="Create automod rule"
-                description="Configure a named rule. Native permissions and safety policy still apply before enforcement"
+                description="Create an automod rule"
                 snapshot={{ revision, values: ruleValues() }}
                 submitLabel="Create rule"
                 operation={(values) => ({ type: "rule-create", rule: ruleValue(values) })}
@@ -865,9 +864,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             )}
             <section className="panel">
                 <h2>User watchlist</h2>
-                <p className="muted">
-                    Configuration entries apply to exact user IDs, including users who have not joined
-                </p>
+                <p className="muted">Watch specific user IDs, even before they join</p>
             </section>
             {watchlist.map((entry) => {
                 const { missing, card } = rowCard(common, props.removedDefinitions, `watchlist:${entry.userId}`)
@@ -884,7 +881,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             <ConfigForm<"moderation">
                                 {...card}
                                 title={`Watchlist user: ${entry.userId}`}
-                                description="Update the configured reason"
+                                description="Update the note for this user"
                                 snapshot={{ revision, values: { reason: entry.reason } }}
                                 operation={(values) => ({
                                     type: "watchlist-add",
@@ -907,7 +904,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             <ConfigForm<"moderation">
                                 {...card}
                                 title={`Remove watchlist user: ${entry.userId}`}
-                                description="Stop applying this entry to future observations"
+                                description="Remove from watchlist"
                                 submitUnchanged
                                 snapshot={{ revision, values: {}, context: entry }}
                                 submitLabel="Remove watchlist entry"
@@ -921,7 +918,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             <ConfigForm<"moderation">
                 {...common}
                 title="Add watchlist user"
-                description="Enter an exact user ID and the configuration reason"
+                description="Enter a user ID and note"
                 snapshot={{ revision, values: { userId: "", reason: "" } }}
                 submitLabel="Add watchlist entry"
                 operation={(values) => ({
@@ -1053,7 +1050,7 @@ function RuleFields({
             )}
             {ruleType === "raid-wave" && (
                 <p className="field-help">
-                    Minimum distinct accounts posting the same text or attachment hash within the window (at least 2)
+                    Minimum accounts posting the same message or file within the window (at least 2)
                 </p>
             )}
             <NumberField

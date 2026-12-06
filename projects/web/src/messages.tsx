@@ -21,8 +21,8 @@ export function MessagesSection(props: SectionProps) {
         <>
             {error && (
                 <p className="notice error" role="alert">
-                    Recent message requests are unavailable. Refresh your sign-in or check your server permission. Your
-                    draft has been kept
+                    Recent messages are unavailable. Refresh your sign-in or check your server permission. Your draft
+                    has been kept
                 </p>
             )}
             <Messages
@@ -109,7 +109,7 @@ export function Messages({
         <div className="role-section">
             <section className="panel">
                 <h2>Send a message</h2>
-                <p className="muted">Compose text or an embed, then request a send through the running bot</p>
+                <p className="muted">Write a message or embed and send it to a channel</p>
                 <form
                     onSubmit={async (event) => {
                         event.preventDefault()
@@ -160,7 +160,7 @@ export function Messages({
                     <MessageBuilder value={content} onChange={editContent} disabled={sending} />
                     <div className="actions">
                         <button type="submit" disabled={!connected || sending || locked}>
-                            {sending ? "Requesting…" : locked ? "Request queued" : "Request send"}
+                            {sending ? "Sending…" : locked ? "Sent to bot" : "Send message"}
                         </button>
                         {locked && (
                             <button
@@ -203,20 +203,20 @@ export function Messages({
                 )}
                 {queued && (
                     <p className="success" role="status">
-                        Message request queued. Check the delivery status below
+                        Sending message. Check the status below
                     </p>
                 )}
             </section>
             <section className="panel">
-                <h2>Recent message requests</h2>
+                <h2>Recent messages</h2>
                 {!jobs ? (
                     !jobsUnavailable && (
                         <p role="status" className="muted">
-                            Loading recent message requests…
+                            Loading recent messages…
                         </p>
                     )
                 ) : jobs.length === 0 ? (
-                    <p className="muted">No recent message requests</p>
+                    <p className="muted">No recent messages</p>
                 ) : (
                     <ul className="request-list">
                         {jobs.map((job) => (
@@ -231,10 +231,7 @@ export function Messages({
                         ))}
                     </ul>
                 )}
-                <p className="muted">
-                    The bot checks current destination permissions before sending. A queued request is not a delivery
-                    confirmation
-                </p>
+                <p className="muted">The bot checks channel permissions before sending</p>
             </section>
         </div>
     )

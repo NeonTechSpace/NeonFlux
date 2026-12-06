@@ -100,9 +100,9 @@ export function temporaryRoleErrorMessage(error: TemporaryRoleStoreError) {
         return "Check the duration. Durations run from 1 minute to 100 years, such as 30m, 12h, 7d or 2w, and a role without a default needs one"
     if (error.status === 403)
         return "The member's current state, such as a timeout, quarantine, missing rules acknowledgment or the DEFCON level, does not allow this"
-    if (error.status === 404) return "That member has no temporary grant of that role"
+    if (error.status === 404) return "That member does not have that temporary role"
     if (error.status === 409)
-        return "That member already holds the role or a temporary grant of it, or the grant changed. Check !temprole list @member"
+        return "That member already has that role, or its temporary role changed. Check !temprole list @member"
     if (error.status === 429)
         return `That member holds ${TEMPORARY_ROLE_MEMBER_GRANTS} temporary roles, or ${TEMPORARY_ROLE_DEFAULTS} roles already have defaults`
     return "The temporary role change could not be confirmed. Check !temprole list before trying again"

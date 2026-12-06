@@ -156,6 +156,12 @@ function errorMessage(error: unknown, fallback: string): string {
     return fallback
 }
 
+const ALERT_ACTION_LABELS = {
+    kickBots: "kick unknown bots",
+    deleteWebhooks: "delete new webhooks",
+    removePermissions: "strip dangerous permissions",
+} as const
+
 function crossServerWarnings(item: BackupConfigObject, current: BackupConfigObject | null): string[] {
     const warnings: string[] = []
     if (item.family === "moderation") {
@@ -172,8 +178,11 @@ function crossServerWarnings(item: BackupConfigObject, current: BackupConfigObje
         const enabledActions = (["kickBots", "deleteWebhooks", "removePermissions"] as const).filter(
             (action) => item.value[action] && !previous?.[action],
         )
-        if (enabledActions.length > 0)
-            warnings.push(`Enables automated security alert actions: ${enabledActions.join(", ")}`)
+        if (enabledActions.length > 0) {
+            const [first, ...rest] = enabledActions.map((action) => ALERT_ACTION_LABELS[action])
+            const labels = [first![0]!.toUpperCase() + first!.slice(1), ...rest].join(", ")
+            warnings.push(`Enables automated security alert actions: ${labels}`)
+        }
     }
     return warnings
 }
@@ -289,7 +298,7 @@ export async function evaluateTemplatePlan(
                 sourceId: item.sourceId,
                 targetId: item.sourceId,
                 disposition: "skipped",
-                reason: "Family excluded by selection",
+                reason: "Skipped because this section was not selected",
             })
             continue
         }
@@ -320,7 +329,7 @@ export async function evaluateTemplatePlan(
                 reason:
                     rewrite.conflicts.length > 0
                         ? rewrite.conflicts.join(". ")
-                        : "Item could not be rewritten for target server",
+                        : "This setting could not be adapted for the target server",
             })
             continue
         }
@@ -335,7 +344,7 @@ export async function evaluateTemplatePlan(
                 sourceId: item.sourceId,
                 targetId: rewrite.item.sourceId,
                 disposition: "blocked",
-                reason: errorMessage(error, "Rewritten configuration failed validation"),
+                reason: errorMessage(error, "This setting is not valid on the target server"),
             })
             continue
         }
@@ -348,7 +357,7 @@ export async function evaluateTemplatePlan(
                 sourceId: item.sourceId,
                 targetId: rewritten.sourceId,
                 disposition: "blocked",
-                reason: `Another template item already maps onto target ${rewritten.family} ${rewritten.sourceId}`,
+                reason: "Another item in this template already targets the same setting",
             })
             continue
         }

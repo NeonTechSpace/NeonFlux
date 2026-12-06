@@ -98,6 +98,8 @@ function currentSettings(): WebSettings | undefined {
 
 // Process-scoped or isolate-scoped rate limiters shared across requests on this web server
 const authRateLimiters = createDefaultAuthRateLimiters()
+// Stable wrapper around globalThis.fetch so Workers never throw Illegal invocation while keeping WeakMap cache hits
+const runtimeFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 
 interface WebRuntime {
     settings: WebSettings
@@ -175,7 +177,7 @@ export async function authRoute(
     const { client } = current
     return createAuthHandlers({
         config: authConfig(current),
-        fetch,
+        fetch: runtimeFetch,
         now: Date.now,
         admit: (accessToken) => client.action(dashboardApi.admit, { accessToken }),
         refresh: (sessionToken) => client.action(dashboardApi.refresh, { sessionToken }),

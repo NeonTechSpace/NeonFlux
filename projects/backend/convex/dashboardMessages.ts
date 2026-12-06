@@ -113,7 +113,7 @@ async function policy(ctx: MutationCtx, serverId: string) {
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .unique()
     if (moderation?.config.defcon === 1 || publishing?.enabled === false)
-        fail(403, "Publishing disabled by current policy")
+        fail(403, "Sending messages is turned off or paused while DEFCON 1 is active")
 }
 async function boundJob(ctx: MutationCtx, serverId: string, jobId: string) {
     const id = ctx.db.normalizeId("dashboardMessageJobs", jobId),
@@ -229,8 +229,8 @@ async function completeJob(
                     : {
                           error:
                               attempt.outcome === "uncertain"
-                                  ? "Native message delivery is uncertain and will not be replayed"
-                                  : "Native message delivery failed",
+                                  ? "NeonFlux could not confirm whether the message sent and will not send it again"
+                                  : "The message could not be sent",
                       }),
             })
             if (attempt.outcome === "sent") {
@@ -270,7 +270,8 @@ export const failJob = serviceMutation({
         if (job.state === "queued")
             await ctx.db.patch(job._id, {
                 state: "failed",
-                error: input.reason ?? "Fresh native publishing permissions could not be verified",
+                error:
+                    input.reason ?? "NeonFlux could not check channel posting permissions right now. Try again shortly",
             })
         else if (job.state === "reserved") await completeJob(ctx, job)
         return null
@@ -282,7 +283,10 @@ export const expire = internalMutation({
         const job = await ctx.db.get(id)
         if (!job || job.expiresAt > Date.now()) return
         if (job.state === "queued")
-            await ctx.db.patch(id, { state: "failed", error: "Bot did not send before the permission grant expired" })
+            await ctx.db.patch(id, {
+                state: "failed",
+                error: "The bot did not send this message in time. Check that it is online and try again",
+            })
         else if (job.state === "reserved") await completeJob(ctx, job)
     },
 })

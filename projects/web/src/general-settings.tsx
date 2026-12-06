@@ -32,7 +32,7 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
             ) : (
                 <SettingsForm
                     title="General"
-                    description="Set the command prefix and how the bot formats its replies in this server. Changes also reach the bot through the shared backend"
+                    description="Set the command prefix and reply style for this server"
                     snapshot={{
                         revision: remote.revision,
                         values: { prefix: remote.prefix, replyStyle: remote.replyStyle },

@@ -108,7 +108,7 @@ test("A queued role change waits for real applied confirmation and failure prese
     await act(async () => {
         fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
-    assert.ok(ui.getByText("Change queued. Waiting for bot confirmation"))
+    assert.ok(ui.getByText("Waiting for the bot to apply this change"))
     assert.ok(ui.queryByText("Settings saved") === null)
     assert.equal((ui.getByRole("button", { name: "Waiting for bot…" }) as HTMLButtonElement).disabled, true)
     const job = {

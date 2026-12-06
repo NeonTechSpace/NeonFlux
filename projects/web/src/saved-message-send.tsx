@@ -57,8 +57,7 @@ export function SavedMessageSend({
         <section className="panel" aria-labelledby="saved-send-title">
             <h2 id="saved-send-title">Send a saved message</h2>
             <p className="muted">
-                Pick a draft or template and a channel, then request a send through the running bot. The saved version
-                shown below is the one sent
+                Pick a draft or template and a channel to send it now. The version shown below will be sent
             </p>
             {drafts.length === 0 ? (
                 <p className="muted">No saved messages are loaded yet. Create a draft or template first</p>
@@ -133,7 +132,7 @@ export function SavedMessageSend({
                     )}
                     <div className="actions">
                         <button type="submit" disabled={!connected || sending || locked || !draft || empty}>
-                            {sending ? "Requesting…" : locked ? "Request queued" : "Send"}
+                            {sending ? "Sending…" : locked ? "Sent to bot" : "Send"}
                         </button>
                         {locked && (
                             <button
@@ -157,7 +156,7 @@ export function SavedMessageSend({
             )}
             {sent && (
                 <p className="field-help" role="status">
-                    {job ? <JobStatus state={job.state} error={job.error} kind="message" /> : "Message request queued"}
+                    {job ? <JobStatus state={job.state} error={job.error} kind="message" /> : "Sending message"}
                 </p>
             )}
         </section>

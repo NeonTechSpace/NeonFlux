@@ -765,7 +765,7 @@ test("a repeated, invalid or nonexistent event time is answered, not left as a f
                     replies.push((p.replies.requests().at(-1)!.body as { content: string }).content)
                 }
                 assert.match(replies[0]!, /repeats in Europe\/Berlin[^]*earlier or later/)
-                assert.match(replies[1]!, /valid IANA timezone/)
+                assert.match(replies[1]!, /valid timezone name/)
                 assert.match(replies[2]!, /does not exist in Europe\/Berlin/)
                 assert.equal(
                     remote.calls.some((c) => c.method === "manage"),

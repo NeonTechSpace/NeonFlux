@@ -20,7 +20,7 @@ import { parseSidebarCommand, sidebarHelp } from "./sidebar-command.ts"
 import { SidebarStoreError, type SidebarStore } from "./sidebar-store.ts"
 
 const missingWebsite =
-    "Set NEONFLUX_WEBSITE_URL in the Convex deployment first and restart the bot, so the link has a dashboard address"
+    "The dashboard link is not available on this NeonFlux yet. The bot operator needs to configure the website address"
 export class SidebarHandlingError extends Data.TaggedError("SidebarHandlingError")<{ readonly stage: "website" }> {}
 
 function describe(error: unknown) {
@@ -33,7 +33,7 @@ function describe(error: unknown) {
     }
     if (error instanceof SafetyPermissionError) return "Current permissions could not be read. Try again shortly"
     if (error instanceof ChannelOperationError)
-        return `Fluxer refused the channel change. ${nativeFix(error) ?? error.message}`
+        return `Fluxer refused the channel change. ${nativeFix(error) ?? "Check the channel name, category and access, then try again"}`
     return "The sidebar command could not be completed"
 }
 

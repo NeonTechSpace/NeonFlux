@@ -68,7 +68,7 @@ const counts = { queued: 1, writing: 1, locked: 40, uncertain: 1, failed: 2, ski
 test("With no lockdown the section offers to start one, with an optional reason", async () => {
     const { ui, calls } = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: null })
     assert.ok(ui.getByText(/No lockdown has run/))
-    assert.ok(ui.getByText(/A channel created during a lockdown is not touched/))
+    assert.ok(ui.getByText(/Temporarily stop posting in all public channels/))
     fireEvent.change(ui.getByLabelText(/Reason/), { target: { value: "A raid" } })
     // A typed reason alone starts nothing
     await save(ui, "Start lockdown")
@@ -197,7 +197,7 @@ test("Anti-nuke's settings save with the same operations as chat, and the sectio
         incidentCount: 4,
         unconfirmedCount: 1,
     })
-    assert.ok(ui.getByText(/cannot stop them/))
+    assert.ok(ui.getByText(/Watches the activity log for rapid bans, kicks, or deletions/))
     assert.ok(ui.getByText("4 kept, 1 not confirmed"))
     assert.ok(ui.getByText(/under Private cases/))
     fireEvent.click(ui.getByRole("checkbox", { name: "Anti-nuke on", hidden: true }))

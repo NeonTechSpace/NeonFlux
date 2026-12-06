@@ -556,6 +556,21 @@ export const requested = internalMutation({
         if (dueAt !== undefined) await ctx.scheduler.runAt(dueAt, internal.twitchHub.leases, {})
     },
 })
+const TWITCH_REVOCATION_MESSAGES: Record<string, string> = {
+    notification_failures_exceeded: "Twitch stopped sending alerts after repeated delivery errors",
+    webhook_callback_verification_failed: "Twitch could not verify the alert callback",
+    beta_maintenance: "Twitch paused alerts for maintenance",
+    user_removed: "Twitch removed or closed this channel",
+    authorization_revoked: "Twitch revoked authorization for this alert",
+    version_removed: "Twitch retired this alert subscription version",
+    moderator_removed: "Twitch stopped alerts because moderator access was removed",
+    chat_user_banned: "Twitch stopped alerts because the account was banned",
+}
+
+function twitchRevocationMessage(reason: string): string {
+    return TWITCH_REVOCATION_MESSAGES[reason] ?? "Twitch stopped alerts for this channel"
+}
+
 /** A valid callback is recorded quickly. Metadata and fan-out run after the HTTP acknowledgement */
 export const notify = internalMutation({
     args: {
@@ -624,7 +639,7 @@ export const notify = internalMutation({
             )
                 return { status: 400 }
             const reason = typeof subscription.status === "string" ? subscription.status.slice(0, 200) : "unknown",
-                nextError = `Twitch revoked this subscription: ${reason}`
+                nextError = twitchRevocationMessage(reason)
             if (row.verifiedAt === undefined && row.lastError === nextError) return { status: 204 }
             const retrying = [
                 "notification_failures_exceeded",

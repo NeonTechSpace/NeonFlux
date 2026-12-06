@@ -35,10 +35,8 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                 <h2>Server-wide lockdown</h2>
                 <p>{row ? stateText[row.state] : "Off. No lockdown has run in this server"}</p>
                 <p className="muted">
-                    A lockdown stops posting in every text, announcement, forum, media, voice and stage channel the
-                    everyone role can see, and gives each channel back only what the lockdown changed. Other role or
-                    member grants may still let members post. A channel created during a lockdown is not touched. The
-                    chat command !lockdown does the same
+                    Temporarily stop posting in all public channels and restore previous permissions when lifted. Run
+                    !lockdown in chat to do the same
                 </p>
                 {row && (
                     <ul>
@@ -72,7 +70,7 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                         on
                             ? "Give every channel back what the lockdown took. A channel locked with !security lock stays locked"
                             : lifts
-                              ? "The last lockdown still owes channels what it took. Repeat them before a new lockdown can start"
+                              ? "Some channels from the last lockdown still need to be restored before starting a new one"
                               : "Saving locks the channels at once. Needs the server owner, an Administrator or security staff. NeonFlux needs Manage roles"
                     }
                     submitLabel={on ? "Lift lockdown" : lifts ? "Repeat restoring channels" : "Start lockdown"}
@@ -126,8 +124,8 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     title="Channels with a problem"
                     description={
                         on
-                            ? "Read the uncertain channels again, which never repeats a write. Starting the lockdown again from chat repeats failed channels"
-                            : "Read the uncertain channels again, which never repeats a write, or send !lockdown off to repeat what is left"
+                            ? "Recheck uncertain channels without editing them. Run !lockdown in chat to retry failed channels"
+                            : "Recheck uncertain channels without editing them, or run !lockdown off to retry remaining channels"
                     }
                     submitLabel="Read uncertain channels"
                     submitUnchanged

@@ -48,6 +48,18 @@ export function useSession() {
         refetchOnWindowFocus: true,
     })
 }
+function authErrorNotice(error: AuthError): string {
+    switch (error) {
+        case "configuration":
+            return "Sign-in is not set up right on this site. Check the server log for the missing setting"
+        case "denied":
+            return "Sign-in was cancelled. Try signing in again"
+        case "state":
+            return "Your sign-in link expired. Try signing in again"
+        case "unavailable":
+            return "Could not finish signing in with Fluxer. Try again shortly"
+    }
+}
 export function SignIn({ returnTo = "/", authError }: { returnTo?: string; authError?: AuthError | null | undefined }) {
     const error =
         authError !== undefined
@@ -62,15 +74,10 @@ export function SignIn({ returnTo = "/", authError }: { returnTo?: string; authE
             </div>
             <p className="eyebrow">NeonFlux dashboard</p>
             <h2>Sign in to continue</h2>
-            <p className="status-card-copy">
-                Use your Fluxer account to manage servers where you are the owner or have Manage community permission,
-                or to choose your roles in servers that use the role picker
-            </p>
+            <p className="status-card-copy">Manage your servers or open member features with your Fluxer account</p>
             {error && (
                 <p className="notice error" role="alert">
-                    {error === "configuration"
-                        ? "Sign-in is not set up correctly on this website. The website's operator can find the setting to fix in its server log"
-                        : "Sign-in did not complete. Try signing in again"}
+                    {authErrorNotice(error)}
                 </p>
             )}
             <div className="status-card-actions">
@@ -83,8 +90,7 @@ export function SignIn({ returnTo = "/", authError }: { returnTo?: string; authE
                 </a>
             </div>
             <p className="status-card-note">
-                Signing in sets a strictly necessary OAuth session cookie (30-day idle, 90-day maximum lifetime). Send{" "}
-                <code>!mydata</code> in a DM to NeonFlux to export or delete your data
+                DM <code>!mydata</code> to NeonFlux to export or delete your data
             </p>
         </section>
     )

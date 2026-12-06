@@ -215,7 +215,7 @@ function PasteRows({
     return (
         <div className="paste-rows">
             <label>
-                Add several {name}, {ids ? "apart or split by commas or lines" : "one per line"}
+                Add several {name}, {ids ? "separated by spaces, commas, or new lines" : "one per line"}
                 <textarea
                     value={text}
                     rows={4}
@@ -378,13 +378,13 @@ export function CalendarFields({
                 onChange={(selected) => patch("zone", selected[0] ?? "")}
             />
             <ChoiceField
-                label="Repeated local time"
+                label="If clocks turn back (DST)"
                 value={fieldText(calendar.fold, "reject")}
                 disabled={disabled}
                 options={[
-                    { value: "reject", label: "Reject ambiguous time" },
-                    { value: "earlier", label: "Earlier offset" },
-                    { value: "later", label: "Later offset" },
+                    { value: "reject", label: "Ask for a different time" },
+                    { value: "earlier", label: "First time" },
+                    { value: "later", label: "Second time" },
                 ]}
                 onChange={(fold) => patch("fold", fold)}
             />
@@ -486,9 +486,8 @@ export function CalendarFields({
                 </>
             )}
             <p className="field-help">
-                Dates stay in the selected timezone. The bot validates daylight-saving gaps and repeated times before
-                applying them. A later date whose time does not exist, or repeats while repeated times are rejected, is
-                skipped and shown
+                Dates stay in the selected timezone. Dates that fall in a daylight-saving gap or overlap are checked
+                before saving
             </p>
         </fieldset>
     )

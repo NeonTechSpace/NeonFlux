@@ -316,9 +316,8 @@ export function PrivateCasesSection({
                 </div>
             </div>
             <p className="muted">
-                Moderation cases, appeals, member history and anti-nuke incidents. Only the server owner and members
-                with the private data role can view them. NeonFlux checks your roles with Fluxer before you view them,
-                at most every two minutes, and the audit log records every view
+                Moderation cases, appeals, member history, and anti-nuke incidents. Only the server owner and members
+                with the private data role can view them, and every view is logged
             </p>
             <form
                 className="inline-field"

@@ -573,7 +573,7 @@ test("a start whose answer is lost is never sent again, keeps a room the backend
             )
             assert.equal(
                 reply(bot, native),
-                "Group #1 started in <#7001>, but NeonFlux lost the confirmation, so it did not call the group or limit who sees the room. Share the room with your group",
+                "Group #1 started in <#7001>, but NeonFlux could not finish inviting the group or locking access. Share the room directly",
             )
             // The room follows the voice room rules and goes once it stays empty past the group room's first wait
             yield* TestClock.adjust("10 minutes")

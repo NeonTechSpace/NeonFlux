@@ -486,7 +486,7 @@ export function TemplatesSettingsSection({
             setMatchResult(nextMatch)
             setRoleMappings({ ...nextMatch.suggestedMapping.roles })
             setChannelMappings({ ...nextMatch.suggestedMapping.channels })
-            setIdMapStatus(parsedMap.inverted ? "Loaded ID map (inverted for staging to production)" : "Loaded ID map")
+            setIdMapStatus(parsedMap.inverted ? "Loaded ID map (reversed)" : "Loaded ID map")
             invalidatePreview()
         } catch {
             if (mountedRef.current) setIdMapError("ID map file could not be read")
@@ -584,8 +584,8 @@ export function TemplatesSettingsSection({
             <section className="panel" aria-labelledby="templates-export-title">
                 <h2 id="templates-export-title">Export settings template</h2>
                 <p className="muted">
-                    Exports all configured NeonFlux settings for this server as a portable JSON template without member
-                    data, messages, secrets or personal user IDs
+                    Download this server's settings as a template file without member data, messages, secrets, or user
+                    IDs
                 </p>
                 {exportError && (
                     <p className="notice error" role="alert">
@@ -613,7 +613,7 @@ export function TemplatesSettingsSection({
             <section className="panel" aria-labelledby="templates-import-title">
                 <h2 id="templates-import-title">Import and map template</h2>
                 <p className="muted">
-                    Choose a settings template JSON file to match roles and channels onto this server before previewing
+                    Upload a settings template file to match roles and channels onto this server before previewing
                 </p>
                 <div className="list-row">
                     <label>
@@ -893,9 +893,7 @@ export function TemplatesSettingsSection({
             {template && (
                 <section className="panel" aria-labelledby="templates-preview-title">
                     <h2 id="templates-preview-title">Preview and apply</h2>
-                    <p className="muted">
-                        Run a dry-run preview against this server to inspect field changes and warnings before applying
-                    </p>
+                    <p className="muted">Preview changes and warnings before applying them to this server</p>
                     <div className="actions">
                         <button
                             type="button"
@@ -1050,7 +1048,7 @@ export function TemplatesSettingsSection({
                             </p>
                             {applyResult.reloadedFamilies.length > 0 && (
                                 <p>
-                                    Reloaded bot families:{" "}
+                                    Updated features:{" "}
                                     {applyResult.reloadedFamilies
                                         .map(
                                             (family) =>

@@ -117,7 +117,7 @@ test("Event routes override group destinations using shared configuration CAS an
     })
     assert.equal(calls[0]?.revision, 8)
     assert.match(calls[0]!.requestId, /^[0-9a-f-]{36}$/)
-    assert.ok(event.getByText("Change queued. Waiting for bot confirmation"))
+    assert.ok(event.getByText("Waiting for the bot to apply this change"))
     assert.ok(event.queryByText("Change applied") === null)
 })
 test("An event can disable delivery without a destination and clear its override to inherit again", async () => {
@@ -254,8 +254,8 @@ test("Existing 500-channel filters stay editable, and a 501st selection is rejec
 })
 test("All eight group palettes in two tiers and every event type and audit action remain available without custom color settings", () => {
     const { ui } = setup()
-    assert.ok(ui.getByText("Tier 1: Bot & Staff"))
-    assert.ok(ui.getByText("Tier 2: Server Activity (Fluxer only)"))
+    assert.ok(ui.getByText("Bot & Staff"))
+    assert.ok(ui.getByText("Server Activity (Fluxer only)"))
     for (const name of ["Bot Config", "Moderation", "Security", "Bot Health", "Messages", "Members", "Server", "Voice"])
         assert.equal(within(ui.getByRole("list", { name: `${name} color legend` })).getAllByRole("listitem").length, 4)
     assert.equal(ui.getAllByRole("combobox", { name: / routing$/, hidden: true }).length, metadataEventSelectors.length)

@@ -403,7 +403,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                         clearUnmasked()
                         setUnmaskState("refused")
                     } else {
-                        setDrawerError("Case details require a fresh passed access check")
+                        setDrawerError("Verify access again to open case details")
                     }
                 },
                 (cause) => {
@@ -505,25 +505,24 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                                 }
                             }}
                         >
-                            {isUnmasked ? "Re-mask" : "Unmask private cases"}
+                            {isUnmasked ? "Hide private cases" : "Show private cases"}
                         </button>
                     )}
                 </div>
             </div>
             <p className="muted">
-                Unified timeline of configuration saves, governance events and masked moderation cases. Details shows
-                the values a setting change had before and after. Moderation target IDs and reasons stay hidden until
-                unmasked through a live access check. Audit entries are kept for 180 days
+                History of setting changes and moderation cases (kept 180 days). Private details stay hidden until
+                verified
             </p>
             {unmaskState === "checking" && <p role="status">Checking your access with NeonFlux…</p>}
             {isUnmasked && (
                 <p className="muted" role="status">
-                    Private cases unmasked for this session
+                    Private cases shown for this session
                 </p>
             )}
             {unmaskState === "refused" && (
                 <p className="notice error" role="alert">
-                    Only the server owner or members with the private data role can unmask private moderation cases
+                    Only the server owner or members with the private data role can view private cases
                 </p>
             )}
             {unmaskState === "failed" && (

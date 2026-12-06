@@ -1424,7 +1424,7 @@ test("a scheduled or event post's recovery and edit replies name its schedule or
                 )
                 assert.equal(
                     yield* say("!publish forget 1"),
-                    "Post #1 belongs to schedule news. Use `!publish schedule forget news` once its posts are settled",
+                    "Post #1 belongs to schedule news. Use `!publish schedule forget news` once its posts are finished",
                 )
                 assert.equal(
                     yield* say("!publish edit 1 notice"),
@@ -1446,7 +1446,7 @@ test("a scheduled or event post's recovery and edit replies name its schedule or
                 )
                 assert.equal(
                     yield* say("!publish forget 2"),
-                    "Post #2 belongs to event study. Use `!event forget study` once its posts are settled",
+                    "Post #2 belongs to event study. Use `!event forget study` once its posts are finished",
                 )
                 assert.equal(
                     yield* say("!publish edit 2 notice"),

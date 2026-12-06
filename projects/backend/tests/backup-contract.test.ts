@@ -3188,10 +3188,7 @@ test("backup actual private handler rejects absent keys malformed archives and b
                 })
             const before = f.calls.length
             yield* invoke(privateWire(f, bot, "!backup export config"), { type: "export", selected: ["config"] }, base)
-            assert.match(
-                (replies.requests()[0]!.body as any).content,
-                /Backups are off because NeonFlux has no NEONFLUX_BACKUP_KEY/,
-            )
+            assert.match((replies.requests()[0]!.body as any).content, /Backups are not set up on this NeonFlux yet/)
             assert.equal(f.calls.length, before)
             const tampered = Buffer.from(encryptBackupManifest(archive, keyring())[0]!)
             tampered[49] = tampered[49]! ^ 1

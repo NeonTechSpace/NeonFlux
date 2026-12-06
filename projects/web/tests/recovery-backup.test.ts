@@ -521,7 +521,7 @@ test("The restore button says why it is off and shows progress, the end and the 
     assert.deepEqual(view.calls, [])
     assert.equal(
         text(view.ui.getByText(/^Restore started/)),
-        `Restore started ${localTime(CHECKED + 1000)}: 4 of 7 items have an outcome`,
+        `Restore started ${localTime(CHECKED + 1000)}: 4 of 7 items finished`,
     )
     assert.equal(view.ui.queryByText(/not finished/) === null, true)
     assert.equal(view.ui.queryByRole("button", { name: /^Restore/ }) === null, true)
@@ -698,7 +698,7 @@ test("Backup restore supports forgetting a settled check and reconciling unconfi
         "backup:restoreItems": items(listing),
     })
     await act(async () => {})
-    assert.equal(settled.ui.queryByRole("button", { name: "Reconcile unconfirmed channels" }), null)
+    assert.equal(settled.ui.queryByRole("button", { name: "Check unconfirmed channels" }), null)
     await act(async () => {
         fireEvent.click(settled.ui.getByRole("button", { name: "Forget check" }))
     })
@@ -716,7 +716,7 @@ test("Backup restore supports forgetting a settled check and reconciling unconfi
     await act(async () => {})
     assert.equal(uncertain.ui.queryByRole("button", { name: "Forget check" }), null)
     await act(async () => {
-        fireEvent.click(uncertain.ui.getByRole("button", { name: "Reconcile unconfirmed channels" }))
+        fireEvent.click(uncertain.ui.getByRole("button", { name: "Check unconfirmed channels" }))
     })
     assert.deepEqual(uncertain.calls.at(-1), {
         name: "backup:restoreReconcile",

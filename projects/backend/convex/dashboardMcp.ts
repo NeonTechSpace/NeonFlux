@@ -99,7 +99,7 @@ function generateMcpToken(): string {
 function sanitizeTokenName(value: string): string {
     const trimmed = value.trim()
     if (!trimmed.length || trimmed.length > MCP_NAME_MAX_LENGTH || /[\r\n\t\x00-\x1f\x7f]/.test(trimmed))
-        fail(400, `Token name must be 1 to ${MCP_NAME_MAX_LENGTH} printable characters`)
+        fail(400, `Token name must be 1 to ${MCP_NAME_MAX_LENGTH} normal characters`)
     return trimmed
 }
 
@@ -230,7 +230,10 @@ export const mint = internalMutation({
         integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
         const readMessages = input.readMessages === true
         if (readMessages && input.scope === "read-write")
-            fail(400, "Message-reading MCP tokens must be read-only to protect server settings from prompt injection")
+            fail(
+                400,
+                "Tokens that read channel messages must be read-only so untrusted chat messages cannot change server settings",
+            )
         const channelFilterMode: McpChannelFilterMode = input.channelFilterMode ?? "allowlist"
         const channelIds = readMessages ? sanitizeChannelIds(input.channelIds) : []
         const now = Date.now()
@@ -294,7 +297,10 @@ export const create = action({
         sanitizeTokenName(input.name)
         integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
         if (input.readMessages === true && input.scope === "read-write")
-            fail(400, "Message-reading MCP tokens must be read-only to protect server settings from prompt injection")
+            fail(
+                400,
+                "Tokens that read channel messages must be read-only so untrusted chat messages cannot change server settings",
+            )
         if (input.readMessages === true) sanitizeChannelIds(input.channelIds)
         const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
         const token = generateMcpToken()
@@ -677,7 +683,8 @@ export const queueConfig = mutation({
             .query("dashboardConfigurationJobs")
             .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
             .take(MCP_MAX_RETAINED_JOBS + 1)
-        if (retained.length >= MCP_MAX_RETAINED_JOBS) fail(429, "Dashboard configuration capacity reached")
+        if (retained.length >= MCP_MAX_RETAINED_JOBS)
+            fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
         const scopeKeys = configurationScopes(family, operation)
         if (await hasOverlappingActiveDashboardJob(ctx, token.serverId, family, scopeKeys, now))
             fail(409, "A configuration change is already pending for this setting")

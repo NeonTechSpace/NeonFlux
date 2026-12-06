@@ -1291,3 +1291,101 @@ test("OAuth errors preserve verified returnTo on callback and redirect with auth
         assert.equal(badState.headers.get("location"), "/?authError=state")
     }
 })
+
+test("OAuth fetch avoids bound this and redirect:error so Cloudflare Workers token exchange, refresh, and revoke succeed", async (t) => {
+    t.mock.method(console, "error", () => {})
+    let tokenCalls = 0
+    let revokeCalls = 0
+    // Mirrors Cloudflare Workers (workerd): rejects non-global this and redirect: "error"
+    const strictWorkersFetch = async function (
+        this: unknown,
+        url: string | URL | Request,
+        init?: RequestInit,
+    ): Promise<Response> {
+        if (this !== undefined && this !== globalThis) {
+            throw new TypeError("Illegal invocation: function called with incorrect `this` reference.")
+        }
+        if (init?.redirect === "error") {
+            throw new TypeError('Invalid redirect value. Use "follow" or "manual".')
+        }
+        const href = String(url)
+        if (href.endsWith("/.well-known/fluxer")) {
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        }
+        if (href.endsWith("/v1/oauth2/token")) {
+            tokenCalls++
+            return Response.json({
+                access_token: "synthetic-access",
+                token_type: "Bearer",
+                scope: "identify guilds",
+                refresh_token: `synthetic-refresh-${tokenCalls}`,
+                expires_in: 3600,
+            })
+        }
+        if (href.endsWith("/v1/oauth2/token/revoke")) {
+            revokeCalls++
+            return new Response(null, { status: 200 })
+        }
+        return new Response("not found", { status: 404 })
+    } as typeof fetch
+
+    let nowMs = 1_000_000
+    const f = fixture({ fetch: strictWorkersFetch, now: () => nowMs })
+    const started = await begin(f)
+    const state = started.location.searchParams.get("state")!
+    const cb = await f.handlers.callback(
+        new Request(`${origin}/auth/fluxer/callback?code=real-code&state=${state}`, {
+            headers: { cookie: started.cookie },
+        }),
+    )
+    assert.equal(cb.status, 303)
+    assert.equal(cb.headers.get("location"), "/")
+    assert.equal(tokenCalls, 1)
+
+    const cookies = cb.headers.getSetCookie().map((c) => c.split(";")[0]!)
+    // Advance close to expiry so session() performs a refresh token exchange through strictWorkersFetch
+    nowMs += 3000 * 1000
+    const refreshed = await f.handlers.session(
+        new Request(`${origin}/api/session`, {
+            method: "POST",
+            headers: { origin, cookie: cookies.join("; ") },
+        }),
+    )
+    assert.equal(refreshed.status, 200)
+    assert.equal(tokenCalls, 2)
+
+    const rotatedCookies = [
+        cookies.find((c) => c.startsWith("neonflux_session="))!,
+        refreshed.headers
+            .getSetCookie()
+            .map((c) => c.split(";")[0]!)
+            .find((c) => c.startsWith("neonflux_refresh="))!,
+    ]
+    const out = await f.handlers.logout(
+        new Request(`${origin}/api/session`, {
+            method: "DELETE",
+            headers: { origin, cookie: rotatedCookies.join("; ") },
+        }),
+    )
+    assert.equal(out.status, 200)
+    assert.equal(revokeCalls, 1)
+
+    // Manual redirect check still rejects unexpected 3xx redirects on token exchange
+    const redirectingFetch = (async (url: string | URL | Request) =>
+        String(url).endsWith("/.well-known/fluxer")
+            ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            : new Response(null, { status: 302, headers: { location: "https://evil.invalid/steal" } })) as typeof fetch
+    const rf = fixture({ fetch: redirectingFetch })
+    const rStarted = await begin(rf)
+    const rCb = await rf.handlers.callback(
+        new Request(
+            `${origin}/auth/fluxer/callback?code=real-code&state=${rStarted.location.searchParams.get("state")}`,
+            {
+                headers: { cookie: rStarted.cookie },
+            },
+        ),
+    )
+    assert.equal(rCb.status, 303)
+    assert.equal(rCb.headers.get("location"), "/?authError=unavailable")
+    assert.equal(rf.admitted.length, 0)
+})

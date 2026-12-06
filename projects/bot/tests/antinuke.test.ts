@@ -347,7 +347,7 @@ test("Status, an incident and turning enforcement on read short, and a member ge
     assert.deepEqual(card.fields!.find(([name]) => name === "Observed")![1], "6 channel-delete, 2 ban")
     assert.deepEqual(card.fields!.find(([name]) => name === "Response")![1], "Remove 2 roles: Not confirmed")
     const status = antiNukeCard({ ...defaultAntiNukeSettings(), enabled: true }, "!")
-    assert.match(status.description!, /dry-run/)
+    assert.match(status.description!, /test mode/)
     assert.match(status.note!, /cannot stop the owner or anyone ranked above NeonFlux/)
     await start({ mode: "dry-run" }, ({ bot, p, store }) =>
         Effect.gen(function* () {

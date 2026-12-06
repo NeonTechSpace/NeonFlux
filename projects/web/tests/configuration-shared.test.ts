@@ -291,11 +291,7 @@ test("A live deletion retains the existing edited definition while blocking its 
         "Retain this unsaved reply",
     )
     assert.equal(form.getByRole("button", { name: "Save changes", hidden: true }).hasAttribute("disabled"), true)
-    assert.ok(
-        ui.getByText(
-            "Definitions are no longer in the loaded pages. They may have been removed or moved to a later page. Their forms and drafts are kept below for copying, with saves disabled until those definitions are loaded again",
-        ),
-    )
+    assert.ok(ui.getByText("Some items are not on this page anymore. Your drafts stay below to copy"))
     const create = within(ui.getByRole("region", { name: "Create custom command" }))
     fireEvent.change(create.getByRole("textbox", { name: "Response name" }), { target: { value: "new_definition" } })
     fireEvent.change(create.getByRole("textbox", { name: "Message text" }), {
@@ -303,7 +299,7 @@ test("A live deletion retains the existing edited definition while blocking its 
     })
     assert.equal(create.getByRole("button", { name: "Create response" }).hasAttribute("disabled"), false)
     assert.equal(hasRowDraft(scope, "custom:first"), true)
-    fireEvent.click(ui.getByRole("button", { name: "Dismiss unavailable definitions and their drafts" }))
+    fireEvent.click(ui.getByRole("button", { name: "Dismiss" }))
     assert.ok(ui.queryByRole("region", { name: "Response: first", hidden: true }) === null)
     assert.equal(hasRowDraft(scope, "custom:first"), false, "the dismissed definition's draft is gone")
     assert.equal((create.getByRole("textbox", { name: "Response name" }) as HTMLInputElement).value, "new_definition")
@@ -347,12 +343,12 @@ test("Loaded later pages stay within a bounded live window that moves on without
     assert.ok(ui.queryByText("p1: Enabled") === null)
     assert.ok(ui.getByText("p0: Enabled"))
     assert.ok(ui.getByText(`p${PAGE_WINDOW + 1}: Enabled`))
-    assert.ok(ui.queryByText(/They may have been removed or moved to a later page/) === null)
+    assert.ok(ui.queryByText(/Some items are not on this page anymore/) === null)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Show definitions from the start" }))
     })
     assert.equal(listeners.size, 1)
-    assert.ok(ui.queryByText(/Earlier pages of definitions are hidden/) === null)
+    assert.ok(ui.queryByText(/Showing the latest \d+ pages of definitions/) === null)
 })
 test("Sorted insertion rebases loaded page cursors and retains a pushed-out draft until its new page is loaded", async () => {
     const many = (names: string[], revision: number, next?: string) => ({
@@ -414,12 +410,12 @@ test("Sorted insertion rebases loaded page cursors and retains a pushed-out draf
     assert.ok(ui.getByText("bravo: Enabled"))
     assert.ok(ui.getByText("charlie: Enabled"))
     assert.equal(delta.getByRole("button", { name: "Save changes", hidden: true }).hasAttribute("disabled"), true)
-    assert.ok(ui.getByText(/They may have been removed or moved to a later page/))
+    assert.ok(ui.getByText(/Some items are not on this page anymore/))
     slots.set("after_charlie", many(["delta"], 2))
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Load more definitions" }))
     })
-    assert.ok(ui.queryByText(/They may have been removed or moved to a later page/) === null)
+    assert.ok(ui.queryByText(/Some items are not on this page anymore/) === null)
     assert.equal(
         (delta.getByRole("textbox", { name: "Message text", hidden: true }) as HTMLTextAreaElement).value,
         "Keep the draft beyond the shifted boundary",
@@ -587,7 +583,7 @@ test("Lists that are not paged keep an item removed elsewhere while one of its f
         assert.ok(ui.getByRole("alert").textContent?.includes("Items were removed."))
         // A kept item no longer counts toward the list's limit
         assert.ok(ui.container.textContent?.includes(count), `${section}: ${count}`)
-        fireEvent.click(ui.getByRole("button", { name: "Dismiss unavailable definitions and their drafts" }))
+        fireEvent.click(ui.getByRole("button", { name: "Dismiss" }))
         assert.ok(region() === null, `${section}: dismissing removes the item`)
         cleanup()
         dom.window.sessionStorage.clear()

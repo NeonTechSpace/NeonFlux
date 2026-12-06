@@ -416,7 +416,7 @@ test("ticket commands work in a server channel, and private text answers only wh
                 assert.equal(note.context.actor.privateChannelVerified, false)
                 // Intake answers never appear in the ticket channel, and answer in a staff-only one
                 yield* say("!ticket intake 1")
-                assert(last().includes("Intake answers show only in a DM with NeonFlux"))
+                assert(last().includes("Opening answers show only in a DM with NeonFlux"))
                 assert(!last().includes("Synthetic intake answer"))
                 yield* say("!ticket intake 1", staffId)
                 assert(last().includes("Synthetic intake answer"))
@@ -440,7 +440,7 @@ test("ticket commands work in a server channel, and private text answers only wh
                 assert(last().includes("Name the ticket, such as"))
                 // Answering an intake stays in a DM
                 yield* say('!ticket answer 1 1 "Synthetic answer"')
-                assert(last().includes("Answer intake questions only in a one-to-one DM with NeonFlux"))
+                assert(last().includes("Answer ticket questions only in a direct message with NeonFlux"))
                 // A list in a server channel says when it left tickets out
                 const query = remote.store.query
                 remote.store.query = (input) =>
@@ -630,7 +630,7 @@ test("private intake through actual gateway uses explicit audience and never pos
                 assert(JSON.stringify(opening.body).includes("Question 1 of 1: Synthetic private question"))
                 assert(
                     JSON.stringify(p.send.requests().at(-1)!.body).includes(
-                        "Intake #1 for support started in your DMs with NeonFlux. Answer the questions there",
+                        "Ticket request #1 for support started in your DMs with NeonFlux. Answer the questions there",
                     ),
                 )
                 yield* emit(bot, '!ticket answer 1 1 "Synthetic private answer"', p.dmId)
@@ -712,7 +712,7 @@ test("a server-channel ticket open that cannot reach the DM opens nothing, and a
                 ).content
                 assert.equal(
                     reply,
-                    "Intake #1 opened, but NeonFlux could not send the first question. Send `!ticket review 1` to NeonFlux in a DM to continue",
+                    "Ticket request #1 opened, but NeonFlux could not send the first question. Send `!ticket review 1` to NeonFlux in a DM to continue",
                 )
                 // Without a DM no intake is made, and the reply asks the member to allow DMs
                 sends.remove()
@@ -1825,11 +1825,11 @@ test("an intake answered by command says how far it is and how to send it, in on
                 yield* emit(bot, "!ticket open support", p.dmId)
                 const dm = () => (p.send.requests().at(-1)!.body as Body).content
                 yield* emit(bot, '!ticket answer 1 2 "Synthetic second answer"', p.dmId)
-                assert.equal(dm(), "Answer 2 saved for intake #1, 1 of 2 answered")
+                assert.equal(dm(), "Answer 2 saved for ticket request #1, 1 of 2 answered")
                 yield* emit(bot, '!ticket answer 1 1 "Synthetic first answer"', p.dmId)
                 assert.equal(
                     dm(),
-                    "Answer 1 saved for intake #1, 2 of 2 answered. Send `!ticket submit 1 private` to open a private conversation",
+                    "Answer 1 saved for ticket request #1, 2 of 2 answered. Send `!ticket submit 1 private` to open a private conversation",
                 )
                 yield* emit(bot, "!ticket submit 1 private", p.dmId)
                 assert.match(dm()!, /^Ticket #\d+ opened in <#\d+>$/)
@@ -2542,7 +2542,7 @@ test("plain DM replies answer the one open intake, step back and send it without
                 yield* emit(bot, "!ticket open support", p.dmId)
                 assert.match(
                     dm().at(-1)!,
-                    /^Intake #1 opened in category support\nPrivate conversation.*\nQuestion 1 of 2: First synthetic question\nReply with your answer or cancel/,
+                    /^Ticket request #1 opened in category support\nPrivate conversation.*\nQuestion 1 of 2: First synthetic question\nReply with your answer or cancel/,
                 )
                 assert.ok(
                     dm()
@@ -2584,7 +2584,7 @@ test("plain DM replies answer the one open intake, step back and send it without
                 assert.match(dm().at(-1)!, /^Every question is answered\n2 of 2 answered/)
                 yield* emit(bot, "!ticket review 1", p.dmId)
                 const review = (p.send.requests().at(-1)!.body as Body).embeds![0]!
-                assert.equal(review.title, "Ticket intake #1")
+                assert.equal(review.title, "Ticket request #1")
                 assert.equal(
                     review.description,
                     "Draft in category support. Sending opens a private conversation\nSend it with `!ticket submit 1 private`",
@@ -2658,7 +2658,7 @@ test("plain DM replies reject attachments and long answers, cancel, and ask whic
                 yield* emit(bot, "Synthetic answer with a file", p.dmId, { attachments: [attachment] })
                 assert.equal(
                     dm().at(-1),
-                    "Send each answer as text. Attachments and stickers cannot be kept in an intake answer",
+                    "Send each answer as text. Attachments and stickers cannot be saved in a ticket answer",
                 )
                 yield* emit(bot, "x".repeat(2001), p.dmId)
                 assert.equal(
@@ -2671,8 +2671,8 @@ test("plain DM replies reject attachments and long answers, cancel, and ask whic
                 // One hint covers every open intake instead of a command for each
                 assert.equal(
                     dm().at(-1),
-                    "You have 2 open ticket intakes: #1, #2. A plain reply cannot tell which one it answers, so answer with " +
-                        '`!ticket answer <intake> <question> "answer"`, or cancel the ones you do not need with `!ticket cancel <intake>`',
+                    "You have 2 open ticket requests: #1, #2. A plain reply cannot tell which one it answers, so answer with " +
+                        '`!ticket answer <number> <question> "answer"`, or cancel the ones you do not need with `!ticket cancel <number>`',
                 )
                 assert(
                     remote.calls
@@ -2681,7 +2681,7 @@ test("plain DM replies reject attachments and long answers, cancel, and ask whic
                 )
                 yield* emit(bot, "!ticket cancel 2", p.dmId)
                 yield* emit(bot, "cancel", p.dmId)
-                assert.equal(dm().at(-1), "Intake #1 cancelled")
+                assert.equal(dm().at(-1), "Ticket request #1 cancelled")
                 assert.deepEqual(
                     [...remote.intakes.values()].map((i) => i.state),
                     ["cancelled", "cancelled"],
@@ -2743,8 +2743,8 @@ test("in multi mode a plain DM reaches the server of its one open intake and ask
                 yield* emit(bot, "Synthetic ambiguous answer", dmId)
                 assert.equal(
                     replies().at(-1),
-                    `You have 2 open ticket intakes: #4 on Server ${first} (\`--server ${first}\`), #7 on Server ${second} (\`--server ${second}\`). ` +
-                        'A plain reply cannot tell which one it answers, so answer with `!ticket --server <server> answer <intake> <question> "answer"`, or cancel the ones you do not need with `!ticket --server <server> cancel <intake>`',
+                    `You have 2 open ticket requests: #4 on Server ${first} (\`--server ${first}\`), #7 on Server ${second} (\`--server ${second}\`). ` +
+                        'A plain reply cannot tell which one it answers, so answer with `!ticket --server <server> answer <number> <question> "answer"`, or cancel the ones you do not need with `!ticket --server <server> cancel <number>`',
                 )
                 // A draft on a server this bot does not serve is left out
                 open = [

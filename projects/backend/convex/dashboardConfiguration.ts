@@ -234,7 +234,8 @@ export const enqueue = internalMutation({
                 .take(201),
             createdAt = Date.now(),
             scopeKeys = configurationScopes(family, resolvedOperation)
-        if (retained.length >= 200) fail(429, "Dashboard configuration capacity reached")
+        if (retained.length >= 200)
+            fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
         if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, family, scopeKeys, createdAt))
             fail(409, "A configuration change is still pending")
         if ((await activeDashboardJobCount(ctx, input.serverId, family, createdAt)) >= MAX_ACTIVE_DASHBOARD_JOBS)
@@ -327,7 +328,7 @@ export const expire = internalMutation({
         }
         await ctx.db.patch(id, {
             state: "failed",
-            error: "Bot did not complete this change before its permission grant expired",
+            error: "The bot did not finish this change in time. Check that it is online and try again",
             leaseExpiresAt: undefined,
             claimToken: undefined,
         })
@@ -588,7 +589,7 @@ async function holdGrant(ctx: MutationCtx, job: Doc<"dashboardConfigurationJobs"
     if (!session)
         await ctx.db.patch(job._id, {
             state: "failed",
-            error: "Manage community permission grant expired or was revoked",
+            error: "Manage community permission or sign-in expired. Refresh the page and try again",
             leaseExpiresAt: undefined,
             claimToken: undefined,
         })
@@ -633,7 +634,8 @@ async function refuseUnderDefcon(
         .query("moderationSettings")
         .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
-    if (moderation?.config.defcon === 1 && !configurationCritical(family, operation)) fail(403, "DEFCON restriction")
+    if (moderation?.config.defcon === 1 && !configurationCritical(family, operation))
+        fail(403, "This setting cannot be changed while DEFCON 1 is active")
 }
 /**
  * The bot claims a queued job before its native work, acquiring a lease and claim token so a retried pass cannot double-run

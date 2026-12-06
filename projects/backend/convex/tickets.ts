@@ -1076,7 +1076,7 @@ export async function applyTicketConfiguration(
             if (ticketCannedBytes(category.cannedReplies) > TICKET_CANNED_BYTES)
                 fail(
                     409,
-                    "This category's canned replies would pass 256 KiB, the most one category holds. Remove a canned reply or choose a shorter template",
+                    "This category's saved replies are over the 256 KB limit. Remove one or use a shorter template",
                     "REFUSED",
                 )
         }

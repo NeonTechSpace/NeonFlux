@@ -1027,7 +1027,8 @@ async function startRun(
     return "started"
 }
 async function forgetBackupPlan(ctx: MutationCtx, serverId: string, plan: Doc<"backupPlans">) {
-    if (await backupPlanUnresolved(ctx, plan._id)) fail(409, "Unresolved restore anchors retained")
+    if (await backupPlanUnresolved(ctx, plan._id))
+        fail(409, "Wait until all unconfirmed restore items are settled before forgetting this check")
     // A forgotten plan frees its place at once, and its items lose their archived objects in pages, the first one now
     await ctx.db.patch(plan._id, { forgotten: true })
     await forgetItems(ctx, plan._id, null)
@@ -2264,7 +2265,7 @@ export const restoreReconcile = mutation({
             id = ctx.db.normalizeId("backupPlans", planId),
             plan = id ? await ctx.db.get(id) : null,
             now = Date.now()
-        if (!row) fail(403, "Only the server owner who made the check can reconcile it")
+        if (!row) fail(403, "Only the server owner who created this check can recheck it")
         if (
             !plan ||
             row.planId !== plan._id ||
@@ -2273,7 +2274,7 @@ export const restoreReconcile = mutation({
             plan.forgotten
         )
             fail(409, "This check is out of date. Check again")
-        if ((plan.stateCounts?.uncertain ?? 0) <= 0) fail(409, "This restore has no unconfirmed channels to reconcile")
+        if ((plan.stateCounts?.uncertain ?? 0) <= 0) fail(409, "This restore has no unconfirmed channels to recheck")
         if (holding(row, now, ["queued", ...restoring]) || row.createdAt > now - BACKUP_PREVIEW_INTERVAL_MS)
             return false
         await ctx.db.patch(row._id, {

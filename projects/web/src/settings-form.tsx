@@ -675,7 +675,7 @@ export function SettingsForm({
                         })
                         if ("queued" in result) {
                             setQueued({ id: result.jobId, values: draft.values })
-                            setMessage("Change queued. Waiting for bot confirmation")
+                            setMessage("Waiting for the bot to apply this change")
                         } else if (result.saved) {
                             dispatch({
                                 type: "saved",

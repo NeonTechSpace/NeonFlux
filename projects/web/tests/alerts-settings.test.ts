@@ -87,7 +87,7 @@ test("Each alert has its own switch, and expected bots and webhooks are pasted m
     )
     const hooks = Array.from({ length: 60 }, (_, index) => String(9000 + index))
     const box = webhooks.getByLabelText(
-        "Add several expected webhooks, apart or split by commas or lines",
+        "Add several expected webhooks, separated by spaces, commas, or new lines",
     ) as HTMLTextAreaElement
     fireEvent.change(box, {
         target: { value: `${hooks.slice(0, 30).join(", ")}\n${hooks.slice(30).join(" ")} not-an-id` },
@@ -101,7 +101,7 @@ test("Each alert has its own switch, and expected bots and webhooks are pasted m
     const listed = () =>
         bots.queryAllByLabelText(/^Expected bots \d+$/).map((input) => (input as HTMLInputElement).value)
     assert.deepEqual(listed(), ["77"])
-    fireEvent.change(bots.getByLabelText("Add several expected bots, apart or split by commas or lines"), {
+    fireEvent.change(bots.getByLabelText("Add several expected bots, separated by spaces, commas, or new lines"), {
         target: { value: "90, 91" },
     })
     fireEvent.click(bots.getByRole("button", { name: "Replace the list with these IDs", hidden: true }))
@@ -177,8 +177,8 @@ test("Each acting alert has its own action switch, and managers who are not the 
 test("Invite logs and impersonation descriptions cover staff-only attribution and global display names", () => {
     const { ui } = setup({ settings, invites: null })
     const invites = section(ui, "Invite logs")
-    assert.ok(invites.getByText(/staff-only invite-use attribution/i))
-    assert.ok(invites.getByText(/automatically paused during join bursts/i))
+    assert.ok(invites.getByText(/which invite each new member used/i))
+    assert.ok(invites.getByText(/paused during join bursts/i))
     const impersonation = section(ui, "Impersonation")
     assert.ok(impersonation.getByText(/global display name/i))
 })

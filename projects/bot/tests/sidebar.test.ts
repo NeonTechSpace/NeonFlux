@@ -205,17 +205,20 @@ test("without a website address the bot refuses to create a link", async () => {
             yield* say(bot, adminId, "!sidebar add")
             yield* bot.idle()
             assert.equal(native.create.requests().length, 0)
-            assert.match(native.replies()[0]!, /NEONFLUX_WEBSITE_URL/)
+            assert.equal(
+                native.replies()[0],
+                "The dashboard link is not available on this NeonFlux yet. The bot operator needs to configure the website address",
+            )
         }),
     )
 })
 
 for (const [status, code, explanation] of [
     [403, "MISSING_PERMISSIONS", /Manage channels/],
-    [400, "INVALID_FORM_BODY", /INVALID_FORM_BODY/],
-    [403, "MISSING_ACCESS", /MISSING_ACCESS/],
+    [400, "INVALID_FORM_BODY", /Check the channel name, category and access, then try again/],
+    [403, "MISSING_ACCESS", /Check the channel name, category and access, then try again/],
 ] as const)
-    test(`a sidebar channel refusal reports ${code} without inventing a missing permission`, async () => {
+    test(`a sidebar channel refusal handles ${code} without leaking raw errors or inventing a missing permission`, async () => {
         await run(websiteUrl, (bot, native, memory) =>
             Effect.gen(function* () {
                 native.create.remove()
@@ -227,7 +230,10 @@ for (const [status, code, explanation] of [
                 yield* bot.idle()
                 const reply = native.replies()[0]!
                 assert.match(reply, explanation)
-                if (code !== "MISSING_PERMISSIONS") assert.doesNotMatch(reply, /Manage channels/)
+                if (code !== "MISSING_PERMISSIONS") {
+                    assert.doesNotMatch(reply, /Manage channels/)
+                    assert.doesNotMatch(reply, new RegExp(code))
+                }
                 assert.doesNotMatch(reply, /Synthetic private provider body/)
                 assert.equal(memory.link(), null)
                 assert.equal(memory.operations.length, 0)
@@ -379,11 +385,14 @@ test("a failed dashboard link request names its fix as the chat command does", (
             explanation: "Fluxer rejected the submitted fields",
         },
     })
-    assert.match(sidebarJobFix(refusal)!, /INVALID_FORM_BODY/)
-    assert.doesNotMatch(sidebarJobFix(refusal)!, /Manage channels/)
+    assert.equal(
+        sidebarJobFix(refusal),
+        "Fluxer refused the channel change. Check the channel name, category and access, then try again",
+    )
+    assert.doesNotMatch(sidebarJobFix(refusal)!, /Manage channels|INVALID_FORM_BODY/)
     assert.equal(
         sidebarJobFix(new SidebarHandlingError({ stage: "website" })),
-        "Set NEONFLUX_WEBSITE_URL in the Convex deployment first and restart the bot, so the link has a dashboard address",
+        "The dashboard link is not available on this NeonFlux yet. The bot operator needs to configure the website address",
     )
     assert.equal(sidebarJobFix(new Error("Unrelated")), undefined)
 })

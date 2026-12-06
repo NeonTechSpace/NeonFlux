@@ -600,7 +600,7 @@ test("!verify review says web verification is not set up when the deployment has
                         .requests()
                         .slice(before)
                         .map((request) => (request.body as { content: string }).content),
-                    ["Web verification is not set up on this deployment"],
+                    ["Web verification is not set up on this NeonFlux"],
                 )
                 assert.equal(bot.failures().length, 0)
             }),

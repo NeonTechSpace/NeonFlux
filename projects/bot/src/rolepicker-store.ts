@@ -91,7 +91,7 @@ export function rolePickerErrorMessage(error: RolePickerStoreError) {
         return "Only the server owner or an administrator can change the role picker, and only one current server's roles qualify. At DEFCON 1 only turning it off or removing a menu works"
     if (error.status === 404) return "That menu was not found. Use !rolepicker menu list"
     if (error.status === 409)
-        return "That conflicts with the current menus. A role can belong to one menu, menu names are unique, and a chat change older than a dashboard change is refused"
+        return "That conflicts with the current menus. Each menu name and role can appear once, and settings may have changed on the website. Check !rolepicker menu list and try again"
     if (error.status === 429) return `The menu limit was reached. A server can have ${ROLE_PICKER_MENUS} menus`
     if (error.status === 400)
         return `Check the command. The menus hold at most ${ROLE_PICKER_ROLES} roles together, descriptions have up to 200 characters and access lists hold up to ${MEMBER_ACCESS_ROLES} roles or ${MEMBER_ACCESS_USERS} members each`

@@ -250,7 +250,7 @@ export function handleScheduleCommand(
         const occurrences = (occurrenceNos?: number[]) => (occurrenceNos ? ` ${occurrenceNos.join(" ")}` : "")
         if (command.type === "forget" && !command.confirmed) {
             yield* reply(
-                `Forgetting removes the stored records of ${command.occurrenceNos ? "these dates" : "the settled posts"} of schedule ${command.name} in steps. Posted messages stay, and posts still sending or not confirmed are kept\nConfirm: ${code(`${prefix}publish schedule forget ${command.name}${occurrences(command.occurrenceNos)} confirm`)}`,
+                `Forgetting removes the stored records of ${command.occurrenceNos ? "these dates" : "the finished posts"} of schedule ${command.name} in steps. Posted messages stay, and posts still sending or not confirmed are kept\nConfirm: ${code(`${prefix}publish schedule forget ${command.name}${occurrences(command.occurrenceNos)} confirm`)}`,
             )
             return
         }

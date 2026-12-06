@@ -260,7 +260,7 @@ test("a repeated, invalid or nonexistent schedule time is answered, not left as 
                     replies.push(text(p.replies.requests().at(-1)!))
                 }
                 assert.match(replies[0]!, /repeats in Europe\/Berlin[^]*earlier or later/)
-                assert.match(replies[1]!, /valid IANA timezone/)
+                assert.match(replies[1]!, /valid timezone name/)
                 assert.match(replies[2]!, /does not exist in Europe\/Berlin/)
                 assert.equal(writes(remote).length, 0)
                 assert.equal(bot.failures().length, 0)

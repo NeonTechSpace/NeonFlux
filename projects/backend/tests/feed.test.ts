@@ -340,15 +340,15 @@ test("A shape change shows at once in status and recovery, logs a warning naming
     posts({ post: { uri: 5 } })
     await f.advance(POLL)
     const row = await f.source()
-    assert.match(row?.lastError ?? "", /changed the form/)
+    assert.match(row?.lastError ?? "", /changed its format/)
     assert.equal(row?.newestSeenId, tid(1))
     assert.deepEqual(warnings, ["A Bluesky answer no longer has the expected shape"])
-    assert.match(JSON.stringify(await f.call("/recovery/list", { serverId: "10" })), /changed the form/)
-    assert.match((await f.query()).subscriptions[0].status.error, /changed the form/)
+    assert.match(JSON.stringify(await f.call("/recovery/list", { serverId: "10" })), /changed its format/)
+    assert.match((await f.query()).subscriptions[0].status.error, /changed its format/)
     // An empty read cannot prove the change is over
     posts()
     await f.advance(row!.dueAt - clock)
-    assert.match((await f.source())?.lastError ?? "", /changed the form/)
+    assert.match((await f.source())?.lastError ?? "", /changed its format/)
     posts(entry(2))
     await f.advance((await f.source())!.dueAt - clock)
     assert.equal((await f.source())?.lastError, undefined)
@@ -758,7 +758,7 @@ test("A billed answer whose shape changed still counts against the cap", async (
     await f.advance(MINUTE)
     // Two for the lookup and two for the posts it could not read
     assert.equal((await f.poller())?.xReads, 4)
-    assert.match((await f.source(X_ID, "x"))?.lastError ?? "", /changed the form/)
+    assert.match((await f.source(X_ID, "x"))?.lastError ?? "", /changed its format/)
 })
 test("Removing and following again while publishing is off does not bring old posts back", async () => {
     const f = await following()

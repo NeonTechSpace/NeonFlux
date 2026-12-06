@@ -642,7 +642,7 @@ test("Autoresponder creation saves the complete supported reply, trigger, restri
     })
     assert.equal(calls[0]?.revision, 7)
     assert.match(calls[0]!.requestId, /^[0-9a-f-]{36}$/)
-    assert.ok(form.getByText("Change queued. Waiting for bot confirmation"))
+    assert.ok(form.getByText("Waiting for the bot to apply this change"))
 })
 test("A response scope takes more than 20 channels and roles, pasted at once", async () => {
     const channelIds = Array.from({ length: 30 }, (_, index) => String(1000 + index)),
@@ -1649,7 +1649,7 @@ test("Cleanup exclusions take pasted ID lists, replace them or remove all in one
             .map((input: HTMLElement) => (input as HTMLInputElement).value)
     // More than the old 50 authors, apart, split by commas or one per line, added to the saved one
     const authors = Array.from({ length: 60 }, (_, index) => String(1000 + index))
-    fireEvent.change(form.getByLabelText("Add several excluded authors, apart or split by commas or lines"), {
+    fireEvent.change(form.getByLabelText("Add several excluded authors, separated by spaces, commas, or new lines"), {
         target: { value: `${authors.slice(0, 30).join(" ")}\n${authors.slice(30).join(", ")}\n55` },
     })
     fireEvent.click(form.getAllByRole("button", { name: "Add IDs", hidden: true })[0]!)
@@ -1657,14 +1657,17 @@ test("Cleanup exclusions take pasted ID lists, replace them or remove all in one
     // The note counts the IDs added, not the pasted lines
     assert.ok(form.getAllByRole("status", { hidden: true })[0]!.textContent?.includes("Added 60"))
     // The message list is replaced, and a wrong entry stays in the box to correct
-    fireEvent.change(form.getByLabelText("Add several excluded messages, apart or split by commas or lines"), {
+    fireEvent.change(form.getByLabelText("Add several excluded messages, separated by spaces, commas, or new lines"), {
         target: { value: "777 888,nope" },
     })
     fireEvent.click(form.getAllByRole("button", { name: "Replace the list with these IDs", hidden: true })[1]!)
     assert.deepEqual(rows("Excluded messages"), ["777", "888"])
     assert.equal(
-        (form.getByLabelText("Add several excluded messages, apart or split by commas or lines") as HTMLTextAreaElement)
-            .value,
+        (
+            form.getByLabelText(
+                "Add several excluded messages, separated by spaces, commas, or new lines",
+            ) as HTMLTextAreaElement
+        ).value,
         "nope",
     )
     await submit(form)
@@ -1736,7 +1739,7 @@ test("Cleanup age choices preserve exact saved milliseconds when editing only th
     })
     const form = section(ui, "Cleanup policy 123")
     assert.equal((form.getByLabelText("Message age unit") as HTMLSelectElement).value, "milliseconds")
-    fireEvent.change(form.getByLabelText("Cleanup action owner ID"), { target: { value: "999" } })
+    fireEvent.change(form.getByLabelText("Responsible admin ID"), { target: { value: "999" } })
     await submit(form)
     assert.deepEqual(calls[0]?.operation, {
         type: "configure",
@@ -1803,7 +1806,7 @@ test("A saved template is deleted on the first click", async () => {
         settings: { enabled: true },
         drafts: [templates[0]!],
     })
-    await clickOnce(section(ui, "Delete template: welcome"), "Delete saved definition")
+    await clickOnce(section(ui, "Delete template: welcome"), "Delete")
     assert.deepEqual(calls[0]?.operation, {
         type: "draft-delete",
         kind: "template",
