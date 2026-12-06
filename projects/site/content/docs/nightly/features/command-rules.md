@@ -29,7 +29,7 @@ A form DEFCON treats as critical, such as turning a feature off, ignores the rul
 2. Send `!commands rule <command> channels #a #b`, `!commands rule <command> roles @a @b`, or both
 3. Check with `!commands show <command>`
 
-The dashboard has the same rules under **Command rules** in Community. A chat change applies at once, and a dashboard change with the next command after the bot applies it, or within 30 seconds if that fails
+The dashboard has the same rules under **Command rules** in Basics. A chat change applies at once, and a dashboard change with the next command after the bot applies it, or within 30 seconds if that fails
 
 ## Example
 

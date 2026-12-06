@@ -228,9 +228,11 @@ test("Export flow calls templateExport, downloads JSON and displays exported cou
 
         const insights = navigation.find(([group]) => group === "Insights")
         assert.ok(insights)
-        const exportIdx = insights[1].findIndex(([id]) => id === "export")
+        const backupIdx = insights[1].findIndex(([id]) => id === "backup")
         const templatesIdx = insights[1].findIndex(([id]) => id === "templates")
-        assert.equal(templatesIdx, exportIdx + 1)
+        const exportIdx = insights[1].findIndex(([id]) => id === "export")
+        assert.equal(templatesIdx, backupIdx + 1)
+        assert.equal(exportIdx, templatesIdx + 1)
         assert.equal(insights[1][templatesIdx]![1], "Settings templates")
         assert.ok(sectionIcons.templates.length > 0)
     } finally {

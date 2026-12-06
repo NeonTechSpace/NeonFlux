@@ -328,7 +328,7 @@ The page can lock, unlock, hide, show, rename, set the limit, set the region, al
 
 ### Command rules
 
-The Command rules section under Community sets the same [rules for built-in commands](BOT.md#rules-for-built-in-commands) as `!commands`. Choose a command from those a rule can limit, the channels it works in and the roles that can use it, leaving a list empty for every channel or everyone. Each saved rule can be changed or removed. The bot checks that the channels and roles exist before it saves, and the audit log records every change
+The Command rules section under Basics sets the same [rules for built-in commands](BOT.md#rules-for-built-in-commands) as `!commands`. Choose a command from those a rule can limit, the channels it works in and the roles that can use it, leaving a list empty for every channel or everyone. Each saved rule can be changed or removed. The bot checks that the channels and roles exist before it saves, and the audit log records every change
 
 ### Looking for group
 

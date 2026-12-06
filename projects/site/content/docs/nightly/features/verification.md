@@ -42,7 +42,7 @@ Running the dashboard with this challenge needs a Turnstile key, as described in
 4. Turn it on with `!verify module on`
 5. Run `!health` and `!setup` to check that NeonFlux has the permissions and the panel is published
 
-The dashboard has the same settings under **Verification**. Its **Advanced visual challenge** switch turns on the browser challenge
+The dashboard has the same settings under **Verification** in Moderation. Its **Advanced visual challenge** switch turns on the browser challenge
 
 ## Example
 

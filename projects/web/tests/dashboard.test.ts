@@ -237,8 +237,8 @@ test("Find a section searches across collapsed groups, Enter opens the first, Es
         navigationRegion()
             .queryAllByRole("link")
             .map((link) => link.textContent)
-    // Only Overview + Basics (6 sections) start expanded on first visit
-    assert.equal(names().length, 7)
+    // Only Overview + Basics (7 sections) start expanded on first visit
+    assert.equal(names().length, 8)
     // A draft in one section keeps its marker when that section appears in the results, and survives moving by search
     await act(async () => {
         fireEvent.click(nav(ui, "General"))
@@ -1456,13 +1456,13 @@ test("Overview active server shows Needs setup, Active features, and a category-
 
     const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
     assert.ok(catalog.getByRole("button", { name: `All (${allNavCount})` }))
-    // Default view shows only Basics (6 cards) rather than dumping all 52 at once
-    assert.equal(catalog.getAllByRole("link").length, 6)
+    // Default view shows only Basics (7 cards) rather than dumping all 52 at once
+    assert.equal(catalog.getAllByRole("link").length, 7)
     assert.equal(catalog.getByRole("button", { name: "Basics" }).getAttribute("aria-pressed"), "true")
 
     // Switching category updates the visible cards cleanly
     fireEvent.click(catalog.getByRole("button", { name: "Moderation" }))
-    assert.equal(catalog.getAllByRole("link").length, 9)
+    assert.equal(catalog.getAllByRole("link").length, 10)
     // Off features never show noisy Off pills
     assert.equal(catalog.queryByText("Off"), null)
 
@@ -1501,7 +1501,7 @@ test("Overview fresh server shows 3 quick-start presets and 4 starter features u
     assert.equal(browseBtn.getAttribute("aria-expanded"), "true")
     const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
     assert.ok(catalog.getByRole("button", { name: "All (52)" }))
-    assert.equal(catalog.getAllByRole("link").length, 6)
+    assert.equal(catalog.getAllByRole("link").length, 7)
     fireEvent.click(ui.getByRole("button", { name: "Hide feature catalog" }))
     assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
 })
