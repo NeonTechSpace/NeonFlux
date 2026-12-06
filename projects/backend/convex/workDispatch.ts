@@ -5,7 +5,6 @@ import { isServed } from "./serviceGuard.ts"
 import { cleanupSettings } from "./cleanupStore.ts"
 import { eventSettings, lifecycle } from "./eventsStore.ts"
 import { suggestionSettings } from "./suggestionsStore.ts"
-import { publisherSettings } from "./schedulesStore.ts"
 import { readRolesSettings } from "./rolesStore.ts"
 import { readReminderSettings } from "./remindersStore.ts"
 import { readGiveawaySettings } from "./giveawaysStore.ts"
@@ -118,7 +117,6 @@ function serverSettings(ctx: QueryCtx) {
         cleanup: (serverId: string) => once(`cleanup:${serverId}`, () => cleanupSettings(ctx, serverId)),
         events: (serverId: string) => once(`events:${serverId}`, () => eventSettings(ctx, serverId)),
         suggestions: (serverId: string) => once(`suggestions:${serverId}`, () => suggestionSettings(ctx, serverId)),
-        publishing: (serverId: string) => once(`publishing:${serverId}`, () => publisherSettings(ctx, serverId)),
         roles: (serverId: string) => once(`roles:${serverId}`, () => readRolesSettings(ctx, serverId)),
         boards: (serverId: string) => once(`boards:${serverId}`, () => readBoardSettings(ctx, serverId)),
         once,
@@ -126,7 +124,7 @@ function serverSettings(ctx: QueryCtx) {
 }
 
 // Mirrors eventsDelivery list: claimed or dispatched attempts wait, expired attempts age and late reminders close. A due reminder
-// is listed only while events and publishing are on at DEFCON 3
+// is listed only while events are on at DEFCON 3
 async function eventDeliveryWork(ctx: QueryCtx, row: Doc<"eventDeliveries">, now: number, settings: Settings) {
     const attempt = row.attemptId ? await ctx.db.get(row.attemptId) : null
     if (attempt && (attempt.outcome !== "pending" || attempt.dispatchedAt !== undefined)) return false
@@ -135,7 +133,6 @@ async function eventDeliveryWork(ctx: QueryCtx, row: Doc<"eventDeliveries">, now
     return (
         row.dueAt <= now &&
         (await settings.events(row.serverId))?.enabled === true &&
-        (await settings.publishing(row.serverId))?.enabled !== false &&
         (await settings.defcon(row.serverId)) === 3
     )
 }
@@ -161,17 +158,15 @@ const reminderWork = async (ctx: QueryCtx, row: Doc<"reminders">, _now: number, 
     ((await settings.defcon(row.serverId)) === 3 &&
         (await settings.once(`reminderSettings:${row.serverId}`, () => readReminderSettings(ctx, row.serverId)))
             .enabled)
-// Mirrors giveaways work's list: A lost claim and a card past its giveaway's end are settled at any level, a cancelled card's edit waits only for DEFCON, and a draw or its
-// announcement also waits for the module. A new card also waits for publishing
+// Mirrors giveaways work's list: A lost claim and a card past its giveaway's end are settled at any level, a cancelled card's edit waits only for DEFCON, and a card post, draw or its
+// announcement also waits for the module
 async function giveawayWork(ctx: QueryCtx, row: Doc<"giveaways">, now: number, settings: Settings) {
     if (row.phase === "announcing" || row.phase === "cancelling") return true
     if (row.phase === "post" && row.endsAt <= now) return true
     if ((await settings.defcon(row.serverId)) !== 3) return false
     if (row.phase === "cancel") return true
-    const enabled = (
-        await settings.once(`giveawaySettings:${row.serverId}`, () => readGiveawaySettings(ctx, row.serverId))
-    ).enabled
-    return enabled && (row.phase !== "post" || (await settings.publishing(row.serverId))?.enabled !== false)
+    return (await settings.once(`giveawaySettings:${row.serverId}`, () => readGiveawaySettings(ctx, row.serverId)))
+        .enabled
 }
 const eventsEnabled = async (settings: Settings, serverId: string) =>
     (await settings.events(serverId))?.enabled === true && (await settings.defcon(serverId)) === 3
@@ -309,9 +304,7 @@ const WORK_SOURCES: readonly Source[] = [
         prefix: [["dirty", true]],
         order: "nextCheckAt",
         gate: async (settings, serverId) =>
-            (await settings.suggestions(serverId))?.enabled === true &&
-            (await settings.publishing(serverId))?.enabled !== false &&
-            (await settings.defcon(serverId)) === 3,
+            (await settings.suggestions(serverId))?.enabled === true && (await settings.defcon(serverId)) === 3,
         work: (_ctx, row, now) => !row.forgetting && (row.historyExpiresAt === undefined || now < row.historyExpiresAt),
     }),
     source({
@@ -393,7 +386,7 @@ const WORK_SOURCES: readonly Source[] = [
         prefix: [],
         order: "expiresAt",
     }),
-    // New YouTube alerts wait while publishing is off or DEFCON is below 3
+    // New YouTube alerts wait while DEFCON is below 3
     source({
         kind: "youtube",
         key: "youtubeDeliveries",
@@ -401,10 +394,9 @@ const WORK_SOURCES: readonly Source[] = [
         index: "by_global_due",
         prefix: [["state", "queued"]],
         order: "nextCheckAt",
-        gate: async (settings, serverId) =>
-            (await settings.publishing(serverId))?.enabled !== false && (await settings.defcon(serverId)) === 3,
+        gate: async (settings, serverId) => (await settings.defcon(serverId)) === 3,
     }),
-    // New Twitch alerts wait while publishing is off or DEFCON is below 3
+    // New Twitch alerts wait while DEFCON is below 3
     source({
         kind: "twitch",
         key: "twitchDeliveries",
@@ -412,10 +404,9 @@ const WORK_SOURCES: readonly Source[] = [
         index: "by_global_due",
         prefix: [["state", "queued"]],
         order: "nextCheckAt",
-        gate: async (settings, serverId) =>
-            (await settings.publishing(serverId))?.enabled !== false && (await settings.defcon(serverId)) === 3,
+        gate: async (settings, serverId) => (await settings.defcon(serverId)) === 3,
     }),
-    // New feed posts wait while publishing is off or DEFCON is below 3
+    // New feed posts wait while DEFCON is below 3
     source({
         kind: "feed",
         key: "feedDeliveries",
@@ -423,10 +414,9 @@ const WORK_SOURCES: readonly Source[] = [
         index: "by_global_due",
         prefix: [["state", "queued"]],
         order: "nextCheckAt",
-        gate: async (settings, serverId) =>
-            (await settings.publishing(serverId))?.enabled !== false && (await settings.defcon(serverId)) === 3,
+        gate: async (settings, serverId) => (await settings.defcon(serverId)) === 3,
     }),
-    // New board posts wait while the module or publishing is off or DEFCON is below 3. Removing a post asked for by its source's deletion or its
+    // New board posts wait while the module is off or DEFCON is below 3. Removing a post asked for by its source's deletion or its
     // author waits for nothing
     source({
         kind: "board",
@@ -436,9 +426,7 @@ const WORK_SOURCES: readonly Source[] = [
         prefix: [["state", "queued"]],
         order: "nextCheckAt",
         gate: async (settings, serverId) =>
-            (await settings.publishing(serverId))?.enabled !== false &&
-            (await settings.defcon(serverId)) === 3 &&
-            (await settings.boards(serverId))?.enabled !== false,
+            (await settings.defcon(serverId)) === 3 && Boolean((await settings.boards(serverId))?.enabled),
     }),
     source({
         kind: "board",

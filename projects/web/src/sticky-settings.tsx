@@ -105,6 +105,7 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
                                     <label>
                                         <input
                                             type="checkbox"
+                                            className="confirm-check"
                                             checked={Boolean(values.confirm)}
                                             disabled={disabled}
                                             onChange={(event) => edit("confirm", event.target.checked)}

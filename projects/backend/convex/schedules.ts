@@ -23,7 +23,6 @@ import {
     extendSchedule,
     publicSchedule,
     publicScheduleDelivery,
-    publisherSettings,
     scheduleCount,
     scheduleReceipt,
     scheduleRow,
@@ -211,13 +210,11 @@ export const query = serviceQuery({
         const settings = await scheduleSettings(ctx, serverId)
         if (op.type === "settings" || op.type === "status") {
             if (op.type === "settings") return { type: "settings", settings: publicSettings(settings) }
-            const publisher = await publisherSettings(ctx, serverId)
             return {
                 type: "status",
                 settings: publicSettings(settings),
                 definitions: (settings?.definitions ?? 0) - (await staleSchedules(ctx, serverId)),
                 receipts: settings?.receipts ?? 0,
-                publishing: { enabled: publisher?.enabled ?? true },
                 limits: { definitions: 50 },
             }
         }

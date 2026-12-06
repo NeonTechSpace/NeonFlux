@@ -1,7 +1,9 @@
 import { useEffect, useId, useState } from "react"
+import type { CSSProperties } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
 import { dashboardHref, type SectionId } from "./dashboard-location"
 import { fuzzyOptions } from "./fuzzy"
+import { useAnimatedMount } from "./neonflux-art"
 
 type Server = DashboardSession["servers"][number]
 type MemberServer = NonNullable<DashboardSession["memberServers"]>[number]
@@ -14,14 +16,16 @@ const memberFeatureLabels = {
 } as const
 // A server named with an emoji or a flag starts with that whole symbol, not half of it
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
-const tileColors = ["#4f5bd5", "#2f7d57", "#a8326f", "#9a6417", "#b83a3a", "#2a6aa8", "#6b46c1"]
+const tileColors = ["#3b56c8", "#6d44c9", "#2c6bb5", "#b03578", "#25788a", "#5343b8", "#943c9c"]
 // This many servers or more, managed and joined together, offer a search field
 export const SERVER_SEARCH_FROM = 7
 
 function safeServerIconUrl(raw: string | null | undefined): string | undefined {
-    if (!raw) return undefined
+    const trimmed = raw?.trim()
+    if (!trimmed) return undefined
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\")) return trimmed
     try {
-        const parsed = new URL(raw)
+        const parsed = new URL(trimmed)
         if (parsed.protocol !== "https:" || parsed.username || parsed.password) return undefined
         return parsed.href
     } catch {
@@ -29,21 +33,37 @@ function safeServerIconUrl(raw: string | null | undefined): string | undefined {
     }
 }
 
-export function ServerIcon({ server, large = false }: { server: Server; large?: boolean }) {
+export function ServerIcon({
+    server,
+    large = false,
+    compact = false,
+    className: extraClassName,
+}: {
+    server: Server
+    large?: boolean
+    compact?: boolean
+    className?: string | undefined
+}) {
     const [failed, setFailed] = useState(false)
-    const className = large ? "server-icon large" : "server-icon"
+    const className = ["server-icon", large ? "large" : compact ? "compact" : "", extraClassName ?? ""]
+        .filter(Boolean)
+        .join(" ")
     const iconUrl = safeServerIconUrl(server.icon)
     useEffect(() => {
         setFailed(false)
     }, [iconUrl])
+    const compactStyle: CSSProperties | undefined = compact
+        ? { width: 20, height: 20, borderRadius: 6, fontSize: 10 }
+        : undefined
     if (iconUrl && !failed) {
-        const size = large ? 54 : 36
+        const size = large ? 54 : compact ? 20 : 36
         return (
             <img
                 className={className}
                 src={iconUrl}
                 width={size}
                 height={size}
+                style={compactStyle}
                 decoding="async"
                 alt=""
                 referrerPolicy="no-referrer"
@@ -65,17 +85,16 @@ export function ServerIcon({ server, large = false }: { server: Server; large?: 
                 tileColors.length
         ]
     return (
-        <span className={`${className} initials`} style={{ background: color }} aria-hidden="true">
+        <span
+            className={`${className} initials`}
+            style={compactStyle ? { ...compactStyle, background: color } : { background: color }}
+            aria-hidden="true"
+        >
             {initials}
         </span>
     )
 }
 
-const arrow = (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M5 12h14M13 6l6 6-6 6" />
-    </svg>
-)
 interface ServerPickerProps {
     servers: Server[]
     memberServers?: MemberServer[]
@@ -100,6 +119,7 @@ export function ServerPicker({
     const id = useId(),
         [query, setQuery] = useState(""),
         [invited, setInvited] = useState(false)
+    const noticePresence = useAnimatedMount(Boolean(invited && onCheckServers), 220)
     const searchable = servers.length + memberServers.length >= SERVER_SEARCH_FROM
     const filter = <T extends Server>(list: T[]) =>
         searchable && query.trim() ? (fuzzyOptions(list, query) as T[]) : list
@@ -155,12 +175,12 @@ export function ServerPicker({
             <h2 id="member-select-title">Your member features</h2>
             <p className="muted">Servers where you can use self-serve roles, showcases, profiles, or voice rooms</p>
             <ul className="server-grid">
-                {joined.map((server) => {
+                {joined.map((server, index) => {
                     const roles = server.features.includes("rolepicker"),
                         cases = server.features.includes("private"),
                         names = server.features.map((feature) => memberFeatureLabels[feature])
                     return (
-                        <li key={server.id}>
+                        <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
                                 className="server-card"
                                 href={dashboardHref({ server: server.id })}
@@ -179,7 +199,6 @@ export function ServerPicker({
                                     {roles && cases && names.length === 2
                                         ? "Open roles and private cases"
                                         : `Open ${names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}`}
-                                    {arrow}
                                 </span>
                             </a>
                         </li>
@@ -201,19 +220,51 @@ export function ServerPicker({
             <section className="server-select" aria-labelledby="server-select-title">
                 <h2 id="server-select-title">Choose a server</h2>
                 {search}
-                {invited && onCheckServers && (
-                    <p className="notice" role="status">
-                        A server you just added appears once NeonFlux has joined it. This list was refreshed when you
-                        came back{" "}
-                        <button type="button" className="secondary" disabled={checking} onClick={onCheckServers}>
-                            {checking ? "Checking…" : "Check again"}
-                        </button>
-                    </p>
+                {noticePresence.mounted && (
+                    <div
+                        className="notice-collapse"
+                        data-state={noticePresence.state}
+                        aria-hidden={noticePresence.isClosing || undefined}
+                        inert={noticePresence.isClosing ? true : undefined}
+                        onTransitionEnd={noticePresence.onTransitionEnd}
+                    >
+                        <div className="notice-collapse-inner">
+                            <p className="notice" role="status">
+                                A server you just added appears once NeonFlux has joined it. This list was refreshed
+                                when you came back{" "}
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    data-refreshing={checking ? "true" : undefined}
+                                    disabled={checking}
+                                    onClick={onCheckServers}
+                                >
+                                    <svg
+                                        className="picker-refresh-icon"
+                                        viewBox="0 0 16 16"
+                                        width="13"
+                                        height="13"
+                                        fill="none"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5V6H10"
+                                            stroke="currentColor"
+                                            strokeWidth="1.7"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                        />
+                                    </svg>
+                                    {checking ? "Checking…" : "Check again"}
+                                </button>
+                            </p>
+                        </div>
+                    </div>
                 )}
                 {none && <p className="muted server-none">No servers match “{query.trim()}”</p>}
                 <ul className="server-grid">
-                    {managed.map((server) => (
-                        <li key={server.id}>
+                    {managed.map((server, index) => (
+                        <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
                                 className="server-card"
                                 href={dashboardHref({ server: server.id, section })}
@@ -222,12 +273,12 @@ export function ServerPicker({
                             >
                                 <ServerIcon server={server} large />
                                 <span className="server-card-name">{server.name}</span>
-                                <span className="server-card-action">Open settings{arrow}</span>
+                                <span className="server-card-action">Open settings</span>
                             </a>
                         </li>
                     ))}
                     {inviteUrl && (
-                        <li>
+                        <li style={{ "--i": managed.length } as CSSProperties}>
                             <a
                                 className="server-card add"
                                 href={inviteUrl}
@@ -241,7 +292,7 @@ export function ServerPicker({
                                     </svg>
                                 </span>
                                 <span className="server-card-name">Add NeonFlux to a server</span>
-                                <span className="server-card-action">Opens Fluxer{arrow}</span>
+                                <span className="server-card-action">Opens Fluxer</span>
                             </a>
                         </li>
                     )}

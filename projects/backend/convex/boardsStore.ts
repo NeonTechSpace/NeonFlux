@@ -4,7 +4,7 @@ import { v } from "convex/values"
 import type { Doc, Id } from "./_generated/dataModel.js"
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
-import { defconHoldsAutomation, publisherSettings } from "./schedulesStore.ts"
+import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { boardDeliveryContext, BOARD_ENTRY_RETENTION_MS, BOARD_REMOVE_MS, BOARD_RETRY_MS } from "./boardsDomain.ts"
 import { fail } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
@@ -46,13 +46,13 @@ export const publicBoard = (row: Doc<"boards">): Board => ({
 })
 export async function boardView(ctx: Read, serverId: string): Promise<BoardView> {
     return {
-        enabled: (await readBoardSettings(ctx, serverId))?.enabled ?? true,
+        enabled: (await readBoardSettings(ctx, serverId))?.enabled ?? false,
         boards: (await readBoards(ctx, serverId)).map(publicBoard),
     }
 }
-/** Reposts and count updates go out while publishing is on and the server is at DEFCON 3 */
+/** Reposts and count updates go out while the server is at DEFCON 3 */
 export async function boardAutomation(ctx: Read, serverId: string) {
-    return (await publisherSettings(ctx, serverId))?.enabled !== false && !(await defconHoldsAutomation(ctx, serverId))
+    return !(await defconHoldsAutomation(ctx, serverId))
 }
 const publishingPost = (ctx: Read, serverId: string, postNo: number) =>
     ctx.db
@@ -185,7 +185,7 @@ export async function syncBoardPublishing(
     }
     await wantedRemoval()
 }
-// The publisher's claim: The post's board must still exist with the same channel while the module and publishing are on at DEFCON 3.
+// The publisher's claim: The post's board must still exist with the same channel while the module is on at DEFCON 3.
 // Otherwise the unclaimed attempt closes without a send
 export async function boardPublishingFence(ctx: MutationCtx, attempt: Doc<"publishingAttempts">, value: unknown) {
     const consumer = attempt.consumer
@@ -200,7 +200,7 @@ export async function boardPublishingFence(ctx: MutationCtx, attempt: Doc<"publi
         board.problem ||
         board.channelId !== attempt.channelId ||
         now >= attempt.dispatchExpiresAt ||
-        (await readBoardSettings(ctx, attempt.serverId))?.enabled === false ||
+        !(await readBoardSettings(ctx, attempt.serverId))?.enabled ||
         !(await boardAutomation(ctx, attempt.serverId))
     ) {
         await ctx.db.patch(attempt._id, { outcome: "failed", noDispatch: true, unresolved: false, finishedAt: now })

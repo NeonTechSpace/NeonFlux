@@ -9,7 +9,7 @@ import {
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { EVENTS_DAY, advanceEvent } from "./eventsDomain.ts"
-import { defconHoldsAutomation, automationGate, publisherSettings } from "./schedulesStore.ts"
+import { defconHoldsAutomation, automationGate } from "./schedulesStore.ts"
 import { decode, fail, integer } from "./validation.ts"
 import { composerAdmin, composerContext, eventEligible } from "./publishingContext.ts"
 import { CIVIL_HORIZON_DAYS, CIVIL_WINDOW, civilLocalAt } from "@neonflux/contracts/civil"
@@ -236,7 +236,7 @@ export function eventAutomationContext(value: unknown, now = Date.now()): Events
     const observedAt = integer(r.observedAt, Math.max(0, now - 60000), now + 1000)
     return { observedAt, channelId: r.channelId, botId: r.botId, botAuthorized: true }
 }
-// Automatic reminders follow server policy: module and publishing on, DEFCON open and fresh bot permission in the destination
+// Automatic reminders follow server policy: module on, DEFCON open and fresh bot permission in the destination
 export async function eventAutomation(
     ctx: EventsRead,
     serverId: string,
@@ -244,18 +244,12 @@ export async function eventAutomation(
     channelId: string,
 ) {
     await automationGate(ctx, serverId)
-    const settings = await eventSettings(ctx, serverId),
-        publisher = await publisherSettings(ctx, serverId)
-    if (!settings?.enabled || publisher?.enabled === false || context.channelId !== channelId)
-        fail(403, "Destination permission required")
+    const settings = await eventSettings(ctx, serverId)
+    if (!settings?.enabled || context.channelId !== channelId) fail(403, "Destination permission required")
 }
-/** Whether automatic reminders may go out now: events and publishing are on and DEFCON allows them, as eventAutomation requires */
+/** Whether automatic reminders may go out now: events are on and DEFCON allows them, as eventAutomation requires */
 export async function eventRemindersOpen(ctx: EventsRead, serverId: string) {
-    return (
-        !(await defconHoldsAutomation(ctx, serverId)) &&
-        (await eventSettings(ctx, serverId))?.enabled === true &&
-        (await publisherSettings(ctx, serverId))?.enabled !== false
-    )
+    return !(await defconHoldsAutomation(ctx, serverId)) && (await eventSettings(ctx, serverId))?.enabled === true
 }
 export async function eventReceipt(
     ctx: MutationCtx,

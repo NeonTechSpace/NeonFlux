@@ -3,7 +3,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
 import type { TwitchSubscription, TwitchView } from "@neonflux/contracts/twitch"
 import { fail } from "./validation.ts"
-import { defconHoldsAutomation, publisherSettings } from "./schedulesStore.ts"
+import { defconHoldsAutomation } from "./schedulesStore.ts"
 import {
     twitchConfig,
     TWITCH_LIMIT,
@@ -135,9 +135,9 @@ export async function unfollowTwitchSource(ctx: MutationCtx, twitchChannelId: st
     await ctx.scheduler.runAfter(0, internal.twitchHub.leases, {})
 }
 
-/** Alerts post while publishing is on and the server is at DEFCON 3 */
+/** Alerts post while the server is at DEFCON 3 */
 export async function twitchAutomation(ctx: Read, serverId: string) {
-    return (await publisherSettings(ctx, serverId))?.enabled !== false && !(await defconHoldsAutomation(ctx, serverId))
+    return !(await defconHoldsAutomation(ctx, serverId))
 }
 
 // An alert's tracked post and attempt, once nothing about them is unknown
@@ -184,7 +184,7 @@ export async function syncTwitchPublishing(
         outcome === "sent" ? await twitchSubscription(ctx, attempt.serverId, consumer.twitchChannelId) : null
     if (subscription) await ctx.db.patch(subscription._id, { lastPostAt: now })
 }
-// The publisher's claim: The alert's subscription must still be on, with the same destination, while publishing is on at DEFCON 3.
+// The publisher's claim: The alert's subscription must still be on, with the same destination, at DEFCON 3.
 // Otherwise the unclaimed attempt closes without a send
 export async function twitchPublishingFence(ctx: MutationCtx, attempt: Doc<"publishingAttempts">, value: unknown) {
     const consumer = attempt.consumer

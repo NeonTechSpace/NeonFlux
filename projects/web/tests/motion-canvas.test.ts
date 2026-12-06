@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { afterEach, test, type TestContext } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
+import { SPARK_SIZE } from "@neonflux/contracts/motion-captcha"
 import { MotionCanvas } from "../src/motion-canvas.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -392,13 +393,17 @@ test("Diagonal arrow input keeps the same movement speed and focus loss stops it
     motion.frame(0)
     motion.frame(16)
     motion.frame(116)
-    const x = parseFloat(spark.style.left) * 2.56,
-        y = parseFloat(spark.style.top) * 2.56
+    const sparkCoords = (node: HTMLElement) => {
+        const [tx = "0%", ty = "0%"] = node.style.translate.split(/\s+/)
+        return [(parseFloat(tx) / 100) * SPARK_SIZE, (parseFloat(ty) / 100) * SPARK_SIZE] as const
+    }
+    const [x, y] = sparkCoords(spark)
     assert.ok(Math.abs(Math.hypot(x - 24, y - 128) - 4) < 0.001)
     fireEvent.blur(canvas)
     motion.frame(216)
-    assert.equal(parseFloat(spark.style.left) * 2.56, x)
-    assert.equal(parseFloat(spark.style.top) * 2.56, y)
+    const [xAfter, yAfter] = sparkCoords(spark)
+    assert.equal(xAfter, x)
+    assert.equal(yAfter, y)
 })
 
 test("Pointer and touch drags start on the spark, are speed limited and stop on cancellation", (context) => {
@@ -429,9 +434,9 @@ test("Pointer and touch drags start on the spark, are speed limited and stop on 
     motion.frame(16)
     motion.frame(116)
     const spark = ui.container.querySelector(".spark") as HTMLElement
-    assert.equal(spark.style.left, "10.9375%")
+    assert.equal(spark.style.translate, "280% 1280%")
     pointer("pointermove", 232, 128, 2)
     pointer("pointercancel", 24, 128)
     motion.frame(216)
-    assert.equal(spark.style.left, "10.9375%")
+    assert.equal(spark.style.translate, "280% 1280%")
 })

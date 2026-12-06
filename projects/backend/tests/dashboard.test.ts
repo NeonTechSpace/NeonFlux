@@ -7,6 +7,8 @@ import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { scopedTest, setTestEnv } from "./test-env.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
+import { metadataState } from "../convex/metadataLogsStore.ts"
+import { defaultRolesSettings } from "../convex/rolesDomain.ts"
 import { cleanupDashboardSessions } from "../convex/dashboard.ts"
 import { clearFluxerApiCache } from "../convex/dashboardProvider.ts"
 import { RETENTION_PASSES } from "../convex/retention.ts"
@@ -21,6 +23,8 @@ const modules = {
     "../convex/metadataLogs.ts": () => import("../convex/metadataLogs.ts"),
     "../convex/roles.ts": () => import("../convex/roles.ts"),
     "../convex/publishing.ts": () => import("../convex/publishing.ts"),
+    "../convex/events.ts": () => import("../convex/events.ts"),
+    "../convex/giveaways.ts": () => import("../convex/giveaways.ts"),
     "../convex/generalSettings.ts": () => import("../convex/generalSettings.ts"),
     "../convex/responses.ts": () => import("../convex/responses.ts"),
     "../convex/botService.ts": () => import("../convex/botService.ts"),
@@ -1053,6 +1057,17 @@ test("Custom responses match and render arguments with the current shared prefix
             operation: { type: "create", name: "hello", reply: { type: "text", text: "Hi {args}" } },
         },
     })
+    await t.mutation(internal.responses.manage, {
+        request: {
+            serverId: "10",
+            messageId: "901",
+            createdAt: Date.now(),
+            actorId: "20",
+            adminAuthorized: true,
+            kind: "custom",
+            operation: { type: "module", enabled: true },
+        },
+    })
     await t.action(api.dashboard.save, {
         sessionToken: admitted.sessionToken,
         serverId: "10",
@@ -1506,55 +1521,23 @@ test("The overview reports each feature as on, needing setup or off", async () =
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
         args = { sessionToken: admitted.sessionToken, serverId: "10" }
+    const overview = await t.query(api.dashboardViews.overview, args)
     const states = async () =>
         Object.fromEntries(
             (await t.query(api.dashboardViews.overview, args)).sections.map((section) => [section.id, section.state]),
         )
-    const fresh = await states()
-    assert.equal(Object.keys(fresh).length, DashboardOverviewSection.literals.length)
+    assert.equal(overview.sections.length, 39)
+    assert.equal(overview.sections.length, DashboardOverviewSection.literals.length)
     assert.deepEqual(
-        {
-            custom: fresh.custom,
-            moderation: fresh.moderation,
-            cleanup: fresh.cleanup,
-            publishing: fresh.publishing,
-            voice: fresh.voice,
-            analytics: fresh.analytics,
-            rolepicker: fresh.rolepicker,
-            sticky: fresh.sticky,
-            sidebar: fresh.sidebar,
-            temproles: fresh.temproles,
-            alerts: fresh.alerts,
-            onboarding: fresh.onboarding,
-            lfg: fresh.lfg,
-            youtube: fresh.youtube,
-            twitch: fresh.twitch,
-            feeds: fresh.feeds,
-            counters: fresh.counters,
-            boards: fresh.boards,
-        },
-        {
-            custom: "setup",
-            moderation: "on",
-            cleanup: "off",
-            publishing: "on",
-            voice: "off",
-            analytics: "on",
-            rolepicker: "off",
-            sticky: "off",
-            sidebar: "off",
-            temproles: "off",
-            alerts: "off",
-            onboarding: "off",
-            lfg: "off",
-            youtube: "off",
-            twitch: "off",
-            feeds: "off",
-            counters: "off",
-            boards: "off",
-        },
+        [
+            overview.sections.filter((section) => section.state === "on").length,
+            overview.sections.filter((section) => section.state === "setup").length,
+            overview.sections.filter((section) => section.state === "off").length,
+        ],
+        [0, 0, 39],
     )
     await t.run(async (ctx) => {
+        await ctx.db.insert("responseSettings", { serverId: "10", customEnabled: true, autoEnabled: false })
         await ctx.db.insert("responseDefinitions", {
             serverId: "10",
             kind: "custom",
@@ -1568,6 +1551,8 @@ test("The overview reports each feature as on, needing setup or off", async () =
             createdAt: 1,
             updatedAt: 1,
         })
+        await ctx.db.insert("boardSettings", { serverId: "10", enabled: true })
+        await ctx.db.insert("counterSettings", { serverId: "10", enabled: true })
         await ctx.db.insert("rolePickerSettings", { serverId: "10", enabled: true, menus: [] })
         await ctx.db.insert("stickyMessages", {
             serverId: "10",
@@ -1612,6 +1597,8 @@ test("The overview reports each feature as on, needing setup or off", async () =
     })
     const configured = await states()
     assert.equal(configured.custom, "on")
+    assert.equal(configured.boards, "setup")
+    assert.equal(configured.counters, "setup")
     assert.equal(configured.rolepicker, "setup")
     assert.equal(configured.sticky, "on")
     assert.equal(configured.sidebar, "on")
@@ -1619,8 +1606,32 @@ test("The overview reports each feature as on, needing setup or off", async () =
     assert.equal(configured.lfg, "setup")
     // An alert that is on reaches staff only once metadata logs route the security category
     assert.equal(configured.alerts, "setup")
-    await t.run((ctx) =>
-        ctx.db.insert("metadataLogSettings", {
+    await t.run(async (ctx) => {
+        await ctx.db.insert("boards", {
+            serverId: "10",
+            name: "stars",
+            emoji: "⭐",
+            channelId: "50",
+            threshold: 3,
+            selfReactions: false,
+            bots: false,
+            ignoredChannelIds: [],
+            posted: 0,
+            createdAt: 1,
+            updatedAt: 1,
+            updatedBy: "20",
+        })
+        await ctx.db.insert("counters", {
+            serverId: "10",
+            channelId: "51",
+            kind: "members",
+            template: "Members: {count}",
+            enabled: true,
+            createdAt: 1,
+            updatedAt: 1,
+            updatedBy: "20",
+        })
+        await ctx.db.insert("metadataLogSettings", {
             serverId: "10",
             enabled: true,
             revision: 2,
@@ -1639,9 +1650,209 @@ test("The overview reports each feature as on, needing setup or off", async () =
             suppressed: 0,
             operationNextAt: 0,
             receipts: 0,
-        }),
+        })
+    })
+    const active = await states()
+    assert.equal(active.boards, "on")
+    assert.equal(active.counters, "on")
+    assert.equal(active.alerts, "on")
+})
+test("Independent features publish while Drafts and templates stays off by default", async () => {
+    const t = backend(),
+        admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
+        args = { sessionToken: admitted.sessionToken, serverId: "10" },
+        now = Date.now(),
+        owner = {
+            originServerId: "10",
+            userId: "99",
+            roleIds: [],
+            isOwner: true,
+            isAdministrator: false,
+            nativePermissionAuthorized: true,
+        }
+    let sequence = 100
+    const call = async (route: string, body: object, expected = 200) => {
+        const response = await botCall(t, route, { serverId: "10", ...body })
+        const json = await response.json()
+        assert.equal(response.status, expected, JSON.stringify(json))
+        return json
+    }
+    const source = () => ({ messageId: String(++sequence), createdAt: now })
+    // Drafts and templates starts off and refuses draft sends while off
+    assert.deepEqual(await call("/publishing/query", { actor: owner, operation: { type: "settings" } }), {
+        type: "settings",
+        settings: { enabled: false },
+    })
+    await call("/publishing/manage", {
+        ...source(),
+        actor: owner,
+        operation: { type: "draft-create", kind: "draft", name: "note" },
+    })
+    await call("/publishing/manage", {
+        ...source(),
+        actor: owner,
+        operation: {
+            type: "draft-update",
+            kind: "draft",
+            name: "note",
+            expectedRevision: 1,
+            edit: { type: "content", content: "Draft content" },
+        },
+    })
+    await call(
+        "/publishing/manage",
+        {
+            ...source(),
+            actor: owner,
+            operation: {
+                type: "send",
+                kind: "draft",
+                name: "note",
+                expectedRevision: 2,
+                channelId: "50",
+                context: { botId: "60", channelId: "50", botAuthorized: true, actorAuthorized: true },
+            },
+        },
+        403,
     )
-    assert.equal((await states()).alerts, "on")
+    // Events publish while Drafts and templates stays off
+    const eventContext = {
+        observedAt: now,
+        actor: owner,
+        channelId: "50",
+        botId: "60",
+        botAuthorized: true,
+        actorAuthorized: true,
+        member: {
+            userId: "99",
+            joinedAt: "2025-12-01T00:00:00.000001Z",
+            roleIds: [],
+            isBot: false,
+            timeoutUntil: null,
+            canView: true,
+            canReadHistory: true,
+        },
+    }
+    await call("/events/manage", {
+        ...source(),
+        context: eventContext,
+        operation: { type: "settings", expectedRevision: 1, enabled: true },
+    })
+    const createdEvent = await call("/events/manage", {
+        ...source(),
+        context: eventContext,
+        operation: { type: "create", name: "meetup", title: "Meetup", channelId: "50" },
+    })
+    const startsAt = Math.floor(now / 60000) * 60000 + 2 * 3600000
+    const calendared = await call("/events/manage", {
+        ...source(),
+        context: eventContext,
+        operation: {
+            type: "calendar",
+            eventNo: createdEvent.event.eventNo,
+            expectedRevision: createdEvent.event.revision,
+            calendar: {
+                localMinute: new Date(startsAt).toISOString().slice(0, 16),
+                zone: "UTC",
+                fold: "reject",
+                durationMinutes: 60,
+                recurrence: { type: "none" },
+                dates: [
+                    {
+                        localMinute: new Date(startsAt).toISOString().slice(0, 16),
+                        startsAt,
+                        endsAt: startsAt + 3600000,
+                        offsetMinutes: 0,
+                    },
+                ],
+            },
+        },
+    })
+    const publishedEvent = await call("/events/manage", {
+        ...source(),
+        context: eventContext,
+        operation: {
+            type: "publish",
+            eventNo: createdEvent.event.eventNo,
+            expectedRevision: calendared.event.revision,
+        },
+    })
+    assert.equal(publishedEvent.grant.provenance.type, "event")
+    // Giveaways publish while Drafts and templates stays off
+    await call("/giveaways/manage", {
+        ...source(),
+        originServerId: "10",
+        actor: owner,
+        operation: { type: "settings", patch: { enabled: true } },
+    })
+    await call("/giveaways/manage", {
+        ...source(),
+        originServerId: "10",
+        actor: owner,
+        operation: { type: "start", lengthSeconds: 3600, winners: 1, channelId: "50", prize: "Prize" },
+    })
+    const giveawayGrant = await call("/giveaways/work", {
+        operation: {
+            type: "reserve",
+            giveawayNo: 1,
+            context: { originServerId: "10", observedAt: now, channelId: "50", botId: "60", botAuthorized: true },
+        },
+    })
+    assert.equal(giveawayGrant.type, "reserved")
+    assert.equal(giveawayGrant.grant.provenance.type, "giveaway")
+    // Dashboard messages publish while Drafts and templates stays off
+    const queuedMessage = await t.action(api.dashboardMessages.queue, {
+        ...args,
+        requestId: "00000000-0000-4000-8000-000000000099",
+        channelId: "50",
+        content: { content: "Announcement from dashboard" },
+    })
+    const messageReserved = await t.mutation(internal.dashboardMessages.reserve, {
+        request: {
+            serverId: "10",
+            originServerId: "10",
+            jobId: queuedMessage.jobId,
+            actorId: "20",
+            managerAuthorized: true,
+            observedAt: now,
+            botId: "60",
+            channelId: "50",
+        },
+    })
+    assert.equal(messageReserved.grant?.provenance?.type, "dashboard-message")
+    // Reaction roles publish while Drafts and templates stays off
+    const queuedRole = await t.action(api.dashboardRoles.queue, {
+        ...args,
+        section: "reaction",
+        expectedRevision: 0,
+        operation: {
+            type: "panel-create",
+            name: "colors",
+            kind: "reaction",
+            exclusive: false,
+            mappings: [{ emoji: "🎨", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+        },
+        publication: { channelId: "50", content: { content: "Pick a color" } },
+    })
+    assert.equal(queuedRole.queued, true)
+    await call("/dashboard-roles/execute", {
+        originServerId: "10",
+        jobId: queuedRole.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        roles: [{ originServerId: "10", roleId: "40", permissions: "0", botCanManage: true, actorCanManage: true }],
+    })
+    const roleReserved = await call("/dashboard-roles/reserve", {
+        originServerId: "10",
+        jobId: queuedRole.jobId!,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        botId: "60",
+        channelId: "50",
+    })
+    assert.equal(roleReserved.grant.provenance.type, "dashboard-role")
 })
 test("a rules panel that holds back role grants needs setup while verification is off or the panel is unpublished", async () => {
     const t = backend(),
@@ -2156,4 +2367,392 @@ test("Discovery caches for 15 minutes, discovery errors return 503 without revok
             (error.data as { status?: number; error?: string }).status === 403 &&
             (error.data as { error?: string }).error === "Fluxer permission could not be verified",
     )
+})
+
+test("admit and refresh expose custom Fluxer user avatars, static default avatars and reject malformed hashes", async () => {
+    let providerAvatar: unknown = "a_userhash123"
+    let hasAvatarField = true
+    activeFetch = async (input, init) => {
+        const url = String(input)
+        if (url.endsWith("/v1/oauth2/@me"))
+            return Response.json({
+                application: { id: clientId },
+                scopes: ["identify", "guilds"],
+                user: {
+                    id: userId,
+                    username: "Test member",
+                    bot: false,
+                    system: false,
+                    ...(hasAvatarField ? { avatar: providerAvatar } : {}),
+                },
+            })
+        return defaultFetch(input, init)
+    }
+
+    const t = backend()
+    const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    const customUrl = "https://fluxerusercontent.com/avatars/20/a_userhash123.webp?size=128&animated=false"
+    assert.deepEqual(admitted.user, { id: "20", name: "Test member", avatar: customUrl })
+    assert.equal((await sessionRows(t))[0]!.userAvatar, customUrl)
+
+    // Null avatar uses Fluxer's static default user avatar modulo 6 and patches the session row on refresh
+    providerAvatar = null
+    const defaulted = await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
+    assert.deepEqual(defaulted.user, {
+        id: "20",
+        name: "Test member",
+        avatar: "https://fluxerstatic.com/avatars/2.png",
+    })
+    assert.equal((await sessionRows(t))[0]!.userAvatar, "https://fluxerstatic.com/avatars/2.png")
+
+    // Malformed avatar values resolve to null without throwing or leaking unsafe paths
+    for (const badHash of ["a_", "../evil", "", "a".repeat(129), "bad-hash!", 123, {}]) {
+        providerAvatar = badHash
+        const refreshed = await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
+        assert.deepEqual(refreshed.user, { id: "20", name: "Test member", avatar: null })
+        assert.equal((await sessionRows(t))[0]!.userAvatar, null)
+    }
+
+    // Large 64-bit snowflake user IDs keep BigInt precision for default avatars
+    userId = "1234567890123456789"
+    providerAvatar = null
+    const bigIdSession = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    assert.deepEqual(bigIdSession.user, {
+        id: "1234567890123456789",
+        name: "Test member",
+        avatar: `https://fluxerstatic.com/avatars/${BigInt("1234567890123456789") % 6n}.png`,
+    })
+
+    // Omitting avatar keeps the exact legacy { id, name } shape without an avatar key
+    userId = "21"
+    hasAvatarField = false
+    const omitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    assert.deepEqual(omitted.user, { id: "21", name: "Test member" })
+    assert.equal(Object.hasOwn(omitted.user, "avatar"), false)
+    const omittedRow = (await sessionRows(t)).find((row) => row.userId === "21")!
+    assert.equal(omittedRow.userAvatar, undefined)
+})
+
+test("overview reports configured false only on untouched servers and true when any feature, setting or saved config exists", async () => {
+    const readOverview = async (setup?: (t: ReturnType<typeof backend>, sessionToken: string) => Promise<void>) => {
+        const t = backend()
+        const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+        if (setup) await setup(t, admitted.sessionToken)
+        return t.query(api.dashboardViews.overview, { sessionToken: admitted.sessionToken, serverId: "10" })
+    }
+
+    // Brand-new untouched server reports configured: false
+    const fresh = await readOverview()
+    assert.equal(fresh.configured, false)
+    assert.equal(
+        fresh.sections.every((section) => section.state === "off"),
+        true,
+    )
+
+    // Non-setting audit records and untouched default generalSettings keep configured: false
+    const nonConfig = await readOverview(async (t) => {
+        await t.run(async (ctx) => {
+            await ctx.db.insert("generalSettings", {
+                serverId: "10",
+                prefix: "!",
+                replyStyle: "embed",
+                revision: 0,
+                updatedAt: 1,
+                updatedBy: "20",
+            })
+            await ctx.db.insert("analyticsSettings", {
+                serverId: "10",
+                enabled: false,
+                revision: 0,
+                updatedAt: 1,
+                updatedBy: "20",
+            })
+            await metadataState(ctx, "10")
+            await ctx.db.insert("roleSettings", {
+                serverId: "10",
+                config: defaultRolesSettings(),
+                dashboardRevision: 0,
+                nextPanelRevision: 1,
+            })
+            await ctx.db.insert("auditLogEntries", {
+                serverId: "10",
+                kind: "member-data-deleted",
+                source: "chat",
+                actorId: "30",
+                feature: "member-data",
+                setting: "delete",
+                summary: "Deleted member data",
+                createdAt: 1,
+                expiresAt: Date.now() + 86400000,
+            })
+            await ctx.db.insert("backupPlans", {
+                serverId: "10",
+                ownerId: "99",
+                provider: "fluxer",
+                backupId: "b1",
+                archiveDigest: "d1",
+                manifestDigest: "m1",
+                planHash: "p1",
+                revision: 1,
+                createdAt: 1,
+                expiresAt: Date.now() + 86400000,
+                itemCount: 0,
+                counts: { create: 0, update: 0, delete: 0, skip: 0, blocked: 0 },
+                gain: { items: 0, bits: "0", switches: 0 },
+                match: false,
+                forgotten: false,
+            })
+        })
+    })
+    assert.equal(nonConfig.configured, false)
+
+    // Enabling a feature marks the server configured through the fast sections path
+    const enabledFeature = await readOverview(async (t) => {
+        await t.run(async (ctx) => {
+            await ctx.db.insert("responseSettings", { serverId: "10", customEnabled: true, autoEnabled: false })
+        })
+    })
+    assert.equal(enabledFeature.configured, true)
+    assert.equal(
+        enabledFeature.sections.some((section) => section.state !== "off"),
+        true,
+    )
+
+    // Each non-toggle configuration artifact marks configured: true even with all 39 feature switches off
+    const offToggleCases: Array<[string, (t: ReturnType<typeof backend>, sessionToken: string) => Promise<void>]> = [
+        [
+            "saved general prefix",
+            async (t, sessionToken) => {
+                await t.action(api.dashboard.save, {
+                    sessionToken,
+                    serverId: "10",
+                    section: "general",
+                    expectedRevision: 0,
+                    prefix: "?",
+                })
+            },
+        ],
+        [
+            "generalSettings row with revision > 0",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("generalSettings", {
+                        serverId: "10",
+                        prefix: "!",
+                        revision: 1,
+                        updatedAt: 1,
+                        updatedBy: "20",
+                    })
+                })
+            },
+        ],
+        [
+            "saved publishingDrafts row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("publishingDrafts", {
+                        serverId: "10",
+                        kind: "draft",
+                        name: "welcome",
+                        revision: 1,
+                        content: { content: "Hello" },
+                        canonicalContent: { content: "Hello" },
+                        createdAt: 1,
+                        updatedAt: 1,
+                    })
+                })
+            },
+        ],
+        [
+            "saved automodRules row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("automodRules", {
+                        serverId: "10",
+                        name: "spam",
+                        rule: {
+                            name: "spam",
+                            type: "spam",
+                            enabled: true,
+                            priority: 1,
+                            action: "delete",
+                            threshold: 5,
+                            windowSeconds: 10,
+                            durationSeconds: 0,
+                            patterns: [],
+                            domainMode: "block",
+                            channelIds: [],
+                            exemptChannelIds: [],
+                            exemptRoleIds: [],
+                        },
+                    })
+                })
+            },
+        ],
+        [
+            "saved responseDefinitions row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("responseDefinitions", {
+                        serverId: "10",
+                        kind: "custom",
+                        name: "faq",
+                        reply: { type: "text", text: "Answer" },
+                        channelIds: [],
+                        roleIds: [],
+                        cooldownSeconds: 0,
+                        priority: 0,
+                        enabled: true,
+                        createdAt: 1,
+                        updatedAt: 1,
+                    })
+                })
+            },
+        ],
+        [
+            "saved rolePanels row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("rolePanels", {
+                        serverId: "10",
+                        name: "colors",
+                        kind: "reaction",
+                        revision: 1,
+                        enabled: true,
+                        exclusive: false,
+                        mappings: [],
+                        withdrawing: false,
+                    })
+                })
+            },
+        ],
+        [
+            "saved ticketCategories row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("ticketCategories", {
+                        serverId: "10",
+                        config: {
+                            name: "support",
+                            revision: 1,
+                            enabled: true,
+                            visibility: "private",
+                            description: "General help",
+                            parentId: null,
+                            supportRoleIds: [],
+                            questions: [],
+                            cannedReplies: [],
+                        },
+                    })
+                })
+            },
+        ],
+        [
+            "saved cleanupPolicies row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("cleanupPolicies", {
+                        serverId: "10",
+                        channelId: "50",
+                        revision: 1,
+                        enabled: false,
+                        ageMs: 3600000,
+                        ownerId: "20",
+                        excludedAuthorIds: [],
+                        excludedMessageIds: [],
+                        nextCheckAt: 1,
+                    })
+                })
+            },
+        ],
+        [
+            "setting auditLogEntries row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("auditLogEntries", {
+                        serverId: "10",
+                        kind: "setting",
+                        source: "dashboard",
+                        actorId: "20",
+                        feature: "structure",
+                        setting: "channel",
+                        summary: "Updated channel layout",
+                        createdAt: 1,
+                        expiresAt: Date.now() + 86400000,
+                    })
+                })
+            },
+        ],
+        [
+            "confirmed backupPlans row",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("backupPlans", {
+                        serverId: "10",
+                        ownerId: "99",
+                        provider: "fluxer",
+                        backupId: "b2",
+                        archiveDigest: "d2",
+                        manifestDigest: "m2",
+                        planHash: "p2",
+                        revision: 1,
+                        createdAt: 1,
+                        expiresAt: Date.now() + 86400000,
+                        confirmedAt: 2,
+                        itemCount: 0,
+                        counts: { create: 0, update: 0, delete: 0, skip: 0, blocked: 0 },
+                        gain: { items: 0, bits: "0", switches: 0 },
+                        match: false,
+                        forgotten: false,
+                    })
+                })
+            },
+        ],
+        [
+            "analyticsSettings row with revision > 0 and no audit log",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("analyticsSettings", {
+                        serverId: "10",
+                        enabled: false,
+                        revision: 1,
+                        updatedAt: 1,
+                        updatedBy: "20",
+                    })
+                })
+            },
+        ],
+        [
+            "metadataLogSettings row with configRevision > 0 and no audit log",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    const row = await metadataState(ctx, "10")
+                    await ctx.db.patch(row._id, { configRevision: 1 })
+                })
+            },
+        ],
+        [
+            "roleSettings row with dashboardRevision > 0 and no audit log",
+            async (t) => {
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("roleSettings", {
+                        serverId: "10",
+                        config: defaultRolesSettings(),
+                        dashboardRevision: 1,
+                        nextPanelRevision: 1,
+                    })
+                })
+            },
+        ],
+    ]
+
+    for (const [label, setup] of offToggleCases) {
+        const result = await readOverview(setup)
+        assert.equal(
+            result.sections.every((section) => section.state === "off"),
+            true,
+            `${label} should keep all 39 feature toggles off`,
+        )
+        assert.equal(result.configured, true, `${label} should mark server configured`)
+    }
 })

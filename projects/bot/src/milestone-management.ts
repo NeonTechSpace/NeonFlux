@@ -31,7 +31,6 @@ import { sourceTimestamp } from "./responses.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { checkedPost, unknownMessage } from "./publishing.ts"
 import { at, code, notSetUp, onOff, replyText, sendCard, usage, type Card } from "./reply-style.ts"
-import { replyPrefix } from "./general-settings.ts"
 
 const kinds: Record<MilestonesKind, string> = {
     birthday: "Birthday celebrations",
@@ -241,12 +240,6 @@ export function handleMilestoneCommand(
                         fields: [
                             ["Status", onOff(result.settings.enabled)],
                             ...result.routes.map(milestoneRouteField),
-                            [
-                                "Publishing",
-                                result.publishing.enabled
-                                    ? "On"
-                                    : `Off. Celebrations post nothing until ${code(`${replyPrefix(serverId, serverId)}publish module on`)}`,
-                            ],
                             // Counts name their limits only once nearly reached, and the rest show only then
                             ["Members signed up", usage(result.accounts, 1000)],
                             ["Post records", usage(result.deliveries, 4000)],
@@ -435,7 +428,7 @@ export function handleMilestoneCommand(
             } else if (result.type === "settings")
                 yield* reply(
                     result.settings.enabled
-                        ? `Milestones are on. Celebrations that came due while they were off are skipped. Publishing is turned on separately with ${code(`${replyPrefix(serverId, serverId)}publish module on`)}`
+                        ? "Milestones are on. Celebrations that came due while they were off are skipped"
                         : "Milestones are off",
                 )
             else if (result.type === "cleared")

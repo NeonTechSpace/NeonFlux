@@ -53,7 +53,7 @@ const add = (channelId: string, extra: object = {}): CounterOperation =>
 
 test("a server starts with none on, adds up to five, one per channel, and changes and removes them", async () => {
     const f = fixture()
-    assert.deepEqual(await f.view(), { enabled: true, counters: [] })
+    assert.deepEqual(await f.view(), { enabled: false, counters: [] })
     for (const channelId of ["31", "32", "33", "34", "35"]) assert.equal((await f.manage(add(channelId))).status, 200)
     assert.equal((await f.manage(add("36"))).status, 429)
     // Adding to a channel that has a counter replaces it
@@ -69,6 +69,8 @@ test("a server starts with none on, adds up to five, one per channel, and change
     assert.equal((await f.manage({ type: "set", channelId: "99", template: "Now {count}" })).status, 404)
     assert.equal((await f.manage({ type: "remove", channelId: "32" })).status, 200)
     assert.equal((await f.manage({ type: "remove", channelId: "32" })).status, 404)
+    assert.equal((await f.manage({ type: "module", enabled: true })).status, 200)
+    assert.equal((await f.view()).enabled, true)
     assert.equal((await f.manage({ type: "module", enabled: false })).status, 200)
     assert.equal((await f.view()).enabled, false)
 })
@@ -85,7 +87,7 @@ test("bad values and missing authority are refused, and every change has an audi
         assert.equal((await f.manage(operation)).status, 400)
     assert.equal((await f.manage(add("31"), { ...actor, nativePermissionAuthorized: false })).status, 403)
     assert.equal((await f.manage(add("31"))).status, 200)
-    assert.equal((await f.manage({ type: "module", enabled: false })).status, 200)
+    assert.equal((await f.manage({ type: "module", enabled: true })).status, 200)
     const entries = await f.backend.run((ctx) => ctx.db.query("auditLogEntries").collect())
     assert.deepEqual(
         entries.map((entry) => [entry.feature, entry.source]),

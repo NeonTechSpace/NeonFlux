@@ -22,7 +22,7 @@ import {
     MILESTONES_DAY,
     validateMilestoneTemplate,
 } from "./milestonesDomain.ts"
-import { publisherSettings, scheduleAutomation } from "./schedulesStore.ts"
+import { scheduleAutomation } from "./schedulesStore.ts"
 import { fail } from "./validation.ts"
 import { civilDayEnd, civilDayEnded } from "./civilDomain.ts"
 import { composerAdmin, eventEligible } from "./publishingContext.ts"
@@ -31,16 +31,11 @@ export type MilestonesRead = MutationCtx | QueryCtx
 export type MilestoneBatchCache = {
     settings: Doc<"milestoneSettings">
     routes: Map<MilestonesKind, Doc<"milestoneRoutes"> | null>
-    publisher?: Promise<Doc<"publishingSettings"> | null>
 }
 async function cachedRoute(ctx: MilestonesRead, serverId: string, kind: MilestonesKind, cache?: MilestoneBatchCache) {
     if (!cache) return milestoneRoute(ctx, serverId, kind)
     if (!cache.routes.has(kind)) cache.routes.set(kind, await milestoneRoute(ctx, serverId, kind))
     return cache.routes.get(kind) ?? null
-}
-async function cachedPublisher(ctx: MilestonesRead, serverId: string, cache?: MilestoneBatchCache) {
-    if (!cache) return publisherSettings(ctx, serverId)
-    return (cache.publisher ??= publisherSettings(ctx, serverId))
 }
 export const milestoneSettings = (ctx: MilestonesRead, serverId: string) =>
     ctx.db
@@ -382,8 +377,7 @@ async function milestoneAvailability(
             preloadedEnrollment !== undefined
                 ? preloadedEnrollment
                 : await milestoneEnrollment(ctx, row.serverId, row.userId, row.kind),
-        module = cache ? cache.settings : await milestoneSettings(ctx, row.serverId),
-        publisher = await cachedPublisher(ctx, row.serverId, cache)
+        module = cache ? cache.settings : await milestoneSettings(ctx, row.serverId)
     const consent =
         !!route?.configured &&
         !!enrollment &&
@@ -398,8 +392,8 @@ async function milestoneAvailability(
         replaced,
         route,
         enrollment,
-        enabled: !!route?.configured && route.enabled && !!module?.enabled && (publisher?.enabled ?? true),
-        cutoff: Math.max(route?.activatedAt ?? 0, module?.activatedAt ?? 0, publisher?.activatedAt ?? 0),
+        enabled: !!route?.configured && route.enabled && !!module?.enabled,
+        cutoff: Math.max(route?.activatedAt ?? 0, module?.activatedAt ?? 0),
     }
 }
 export async function availableMilestone(

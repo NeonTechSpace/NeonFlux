@@ -153,7 +153,7 @@ async function settingsPage(
         return { data: { ...generalView(row), nickname: row?.nickname ?? null } }
     }
     if (family === "analytics")
-        return { data: { enabled: (await readAnalyticsSettings(ctx, serverId))?.enabled ?? true } }
+        return { data: { enabled: (await readAnalyticsSettings(ctx, serverId))?.enabled ?? false } }
     if (family === "roles") {
         const panels = await ctx.db
             .query("rolePanels")

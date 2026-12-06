@@ -10,6 +10,90 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, IdList, NumberField } from "./configuration-fields"
 import { idsValue, numberValue } from "./configuration-values"
+import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+interface AntiNukePresetValues extends Record<string, string | boolean> {
+    enabled: boolean
+    mode: string
+    response: string
+    lockdown: boolean
+    bansCount: string
+    bansSeconds: string
+    kicksCount: string
+    kicksSeconds: string
+    channelsCount: string
+    channelsSeconds: string
+    rolesCount: string
+    rolesSeconds: string
+}
+
+const ANTINUKE_PRESETS: readonly FeaturePreset<AntiNukePresetValues>[] = [
+    {
+        id: "dry-run",
+        label: "Dry-run monitor",
+        summary: "Enabled · dry run · default limits · no lockdown",
+        values: {
+            enabled: true,
+            mode: "dry-run",
+            response: "strip",
+            lockdown: false,
+            bansCount: "10",
+            bansSeconds: "30",
+            kicksCount: "10",
+            kicksSeconds: "30",
+            channelsCount: "5",
+            channelsSeconds: "30",
+            rolesCount: "5",
+            rolesSeconds: "30",
+        },
+    },
+    {
+        id: "standard",
+        label: "Standard guard",
+        summary: "Enforce · strip roles · default limits · no lockdown",
+        values: {
+            enabled: true,
+            mode: "enforce",
+            response: "strip",
+            lockdown: false,
+            bansCount: "10",
+            bansSeconds: "30",
+            kicksCount: "10",
+            kicksSeconds: "30",
+            channelsCount: "5",
+            channelsSeconds: "30",
+            rolesCount: "5",
+            rolesSeconds: "30",
+        },
+    },
+    {
+        id: "hardened",
+        label: "Hardened defense",
+        summary: "Enforce · kick · tighter limits · auto-lockdown",
+        values: {
+            enabled: true,
+            mode: "enforce",
+            response: "kick",
+            lockdown: true,
+            bansCount: "5",
+            bansSeconds: "30",
+            kicksCount: "5",
+            kicksSeconds: "30",
+            channelsCount: "3",
+            channelsSeconds: "30",
+            rolesCount: "3",
+            rolesSeconds: "30",
+        },
+    },
+]
+
+const limitFieldKeys: Record<AntiNukeLimitName, Record<string, keyof AntiNukePresetValues & string>> = {
+    bans: { count: "bansCount", seconds: "bansSeconds" },
+    kicks: { count: "kicksCount", seconds: "kicksSeconds" },
+    channels: { count: "channelsCount", seconds: "channelsSeconds" },
+    roles: { count: "rolesCount", seconds: "rolesSeconds" },
+}
 
 const limitNames: ReadonlyArray<readonly [AntiNukeLimitName, string]> = [
     ["bans", "Bans"],
@@ -30,6 +114,21 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         settings = data.settings
+    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const presetGroup = useFeaturePresetGroup<AntiNukePresetValues>({
+        enabled: settings.enabled,
+        mode: settings.mode,
+        response: settings.response,
+        lockdown: settings.lockdown,
+        bansCount: String(settings.limits.bans.count),
+        bansSeconds: String(settings.limits.bans.seconds),
+        kicksCount: String(settings.limits.kicks.count),
+        kicksSeconds: String(settings.limits.kicks.seconds),
+        channelsCount: String(settings.limits.channels.count),
+        channelsSeconds: String(settings.limits.channels.seconds),
+        rolesCount: String(settings.limits.roles.count),
+        rolesSeconds: String(settings.limits.roles.seconds),
+    })
     return (
         <div className="role-section">
             <section className="panel">
@@ -38,6 +137,13 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                     Watches the activity log for rapid bans, kicks, or deletions. Starts off in dry-run mode (Owner or
                     Admin only)
                 </p>
+                <FeaturePresetsBar
+                    presets={ANTINUKE_PRESETS}
+                    values={presetGroup.values}
+                    apply={presetGroup.apply}
+                    disabled={awaiting}
+                    hint="Fill starter values into the forms below without changing trusted accounts, then save when ready"
+                />
             </section>
             <ConfigForm<"antinuke">
                 {...common}
@@ -48,15 +154,25 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                 snapshot={{ revision, values: { enabled: settings.enabled } }}
                 operation={(values) => ({ type: "module", enabled: Boolean(values.enabled) })}
                 fields={(values, edit, disabled) => (
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(values.enabled)}
+                    <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
                             disabled={disabled}
-                            onChange={(event) => edit("enabled", event.target.checked)}
+                            fields={{ enabled: "enabled" }}
+                            sync={presetGroup.sync}
                         />
-                        Anti-nuke on
-                    </label>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.enabled)}
+                                disabled={disabled}
+                                onChange={(event) => edit("enabled", event.target.checked)}
+                            />
+                            Anti-nuke on
+                        </label>
+                    </>
                 )}
             />
             <ConfigForm<"antinuke">
@@ -68,13 +184,23 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                 snapshot={{ revision, values: { mode: settings.mode } }}
                 operation={(values) => ({ type: "mode", mode: values.mode === "enforce" ? "enforce" : "dry-run" })}
                 fields={(values, edit, disabled) => (
-                    <ChoiceField
-                        label="Mode"
-                        value={String(values.mode)}
-                        options={modes}
-                        disabled={disabled}
-                        onChange={(value) => edit("mode", value)}
-                    />
+                    <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
+                            disabled={disabled}
+                            fields={{ mode: "mode" }}
+                            sync={presetGroup.sync}
+                        />
+                        <ChoiceField
+                            label="Mode"
+                            value={String(values.mode)}
+                            options={modes}
+                            disabled={disabled}
+                            onChange={(value) => edit("mode", value)}
+                        />
+                    </>
                 )}
             />
             <ConfigForm<"antinuke">
@@ -89,13 +215,23 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                     response: values.response === "kick" ? "kick" : values.response === "ban" ? "ban" : "strip",
                 })}
                 fields={(values, edit, disabled) => (
-                    <ChoiceField
-                        label="Response"
-                        value={String(values.response)}
-                        options={responses}
-                        disabled={disabled}
-                        onChange={(value) => edit("response", value)}
-                    />
+                    <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
+                            disabled={disabled}
+                            fields={{ response: "response" }}
+                            sync={presetGroup.sync}
+                        />
+                        <ChoiceField
+                            label="Response"
+                            value={String(values.response)}
+                            options={responses}
+                            disabled={disabled}
+                            onChange={(value) => edit("response", value)}
+                        />
+                    </>
                 )}
             />
             {limitNames.map(([limit, label]) => (
@@ -128,6 +264,14 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                     })}
                     fields={(values, edit, disabled) => (
                         <>
+                            <FeaturePresetSync
+                                signal={presetGroup.signal}
+                                values={values}
+                                edit={edit}
+                                disabled={disabled}
+                                fields={limitFieldKeys[limit]}
+                                sync={presetGroup.sync}
+                            />
                             <NumberField
                                 label="Count"
                                 value={String(values.count)}
@@ -157,15 +301,25 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                 snapshot={{ revision, values: { enabled: settings.lockdown } }}
                 operation={(values) => ({ type: "lockdown", enabled: Boolean(values.enabled) })}
                 fields={(values, edit, disabled) => (
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(values.enabled)}
+                    <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
                             disabled={disabled}
-                            onChange={(event) => edit("enabled", event.target.checked)}
+                            fields={{ enabled: "lockdown" }}
+                            sync={presetGroup.sync}
                         />
-                        Incidents may start the lockdown
-                    </label>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.enabled)}
+                                disabled={disabled}
+                                onChange={(event) => edit("enabled", event.target.checked)}
+                            />
+                            Incidents may start the lockdown
+                        </label>
+                    </>
                 )}
             />
             <ConfigForm<"antinuke">

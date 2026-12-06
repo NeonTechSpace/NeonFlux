@@ -3,6 +3,7 @@ import { api } from "../convex/_generated/api.js"
 import type { DashboardConfigurationOperationMap } from "@neonflux/contracts/dashboard"
 import { evaluateConfigurationMerge } from "../convex/configurationMerge.ts"
 import { HELPDESK_DEFAULT_GREETING, HELPDESK_DEFAULT_NUDGE_HOURS } from "../convex/helpDeskDomain.ts"
+import { LFG_DEFAULTS } from "../convex/lfgDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { scopedTest } from "./test-env.ts"
@@ -22,6 +23,7 @@ const modules = Object.fromEntries(
         "reminders",
         "alerts",
         "helpDesk",
+        "lfg",
         "roles",
         "metadataLogs",
         "configurationReload",
@@ -290,7 +292,7 @@ test("Bug 4: direct general and analytics dashboard saves mark unified serverRun
     const analyticsSaved = await backend.action(api.analytics.save, {
         ...session,
         expectedRevision: 0,
-        enabled: false,
+        enabled: true,
     })
     assert.equal(analyticsSaved.saved, true)
 
@@ -785,4 +787,73 @@ test("Help desk 3-way merge uses publicHelpDesk defaults including autoArchive w
     assert.equal(collision.applied, undefined)
     assert.equal(collision.conflicts?.[0]?.key, "autoArchive")
     assert.equal(collision.conflicts?.[0]?.currentValue, true)
+})
+
+test("LFG 3-way merge includes memberGroups and serverGroups from readLfgSettings without false conflicts", async () => {
+    const backend = convexBackend(modules)
+    const session = await admit(backend)
+
+    // Before any lfgSettings row exists, defaults match readLfgSettings including memberGroups and serverGroups
+    const emptyMerge = await backend.run((ctx) =>
+        evaluateConfigurationMerge(
+            ctx,
+            "10",
+            "lfg",
+            { type: "settings", patch: { memberGroups: 3, serverGroups: 30 } },
+            { memberGroups: LFG_DEFAULTS.memberGroups, serverGroups: LFG_DEFAULTS.serverGroups },
+        ),
+    )
+    assert.equal(emptyMerge.mergeable, true)
+
+    // Tab B edits expiryMinutes (revision 0 -> 1)
+    const tabB = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "lfg",
+        expectedConfigRevision: 0,
+        requestId: uuid(60),
+        operation: { type: "settings", patch: { expiryMinutes: 120 } },
+        expectedBase: { expiryMinutes: LFG_DEFAULTS.expiryMinutes },
+    })
+    assert.equal(tabB.applied, true)
+    assert.equal(tabB.revision, 1)
+
+    // Tab A edits memberGroups against stale revision 0 with default expectedBase -> merges cleanly
+    const tabA = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "lfg",
+        expectedConfigRevision: 0,
+        requestId: uuid(61),
+        operation: { type: "settings", patch: { memberGroups: 3 } },
+        expectedBase: { memberGroups: LFG_DEFAULTS.memberGroups },
+    })
+    assert.equal(tabA.applied, true)
+    assert.equal(tabA.revision, 2)
+    assert.equal(tabA.mergedFromRevision, 0)
+
+    // Tab C edits serverGroups against stale revision 0 with default expectedBase -> merges cleanly
+    const tabC = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "lfg",
+        expectedConfigRevision: 0,
+        requestId: uuid(62),
+        operation: { type: "settings", patch: { serverGroups: 35 } },
+        expectedBase: { serverGroups: LFG_DEFAULTS.serverGroups },
+    })
+    assert.equal(tabC.applied, true)
+    assert.equal(tabC.revision, 3)
+    assert.equal(tabC.mergedFromRevision, 0)
+
+    // True collision on memberGroups still reports a structured conflict
+    const collision = await backend.action(api.dashboardConfiguration.queue, {
+        ...session,
+        family: "lfg",
+        expectedConfigRevision: 0,
+        requestId: uuid(63),
+        operation: { type: "settings", patch: { memberGroups: 4 } },
+        expectedBase: { memberGroups: LFG_DEFAULTS.memberGroups },
+    })
+    assert.equal(collision.conflict, true)
+    assert.equal(collision.applied, undefined)
+    assert.equal(collision.conflicts?.[0]?.key, "memberGroups")
+    assert.equal(collision.conflicts?.[0]?.currentValue, 3)
 })

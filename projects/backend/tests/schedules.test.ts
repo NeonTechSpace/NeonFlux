@@ -499,7 +499,7 @@ test("Due posts wait without polling while DEFCON is below 3, come back at DEFCO
     assert.equal((await f.deliveries()).deliveries[1]!.reason, "late-window")
 })
 
-// The three switches a scheduled post needs besides DEFCON
+// The two switches a scheduled post needs besides DEFCON
 const switches = {
     schedule: (f: Awaited<ReturnType<typeof fixture>>) => async (enabled: boolean) => {
         await f.change({ type: enabled ? "enable" : "disable" })
@@ -507,9 +507,6 @@ const switches = {
     module: (f: Awaited<ReturnType<typeof fixture>>) => async (enabled: boolean) => {
         const settings = (await read(await f.query({ type: "settings" }))).settings
         await read(await f.manage({ type: "settings", expectedRevision: settings.revision, enabled }))
-    },
-    publishing: (f: Awaited<ReturnType<typeof fixture>>) => async (enabled: boolean) => {
-        await read(await f.publish({ type: "settings", patch: { enabled } }))
     },
 }
 for (const [scope, toggle] of Object.entries(switches))

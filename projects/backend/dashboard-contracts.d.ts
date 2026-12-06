@@ -4,7 +4,8 @@ export interface DashboardSession {
     sessionToken: string
     /** Short-lived browser capability scoped to dashboard reads and writes, never valid for session refresh, rotation, logout or verification */
     clientToken?: string
-    user: { id: string; name: string }
+    /** Avatar is a Fluxer CDN image URL, or null when unavailable */
+    user: { id: string; name: string; avatar?: string | null }
     /** Single-server deployments open straight on their one server, multi-server deployments start on a server picker */
     mode: "single" | "multi"
     /** Icon is a Fluxer CDN image URL, or null when the server has no icon */
@@ -144,6 +145,8 @@ export interface DashboardTemplatesView {
 export interface DashboardOverview {
     serverId: string
     sections: Array<{ id: DashboardOverviewSection; state: DashboardOverviewState }>
+    /** True when any feature is active, needs setup or any server setting or saved configuration exists */
+    configured?: boolean
 }
 /** The latest permission check the bot ran for the dashboard. queued waits for the bot, failed means it did not answer in time */
 export interface DashboardSetupCheck {

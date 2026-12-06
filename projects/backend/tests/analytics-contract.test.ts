@@ -64,11 +64,22 @@ async function fixture(t: TestContext) {
                 leaves,
             })),
         }))
-    return { ...f, store, hour, day, hourOfDay, request, record, rows }
+    const enable = () =>
+        f.backend.run((ctx) =>
+            ctx.db.insert("analyticsSettings", {
+                serverId: "1",
+                enabled: true,
+                revision: 0,
+                updatedAt: f.now(),
+                updatedBy: "10",
+            }),
+        )
+    return { ...f, store, hour, day, hourOfDay, request, record, rows, enable }
 }
 
 test("flushes add hourly buckets to channel day and server day rows, merge repeated buckets and summarize the busiest hours", async (t) => {
     const f = await fixture(t)
+    await f.enable()
     // The previous hour is yesterday when the fixture clock sits in the first hour of a day
     const earlier = f.hour - HOUR,
         earlierDay = Math.floor(earlier / DAY) * DAY,
@@ -157,6 +168,7 @@ test("flushes add hourly buckets to channel day and server day rows, merge repea
 
 test("a batch resent after its reply was lost is counted once, and each session keeps its own sequence", async (t) => {
     const f = await fixture(t)
+    await f.enable()
     // The backend saves the first flush, then its reply is lost on the way back
     let lost = 1
     f.afterApplied((path) => {
@@ -186,8 +198,23 @@ test("a batch resent after its reply was lost is counted once, and each session 
 
 test("analytics off stores nothing and keeps existing rows, and on resumes recording", async (t) => {
     const f = await fixture(t)
+    assert.deepEqual(await f.run(f.store.settings({ serverId: "1" })), { enabled: false, revision: 0 })
+    assert.deepEqual(await f.record([{ channelId: "30", hour: f.hour, count: 1 }]), { enabled: false, recorded: false })
+    assert.deepEqual(
+        await f.run(
+            f.store.manage({
+                serverId: "1",
+                originServerId: "1",
+                actorId: "10",
+                managerAuthorized: true,
+                enabled: true,
+                expectedRevision: 0,
+            }),
+        ),
+        { saved: true, enabled: true, revision: 1 },
+    )
     await f.record([{ channelId: "30", hour: f.hour, count: 1 }])
-    assert.deepEqual(await f.run(f.store.settings({ serverId: "1" })), { enabled: true, revision: 0 })
+    assert.deepEqual(await f.run(f.store.settings({ serverId: "1" })), { enabled: true, revision: 1 })
     assert.deepEqual(
         await f.run(
             f.store.manage({
@@ -196,10 +223,10 @@ test("analytics off stores nothing and keeps existing rows, and on resumes recor
                 actorId: "10",
                 managerAuthorized: true,
                 enabled: false,
-                expectedRevision: 0,
+                expectedRevision: 1,
             }),
         ),
-        { saved: true, enabled: false, revision: 1 },
+        { saved: true, enabled: false, revision: 2 },
     )
     assert.deepEqual(
         await f.record([{ channelId: "30", hour: f.hour, count: 4 }], [{ day: f.day, joins: 1, leaves: 0 }]),
@@ -221,7 +248,7 @@ test("analytics off stores nothing and keeps existing rows, and on resumes recor
     const settings = await f.backend.run((ctx) => ctx.db.query("analyticsSettings").collect())
     assert.deepEqual(
         settings.map((row) => [row.enabled, row.revision, row.updatedBy]),
-        [[true, 2, "10"]],
+        [[true, 3, "10"]],
     )
     // The contract allows only managerAuthorized true, so false is malformed. The bot refuses members without Manage community before it asks
     await f.reject(
@@ -238,6 +265,7 @@ test("analytics off stores nothing and keeps existing rows, and on resumes recor
 
 test("flushes outside the bucket rules, without a batch identity or over 500 buckets are refused without writes", async (t) => {
     const f = await fixture(t)
+    await f.enable()
     const many = Array.from({ length: 501 }, (_, index) => ({ channelId: String(100 + index), hour: f.hour, count: 1 }))
     const valid = {
         serverId: "1",
@@ -326,20 +354,7 @@ test("a switch the website changed wakes the bot's unified reload pass, which ac
     const due = () => f.backend.run((ctx) => dueWork(ctx, f.now(), null))
     const signal = () => f.backend.run(async (ctx) => (await ctx.db.query("workSignal").first())?.version ?? 0)
     // A chat change reaches the running bot as the bot makes it, so it wakes nothing, and enforces expectedRevision
-    const off = await f.run(
-        f.store.manage({
-            serverId: "1",
-            originServerId: "1",
-            actorId: "20",
-            managerAuthorized: true,
-            enabled: false,
-            expectedRevision: 0,
-        }),
-    )
-    assert.deepEqual(off, { saved: true, enabled: false, revision: 1 })
-    assert.deepEqual([(await due()).kinds.dashboard, await signal()], [[], 0])
-    // Stale chat toggle conflicts cleanly without overwriting
-    const stale = await f.run(
+    const on = await f.run(
         f.store.manage({
             serverId: "1",
             originServerId: "1",
@@ -349,9 +364,22 @@ test("a switch the website changed wakes the bot's unified reload pass, which ac
             expectedRevision: 0,
         }),
     )
-    assert.deepEqual(stale, { saved: false, conflict: true, enabled: false, revision: 1 })
+    assert.deepEqual(on, { saved: true, enabled: true, revision: 1 })
+    assert.deepEqual([(await due()).kinds.dashboard, await signal()], [[], 0])
+    // Stale chat toggle conflicts cleanly without overwriting
+    const stale = await f.run(
+        f.store.manage({
+            serverId: "1",
+            originServerId: "1",
+            actorId: "20",
+            managerAuthorized: true,
+            enabled: false,
+            expectedRevision: 0,
+        }),
+    )
+    assert.deepEqual(stale, { saved: false, conflict: true, enabled: true, revision: 1 })
     await f.backend.run((ctx) =>
-        writeAnalyticsEnabled(ctx as unknown as MutationCtx, "1", { userId: "20", source: "website" }, true),
+        writeAnalyticsEnabled(ctx as unknown as MutationCtx, "1", { userId: "20", source: "website" }, false),
     )
     const woken = await due()
     assert.deepEqual([woken.kinds.dashboard, woken.dashboard, await signal()], [["1"], { "1": ["reload"] }, 1])

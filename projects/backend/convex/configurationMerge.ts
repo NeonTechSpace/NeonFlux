@@ -11,6 +11,7 @@ import { readRolesSettings } from "./rolesStore.ts"
 import { publicMetadataSettings, readMetadataSettings } from "./metadataLogsStore.ts"
 import { readReminderSettings } from "./remindersStore.ts"
 import { readGiveawaySettings } from "./giveawaysStore.ts"
+import { readLfgSettings } from "./lfg.ts"
 import { readBoardSettings } from "./boardsStore.ts"
 import { publicHelpDesk, readHelpDesk } from "./helpDesk.ts"
 import { canonicalJson, object } from "./validation.ts"
@@ -243,7 +244,7 @@ export async function evaluateConfigurationMerge(
             .query("publishingSettings")
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .unique()
-        const current = { enabled: row?.enabled ?? true }
+        const current = { enabled: row?.enabled ?? false }
         const conflicts = await compare("settings", touched, current)
         return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
     }
@@ -275,19 +276,7 @@ export async function evaluateConfigurationMerge(
         const patch = object(op.patch),
             touched = Object.keys(patch)
         if (!touched.length) return { mergeable: false, conflicts: [] }
-        const row = await ctx.db
-            .query("lfgSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique()
-        const current: Record<string, unknown> = row
-            ? {
-                  enabled: row.enabled,
-                  channelId: row.channelId,
-                  generatorChannelId: row.generatorChannelId,
-                  expiryMinutes: row.expiryMinutes,
-                  maxSize: row.maxSize,
-              }
-            : { enabled: false, channelId: null, generatorChannelId: null, expiryMinutes: 60, maxSize: 10 }
+        const current = (await readLfgSettings(ctx, serverId)) as unknown as Record<string, unknown>
         const conflicts = await compare("settings", touched, current)
         return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
     }
@@ -306,14 +295,14 @@ export async function evaluateConfigurationMerge(
             .query("responseSettings")
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .unique()
-        const current = { [field]: row ? row[field] : true, enabled: row ? row[field] : true }
+        const current = { [field]: row ? row[field] : false, enabled: row ? row[field] : false }
         const key = Object.hasOwn(expectedBase, field) ? field : "enabled"
         const conflicts = await compare("settings", [key], current)
         return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
     }
     if (family === "boards" && type === "module") {
         const row = await readBoardSettings(ctx, serverId)
-        const current = { enabled: row?.enabled ?? true }
+        const current = { enabled: row?.enabled ?? false }
         const conflicts = await compare("settings", ["enabled"], current)
         return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
     }

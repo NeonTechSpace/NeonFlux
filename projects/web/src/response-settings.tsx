@@ -65,7 +65,11 @@ export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind
                     <ConfigForm<"responses">
                         {...common}
                         title={kind === "custom" ? "Custom commands" : "Autoresponders"}
-                        description="Set up saved replies, limits, and cooldowns. Built-in chat commands stay available"
+                        description={
+                            kind === "custom"
+                                ? "Set up saved replies, limits, and cooldowns. Built-in chat commands stay available"
+                                : "Reply automatically when channel messages match your triggers"
+                        }
                         snapshot={{
                             revision,
                             values: {

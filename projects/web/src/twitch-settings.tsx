@@ -115,7 +115,7 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                         </summary>
                         <div className="role-section">
                             <section className="panel" aria-label={`Status of ${name(row)}`}>
-                                <ul>
+                                <ul className="panel-list">
                                     {row.problem && <li>{problems[row.problem]}</li>}
                                     <li>
                                         Twitch subscription:{" "}

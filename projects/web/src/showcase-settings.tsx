@@ -4,6 +4,50 @@ import { AccessForm, NumberField } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { postChannels } from "./catalog-options"
+import type { FormValues } from "./settings-form"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+const SHOWCASE_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "curated",
+        label: "Curated",
+        summary: "3 per member · 24h wait",
+        values: { enabled: true, maxPerMember: "3", intervalMinutes: "1440" },
+    },
+    {
+        id: "balanced",
+        label: "Balanced",
+        summary: "10 per member · 3h wait",
+        values: { enabled: true, maxPerMember: "10", intervalMinutes: "180" },
+    },
+    {
+        id: "open",
+        label: "Open gallery",
+        summary: "No per-member limit · no wait",
+        values: { enabled: true, maxPerMember: "", intervalMinutes: "" },
+    },
+]
+const PROFILE_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "active",
+        label: "Active chat",
+        summary: "Enabled · 30s cooldown",
+        values: { enabled: true, cooldownSeconds: "30" },
+    },
+    {
+        id: "relaxed",
+        label: "Relaxed",
+        summary: "Enabled · 60s cooldown",
+        values: { enabled: true, cooldownSeconds: "60" },
+    },
+    {
+        id: "open",
+        label: "No cooldown",
+        summary: "Enabled · no wait",
+        values: { enabled: true, cooldownSeconds: "" },
+    },
+]
 
 const optionalNumber = (value: string | boolean | undefined, min: number, max: number, label: string) =>
     typeof value === "string" && value.trim() ? numberValue(value.trim(), min, max, label) : null
@@ -40,6 +84,12 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={SHOWCASE_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"
@@ -122,6 +172,12 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={PROFILE_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"

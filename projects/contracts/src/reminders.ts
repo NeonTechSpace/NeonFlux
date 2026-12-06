@@ -11,12 +11,12 @@ export const REMINDER_TEXT_LENGTH = 500
 export const REMINDER_MEMBER_LIMITS = [1, 25] as const
 /** Reminders one server stores at once. A deployment-wide bound on the storage one server can use, with no setting */
 export const REMINDER_SERVER_LIMIT = 5000
-export const REMINDER_DEFAULTS = { enabled: true, memberLimit: REMINDER_MEMBER_LIMITS[1] } as const
+export const REMINDER_DEFAULTS = { enabled: false, memberLimit: REMINDER_MEMBER_LIMITS[1] } as const
 /** Due reminders the worker claims per request */
 export const REMINDER_WORK_BATCH = 10
 
 const memberLimit = Int(REMINDER_MEMBER_LIMITS[0], REMINDER_MEMBER_LIMITS[1])
-/** The module switch and how many reminders one member may store. New servers have reminders on, since a member's reminder needs no setup and posts nothing while their DMs are open */
+/** The module switch and how many reminders one member may store. New servers start with reminders off until a manager turns them on */
 export const ReminderSettings = Schema.Struct({ enabled: Schema.Boolean, memberLimit })
 export type ReminderSettings = typeof ReminderSettings.Type
 export const ReminderSettingsPatch = Schema.Struct({

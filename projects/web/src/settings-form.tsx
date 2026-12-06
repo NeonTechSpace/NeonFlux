@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from "react"
+import { useEffect, useReducer, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import type {
     DashboardSaveResult,
@@ -9,6 +9,7 @@ import type {
 import { clearDraft, readDraft, rowForm, useDraftScope, writeDraft } from "./drafts"
 import { useEditingPresenceReporter } from "./editing-presence"
 import { jobWording } from "./job-status"
+import { canAnimateUi, useAnimatedMount } from "./neonflux-art"
 import { requestError } from "./request-error"
 
 export type { FieldChangeSource, FieldRevisionMeta }
@@ -108,16 +109,33 @@ function cleanDraft(snapshot: Snapshot, hydrated = true): Draft {
         autoMergedKeys: [],
     }
 }
+const VOLATILE_CONFIRM_KEYS = new Set(["confirm", "confirmText"])
+function stripConfirmKeys(values: Values): Values {
+    const stripped: Values = {}
+    for (const [key, value] of Object.entries(values)) {
+        if (!VOLATILE_CONFIRM_KEYS.has(key)) stripped[key] = value
+    }
+    return stripped
+}
+function stripConfirmRevs(revs?: Record<string, number>): Record<string, number> | undefined {
+    if (!revs) return undefined
+    const stripped: Record<string, number> = {}
+    for (const [key, value] of Object.entries(revs)) {
+        if (!VOLATILE_CONFIRM_KEYS.has(key)) stripped[key] = value
+    }
+    return stripped
+}
 function draftFromStored(stored: StoredDraft, live: Snapshot): Draft {
-    const derivedDirty =
+    const derivedDirty = (
         stored.dirtyKeys ?? Object.keys(stored.values).filter((key) => stored.values[key] !== stored.base.values[key])
+    ).filter((key) => !VOLATILE_CONFIRM_KEYS.has(key))
     const baseState: Draft = {
         hydrated: true,
         base: stored.base,
         current: stored.base,
         values: stored.values,
         dirtyKeys: new Set(derivedDirty),
-        baseFieldRevs: stored.baseFieldRevs ?? initialBaseFieldRevs(stored.base),
+        baseFieldRevs: { ...initialBaseFieldRevs(stored.base), ...stored.baseFieldRevs },
         conflicts: {},
         contextConflict: false,
         autoMergedKeys: [],
@@ -208,9 +226,16 @@ function reducer(state: Draft, event: Event): Draft {
     if (next.revision === state.current.revision) {
         if (same(next, state.current) && JSON.stringify(next.fieldMeta) === JSON.stringify(state.current.fieldMeta))
             return state
-        // A clean form adopts same-revision enrichment, while a dirty form never pops a conflict at identical revision
+        // A clean form adopts same-revision enrichment, while a dirty form flags context changes so stale confirmations never pass
         if (state.dirtyKeys.size === 0 && Object.keys(state.conflicts).length === 0 && !state.contextConflict)
             return cleanDraft(next)
+        if (JSON.stringify(next.context) !== JSON.stringify(state.base.context)) {
+            return {
+                ...state,
+                current: next,
+                contextConflict: true,
+            }
+        }
         return state
     }
     // A clean draft follows the server
@@ -327,10 +352,14 @@ export interface SettingsFormProps {
     submitUnchanged?: boolean
     /** Names the stored draft within its section. Defaults to the title, so set it when the title can change */
     draftKey?: string
+    /** Whether unsaved edits persist in session storage across reloads. Defaults to true */
+    persistDraft?: boolean
     /** The list row the form belongs to, which stays in view after its removal while one of its forms holds a draft */
     row?: string
     /** Optional editing-state callback for active presence reporting */
     onActivityChange?: (activity: { dirty: boolean; focused: boolean }) => void
+    /** Omits outer glass panel styling and visually hides the heading when embedded inside another card */
+    embedded?: boolean | undefined
 }
 const sameKeys = (a: object, b: object) =>
     JSON.stringify(Object.keys(a).sort()) === JSON.stringify(Object.keys(b).sort())
@@ -344,12 +373,28 @@ function storedDraft(value: unknown, snapshot: Snapshot): StoredDraft | undefine
         typeof draft.base.revision !== "number" ||
         !draft.values ||
         typeof draft.values !== "object" ||
-        !draft.base.values ||
-        !sameKeys(draft.values, snapshot.values) ||
-        !sameKeys(draft.base.values, snapshot.values)
+        !draft.base.values
     )
         return
-    return draft
+    const expectedShape = stripConfirmKeys(snapshot.values)
+    const draftValues = stripConfirmKeys(draft.values)
+    const baseValues = stripConfirmKeys(draft.base.values)
+    if (!sameKeys(draftValues, expectedShape) || !sameKeys(baseValues, expectedShape)) return
+    // Re-populate volatile confirmation fields from the live snapshot so destructive forms never restore pre-armed
+    const mergedValues: Values = { ...snapshot.values, ...draftValues }
+    const mergedBaseValues: Values = { ...snapshot.values, ...baseValues }
+    const dirtyKeys = (
+        draft.dirtyKeys ?? Object.keys(mergedValues).filter((key) => mergedValues[key] !== mergedBaseValues[key])
+    ).filter((key) => !VOLATILE_CONFIRM_KEYS.has(key))
+    if (!dirtyKeys.length && equal(mergedValues, mergedBaseValues) && !draft.queued) return
+    const baseFieldRevs = stripConfirmRevs(draft.baseFieldRevs)
+    return {
+        base: { ...draft.base, values: mergedBaseValues },
+        values: mergedValues,
+        dirtyKeys,
+        ...(baseFieldRevs ? { baseFieldRevs } : {}),
+        ...(draft.queued ? { queued: draft.queued } : {}),
+    }
 }
 function fieldLabel(key: string, labels?: Record<string, string>): string {
     if (labels?.[key]) return labels[key]!
@@ -406,15 +451,24 @@ export function SettingsForm({
     submitLabel = "Save changes",
     submitUnchanged = false,
     draftKey = title,
+    persistDraft = true,
     row,
     onActivityChange,
+    embedded = false,
 }: SettingsFormProps) {
     const scope = useDraftScope(),
         reportPresence = useEditingPresenceReporter(),
         key = row ? rowForm(row, draftKey) : draftKey,
-        // A form that only asks to confirm a removal keeps no draft, so a ticked box is never restored
-        keepsDraft = Object.keys(snapshot.values).join() !== "confirm",
-        destructiveConfirm = !keepsDraft && !/^apply\b/i.test(submitLabel)
+        fieldKeys = Object.keys(snapshot.values),
+        // A form that only asks to confirm an action keeps no draft, so a ticked box is never restored
+        confirmOnly = fieldKeys.length > 0 && fieldKeys.every((fieldKey) => VOLATILE_CONFIRM_KEYS.has(fieldKey)),
+        keepsDraft = persistDraft && !confirmOnly,
+        hasConfirmField =
+            ("confirm" in snapshot.values && snapshot.values.confirm === false) ||
+            ("confirmText" in snapshot.values && snapshot.values.confirmText === ""),
+        isDestructiveLabel = /^(remove|delete|forget|clear|reset|start lockdown|revoke|suspend)\b/i.test(submitLabel),
+        destructiveAction = (confirmOnly && !/^apply\b/i.test(submitLabel)) || isDestructiveLabel,
+        isCreateAction = /^(add|create|follow|grant|start|run)\b/i.test(submitLabel) && !isDestructiveLabel
     const [stored] = useState(() =>
         fresh && scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined,
     )
@@ -425,7 +479,26 @@ export function SettingsForm({
     const [saving, setSaving] = useState(false),
         [focused, setFocused] = useState(false),
         [message, setMessage] = useState(""),
-        [error, setError] = useState("")
+        [error, setError] = useState(""),
+        [feedback, setFeedback] = useState<"idle" | "saved" | "error" | "discarded">("idle"),
+        [errorTick, setErrorTick] = useState(0)
+    const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const triggerFeedback = (next: "saved" | "error" | "discarded") => {
+        if (!canAnimateUi()) return
+        if (next === "error") setErrorTick((tick) => tick + 1)
+        if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current)
+        setFeedback(next)
+        feedbackTimerRef.current = setTimeout(() => {
+            feedbackTimerRef.current = null
+            setFeedback("idle")
+        }, 850)
+    }
+    useEffect(
+        () => () => {
+            if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current)
+        },
+        [],
+    )
     // A change sent before the form was left keeps waiting for its result while the bot still lists it
     const [queued, setQueued] = useState<{ id: string; values: Values } | undefined>(() =>
         fresh && stored?.queued && jobs?.some((job) => job.id === stored.queued!.id) ? stored.queued : undefined,
@@ -452,15 +525,20 @@ export function SettingsForm({
     }, [snapshotKey, fresh, draft.hydrated])
     useEffect(() => {
         if (!scope || !fresh || !draft.hydrated) return
-        if (dirty && keepsDraft)
+        const persistableValues = stripConfirmKeys(draft.values)
+        const persistableBaseValues = stripConfirmKeys(draft.base.values)
+        const persistableDirtyKeys = [...draft.dirtyKeys].filter((fieldKey) => !VOLATILE_CONFIRM_KEYS.has(fieldKey))
+        const hasPersistableEdits = persistableDirtyKeys.length > 0 || !equal(persistableValues, persistableBaseValues)
+        if (hasPersistableEdits && keepsDraft) {
+            const persistableFieldRevs = stripConfirmRevs(draft.baseFieldRevs)
             writeDraft(scope, key, {
-                base: draft.base,
-                values: draft.values,
-                dirtyKeys: [...draft.dirtyKeys],
-                baseFieldRevs: draft.baseFieldRevs,
+                base: { ...draft.base, values: persistableBaseValues },
+                values: persistableValues,
+                dirtyKeys: persistableDirtyKeys,
+                ...(persistableFieldRevs ? { baseFieldRevs: persistableFieldRevs } : {}),
                 ...(queued ? { queued } : {}),
             } satisfies StoredDraft)
-        else {
+        } else {
             clearDraft(scope, key)
             setRestored(false)
         }
@@ -485,9 +563,11 @@ export function SettingsForm({
                 dispatch({ type: "saved", snapshot })
                 setMessage("Change applied")
             } else setMessage("Change applied. Review the current settings and your draft")
+            triggerFeedback("saved")
         } else if (job.saved) {
             dispatch({ type: "saved", snapshot })
             setError(`Saved, but not finished: ${job.error ?? "the bot could not finish the change"}`)
+            triggerFeedback("error")
         } else if (job.state === "conflict") {
             const fieldsText = job.conflictKeys?.length
                 ? ` (${job.conflictKeys.map((item) => fieldLabel(item, fieldLabels)).join(", ")})`
@@ -495,10 +575,13 @@ export function SettingsForm({
             setError(
                 `Not applied: The settings changed elsewhere before the bot applied this change${fieldsText}. Your draft has been kept. Review the current settings, then save again`,
             )
-        } else
+            triggerFeedback("error")
+        } else {
             setError(
                 `Not applied: ${job.error ?? "The bot could not apply this change"}. Your draft has been kept. Fix the cause, then save again`,
             )
+            triggerFeedback("error")
+        }
         setQueued(undefined)
     }, [job?.state, queued, snapshotKey, resetAfterApplied])
     useEffect(() => {
@@ -521,141 +604,211 @@ export function SettingsForm({
         setMessage("")
     }
     const autoMergedLabels = draft.autoMergedKeys.map((fieldKey) => fieldLabel(fieldKey, fieldLabels).toLowerCase())
+    const showDraftNote = restored && dirty
+    const showAutoMerge = !changed && autoMergedLabels.length > 0
+    const lastAutoMergedRef = useRef<string[]>(autoMergedLabels)
+    if (showAutoMerge) lastAutoMergedRef.current = autoMergedLabels
+    const lastConflictsRef = useRef<FieldConflict[]>(conflictList)
+    if (changed) lastConflictsRef.current = conflictList
+    const draftNotePresence = useAnimatedMount(showDraftNote, 220)
+    const autoMergePresence = useAnimatedMount(showAutoMerge, 220)
+    const conflictPresence = useAnimatedMount(changed, 220)
+    const displayedAutoMerged = showAutoMerge ? autoMergedLabels : lastAutoMergedRef.current
+    const displayedConflicts = changed ? conflictList : lastConflictsRef.current
+    const statusText = !fresh
+        ? "Syncing latest settings…"
+        : dirty
+          ? confirmOnly || hasConfirmField
+              ? "Ready to apply"
+              : isCreateAction
+                ? "Ready to submit"
+                : "Unsaved changes"
+          : submitUnchanged
+            ? "Ready"
+            : confirmOnly || hasConfirmField
+              ? "Confirm to apply"
+              : isCreateAction
+                ? ""
+                : "Up to date"
+    const statusTone: "syncing" | "dirty" | "saved" | "idle" =
+        !fresh || saving || awaitingBot ? "syncing" : dirty ? "dirty" : feedback === "saved" ? "saved" : "idle"
     return (
         <section
-            className="panel"
+            className={embedded ? "panel panel-embedded" : "panel"}
             aria-label={title}
+            data-dirty={dirty ? "true" : undefined}
+            data-feedback={feedback !== "idle" ? feedback : undefined}
             onFocusCapture={() => setFocused(true)}
             onBlurCapture={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
             }}
         >
-            <h2>{title}</h2>
-            <p className="muted">{description}</p>
-            {restored && dirty && (
-                <p className="notice draft-note" role="status">
-                    <span>
-                        <strong>Unsaved draft.</strong> Your earlier changes to this form were restored. Save them, or
-                        discard them to load the current settings
-                    </span>
-                    <button
-                        type="button"
-                        className="secondary"
-                        disabled={saving || Boolean(queued) || !fresh}
-                        onClick={() => {
-                            dispatch({ type: "reload" })
-                            setRestored(false)
-                            setError("")
-                            setMessage("Draft discarded. Current settings loaded")
-                        }}
-                    >
-                        Discard draft
-                    </button>
-                </p>
-            )}
-            {!changed && autoMergedLabels.length > 0 && (
-                <p className="notice auto-merge-note" role="status">
-                    <span>Updated {autoMergedLabels.join(", ")} from another change while keeping your draft</span>
-                    <button type="button" className="secondary" onClick={() => dispatch({ type: "dismiss-merged" })}>
-                        Dismiss
-                    </button>
-                </p>
-            )}
-            {changed && (
-                <div className="notice" role="alert">
-                    <h3>Changed elsewhere</h3>
-                    {conflictList.length === 0 ? (
-                        <p>
-                            The item this form applies to changed after you started. Your draft has been kept. Review
-                            the current settings before you continue
+            <h2 className={embedded ? "visually-hidden" : undefined}>{title}</h2>
+            {Boolean(description) && <p className="muted">{description}</p>}
+            {draftNotePresence.mounted && (
+                <div
+                    className="notice-collapse"
+                    data-state={draftNotePresence.state}
+                    aria-hidden={draftNotePresence.isClosing || undefined}
+                    inert={draftNotePresence.isClosing ? true : undefined}
+                    onTransitionEnd={draftNotePresence.onTransitionEnd}
+                >
+                    <div className="notice-collapse-inner">
+                        <p className="notice draft-note" role="status">
+                            <span>
+                                <strong>Unsaved draft.</strong> Your earlier changes to this form were restored. Save
+                                them, or discard them to load the current settings
+                            </span>
+                            <button
+                                type="button"
+                                className="secondary"
+                                disabled={saving || Boolean(queued) || !fresh}
+                                onClick={() => {
+                                    dispatch({ type: "reload" })
+                                    setRestored(false)
+                                    setError("")
+                                    setMessage("Draft discarded. Current settings loaded")
+                                    triggerFeedback("discarded")
+                                }}
+                            >
+                                Discard draft
+                            </button>
                         </p>
-                    ) : (
-                        <>
-                            <p>
-                                Your draft has been kept. Resolve the conflicting{" "}
-                                {conflictList.length === 1 ? "field" : "fields"} below before saving
-                            </p>
-                            <div className="field-conflicts">
-                                {conflictList.map((conflict) => {
-                                    const label = fieldLabel(conflict.key, fieldLabels)
-                                    const attribution = formatAttribution(conflict)
-                                    return (
-                                        <div className="field-conflict-row" key={conflict.key}>
-                                            <div className="field-conflict-header">
-                                                <strong>{label}</strong>
-                                                {attribution && <span className="conflict-meta">{attribution}</span>}
-                                            </div>
-                                            <div className="field-conflict-values">
-                                                <div>
-                                                    <span className="muted">Your draft: </span>
-                                                    <code>{formatFieldValue(conflict.local)}</code>
+                    </div>
+                </div>
+            )}
+            {autoMergePresence.mounted && (
+                <div
+                    className="notice-collapse"
+                    data-state={autoMergePresence.state}
+                    aria-hidden={autoMergePresence.isClosing || undefined}
+                    inert={autoMergePresence.isClosing ? true : undefined}
+                    onTransitionEnd={autoMergePresence.onTransitionEnd}
+                >
+                    <div className="notice-collapse-inner">
+                        <p className="notice auto-merge-note" role="status">
+                            <span>
+                                Updated {displayedAutoMerged.join(", ")} from another change while keeping your draft
+                            </span>
+                            <button
+                                type="button"
+                                className="secondary"
+                                onClick={() => dispatch({ type: "dismiss-merged" })}
+                            >
+                                Dismiss
+                            </button>
+                        </p>
+                    </div>
+                </div>
+            )}
+            {conflictPresence.mounted && (
+                <div
+                    className="notice-collapse"
+                    data-state={conflictPresence.state}
+                    aria-hidden={conflictPresence.isClosing || undefined}
+                    inert={conflictPresence.isClosing ? true : undefined}
+                    onTransitionEnd={conflictPresence.onTransitionEnd}
+                >
+                    <div className="notice-collapse-inner">
+                        <div className="notice" role="alert">
+                            <h3>Changed elsewhere</h3>
+                            {displayedConflicts.length === 0 ? (
+                                <p>
+                                    The item this form applies to changed after you started. Your draft has been kept.
+                                    Review the current settings before you continue
+                                </p>
+                            ) : (
+                                <>
+                                    <p>
+                                        Your draft has been kept. Resolve the conflicting{" "}
+                                        {displayedConflicts.length === 1 ? "field" : "fields"} below before saving
+                                    </p>
+                                    <div className="field-conflicts">
+                                        {displayedConflicts.map((conflict) => {
+                                            const label = fieldLabel(conflict.key, fieldLabels)
+                                            const attribution = formatAttribution(conflict)
+                                            return (
+                                                <div className="field-conflict-row" key={conflict.key}>
+                                                    <div className="field-conflict-header">
+                                                        <strong>{label}</strong>
+                                                        {attribution && (
+                                                            <span className="conflict-meta">{attribution}</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="field-conflict-values">
+                                                        <div>
+                                                            <span className="muted">Your draft: </span>
+                                                            <code>{formatFieldValue(conflict.local)}</code>
+                                                        </div>
+                                                        <div>
+                                                            <span className="muted">Current: </span>
+                                                            <code>{formatFieldValue(conflict.remote)}</code>
+                                                        </div>
+                                                    </div>
+                                                    <div className="field-conflict-actions">
+                                                        <button
+                                                            type="button"
+                                                            className="secondary"
+                                                            aria-label={`Keep mine for ${label}`}
+                                                            onClick={() => {
+                                                                dispatch({
+                                                                    type: "resolve",
+                                                                    key: conflict.key,
+                                                                    choice: "local",
+                                                                })
+                                                                setError("")
+                                                            }}
+                                                        >
+                                                            Keep mine
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="secondary"
+                                                            aria-label={`Use current for ${label}`}
+                                                            onClick={() => {
+                                                                dispatch({
+                                                                    type: "resolve",
+                                                                    key: conflict.key,
+                                                                    choice: "remote",
+                                                                })
+                                                                setError("")
+                                                            }}
+                                                        >
+                                                            Use current
+                                                        </button>
+                                                    </div>
                                                 </div>
-                                                <div>
-                                                    <span className="muted">Current: </span>
-                                                    <code>{formatFieldValue(conflict.remote)}</code>
-                                                </div>
-                                            </div>
-                                            <div className="field-conflict-actions">
-                                                <button
-                                                    type="button"
-                                                    className="secondary"
-                                                    aria-label={`Keep mine for ${label}`}
-                                                    onClick={() => {
-                                                        dispatch({
-                                                            type: "resolve",
-                                                            key: conflict.key,
-                                                            choice: "local",
-                                                        })
-                                                        setError("")
-                                                    }}
-                                                >
-                                                    Keep mine
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="secondary"
-                                                    aria-label={`Use current for ${label}`}
-                                                    onClick={() => {
-                                                        dispatch({
-                                                            type: "resolve",
-                                                            key: conflict.key,
-                                                            choice: "remote",
-                                                        })
-                                                        setError("")
-                                                    }}
-                                                >
-                                                    Use current
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )
-                                })}
+                                            )
+                                        })}
+                                    </div>
+                                </>
+                            )}
+                            <div className="actions">
+                                <button
+                                    className="secondary"
+                                    type="button"
+                                    onClick={() => {
+                                        dispatch({ type: "reload" })
+                                        setError("")
+                                        setMessage("Current settings loaded")
+                                        triggerFeedback("discarded")
+                                    }}
+                                >
+                                    Reload current settings
+                                </button>
+                                <button
+                                    className="secondary"
+                                    type="button"
+                                    onClick={() => {
+                                        dispatch({ type: "review" })
+                                        setError("")
+                                        setMessage("Current settings reviewed. Your draft is ready to save")
+                                    }}
+                                >
+                                    Keep my draft after review
+                                </button>
                             </div>
-                        </>
-                    )}
-                    <div className="actions">
-                        <button
-                            className="secondary"
-                            type="button"
-                            onClick={() => {
-                                dispatch({ type: "reload" })
-                                setError("")
-                                setMessage("Current settings loaded")
-                            }}
-                        >
-                            Reload current settings
-                        </button>
-                        <button
-                            className="secondary"
-                            type="button"
-                            onClick={() => {
-                                dispatch({ type: "review" })
-                                setError("")
-                                setMessage("Current settings reviewed. Your draft is ready to save")
-                            }}
-                        >
-                            Keep my draft after review
-                        </button>
+                        </div>
                     </div>
                 </div>
             )}
@@ -686,8 +839,10 @@ export function SettingsForm({
                                 },
                             })
                             setMessage("Settings saved")
+                            triggerFeedback("saved")
                         } else {
                             setError(formatServerConflicts(result.conflicts ?? [], fieldLabels))
+                            triggerFeedback("error")
                         }
                     } catch (saveError) {
                         setError(
@@ -698,6 +853,7 @@ export function SettingsForm({
                                       "Save failed. Your draft has been kept. Check your connection and permission, then try again",
                                   ),
                         )
+                        triggerFeedback("error")
                     } finally {
                         setSaving(false)
                     }
@@ -707,18 +863,21 @@ export function SettingsForm({
                 <div className="actions">
                     <button
                         type="submit"
-                        className={destructiveConfirm ? "danger-button" : undefined}
+                        className={destructiveAction ? "danger-button" : undefined}
+                        data-saving={saving || awaitingBot ? "true" : undefined}
                         disabled={!submittable || changed || saving || awaitingBot || !connected || !fresh}
                     >
                         {saving ? "Saving…" : awaitingBot ? "Waiting for bot…" : submitLabel}
                     </button>
-                    <span className="muted">
-                        {!fresh ? "Syncing latest settings…" : dirty ? "Unsaved changes" : "Up to date"}
-                    </span>
+                    {statusText && (
+                        <span className="muted form-status-label" data-status-tone={statusTone}>
+                            {statusText}
+                        </span>
+                    )}
                 </div>
             </form>
             {error && (
-                <p className="notice error" role="alert">
+                <p key={errorTick} className="notice error" role="alert" data-error-tick={errorTick || undefined}>
                     {error}
                 </p>
             )}

@@ -826,6 +826,7 @@ test("events adapter atomically round trips protected card ownership before disp
         edit: { type: "content", content: "Synthetic unrelated composer draft" },
     })
     assert(!draft.duplicate && draft.type === "draft")
+    await f.publishingManage({ type: "settings", patch: { enabled: true } })
     const before = { post: await f.post(grant.postNo), event: await f.show(published.event), status: await f.status() }
     for (const operation of [
         {

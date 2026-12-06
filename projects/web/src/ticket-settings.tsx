@@ -11,6 +11,29 @@ import { idValue, idsValue, nameValue, numberValue, stringsValue, templateValue 
 import { SearchPicker } from "./search-picker"
 import { publicationChannels, selectableRoles } from "./catalog-options"
 import type { FormValues } from "./settings-form"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+const TICKET_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "standard",
+        label: "Standard desk",
+        summary: "Enabled · 90d retention",
+        values: { enabled: true, retentionDays: "90" },
+    },
+    {
+        id: "high-volume",
+        label: "High-volume",
+        summary: "Enabled · 30d retention",
+        values: { enabled: true, retentionDays: "30" },
+    },
+    {
+        id: "archive",
+        label: "Long archive",
+        summary: "Enabled · 365d retention",
+        values: { enabled: true, retentionDays: "365" },
+    },
+]
 function categoryValues(category?: TicketCategory): FormValues {
     return {
         name: category?.name ?? "",
@@ -50,6 +73,12 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={TICKET_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"

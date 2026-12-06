@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { Effect } from "effect"
 import { adapterFixture } from "./adapter-fixture.ts"
 import { createOnboardingStore, OnboardingStoreError } from "../../bot/src/onboarding-store.ts"
 import { createPresetStore, PresetStoreError } from "../../bot/src/preset-store.ts"
@@ -85,6 +86,13 @@ test("onboarding, preset and setup adapters round trip through the real HTTP bou
         PresetStoreError,
         409,
     )
+    const staleError = await run(
+        Effect.flip(presets.apply({ ...f.source(), originServerId: "1", actor, name: "gaming", token: gaming.token })),
+    )
+    assert.equal(staleError instanceof PresetStoreError, true)
+    assert.equal(staleError.status, 409)
+    assert.equal(staleError.code, "REFUSED")
+    assert.equal(staleError.reason, "Settings changed since this preview. Review the updated changes and confirm again")
     // The bot reads every setup section the backend reports, including the checklist
     const status = await run(createSetupStore(f.config).status("1"))
     assert.deepEqual(

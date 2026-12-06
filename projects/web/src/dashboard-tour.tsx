@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 
-// A short guided tour for a manager's first visit. Whether it was finished or dismissed is kept in this browser per account: The tour
-// guards nothing and losing the mark only shows a dismissible tour again, so it needs no backend record
+// A short guided tour opened on demand from the dashboard toolbar
 export const tourSteps: ReadonlyArray<{ title: string; text: string }> = [
     {
         title: "Setup progress",
-        text: "Overview shows which features are active, need setup, or are off, plus a live permission check",
+        text: "Overview highlights active features, items needing setup, starter setup presets, and a live permission check",
     },
     {
         title: "Sections",
@@ -25,22 +24,16 @@ export const tourSteps: ReadonlyArray<{ title: string; text: string }> = [
     },
 ]
 const storageKey = (userId: string) => `neonflux:dashboard-tour:${userId}`
-function seen(userId: string) {
-    try {
-        return window.localStorage.getItem(storageKey(userId)) === "done"
-    } catch {
-        return false
-    }
-}
 
-/** Whether the tour is open. It opens on its own until the account finishes or dismisses it once in this browser */
-export function useDashboardTour(userId: string) {
-    const [open, setOpen] = useState(() => !seen(userId))
+/** Whether the tour is open. Starts closed on every visit and opens when requested from the toolbar */
+export function useDashboardTour(userId?: string) {
+    const [open, setOpen] = useState(false)
     return {
         open,
         start: () => setOpen(true),
         close: () => {
             setOpen(false)
+            if (!userId) return
             // Private browsing can refuse storage. The tour then stays closed for this visit
             try {
                 window.localStorage.setItem(storageKey(userId), "done")
@@ -52,10 +45,17 @@ export function useDashboardTour(userId: string) {
 /** The tour itself, a non-modal dialog above the open section. Escape or Skip tour closes it, and each step moves focus to its heading */
 export function DashboardTour({ onClose }: { onClose: () => void }) {
     const [index, setIndex] = useState(0),
+        [direction, setDirection] = useState<"next" | "prev">("next"),
         heading = useRef<HTMLHeadingElement>(null)
     useEffect(() => {
         heading.current?.focus({ preventScroll: true })
     }, [index])
+    const goTo = (nextIndex: number) => {
+        const clamped = Math.max(0, Math.min(tourSteps.length - 1, nextIndex))
+        if (clamped === index) return
+        setDirection(clamped < index ? "prev" : "next")
+        setIndex(clamped)
+    }
     const step = tourSteps[index]!,
         last = index === tourSteps.length - 1
     return (
@@ -71,15 +71,22 @@ export function DashboardTour({ onClose }: { onClose: () => void }) {
                     onClose()
                 } else if (event.key === "ArrowRight" && !last) {
                     event.preventDefault()
-                    setIndex((current) => Math.min(tourSteps.length - 1, current + 1))
+                    goTo(index + 1)
                 } else if (event.key === "ArrowLeft" && index > 0) {
                     event.preventDefault()
-                    setIndex((current) => Math.max(0, current - 1))
+                    goTo(index - 1)
                 }
             }}
         >
             <div className="tour-head">
-                <h2 id="tour-title" tabIndex={-1} ref={heading}>
+                <h2
+                    id="tour-title"
+                    className="tour-step-body"
+                    data-dir={direction}
+                    key={step.title}
+                    tabIndex={-1}
+                    ref={heading}
+                >
                     {step.title}
                 </h2>
                 <div className="tour-head-meta">
@@ -101,24 +108,28 @@ export function DashboardTour({ onClose }: { onClose: () => void }) {
                     <button
                         key={entry.title}
                         type="button"
-                        className={`tour-dot${stepIndex === index ? " is-active" : stepIndex < index ? " is-done" : ""}`}
+                        className={`tour-step-seg${stepIndex === index ? " is-active" : stepIndex < index ? " is-done" : ""}`}
                         aria-label={`Step ${stepIndex + 1} of ${tourSteps.length}: ${entry.title}`}
                         aria-current={stepIndex === index ? "step" : undefined}
-                        onClick={() => setIndex(stepIndex)}
+                        onClick={() => goTo(stepIndex)}
                     />
                 ))}
             </div>
-            <p id="tour-text">{step.text}</p>
+            <div className="tour-step-body" data-dir={direction} key={step.title}>
+                <p id="tour-text">{step.text}</p>
+            </div>
             <div className="actions tour-actions">
-                <button type="button" className="secondary" disabled={!index} onClick={() => setIndex(index - 1)}>
+                <button type="button" className="secondary" disabled={!index} onClick={() => goTo(index - 1)}>
                     Previous step
                 </button>
-                <button type="button" onClick={() => (last ? onClose() : setIndex(index + 1))}>
+                <button type="button" onClick={() => (last ? onClose() : goTo(index + 1))}>
                     {last ? "Finish tour" : "Next step"}
                 </button>
-                <button type="button" className="ghost-action tour-skip" onClick={onClose}>
-                    Skip tour
-                </button>
+                {!last && (
+                    <button type="button" className="ghost-action tour-skip" onClick={onClose}>
+                        Skip tour
+                    </button>
+                )}
             </div>
         </section>
     )

@@ -9,7 +9,7 @@ import {
 } from "@neonflux/contracts/suggestions"
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
-import { automationGate, publisherSettings } from "./schedulesStore.ts"
+import { automationGate } from "./schedulesStore.ts"
 import { advanceSuggestion, suggestionDigest, SUGGESTIONS_DAY } from "./suggestionsDomain.ts"
 import { decode, fail, integer } from "./validation.ts"
 import { composerAdmin, eventEligible } from "./publishingContext.ts"
@@ -388,13 +388,11 @@ export async function suggestionPublishingFence(ctx: MutationCtx, attempt: Doc<"
         row.cardGeneration !== consumer.cardGeneration
     )
         fail(409, "Suggestion card binding changed")
-    const settings = await suggestionSettings(ctx, row.serverId),
-        publisher = await publisherSettings(ctx, row.serverId)
+    const settings = await suggestionSettings(ctx, row.serverId)
     if (
         expiredSuggestion(row) ||
         row.forgetting ||
         !settings?.enabled ||
-        publisher?.enabled === false ||
         row.desiredRevision !== consumer.desiredRevision ||
         Date.now() >= attempt.dispatchExpiresAt
     ) {

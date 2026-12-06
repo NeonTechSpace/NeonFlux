@@ -2,6 +2,7 @@ import { isId } from "@neonflux/contracts/common"
 import { useEffect, useId, useRef, useState } from "react"
 import { useCatalogRefresh } from "./catalog"
 import { fuzzyOptions, type PickerOption } from "./fuzzy"
+import { useAnimatedMount, useFlipOrder } from "./neonflux-art"
 
 export { fuzzyOptions }
 
@@ -32,9 +33,16 @@ export function SearchPicker({
         [opened, setOpen] = useState(false),
         [active, setActive] = useState(0)
     const optionRefs = useRef<Array<HTMLButtonElement | null>>([]),
-        keyboardNavRef = useRef(false)
+        keyboardNavRef = useRef(false),
+        chipsRef = useRef<HTMLDivElement | null>(null),
+        lastSelectedRef = useRef<string[]>(value)
+    if (value.length > 0) lastSelectedRef.current = value
     const refresh = useCatalogRefresh()
     const open = opened && !disabled && !loading
+    const listPresence = useAnimatedMount(open, 180)
+    const chipsPresence = useAnimatedMount(value.length > 0, 180)
+    const displayedSelected = value.length > 0 ? value : lastSelectedRef.current
+    useFlipOrder(chipsRef, value.join(","))
     const results = fuzzyOptions(options, query).filter((option) => !multiple || !value.includes(option.id))
     if (
         allowManual &&
@@ -43,6 +51,9 @@ export function SearchPicker({
         !value.includes(query.trim())
     )
         results.push({ id: query.trim(), name: `Use ID ${query.trim()}` })
+    const lastResultsRef = useRef(results)
+    if (open) lastResultsRef.current = results
+    const displayedResults = open ? results : lastResultsRef.current
     const clampedActive = results.length ? Math.min(active, results.length - 1) : -1
     optionRefs.current.length = results.length
     useEffect(() => {
@@ -66,35 +77,66 @@ export function SearchPicker({
                         className="picker-refresh secondary"
                         aria-label={`Refresh channels and roles for ${label}`}
                         title="Load the server's current channels and roles"
+                        data-refreshing={refresh.refreshing ? "true" : undefined}
                         disabled={refresh.busy}
                         onClick={refresh.refresh}
                     >
+                        <svg
+                            className="picker-refresh-icon"
+                            viewBox="0 0 16 16"
+                            width={13}
+                            height={13}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={1.7}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                        >
+                            <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.62M13.5 3v2.75H10.75" />
+                        </svg>
                         {refresh.refreshing ? "Refreshing…" : "Refresh"}
                     </button>
                 )}
             </div>
-            {value.length > 0 && (
-                <div className="selected-options">
-                    {value.map((selected) => (
-                        <span className="selected-option" key={selected}>
-                            {options.find((option) => option.id === selected)?.name ?? `Unavailable (${selected})`}
-                            <button
-                                type="button"
-                                className="secondary"
-                                aria-label={`Remove ${options.find((option) => option.id === selected)?.name ?? selected}`}
-                                disabled={disabled}
-                                onClick={() => onChange(value.filter((item) => item !== selected))}
-                            >
-                                ×
-                            </button>
-                        </span>
-                    ))}
-                    {/* A long list empties in one click instead of one × at a time */}
-                    {multiple && (
-                        <button type="button" className="secondary" disabled={disabled} onClick={() => onChange([])}>
-                            Remove all {label.replace(/^./, (letter) => letter.toLowerCase())}
-                        </button>
-                    )}
+            {chipsPresence.mounted && (
+                <div
+                    className="selected-options-collapse"
+                    data-state={chipsPresence.state}
+                    aria-hidden={chipsPresence.isClosing || undefined}
+                    inert={chipsPresence.isClosing ? true : undefined}
+                    onTransitionEnd={chipsPresence.onTransitionEnd}
+                >
+                    <div className="selected-options-inner">
+                        <div ref={chipsRef} className="selected-options">
+                            {displayedSelected.map((selected) => (
+                                <span className="selected-option" key={selected} data-flip-id={selected}>
+                                    {options.find((option) => option.id === selected)?.name ??
+                                        `Unavailable (${selected})`}
+                                    <button
+                                        type="button"
+                                        className="secondary"
+                                        aria-label={`Remove ${options.find((option) => option.id === selected)?.name ?? selected}`}
+                                        disabled={disabled}
+                                        onClick={() => onChange(value.filter((item) => item !== selected))}
+                                    >
+                                        ×
+                                    </button>
+                                </span>
+                            ))}
+                            {/* A long list empties in one click instead of one × at a time */}
+                            {multiple && (
+                                <button
+                                    type="button"
+                                    className="secondary picker-clear"
+                                    disabled={disabled}
+                                    onClick={() => onChange([])}
+                                >
+                                    Remove all {label.replace(/^./, (letter) => letter.toLowerCase())}
+                                </button>
+                            )}
+                        </div>
+                    </div>
                 </div>
             )}
             <input
@@ -159,34 +201,44 @@ export function SearchPicker({
                     }
                 }}
             />
-            {open && (
-                <div className="picker-results" id={`${id}-list`} role="listbox" aria-label={label}>
-                    {results.length ? (
-                        results.map((option, index) => {
-                            // Only an ID worth reading is shown beside the name, never an internal key or a repeat of the name
-                            const hint = isId(option.id) && option.name !== option.id ? option.id : undefined
-                            return (
-                                <button
-                                    ref={(element) => {
-                                        optionRefs.current[index] = element
-                                    }}
-                                    id={`${id}-option-${index}`}
-                                    role="option"
-                                    aria-label={hint ? `${option.name} ${hint}` : option.name}
-                                    aria-selected={clampedActive === index}
-                                    key={option.id}
-                                    type="button"
-                                    onMouseDown={(event) => event.preventDefault()}
-                                    onClick={() => select(option)}
-                                >
-                                    {option.name}
-                                    {hint && <span className="muted">{hint}</span>}
-                                </button>
-                            )
-                        })
-                    ) : (
-                        <p className="muted">No matching choices</p>
-                    )}
+            {listPresence.mounted && (
+                <div
+                    className="picker-results-collapse"
+                    data-state={listPresence.state}
+                    aria-hidden={listPresence.isClosing || undefined}
+                    inert={listPresence.isClosing ? true : undefined}
+                    onTransitionEnd={listPresence.onTransitionEnd}
+                >
+                    <div className="picker-results-inner">
+                        <div className="picker-results" id={`${id}-list`} role="listbox" aria-label={label}>
+                            {displayedResults.length ? (
+                                displayedResults.map((option, index) => {
+                                    // Only an ID worth reading is shown beside the name, never an internal key or a repeat of the name
+                                    const hint = isId(option.id) && option.name !== option.id ? option.id : undefined
+                                    return (
+                                        <button
+                                            ref={(element) => {
+                                                optionRefs.current[index] = element
+                                            }}
+                                            id={`${id}-option-${index}`}
+                                            role="option"
+                                            aria-label={hint ? `${option.name} ${hint}` : option.name}
+                                            aria-selected={clampedActive === index}
+                                            key={option.id}
+                                            type="button"
+                                            onMouseDown={(event) => event.preventDefault()}
+                                            onClick={() => select(option)}
+                                        >
+                                            {option.name}
+                                            {hint && <span className="muted">{hint}</span>}
+                                        </button>
+                                    )
+                                })
+                            ) : (
+                                <p className="muted">No matching choices</p>
+                            )}
+                        </div>
+                    </div>
                 </div>
             )}
         </div>

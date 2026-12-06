@@ -177,8 +177,8 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             routed(normalizedLogs.eventRoutes.filter((route) => route.eventType === "mod-case"))),
     )
     return [
-        { id: "custom", state: state(responses?.customEnabled ?? true, await definition("custom")) },
-        { id: "auto", state: state(responses?.autoEnabled ?? true, await definition("auto")) },
+        { id: "custom", state: state(responses?.customEnabled ?? false, await definition("custom")) },
+        { id: "auto", state: state(responses?.autoEnabled ?? false, await definition("auto")) },
         {
             id: "moderation",
             state: state(moderation.manualModerationEnabled || moderation.automodEnabled || moderation.securityEnabled),
@@ -229,7 +229,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
                 onboarding.steps.some((step) => step.type !== "link"),
             ),
         },
-        { id: "publishing", state: state(publishing?.enabled ?? true) },
+        { id: "publishing", state: state(publishing?.enabled ?? false) },
         { id: "greetings", state: state(Object.values(greetings.routes).some((route) => route.enabled)) },
         { id: "schedules", state: state(schedules?.enabled ?? false, (schedules?.definitions ?? 0) > 0) },
         {
@@ -265,7 +265,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
                 ),
             ),
         },
-        { id: "analytics", state: state(analytics?.enabled ?? true) },
+        { id: "analytics", state: state(analytics?.enabled ?? false) },
         {
             id: "sticky",
             state: state(
@@ -347,26 +347,197 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
                 feeds.some((row) => row.enabled),
             ),
         },
-        // Boards are on while a server has one, and need setup when NeonFlux stopped every board
+        // Boards are on when enabled with at least one working board, and need setup when enabled with none
         {
             id: "boards",
             state: state(
-                boards.enabled && boards.boards.length > 0,
+                boards.enabled,
                 boards.boards.some((row) => !row.problem),
             ),
         },
         // Reminders and giveaways need no setup, so they are on while their switches are
         { id: "reminders", state: state((await readReminderSettings(ctx, serverId)).enabled) },
         { id: "giveaways", state: state((await readGiveawaySettings(ctx, serverId)).enabled) },
-        // Counters are on while a server has one, and need setup when NeonFlux turned every counter off
+        // Counters are on when enabled with at least one active counter, and need setup when enabled with none
         {
             id: "counters",
             state: state(
-                counters.enabled && counters.counters.length > 0,
+                counters.enabled,
                 counters.counters.some((row) => row.enabled),
             ),
         },
     ]
+}
+
+/** Whether the server has any active feature, setup state or saved bot configuration */
+export async function readServerConfigured(
+    ctx: QueryCtx,
+    serverId: string,
+    sections: DashboardOverview["sections"],
+): Promise<boolean> {
+    if (sections.some((row) => row.state !== "off")) return true
+    const general = await ctx.db
+        .query("generalSettings")
+        .withIndex("by_server", (q) => q.eq("serverId", serverId))
+        .unique()
+    if (
+        general &&
+        (general.revision > 0 ||
+            general.prefix !== "!" ||
+            (general.replyStyle !== undefined && general.replyStyle !== "embed") ||
+            general.nickname !== undefined ||
+            general.nicknameResult !== undefined)
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("serverConfigurationRevisions")
+            .withIndex("by_family", (q) => q.eq("serverId", serverId))
+            .filter((q) => q.gt(q.field("revision"), 0))
+            .first()) !== null
+    )
+        return true
+    const analytics = await ctx.db
+        .query("analyticsSettings")
+        .withIndex("by_server", (q) => q.eq("serverId", serverId))
+        .unique()
+    if (analytics && analytics.revision > 0) return true
+    const metadataLogs = await ctx.db
+        .query("metadataLogSettings")
+        .withIndex("by_server", (q) => q.eq("serverId", serverId))
+        .unique()
+    if (metadataLogs && metadataLogs.configRevision > 0) return true
+    const roleSettings = await readRolesSettings(ctx, serverId)
+    if (roleSettings && roleSettings.dashboardRevision > 0) return true
+    if (
+        (await ctx.db
+            .query("auditLogEntries")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .filter((q) => q.eq(q.field("kind"), "setting"))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("responseDefinitions")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("publishingDrafts")
+            .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("rolePanels")
+            .withIndex("by_server_name", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("automodRules")
+            .withIndex("by_server_name", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("ticketCategories")
+            .withIndex("by_name", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("cleanupPolicies")
+            .withIndex("by_channel", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("commandRules")
+            .withIndex("by_command", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("helpDeskAnswers")
+            .withIndex("by_name", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("milestoneRoutes")
+            .withIndex("by_kind", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("schedules")
+            .withIndex("by_number", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("events")
+            .withIndex("by_number", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("boards")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("counters")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("lockdownSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("backupPlans")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .filter((q) => q.neq(q.field("confirmedAt"), undefined))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("backupOrigins")
+            .withIndex("by_origin", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    if (
+        (await ctx.db
+            .query("dashboardMcpTokens")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .first()) !== null
+    )
+        return true
+    return false
 }
 
 /**

@@ -118,6 +118,12 @@ function fixture(ctx: TestContext) {
         observation: { observedAt: now, messageId: "300", channelId: "30", botId: "999", content },
         ...extra,
     })
+    const enable = () =>
+        t.run(async (ctx) => {
+            const row = await ctx.db.query("publishingSettings").first()
+            if (row) await ctx.db.patch(row._id, { enabled: true })
+            else await ctx.db.insert("publishingSettings", { serverId: "1", enabled: true, nextPostNo: 1 })
+        })
     return {
         t,
         source,
@@ -129,6 +135,7 @@ function fixture(ctx: TestContext) {
         edit,
         readyDraft,
         send,
+        enable,
         dispatch,
         claimToken,
         outcome,
@@ -192,6 +199,7 @@ test("Public rich drafts default omitted color only after pruning and retain ide
 
 test("Rich edit reconciliation matches the prior baseline that Fluxer shows with color zero and preserves uncertain history", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     let draft = await f.edit(await f.readyDraft(), { type: "embed", embed: { title: "Before" } })
     const sent = await f.send(draft)
     await read(await f.outcome(sent.grant))
@@ -260,7 +268,10 @@ test("Publishing authenticates before private input, rejects cross-server input 
 })
 test("Publishing read-only defaults do not create state and management rejects inherited or unknown fields", async (ctx) => {
     const f = fixture(ctx)
-    assert.deepEqual(await read(await f.query({ type: "settings" })), { type: "settings", settings: { enabled: true } })
+    assert.deepEqual(await read(await f.query({ type: "settings" })), {
+        type: "settings",
+        settings: { enabled: false },
+    })
     assert.equal((await f.t.run((c) => c.db.query("publishingSettings").collect())).length, 0)
     for (const patch of [{ constructor: true }, { enabled: "true" }, { retentionDays: 180 }, {}])
         await status(await f.manage({ type: "settings", patch }), 400)
@@ -478,6 +489,7 @@ test("Immutable management source guards survive deletion and recreation and rej
 })
 test("Send reserves an immutable revision payload before returning one grant, and duplicate never grants again", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const draft = await f.readyDraft()
     const request = f.request({
         type: "send",
@@ -509,6 +521,7 @@ test("Send reserves an immutable revision payload before returning one grant, an
 })
 test("Channel permission, bot identity, attempt generation, source, and message outcome correlations fail closed", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const draft = await f.readyDraft()
     for (const proof of [
         { ...context, botAuthorized: false },
@@ -551,6 +564,7 @@ test("Channel permission, bot identity, attempt generation, source, and message 
 })
 test("An explicit edit binds the known post and its prior canonical snapshot and preserves failed edit history", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     let draft = await f.readyDraft()
     const sent = await f.send(draft)
     await read(await f.outcome(sent.grant))
@@ -579,6 +593,7 @@ test("An explicit edit binds the known post and its prior canonical snapshot and
 })
 test("Draft deletion never deletes tracked content and forget removes only resolved tracking", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const draft = await f.readyDraft()
     const sent = await f.send(draft)
     await status(await f.manage({ type: "forget", postNo: sent.post.postNo, expectedGeneration: 1 }), 409)
@@ -595,6 +610,7 @@ test("Draft deletion never deletes tracked content and forget removes only resol
 })
 test("A known-ID uncertain send reconciles an exact operational baseline without changing its uncertain outcome", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const draft = await f.readyDraft()
     const sent = await f.send(draft)
     await read(await f.outcome(sent.grant, "uncertain"))
@@ -616,6 +632,7 @@ test("A known-ID uncertain send reconciles an exact operational baseline without
 })
 test("Prior-state observation permits a new explicit edit while retaining the uncertain failed-delivery perspective", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     let draft = await f.readyDraft()
     const sent = await f.send(draft)
     await read(await f.outcome(sent.grant))
@@ -653,6 +670,7 @@ test("Prior-state observation permits a new explicit edit while retaining the un
 })
 test("Conflicting, cross-message, cross-bot or stale observations cannot resolve uncertainty", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const sent = await f.send(await f.readyDraft())
     await read(await f.outcome(sent.grant, "uncertain"))
     f.advance(190001)
@@ -681,6 +699,7 @@ test("Conflicting, cross-message, cross-bot or stale observations cannot resolve
 })
 test("Pending attempts age to uncertain without replay, and unknown-ID sends stay unsearchable", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const sent = await f.send(await f.readyDraft())
     await read(await f.dispatch(sent.grant))
     await status(await f.http("reconcile", f.reconcileRequest(sent.post)), 409)
@@ -699,6 +718,7 @@ test("Pending attempts age to uncertain without replay, and unknown-ID sends sta
 })
 test("Restart uncertainty also preserves a known edit message for later read-only resolution", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const draft = await f.readyDraft(),
         sent = await f.send(draft)
     await read(await f.outcome(sent.grant))
@@ -724,6 +744,7 @@ test("Restart uncertainty also preserves a known edit message for later read-onl
 })
 test("Terminal history expires in bounded cleanup while durable posts and latest snapshots remain", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const draft = await f.readyDraft(),
         sent = await f.send(draft)
     await read(await f.outcome(sent.grant))
@@ -751,6 +772,7 @@ test("Terminal history expires in bounded cleanup while durable posts and latest
 })
 test("DEFCON1 preserves publishing status, reconciliation and module-off but blocks new authored operations", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const sent = await f.send(await f.readyDraft())
     await read(await f.outcome(sent.grant))
     await read(
@@ -770,6 +792,7 @@ test("DEFCON1 preserves publishing status, reconciliation and module-off but blo
 })
 test("Publishing list navigation is bounded and preserves all named namespaces and post anchors", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     for (let i = 0; i < 12; i++) await f.create(`item${String(i).padStart(2, "0")}`)
     const page = await read(await f.query({ type: "draft-list", kind: "draft" }))
     assert.equal(page.drafts.length, 10)
@@ -809,8 +832,9 @@ test("Publishing list navigation is bounded and preserves all named namespaces a
 })
 
 test("A dispatch grant has one current binding and expires before a delayed worker can claim it", async (ctx) => {
-    const f = fixture(ctx),
-        sent = await f.send(await f.readyDraft())
+    const f = fixture(ctx)
+    await f.enable()
+    const sent = await f.send(await f.readyDraft())
     assert.equal(sent.grant.dispatchExpiresAt, f.now() + 180000)
     assert.equal(sent.grant.nativeDeadlineMs, 5000)
     assert.deepEqual(await read(await f.dispatch(sent.grant)), {
@@ -842,8 +866,9 @@ test("A dispatch grant has one current binding and expires before a delayed work
 })
 
 test("Restart fences unclaimed work and a claimed worker's old read cannot resolve while dispatch remains permitted", async (ctx) => {
-    const f = fixture(ctx),
-        sent = await f.send(await f.readyDraft())
+    const f = fixture(ctx)
+    await f.enable()
+    const sent = await f.send(await f.readyDraft())
     await read(await f.outcome(sent.grant))
     const edit = await read(
         await f.manage({
@@ -932,8 +957,9 @@ test("Public URL validation rejects authored values whose normalized canonical r
 })
 
 test("A denied duplicate performer cannot finalize another invocation's one-time dispatch claim", async (ctx) => {
-    const f = fixture(ctx),
-        sent = await f.send(await f.readyDraft())
+    const f = fixture(ctx)
+    await f.enable()
+    const sent = await f.send(await f.readyDraft())
     const base = {
         serverId: "1",
         postNo: 1,
@@ -976,8 +1002,9 @@ test("A denied duplicate performer cannot finalize another invocation's one-time
 })
 
 test("Expired unclaimed work proves no dispatch while a successful pre-expiry claim remains uncertain", async (ctx) => {
-    const f = fixture(ctx),
-        draft = await f.readyDraft(),
+    const f = fixture(ctx)
+    await f.enable()
+    const draft = await f.readyDraft(),
         claimed = await f.send(draft),
         abandoned = await f.send(draft)
     await read(await f.http("observe", { serverId: "1", mode: "restart" }))
@@ -1002,8 +1029,9 @@ test("Expired unclaimed work proves no dispatch while a successful pre-expiry cl
 })
 
 test("A recorded failure cannot become uncertain and outcomes reject missing capability, foreign identity and invented provider IDs", async (ctx) => {
-    const f = fixture(ctx),
-        draft = await f.readyDraft(),
+    const f = fixture(ctx)
+    await f.enable()
+    const draft = await f.readyDraft(),
         sent = await f.send(draft)
     await read(await f.outcome(sent.grant, "failed"))
     const input = {
@@ -1043,8 +1071,9 @@ test("A recorded failure cannot become uncertain and outcomes reject missing cap
 })
 
 test("A failed older generation cannot change a newer post or its operational baseline", async (ctx) => {
-    const f = fixture(ctx),
-        draft = await f.readyDraft(),
+    const f = fixture(ctx)
+    await f.enable()
+    const draft = await f.readyDraft(),
         sent = await f.send(draft)
     await read(await f.outcome(sent.grant))
     const firstEdit = await read(
@@ -1084,8 +1113,9 @@ test("A failed older generation cannot change a newer post or its operational ba
 })
 
 test("A late identity-verified message ID survives a repeated uncertain outcome without changing delivery history", async (ctx) => {
-    const f = fixture(ctx),
-        sent = await f.send(await f.readyDraft())
+    const f = fixture(ctx)
+    await f.enable()
+    const sent = await f.send(await f.readyDraft())
     await read(await f.outcome(sent.grant, "uncertain", null))
     const before = await f.getPost(1)
     assert.equal(before.messageId, undefined)
@@ -1122,8 +1152,9 @@ test("A late identity-verified message ID survives a repeated uncertain outcome 
 })
 
 test("Late verified-ID retention requires the exact current claim and refuses conflicting post identities or generations", async (ctx) => {
-    const f = fixture(ctx),
-        sent = await f.send(await f.readyDraft())
+    const f = fixture(ctx)
+    await f.enable()
+    const sent = await f.send(await f.readyDraft())
     await read(await f.outcome(sent.grant, "uncertain", null))
     const input = {
         serverId: "1",
@@ -1168,6 +1199,7 @@ test("Late verified-ID retention requires the exact current claim and refuses co
 
 test("Staff resolve settles an unknown send so edit and forget work again", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     let draft = await f.readyDraft()
     const sent = await f.send(draft)
     await read(await f.outcome(sent.grant, "uncertain", null))
@@ -1244,6 +1276,7 @@ test("Staff resolve settles an unknown send so edit and forget work again", asyn
 
 test("Staff resolve of an unknown edit binds the tracked message and failed keeps the prior baseline", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     let draft = await f.readyDraft()
     const sent = await f.send(draft)
     await read(await f.outcome(sent.grant))

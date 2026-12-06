@@ -390,7 +390,7 @@ test("Role delivery failure shows a warning state instead of a green completion,
     })
     const warning = ui.getByRole("alert")
     assert.equal(warning.classList.contains("warning"), true)
-    assert.equal(warning.querySelector(".result-mark")?.textContent, "!")
+    assert.ok(warning.querySelector(".result-mark svg.result-icon"))
     assert.ok(ui.getByRole("heading", { name: "Role delivery failed" }))
     assert.equal(ui.queryByText("Verification complete"), null)
     cleanup()
@@ -400,7 +400,7 @@ test("Role delivery failure shows a warning state instead of a green completion,
     })
     const failed = ui.getByRole("alert")
     assert.equal(failed.classList.contains("failed"), true)
-    assert.equal(failed.querySelector(".result-mark")?.textContent, "×")
+    assert.ok(failed.querySelector(".result-mark svg.result-icon"))
     const copyRef = ui.getByRole("button", { name: "Copy request reference" })
     await act(async () => {
         fireEvent.click(copyRef)

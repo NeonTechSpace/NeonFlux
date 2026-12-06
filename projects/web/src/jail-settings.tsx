@@ -1,6 +1,7 @@
 import { publicationChannels } from "./catalog-options"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
+import { idValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 
 export function JailSettings(props: ConfigSectionProps<"jail">) {
@@ -22,7 +23,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                     Run !mod jail in chat to swap a member's roles for the jail role and restrict them to the jail
                     channel. Run !mod unjail to restore their roles
                 </p>
-                <ul>
+                <ul className="panel-list">
                     <li>Role: {settings.roleId ? roleName(settings.roleId) : "None"}</li>
                     <li>Channel: {settings.channelId ? channelName(settings.channelId) : "None"}</li>
                     <li>
@@ -93,7 +94,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                 description="A role you already have, ranked below NeonFlux and with no permissions. It can't change while members are jailed"
                 submitLabel="Save role"
                 snapshot={{ revision, values: { roleId: settings.roleId ?? "" } }}
-                operation={(values) => ({ type: "role", roleId: String(values.roleId) })}
+                operation={(values) => ({ type: "role", roleId: idValue(values.roleId, "jail role") })}
                 fields={(values, edit, disabled) => (
                     <SearchPicker
                         catalog
@@ -114,7 +115,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                 description="The one channel a jailed member can see. Staff with a moderation staff role can read it too"
                 submitLabel="Save channel"
                 snapshot={{ revision, values: { channelId: settings.channelId ?? "" } }}
-                operation={(values) => ({ type: "channel", channelId: String(values.channelId) })}
+                operation={(values) => ({ type: "channel", channelId: idValue(values.channelId, "jail channel") })}
                 fields={(values, edit, disabled) => (
                     <SearchPicker
                         catalog

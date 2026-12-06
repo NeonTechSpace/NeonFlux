@@ -108,7 +108,10 @@ function fixture() {
     const ready = async (...held: string[]) => {
         await moderate({
             type: "settings",
-            patch: { staffRoleIds: { moderation: [STAFF_ROLE], security: [STAFF_ROLE] } },
+            patch: {
+                manualModerationEnabled: true,
+                staffRoleIds: { moderation: [STAFF_ROLE], security: [STAFF_ROLE] },
+            },
         })
         await rights({ type: "module", enabled: true })
         if (held.length) await rights({ type: "grant", roleId: STAFF_ROLE, rights: held })
@@ -121,7 +124,10 @@ type Case = Extract<ModerationManageResult, { type: "case" }>
 test("Every default refuses: With rights off, a member with a staff role and a stored right gets today's refusal", async () => {
     const { rights, moderate, act, post } = fixture()
     assert.deepEqual((await post<RightsResult>("/rights/get", { serverId: "10" })).settings.enabled, false)
-    await moderate({ type: "settings", patch: { staffRoleIds: { moderation: [STAFF_ROLE] } } })
+    await moderate({
+        type: "settings",
+        patch: { manualModerationEnabled: true, staffRoleIds: { moderation: [STAFF_ROLE] } },
+    })
     await rights({ type: "grant", roleId: STAFF_ROLE, rights: ["kick"] })
     await act({ type: "kick" }, staff, 403)
     await rights({ type: "module", enabled: true })
@@ -185,7 +191,10 @@ test("Every right maps to its action and reversal, and warnings, logs and deleti
 
 test("A staff role for the area stays required: A lock right in the moderation area alone does nothing", async () => {
     const { rights, moderate, act } = fixture()
-    await moderate({ type: "settings", patch: { staffRoleIds: { moderation: [STAFF_ROLE] } } })
+    await moderate({
+        type: "settings",
+        patch: { manualModerationEnabled: true, staffRoleIds: { moderation: [STAFF_ROLE] } },
+    })
     await rights({ type: "module", enabled: true })
     await rights({ type: "grant", roleId: STAFF_ROLE, rights: ["lock", "kick"] })
     await act({ type: "lock", targetId: undefined, channelId: "70" }, staff, 403, {
@@ -583,7 +592,7 @@ test("A right granted on one server is not honored on another, and evidence read
     for (const serverId of ["10", "11"])
         await manage(serverId, "/moderation/manage", onServer(serverId, OWNER, [], { owner: true }), {
             type: "settings",
-            patch: { staffRoleIds: { moderation: [STAFF_ROLE] } },
+            patch: { manualModerationEnabled: true, staffRoleIds: { moderation: [STAFF_ROLE] } },
         })
     const boss = onServer("10", OWNER, [], { owner: true })
     await manage("10", "/rights/manage", boss, { type: "module", enabled: true })

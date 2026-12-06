@@ -1,6 +1,7 @@
 import type { PresetChange, PresetPlan } from "@neonflux/contracts/presets"
 import type { BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
+import { refusedReason } from "./backend-http.ts"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -49,8 +50,12 @@ const planCard = (plan: PresetPlan, prefix: string): Card => ({
 })
 function describe(error: unknown) {
     if (error instanceof PresetStoreError) {
-        if (error.status === 409)
+        const refused = refusedReason(error)
+        if (error.status === 409) {
+            if (refused && !refused.startsWith("Settings changed since this preview")) return refused
             return "Settings changed since this preview, or a change on the website came later. Run `!preset show <name>` again and confirm its new code"
+        }
+        if (refused) return refused
         if (error.status === 403)
             return "Only the server owner or an Administrator can apply a preset, and not at DEFCON 1"
         if (error.status === 429)

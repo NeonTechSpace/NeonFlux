@@ -273,7 +273,7 @@ export async function renewedDashboardSession(
     ctx: MutationCtx,
     token: string,
     serverId: string,
-    identity: { user: { id: string; name: string }; servers: Server[] },
+    identity: { user: SessionUser; servers: Server[] },
 ) {
     const { servers } = await renewSession(ctx, { sessionToken: token, ...identity })
     if (!identity.servers.some((server) => server.id === serverId)) fail(403, "Manage community permission required")
@@ -341,6 +341,12 @@ export async function livePrivateGrant(
         ? found
         : null
 }
+type SessionUser = { id: string; name: string; avatar?: string | null | undefined }
+const userValidator = v.object({
+    id: v.string(),
+    name: v.string(),
+    avatar: v.optional(v.union(v.string(), v.null())),
+})
 const serverValidator = v.object({ id: v.string(), name: v.string(), icon: v.union(v.string(), v.null()) })
 const storedServers = (servers: Array<{ id: string; name: string }>) => servers.map(({ id, name }) => ({ id, name }))
 type Server = { id: string; name: string; icon: string | null }
@@ -443,7 +449,7 @@ export const store = internalMutation({
     args: {
         tokenHash: v.string(),
         accessToken: v.string(),
-        user: v.object({ id: v.string(), name: v.string() }),
+        user: userValidator,
         servers: v.array(serverValidator),
         memberServers: v.optional(v.array(serverValidator)),
     },
@@ -468,6 +474,7 @@ export const store = internalMutation({
             tokenHash: args.tokenHash,
             userId: args.user.id,
             userName: args.user.name,
+            ...(args.user.avatar !== undefined ? { userAvatar: args.user.avatar } : {}),
             servers: storedServers(servers),
             memberServers: storedServers(memberServers),
             expiresAt,
@@ -535,7 +542,7 @@ export const admit = action({
 })
 type Renewal = {
     sessionToken: string
-    user: { id: string; name: string }
+    user: SessionUser
     servers: Server[]
     memberServers?: Server[] | undefined
 }
@@ -558,6 +565,9 @@ export async function renewSession(ctx: MutationCtx, args: Renewal) {
             ? { memberServers: storedServers(memberServers) }
             : {}),
         ...(row.userName === args.user.name ? {} : { userName: args.user.name }),
+        ...(args.user.avatar !== undefined && row.userAvatar !== args.user.avatar
+            ? { userAvatar: args.user.avatar }
+            : {}),
         ...(extend ? { expiresAt: lease, idleAt: Math.min(now + IDLE_MS, row.lifetimeAt) } : {}),
     }
     if (Object.keys(patch).length) await ctx.db.patch(row._id, patch)
@@ -566,7 +576,7 @@ export async function renewSession(ctx: MutationCtx, args: Renewal) {
 export const renew = internalMutation({
     args: {
         sessionToken: v.string(),
-        user: v.object({ id: v.string(), name: v.string() }),
+        user: userValidator,
         servers: v.array(serverValidator),
         memberServers: v.optional(v.array(serverValidator)),
     },

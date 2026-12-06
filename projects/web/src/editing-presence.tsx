@@ -4,6 +4,7 @@ import type { ConvexReactClient } from "convex/react"
 import type { EditingPresenceEntry } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
+import { useAnimatedMount } from "./neonflux-art"
 
 export const PRESENCE_HEARTBEAT_MS = 25_000
 export const PRESENCE_SWEEP_MS = 15_000
@@ -260,31 +261,46 @@ export function SectionPresenceBar({
         return [...byKey.values()]
     }, [rows, ownTabId, now, currentUserId])
 
-    if (!others.length) return null
+    const presenceMount = useAnimatedMount(others.length > 0, 220)
+    const lastOthersRef = useRef<EditingPresenceEntry[]>([])
+    if (others.length > 0) lastOthersRef.current = others
+    const shownOthers = others.length > 0 ? others : lastOthersRef.current
+
+    if (!presenceMount.mounted) return null
 
     return (
-        <div className="presence-bar" role="status" aria-live="polite" aria-label="Active editors">
-            {others.map((entry) => {
-                const ownOtherTab = entry.userId === currentUserId
-                const who = ownOtherTab ? "Another tab of yours" : `@${entry.userName}`
-                const detail = entry.dirty
-                    ? entry.scopeKey
-                        ? `has unsaved changes in ${entry.scopeKey}`
-                        : "has unsaved changes"
-                    : "is editing this section"
-                return (
-                    <span
-                        key={entry.tabId}
-                        className={`presence-pill${entry.dirty ? " dirty" : ""}`}
-                        title={entry.scopeKey ? `${who}: ${entry.scopeKey}` : who}
-                    >
-                        <span className="presence-dot" aria-hidden="true" />
-                        <span>
-                            {who} {detail}
-                        </span>
-                    </span>
-                )
-            })}
+        <div
+            className="presence-collapse"
+            data-state={presenceMount.state}
+            aria-hidden={presenceMount.isClosing || undefined}
+            inert={presenceMount.isClosing ? true : undefined}
+            onTransitionEnd={presenceMount.onTransitionEnd}
+        >
+            <div className="presence-collapse-inner">
+                <div className="presence-bar" role="status" aria-live="polite" aria-label="Active editors">
+                    {shownOthers.map((entry) => {
+                        const ownOtherTab = entry.userId === currentUserId
+                        const who = ownOtherTab ? "Another tab of yours" : `@${entry.userName}`
+                        const detail = entry.dirty
+                            ? entry.scopeKey
+                                ? `has unsaved changes in ${entry.scopeKey}`
+                                : "has unsaved changes"
+                            : "is editing this section"
+                        return (
+                            <span
+                                key={entry.tabId}
+                                className={`presence-tag${entry.dirty ? " dirty" : ""}`}
+                                title={entry.scopeKey ? `${who}: ${entry.scopeKey}` : who}
+                            >
+                                <span className="presence-mark" aria-hidden="true" />
+                                <span>
+                                    {who} {detail}
+                                </span>
+                            </span>
+                        )
+                    })}
+                </div>
+            </div>
         </div>
     )
 }

@@ -235,6 +235,12 @@ test("Progress comes from the features' records, and a completion is recorded an
             ],
         },
     )
+    await f.call("/analytics/manage", {
+        serverId: "1",
+        actorId: "99",
+        managerAuthorized: true,
+        enabled: true,
+    })
     await f.manage({ type: "module", enabled: true })
     const open = await f.call("/onboarding/member", { serverId: "1", context: newcomer })
     assert.deepEqual(

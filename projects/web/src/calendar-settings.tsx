@@ -15,7 +15,30 @@ import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { postChannels, publicationChannels } from "./catalog-options"
+import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+import { DisclosureCollapse } from "./neonflux-art"
 import { SchedulePreview } from "./schedule-preview"
+
+interface EventPresetValues extends Record<string, boolean> {
+    enabled: boolean
+    threads: boolean
+}
+
+const EVENT_PRESETS: readonly FeaturePreset<EventPresetValues>[] = [
+    {
+        id: "community",
+        label: "Community events",
+        summary: "Enabled · automatic discussion threads",
+        values: { enabled: true, threads: true },
+    },
+    {
+        id: "quiet",
+        label: "Quiet schedule",
+        summary: "Enabled · no automatic threads",
+        values: { enabled: true, threads: false },
+    },
+]
 
 // A reminder lead has at most as many digits as the longest one a calendar allows
 const REMINDER_DIGITS = String(EVENTS_REMINDER_RANGE_MINUTES).length
@@ -157,12 +180,26 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
             onChange={(ids) => edit("channelId", ids[0] ?? "")}
         />
     )
+    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const presetGroup = useFeaturePresetGroup<EventPresetValues>({
+        enabled: data.settings.enabled,
+        threads: data.settings.threads,
+    })
     return (
         <div className="role-section">
+            <div className="panel feature-presets-panel">
+                <FeaturePresetsBar
+                    presets={EVENT_PRESETS}
+                    values={presetGroup.values}
+                    apply={presetGroup.apply}
+                    disabled={awaiting}
+                    hint="Fill starter values into the Events and Discussion threads forms below, then save when ready"
+                />
+            </div>
             <ConfigForm<"events">
                 {...common}
                 title="Events"
-                description="Enable RSVP events and their future reminders. Publishing must also be enabled"
+                description="Enable RSVP events and their future reminders"
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({
                     type: "settings",
@@ -170,15 +207,25 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                     enabled: Boolean(values.enabled),
                 })}
                 fields={(values, edit, disabled) => (
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(values.enabled)}
+                    <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
                             disabled={disabled}
-                            onChange={(event) => edit("enabled", event.target.checked)}
+                            fields={{ enabled: "enabled" }}
+                            sync={presetGroup.sync}
                         />
-                        Events enabled
-                    </label>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.enabled)}
+                                disabled={disabled}
+                                onChange={(event) => edit("enabled", event.target.checked)}
+                            />
+                            Events enabled
+                        </label>
+                    </>
                 )}
             />
             <ConfigForm<"events">
@@ -192,15 +239,25 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                     enabled: Boolean(values.threads),
                 })}
                 fields={(values, edit, disabled) => (
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(values.threads)}
+                    <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
                             disabled={disabled}
-                            onChange={(event) => edit("threads", event.target.checked)}
+                            fields={{ threads: "threads" }}
+                            sync={presetGroup.sync}
                         />
-                        Discussion threads
-                    </label>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.threads)}
+                                disabled={disabled}
+                                onChange={(event) => edit("threads", event.target.checked)}
+                            />
+                            Discussion threads
+                        </label>
+                    </>
                 )}
             />
             <ConfigForm<"events">
@@ -418,7 +475,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                                 />
                                                 Unlimited seats
                                             </label>
-                                            {!values.unlimited && (
+                                            <DisclosureCollapse open={!values.unlimited}>
                                                 <NumberField
                                                     label="Event capacity"
                                                     value={String(values.capacity)}
@@ -427,7 +484,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                                     min={1}
                                                     max={Number.MAX_SAFE_INTEGER}
                                                 />
-                                            )}
+                                            </DisclosureCollapse>
                                         </>
                                     )}
                                 />
@@ -544,6 +601,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                             <label>
                                                 <input
                                                     type="checkbox"
+                                                    className="confirm-check"
                                                     checked={Boolean(values.confirm)}
                                                     disabled={disabled}
                                                     onChange={(input) => edit("confirm", input.target.checked)}
@@ -595,7 +653,7 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
             <ConfigForm<"schedules">
                 {...common}
                 title="Schedules"
-                description="Configure scheduled publications. Publishing must also be enabled"
+                description="Configure scheduled publications"
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({
                     type: "settings",
@@ -850,6 +908,7 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                                                 <label>
                                                     <input
                                                         type="checkbox"
+                                                        className="confirm-check"
                                                         checked={Boolean(values.confirm)}
                                                         disabled={disabled}
                                                         onChange={(input) => edit("confirm", input.target.checked)}

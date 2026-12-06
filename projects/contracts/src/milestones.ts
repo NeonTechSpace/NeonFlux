@@ -295,7 +295,6 @@ export const MilestonesQueryResult = Schema.Union([
         deliveries: Int(0, 4000),
         staffReceipts: Int(0, 1000),
         memberReceipts: Int(0, 10000),
-        publishing: Schema.Struct({ enabled: Schema.Boolean }),
         limits: Schema.Struct({
             accounts: Schema.Literal(1000),
             slotsPerAccount: Schema.Literal(2),

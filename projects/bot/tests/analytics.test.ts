@@ -137,6 +137,11 @@ test("member messages, joins and leaves accumulate into one numbered flush per w
             yield* TestClock.adjust(5 * 60000)
             assert.equal(b.state.records.length, 0)
             assert.equal(b.state.settingsReads, 0)
+            // First activity reads the setting lazily instead of assuming analytics is on at cold start
+            yield* send({ content: "cold start" })
+            yield* b.read
+            assert.equal(b.state.settingsReads, 1)
+            assert.equal(b.state.records.length, 0)
             yield* send({ content: "hello" })
             yield* send({ content: "again" })
             yield* send({ content: "!ping" })
@@ -201,23 +206,23 @@ test("analytics off stops counting, activity rereads the setting at most every r
                 runtime
                     .emit("MESSAGE_CREATE", runtime.fixtures.message({ content }))
                     .pipe(Effect.andThen(runtime.idle()))
-            // The first window learns the setting is off. The backend stores nothing for it
+            // Cold start defaults to off: first activity checks settings lazily without buffering or flushing counts
             yield* send("hello")
-            yield* TestClock.adjust(analyticsWindowMs)
-            yield* b.next
+            yield* b.read
+            assert.equal(b.state.settingsReads, 1)
             for (const content of ["one", "two", "three"]) yield* send(content)
             yield* TestClock.adjust(analyticsWindowMs * 3)
-            assert.equal(b.state.records.length, 1)
-            assert.equal(b.state.settingsReads, 0)
+            assert.equal(b.state.records.length, 0)
+            assert.equal(b.state.settingsReads, 1)
             // Idle time alone never reads the setting
             yield* TestClock.adjust(analyticsRecheckMs)
-            assert.equal(b.state.settingsReads, 0)
+            assert.equal(b.state.settingsReads, 1)
             b.state.enabled = true
             // The reread runs at once, before any batching wait, so counting resumes without losing another window
             yield* send("activity")
             yield* b.read
-            assert.equal(b.state.settingsReads, 1)
-            assert.equal(b.state.records.length, 1)
+            assert.equal(b.state.settingsReads, 2)
+            assert.equal(b.state.records.length, 0)
             yield* send("counted")
             yield* TestClock.adjust(analyticsWindowMs)
             assert.equal((yield* b.next).hours[0]!.count, 1)
@@ -230,7 +235,7 @@ test("analytics off stops counting, activity rereads the setting at most every r
             assert.match((p.replies.requests().at(-1)!.body as { content: string }).content, /^Analytics is off/)
             yield* send("not counted")
             yield* TestClock.adjust(analyticsWindowMs * 3)
-            assert.equal(b.state.records.length, 2)
+            assert.equal(b.state.records.length, 1)
             // The on command itself arrives while counting is off
             yield* send("!stats on")
             yield* send("counted again")
@@ -309,6 +314,7 @@ test("counts that fill one request leave before the window ends, and counts adde
     await scenario(
         Effect.gen(function* () {
             const recorder = yield* startAnalyticsWorker(b.store, serverId)
+            yield* recorder.setEnabled(true)
             for (let index = 0; index < 500; index++) yield* recorder.message(String(1000 + index))
             // The 500th bucket ends the window without a clock step
             const first = yield* b.next
@@ -349,6 +355,8 @@ test("an unavailable backend gets the same batch each window until it answers, n
                 runtime
                     .emit("MESSAGE_CREATE", runtime.fixtures.message({ content }))
                     .pipe(Effect.andThen(runtime.idle()))
+            yield* send("warmup")
+            yield* b.read
             yield* send("one")
             yield* TestClock.adjust(analyticsWindowMs)
             const failed = yield* b.next
@@ -387,6 +395,7 @@ test("while a batch waits for an unavailable backend, counts that fill a request
     await scenario(
         Effect.gen(function* () {
             const recorder = yield* startAnalyticsWorker(b.store, serverId)
+            yield* recorder.setEnabled(true)
             for (let index = 0; index < 500; index++) yield* recorder.message(String(1000 + index))
             assert.equal((yield* b.next).sequence, 1)
             for (let index = 0; index < 500; index++) yield* recorder.message(String(2000 + index))
@@ -405,6 +414,7 @@ test("a batch the backend never acknowledges is sent every window for a day and 
     await scenario(
         Effect.gen(function* () {
             const recorder = yield* startAnalyticsWorker(b.store, serverId)
+            yield* recorder.setEnabled(true)
             yield* recorder.message("500")
             yield* TestClock.adjust(analyticsResendMs + analyticsWindowMs * 2)
             // One attempt when the window closes, then one each window while the batch is at most a day old
@@ -464,6 +474,8 @@ test("messages in a thread count under its parent channel, with one channel read
                 yield* TestClock.adjust(analyticsWindowMs)
                 return (yield* b.next).hours
             })
+            yield* send(parent)
+            yield* b.read
             for (const channelId of [thread, thread, parent, other]) yield* send(channelId)
             assert.deepEqual(yield* flush, [
                 { channelId: parent, hour, count: 3 },
@@ -517,6 +529,10 @@ test("messages in an archived thread count under its parent channel", async () =
                 body: { ...thread, thread_metadata: { ...thread.thread_metadata, archived: true } },
             })
             yield* runtime.ready()
+            yield* runtime
+                .emit("MESSAGE_CREATE", f.message({ guild_id: serverId, channel_id: f.ids.channel, content: "warmup" }))
+                .pipe(Effect.andThen(runtime.idle()))
+            yield* b.read
             for (let window = 0; window < 2; window++) {
                 yield* runtime
                     .emit("MESSAGE_CREATE", f.message({ guild_id: serverId, channel_id: thread.id, content: "hello" }))
@@ -536,6 +552,7 @@ test("a server active all day sends one request per five-minute window, 288 a da
     await scenario(
         Effect.gen(function* () {
             const recorder = yield* startAnalyticsWorker(b.store, serverId)
+            yield* recorder.setEnabled(true)
             // A member message every 30 seconds for a whole UTC day
             for (let step = 0; step < 2880; step++) {
                 yield* recorder.message("500")
@@ -571,6 +588,8 @@ test("stats sends the counts in memory, then replies with a counts-only summary 
                     .emit("MESSAGE_CREATE", runtime.fixtures.message({ content }))
                     .pipe(Effect.andThen(runtime.idle()))
             const replies = () => p.replies.requests().map((row) => (row.body as { content: string }).content)
+            yield* send("warmup")
+            yield* b.read
             yield* send("!stats off")
             yield* send("!stats")
             assert.deepEqual(replies(), [

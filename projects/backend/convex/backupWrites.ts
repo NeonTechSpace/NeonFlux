@@ -37,7 +37,7 @@ import { restoreEventDraft } from "./events.ts"
 import { restoreSchedule } from "./schedules.ts"
 import { configurationRevision } from "./configurationRevision.ts"
 import { generalView, readGeneral, writeGeneral, writeNickname } from "./generalSettings.ts"
-import { writeAnalyticsEnabled } from "./analytics.ts"
+import { readAnalyticsSettings, writeAnalyticsEnabled } from "./analytics.ts"
 import { saveVoiceGenerator } from "./voice.ts"
 import { applyLfgSettings } from "./lfg.ts"
 import { applyRolePickerConfiguration } from "./rolePicker.ts"
@@ -524,19 +524,35 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             }
             break
         }
-        case "analytics":
-            await writeAnalyticsEnabled(
-                ctx,
-                serverId,
-                { userId: ownerId, source: "backup" },
-                item.value.enabled,
-                undefined,
-                undefined,
-                undefined,
-                "backup",
-                { mirror: false },
-            )
+        case "analytics": {
+            const existing = await readAnalyticsSettings(ctx, serverId)
+            if (!existing && !item.value.enabled) {
+                await ctx.db.insert("analyticsSettings", {
+                    serverId,
+                    enabled: false,
+                    revision: 1,
+                    updatedAt: now,
+                    updatedBy: ownerId,
+                })
+                await recordScopeFieldRevisions(ctx, serverId, "analytics", "settings", 1, ["enabled"], {
+                    actorId: ownerId,
+                    source: "backup",
+                    at: now,
+                })
+            } else
+                await writeAnalyticsEnabled(
+                    ctx,
+                    serverId,
+                    { userId: ownerId, source: "backup" },
+                    item.value.enabled,
+                    undefined,
+                    undefined,
+                    undefined,
+                    "backup",
+                    { mirror: false },
+                )
             break
+        }
         case "voiceGenerator": {
             const { channelId, ...fields } = item.value
             await saveVoiceGenerator(ctx, serverId, channelId, fields, now)

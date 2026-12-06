@@ -103,6 +103,7 @@ function fixture(test: TestContext) {
     const publish = async (panel: RolesPanel) => {
         const draftName = `synthetic_${++post}`
         const pub = (operation: unknown) => http("/publishing/manage", manageRequest(operation))
+        await read(await pub({ type: "settings", patch: { enabled: true } }))
         await read(await pub({ type: "draft-create", kind: "draft", name: draftName }))
         await read(
             await pub({

@@ -42,7 +42,7 @@ import {
     removeMilestoneEnrollment,
     staffMilestoneDelivery,
 } from "./milestonesStore.ts"
-import { publisherSettings, scheduleSnapshot } from "./schedulesStore.ts"
+import { scheduleSnapshot } from "./schedulesStore.ts"
 import { reconcilePublishing, releaseConsumerPublication } from "./publishing.ts"
 import { recentObservation } from "./schedulesDomain.ts"
 import { decode, fail, source, type ConfigurationIdentity } from "./validation.ts"
@@ -113,7 +113,6 @@ export const query = serviceQuery({
                 .map(publicMilestoneRoute)
         if (op.type === "settings" || op.type === "status") {
             if (op.type === "settings") return { type: "settings", settings: settings(current), routes }
-            const publishing = await publisherSettings(ctx, serverId)
             return {
                 type: "status",
                 settings: settings(current),
@@ -123,7 +122,6 @@ export const query = serviceQuery({
                 deliveries: current?.deliveries ?? 0,
                 staffReceipts: current?.staffReceipts ?? 0,
                 memberReceipts: current?.memberReceipts ?? 0,
-                publishing: { enabled: publishing?.enabled ?? true },
                 limits: {
                     accounts: 1000,
                     slotsPerAccount: 2,

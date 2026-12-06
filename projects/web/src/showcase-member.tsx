@@ -208,55 +208,62 @@ export function ShowcaseMember({
                         <p className="muted">
                             {statusText[row.status]}. Last changed {localTime(row.updatedAt)}
                         </p>
-                        {editing === row.showcaseNo ? (
-                            <ShowcaseForm
-                                initial={row}
-                                submitLabel="Save changes"
-                                disabled={!connected || sending}
-                                onCancel={() => setEditing(undefined)}
-                                onSubmit={(content) =>
-                                    void send({ type: "edit", showcaseNo: row.showcaseNo, ...content }).then((sent) => {
-                                        if (sent) setEditing(undefined)
-                                    })
-                                }
-                            />
-                        ) : (
-                            <>
-                                <p style={{ whiteSpace: "pre-wrap" }}>{row.text}</p>
-                                {row.links.length > 0 && (
-                                    <ul>
-                                        {row.links.map((link) => (
-                                            <li key={link}>
-                                                <a href={link} target="_blank" rel="noopener noreferrer nofollow">
-                                                    {link}
-                                                </a>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
-                                <div className="actions">
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={
-                                            !connected || sending || pending(row.showcaseNo) || row.status !== "posted"
-                                        }
-                                        onClick={() => setEditing(row.showcaseNo)}
-                                    >
-                                        Edit
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="secondary danger-secondary"
-                                        disabled={!connected || sending || pending(row.showcaseNo)}
-                                        aria-label={`Delete ${row.title}`}
-                                        onClick={() => void send({ type: "delete", showcaseNo: row.showcaseNo })}
-                                    >
-                                        {pending(row.showcaseNo) ? "Pending…" : "Delete"}
-                                    </button>
-                                </div>
-                            </>
-                        )}
+                        <div className="phase-stage" key={editing === row.showcaseNo ? "edit" : "view"}>
+                            {editing === row.showcaseNo ? (
+                                <ShowcaseForm
+                                    initial={row}
+                                    submitLabel="Save changes"
+                                    disabled={!connected || sending}
+                                    onCancel={() => setEditing(undefined)}
+                                    onSubmit={(content) =>
+                                        void send({ type: "edit", showcaseNo: row.showcaseNo, ...content }).then(
+                                            (sent) => {
+                                                if (sent) setEditing(undefined)
+                                            },
+                                        )
+                                    }
+                                />
+                            ) : (
+                                <>
+                                    <p style={{ whiteSpace: "pre-wrap" }}>{row.text}</p>
+                                    {row.links.length > 0 && (
+                                        <ul className="panel-list">
+                                            {row.links.map((link) => (
+                                                <li key={link}>
+                                                    <a href={link} target="_blank" rel="noopener noreferrer nofollow">
+                                                        {link}
+                                                    </a>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                    <div className="actions">
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            disabled={
+                                                !connected ||
+                                                sending ||
+                                                pending(row.showcaseNo) ||
+                                                row.status !== "posted"
+                                            }
+                                            onClick={() => setEditing(row.showcaseNo)}
+                                        >
+                                            Edit
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="secondary danger-secondary"
+                                            disabled={!connected || sending || pending(row.showcaseNo)}
+                                            aria-label={`Delete ${row.title}`}
+                                            onClick={() => void send({ type: "delete", showcaseNo: row.showcaseNo })}
+                                        >
+                                            {pending(row.showcaseNo) ? "Pending…" : "Delete"}
+                                        </button>
+                                    </div>
+                                </>
+                            )}
+                        </div>
                     </article>
                 ))}
                 {(cursors.length > 0 || remote.nextCursor) && (

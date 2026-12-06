@@ -38,7 +38,7 @@ import {
 import { actor } from "./moderationDomain.ts"
 import { blockingContentRule } from "./protection.ts"
 import { reservePublishing } from "./publishing.ts"
-import { defconHoldsAutomation, publisherSettings } from "./schedulesStore.ts"
+import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { decode, fail, source, type ConfigurationIdentity } from "./validation.ts"
 
@@ -101,15 +101,10 @@ export async function applyGiveawayManagement(
         return { type: "settings", settings: await applyGiveawaySettings(ctx, serverId, op.patch) }
     if (op.type === "start") {
         const settings = await readGiveawaySettings(ctx, serverId)
-        if (!settings.enabled) refuse(409, "Giveaways are off here. A manager turns them on with !giveaway module on")
+        if (!settings.enabled)
+            refuse(409, "Giveaways are off here. Turn them on in the dashboard or with !giveaway module on")
         if ((await runningGiveaways(ctx, serverId)).length >= GIVEAWAY_RUNNING)
             refuse(429, `This server already runs ${GIVEAWAY_RUNNING} giveaways, its limit. End or cancel one first`)
-        // A card held back would post late, perhaps past its end, and draw from no entries
-        if ((await publisherSettings(ctx, serverId))?.enabled === false)
-            refuse(
-                409,
-                "Publishing is off here, so the giveaway's card cannot go out. Turn it on with !publish module on",
-            )
         if (await defconHoldsAutomation(ctx, serverId))
             refuse(409, "DEFCON is below 3, so the giveaway's card cannot go out. Start it once DEFCON is back at 3")
         const rule = await blockingContentRule(ctx, serverId, op.prize, roleIds, op.channelId)

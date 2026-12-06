@@ -373,15 +373,10 @@ async function publicationJob(ctx: MutationCtx, serverId: string, jobId: string)
     if (!panel || panel.revision !== result.panel.revision || panel.withdrawing || !panel.mappings.length)
         fail(409, "Dashboard panel configuration changed")
     const moderation = await ctx.db
-            .query("moderationSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique(),
-        publishing = await ctx.db
-            .query("publishingSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique()
-    if (moderation?.config.defcon === 1 || publishing?.enabled === false)
-        fail(403, "Sending messages is turned off or paused while DEFCON 1 is active")
+        .query("moderationSettings")
+        .withIndex("by_server", (q) => q.eq("serverId", serverId))
+        .unique()
+    if (moderation?.config.defcon === 1) fail(403, "Sending messages is paused while DEFCON 1 is active")
     return { job, panel }
 }
 export async function dashboardPublishingFence(ctx: MutationCtx, attempt: Doc<"publishingAttempts">, value: unknown) {

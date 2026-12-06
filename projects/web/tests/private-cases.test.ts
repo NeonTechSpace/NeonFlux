@@ -548,4 +548,16 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
         fireEvent.click(eraseBtn)
     })
     assert.deepEqual(queuedActions[3], { type: "case-erase", caseNo: 3, confirm: "erase" })
+
+    // Disconnected state disables destructive and mutation controls
+    ui.rerender(
+        createElement(PrivateCasesSection, {
+            client,
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            connected: false,
+        }),
+    )
+    assert.equal((ui.getByRole("button", { name: "Void warning" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Erase case" }) as HTMLButtonElement).disabled, true)
 })

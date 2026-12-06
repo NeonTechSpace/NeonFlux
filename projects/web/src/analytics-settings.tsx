@@ -1,10 +1,93 @@
 import type { ConvexReactClient } from "convex/react"
-import { useState } from "react"
+import {
+    useImperativeHandle,
+    useMemo,
+    useRef,
+    useState,
+    type CSSProperties,
+    type PointerEvent as ReactPointerEvent,
+    type Ref,
+} from "react"
 import type { DashboardAnalyticsSnapshot, DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
+import { useAnimatedMount } from "./neonflux-art"
 import { SearchPicker } from "./search-picker"
 import { SettingsForm } from "./settings-form"
+
+interface ChartTooltipHandle {
+    show: (label: string, x: number, y: number) => void
+    hide: () => void
+}
+
+function ChartTooltip({ ref }: { ref: Ref<ChartTooltipHandle> }) {
+    const [open, setOpen] = useState(false)
+    const presence = useAnimatedMount(open, 140)
+    const nodeRef = useRef<HTMLDivElement>(null)
+    const stateRef = useRef({ label: "", x: 0, y: 0 })
+
+    useImperativeHandle(
+        ref,
+        () => ({
+            show(label: string, x: number, y: number) {
+                stateRef.current = { label, x, y }
+                const node = nodeRef.current
+                if (node) {
+                    node.style.setProperty("--tip-x", `${x}px`)
+                    node.style.setProperty("--tip-y", `${y}px`)
+                    if (node.textContent !== label) node.textContent = label
+                }
+                setOpen(true)
+            },
+            hide() {
+                setOpen(false)
+            },
+        }),
+        [],
+    )
+
+    if (!presence.mounted) return null
+    const { label, x, y } = stateRef.current
+    return (
+        <div
+            ref={nodeRef}
+            className="chart-tooltip"
+            data-state={presence.state}
+            aria-hidden="true"
+            style={{ "--tip-x": `${x}px`, "--tip-y": `${y}px` } as CSSProperties}
+            onTransitionEnd={presence.onTransitionEnd}
+        >
+            {label}
+        </div>
+    )
+}
+
+function useChartTooltip() {
+    const wrapRef = useRef<HTMLDivElement>(null)
+    const tipRef = useRef<ChartTooltipHandle>(null)
+    const rectRef = useRef<DOMRect | null>(null)
+    const position = (label: string, event: ReactPointerEvent<SVGGElement | SVGRectElement>, rect: DOMRect | null) => {
+        if (!rect || rect.width <= 0 || rect.height <= 0) return
+        const x = Math.max(16, Math.min(rect.width - 16, event.clientX - rect.left))
+        const y = Math.max(8, event.clientY - rect.top)
+        tipRef.current?.show(label, x, y)
+    }
+    const enter = (label: string, event: ReactPointerEvent<SVGGElement | SVGRectElement>) => {
+        const wrap = wrapRef.current
+        if (!wrap) return
+        const rect = wrap.getBoundingClientRect()
+        rectRef.current = rect
+        position(label, event, rect)
+    }
+    const move = (label: string, event: ReactPointerEvent<SVGGElement | SVGRectElement>) => {
+        position(label, event, rectRef.current)
+    }
+    const hide = () => {
+        rectRef.current = null
+        tipRef.current?.hide()
+    }
+    return { wrapRef, tipRef, enter, move, hide }
+}
 
 const formatDay = (day: number) =>
     new Date(day).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
@@ -27,6 +110,7 @@ function barPath(x: number, base: number, length: number, width: number, up: boo
 const WIDTH = 600,
     PLOT_LEFT = 44
 function MemberChart({ days }: { days: DashboardAnalyticsSnapshot["members"] }) {
+    const { wrapRef, tipRef, enter, move, hide } = useChartTooltip()
     const height = 180,
         middle = height / 2,
         reach = middle - 12,
@@ -49,79 +133,102 @@ function MemberChart({ days }: { days: DashboardAnalyticsSnapshot["members"] }) 
                 </span>
                 {onboarded > 0 && <span>Finished the newcomer checklist {formatCount(onboarded)}</span>}
             </div>
-            <svg
-                className="chart"
-                viewBox={`0 0 ${WIDTH} ${height + 20}`}
-                role="img"
-                aria-label={`Member joins and leaves per day for the last 30 days. ${joins} joins and ${leaves} leaves`}
-            >
-                <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={middle - reach} y2={middle - reach} />
-                <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={middle + reach} y2={middle + reach} />
-                <text className="chart-axis" x={PLOT_LEFT - 8} y={middle - reach + 4} textAnchor="end">
-                    {formatCount(top)}
-                </text>
-                <text className="chart-axis" x={PLOT_LEFT - 8} y={middle + 4} textAnchor="end">
-                    0
-                </text>
-                <text className="chart-axis" x={PLOT_LEFT - 8} y={middle + reach + 4} textAnchor="end">
-                    {formatCount(top)}
-                </text>
-                {days.map((day, index) => {
-                    const x = PLOT_LEFT + index * band + (band - bar) / 2
-                    return (
-                        <g key={day.day}>
-                            {day.joins > 0 && (
-                                <path
-                                    className="bar joins"
-                                    d={barPath(x, middle - 1, (day.joins / top) * reach, bar, true)}
+            <div className="chart-wrap" ref={wrapRef}>
+                <svg
+                    className="chart"
+                    viewBox={`0 0 ${WIDTH} ${height + 20}`}
+                    role="img"
+                    aria-label={`Member joins and leaves per day for the last 30 days. ${joins} joins and ${leaves} leaves`}
+                    onPointerLeave={hide}
+                >
+                    <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={middle - reach} y2={middle - reach} />
+                    <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={middle + reach} y2={middle + reach} />
+                    <text className="chart-axis" x={PLOT_LEFT - 8} y={middle - reach + 4} textAnchor="end">
+                        {formatCount(top)}
+                    </text>
+                    <text className="chart-axis" x={PLOT_LEFT - 8} y={middle + 4} textAnchor="end">
+                        0
+                    </text>
+                    <text className="chart-axis" x={PLOT_LEFT - 8} y={middle + reach + 4} textAnchor="end">
+                        {formatCount(top)}
+                    </text>
+                    {days.map((day, index) => {
+                        const x = PLOT_LEFT + index * band + (band - bar) / 2
+                        const label = `${formatDay(day.day)}: ${day.joins} joins, ${day.leaves} leaves`
+                        const stagger = { "--i": index } as CSSProperties
+                        return (
+                            <g
+                                key={day.day}
+                                className="chart-col"
+                                style={stagger}
+                                onPointerEnter={(event) => enter(label, event)}
+                                onPointerMove={(event) => move(label, event)}
+                                onPointerLeave={hide}
+                            >
+                                {day.joins > 0 && (
+                                    <path
+                                        className="bar joins"
+                                        style={stagger}
+                                        d={barPath(x, middle - 1, (day.joins / top) * reach, bar, true)}
+                                    />
+                                )}
+                                {day.leaves > 0 && (
+                                    <path
+                                        className="bar leaves"
+                                        style={stagger}
+                                        d={barPath(x, middle + 1, (day.leaves / top) * reach, bar, false)}
+                                    />
+                                )}
+                                <rect
+                                    className="chart-hit"
+                                    x={PLOT_LEFT + index * band}
+                                    y={0}
+                                    width={band}
+                                    height={height}
+                                    aria-label={label}
                                 />
-                            )}
-                            {day.leaves > 0 && (
-                                <path
-                                    className="bar leaves"
-                                    d={barPath(x, middle + 1, (day.leaves / top) * reach, bar, false)}
-                                />
-                            )}
-                            <rect className="chart-hit" x={PLOT_LEFT + index * band} y={0} width={band} height={height}>
-                                <title>{`${formatDay(day.day)}: ${day.joins} joins, ${day.leaves} leaves`}</title>
-                            </rect>
-                        </g>
-                    )
-                })}
-                <line className="chart-baseline" x1={PLOT_LEFT} x2={WIDTH} y1={middle} y2={middle} />
-                <text className="chart-axis" x={PLOT_LEFT} y={height + 16}>
-                    {formatDay(days[0]!.day)}
-                </text>
-                <text className="chart-axis" x={WIDTH} y={height + 16} textAnchor="end">
-                    {formatDay(days.at(-1)!.day)}
-                </text>
-            </svg>
+                            </g>
+                        )
+                    })}
+                    <line className="chart-baseline" x1={PLOT_LEFT} x2={WIDTH} y1={middle} y2={middle} />
+                    <text className="chart-axis" x={PLOT_LEFT} y={height + 16}>
+                        {formatDay(days[0]!.day)}
+                    </text>
+                    <text className="chart-axis" x={WIDTH} y={height + 16} textAnchor="end">
+                        {formatDay(days.at(-1)!.day)}
+                    </text>
+                </svg>
+                <ChartTooltip ref={tipRef} />
+            </div>
             <details>
                 <summary>Show joins and leaves as a table</summary>
-                <table className="chart-table">
-                    <thead>
-                        <tr>
-                            <th>Day</th>
-                            <th>Joins</th>
-                            <th>Leaves</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {days.map((day) => (
-                            <tr key={day.day}>
-                                <td>{formatDay(day.day)}</td>
-                                <td>{formatCount(day.joins)}</td>
-                                <td>{formatCount(day.leaves)}</td>
+                <div className="chart-table-wrap">
+                    <table className="chart-table">
+                        <thead>
+                            <tr>
+                                <th>Day</th>
+                                <th>Joins</th>
+                                <th>Leaves</th>
                             </tr>
-                        ))}
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            {days.map((day) => (
+                                <tr key={day.day}>
+                                    <td>{formatDay(day.day)}</td>
+                                    <td>{formatCount(day.joins)}</td>
+                                    <td>{formatCount(day.leaves)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
             </details>
         </>
     )
 }
 
 function MessageChart({ days }: { days: DashboardAnalyticsSnapshot["messages"] }) {
+    const { wrapRef, tipRef, enter, move, hide } = useChartTooltip()
     const height = 160,
         base = height - 8,
         reach = base - 12,
@@ -131,70 +238,99 @@ function MessageChart({ days }: { days: DashboardAnalyticsSnapshot["messages"] }
         total = days.reduce((sum, day) => sum + day.count, 0)
     return (
         <>
-            <svg
-                className="chart"
-                viewBox={`0 0 ${WIDTH} ${height + 20}`}
-                role="img"
-                aria-label={`Messages per day for the last 14 days. ${total} messages`}
-            >
-                <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={base - reach} y2={base - reach} />
-                <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={base - reach / 2} y2={base - reach / 2} />
-                <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach + 4} textAnchor="end">
-                    {formatCount(top)}
-                </text>
-                {Number.isInteger(top / 2) && (
-                    <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach / 2 + 4} textAnchor="end">
-                        {formatCount(top / 2)}
+            <div className="chart-wrap" ref={wrapRef}>
+                <svg
+                    className="chart"
+                    viewBox={`0 0 ${WIDTH} ${height + 20}`}
+                    role="img"
+                    aria-label={`Messages per day for the last 14 days. ${total} messages`}
+                    onPointerLeave={hide}
+                >
+                    <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={base - reach} y2={base - reach} />
+                    <line
+                        className="chart-grid"
+                        x1={PLOT_LEFT}
+                        x2={WIDTH}
+                        y1={base - reach / 2}
+                        y2={base - reach / 2}
+                    />
+                    <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach + 4} textAnchor="end">
+                        {formatCount(top)}
                     </text>
-                )}
-                <text className="chart-axis" x={PLOT_LEFT - 8} y={base + 4} textAnchor="end">
-                    0
-                </text>
-                {days.map((day, index) => (
-                    <g key={day.day}>
-                        {day.count > 0 && (
-                            <path
-                                className="bar messages"
-                                d={barPath(
-                                    PLOT_LEFT + index * band + (band - bar) / 2,
-                                    base,
-                                    (day.count / top) * reach,
-                                    bar,
-                                    true,
+                    {Number.isInteger(top / 2) && (
+                        <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach / 2 + 4} textAnchor="end">
+                            {formatCount(top / 2)}
+                        </text>
+                    )}
+                    <text className="chart-axis" x={PLOT_LEFT - 8} y={base + 4} textAnchor="end">
+                        0
+                    </text>
+                    {days.map((day, index) => {
+                        const label = `${formatDay(day.day)}: ${day.count} messages`
+                        const stagger = { "--i": index } as CSSProperties
+                        return (
+                            <g
+                                key={day.day}
+                                className="chart-col"
+                                style={stagger}
+                                onPointerEnter={(event) => enter(label, event)}
+                                onPointerMove={(event) => move(label, event)}
+                                onPointerLeave={hide}
+                            >
+                                {day.count > 0 && (
+                                    <path
+                                        className="bar messages"
+                                        style={stagger}
+                                        d={barPath(
+                                            PLOT_LEFT + index * band + (band - bar) / 2,
+                                            base,
+                                            (day.count / top) * reach,
+                                            bar,
+                                            true,
+                                        )}
+                                    />
                                 )}
-                            />
-                        )}
-                        <rect className="chart-hit" x={PLOT_LEFT + index * band} y={0} width={band} height={height}>
-                            <title>{`${formatDay(day.day)}: ${day.count} messages`}</title>
-                        </rect>
-                    </g>
-                ))}
-                <line className="chart-baseline" x1={PLOT_LEFT} x2={WIDTH} y1={base} y2={base} />
-                <text className="chart-axis" x={PLOT_LEFT} y={height + 16}>
-                    {formatDay(days[0]!.day)}
-                </text>
-                <text className="chart-axis" x={WIDTH} y={height + 16} textAnchor="end">
-                    {formatDay(days.at(-1)!.day)}
-                </text>
-            </svg>
+                                <rect
+                                    className="chart-hit"
+                                    x={PLOT_LEFT + index * band}
+                                    y={0}
+                                    width={band}
+                                    height={height}
+                                    aria-label={label}
+                                />
+                            </g>
+                        )
+                    })}
+                    <line className="chart-baseline" x1={PLOT_LEFT} x2={WIDTH} y1={base} y2={base} />
+                    <text className="chart-axis" x={PLOT_LEFT} y={height + 16}>
+                        {formatDay(days[0]!.day)}
+                    </text>
+                    <text className="chart-axis" x={WIDTH} y={height + 16} textAnchor="end">
+                        {formatDay(days.at(-1)!.day)}
+                    </text>
+                </svg>
+                <ChartTooltip ref={tipRef} />
+            </div>
             <details>
                 <summary>Show messages as a table</summary>
-                <table className="chart-table">
-                    <thead>
-                        <tr>
-                            <th>Day</th>
-                            <th>Messages</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {days.map((day) => (
-                            <tr key={day.day}>
-                                <td>{formatDay(day.day)}</td>
-                                <td>{formatCount(day.count)}</td>
+                <div className="chart-table-wrap">
+                    <table className="chart-table">
+                        <thead>
+                            <tr>
+                                <th>Day</th>
+                                <th>Messages</th>
                             </tr>
-                        ))}
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            {days.map((day) => (
+                                <tr key={day.day}>
+                                    <td>{formatDay(day.day)}</td>
+                                    <td>{formatCount(day.count)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
             </details>
         </>
     )
@@ -211,6 +347,7 @@ const HEAT = ["#184f95", "#256abf", "#3987e5", "#6da7ec", "#b7d3f6"]
 type HourDays = DashboardAnalyticsSnapshot["hours"]
 
 function HourChart({ totals, range }: { totals: number[]; range: 7 | 30 }) {
+    const { wrapRef, tipRef, enter, move, hide } = useChartTooltip()
     const height = 160,
         base = height - 8,
         reach = base - 12,
@@ -219,67 +356,103 @@ function HourChart({ totals, range }: { totals: number[]; range: 7 | 30 }) {
         bar = Math.min(16, band - 2),
         busiest = totals.indexOf(Math.max(...totals))
     return (
-        <svg
-            className="chart"
-            viewBox={`0 0 ${WIDTH} ${height + 20}`}
-            role="img"
-            aria-label={`Messages per UTC hour of the day over the last ${range} days. The busiest hour is ${formatHour(busiest)} with ${totals[busiest]} messages`}
-        >
-            <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={base - reach} y2={base - reach} />
-            <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={base - reach / 2} y2={base - reach / 2} />
-            <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach + 4} textAnchor="end">
-                {formatCount(top)}
-            </text>
-            {Number.isInteger(top / 2) && (
-                <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach / 2 + 4} textAnchor="end">
-                    {formatCount(top / 2)}
+        <div className="chart-wrap" ref={wrapRef}>
+            <svg
+                className="chart"
+                viewBox={`0 0 ${WIDTH} ${height + 20}`}
+                role="img"
+                aria-label={`Messages per UTC hour of the day over the last ${range} days. The busiest hour is ${formatHour(busiest)} with ${totals[busiest]} messages`}
+                onPointerLeave={hide}
+            >
+                <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={base - reach} y2={base - reach} />
+                <line className="chart-grid" x1={PLOT_LEFT} x2={WIDTH} y1={base - reach / 2} y2={base - reach / 2} />
+                <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach + 4} textAnchor="end">
+                    {formatCount(top)}
                 </text>
-            )}
-            <text className="chart-axis" x={PLOT_LEFT - 8} y={base + 4} textAnchor="end">
-                0
-            </text>
-            {HOURS.map((hour) => (
-                <g key={hour}>
-                    {totals[hour]! > 0 && (
-                        <path
-                            className="bar messages"
-                            d={barPath(
-                                PLOT_LEFT + hour * band + (band - bar) / 2,
-                                base,
-                                (totals[hour]! / top) * reach,
-                                bar,
-                                true,
+                {Number.isInteger(top / 2) && (
+                    <text className="chart-axis" x={PLOT_LEFT - 8} y={base - reach / 2 + 4} textAnchor="end">
+                        {formatCount(top / 2)}
+                    </text>
+                )}
+                <text className="chart-axis" x={PLOT_LEFT - 8} y={base + 4} textAnchor="end">
+                    0
+                </text>
+                {HOURS.map((hour) => {
+                    const label = `${formatHour(hour)} UTC: ${formatCount(totals[hour]!)} messages`
+                    const stagger = { "--i": hour } as CSSProperties
+                    return (
+                        <g
+                            key={hour}
+                            className="chart-col"
+                            style={stagger}
+                            onPointerEnter={(event) => enter(label, event)}
+                            onPointerMove={(event) => move(label, event)}
+                            onPointerLeave={hide}
+                        >
+                            {totals[hour]! > 0 && (
+                                <path
+                                    className="bar messages"
+                                    style={stagger}
+                                    d={barPath(
+                                        PLOT_LEFT + hour * band + (band - bar) / 2,
+                                        base,
+                                        (totals[hour]! / top) * reach,
+                                        bar,
+                                        true,
+                                    )}
+                                />
                             )}
-                        />
-                    )}
-                    <rect className="chart-hit" x={PLOT_LEFT + hour * band} y={0} width={band} height={height}>
-                        <title>{`${formatHour(hour)} UTC: ${formatCount(totals[hour]!)} messages`}</title>
-                    </rect>
-                </g>
-            ))}
-            <line className="chart-baseline" x1={PLOT_LEFT} x2={WIDTH} y1={base} y2={base} />
-            {[0, 6, 12, 18].map((hour) => (
-                <text key={hour} className="chart-axis" x={PLOT_LEFT + hour * band} y={height + 16}>
-                    {formatHour(hour)}
-                </text>
-            ))}
-        </svg>
+                            <rect
+                                className="chart-hit"
+                                x={PLOT_LEFT + hour * band}
+                                y={0}
+                                width={band}
+                                height={height}
+                                aria-label={label}
+                            />
+                        </g>
+                    )
+                })}
+                <line className="chart-baseline" x1={PLOT_LEFT} x2={WIDTH} y1={base} y2={base} />
+                {[0, 6, 12, 18].map((hour) => (
+                    <text key={hour} className="chart-axis" x={PLOT_LEFT + hour * band} y={height + 16}>
+                        {formatHour(hour)}
+                    </text>
+                ))}
+            </svg>
+            <ChartTooltip ref={tipRef} />
+        </div>
     )
 }
 
 // Each cell is the average for that weekday and hour over the days of the range, so a weekday that occurs five times is not counted heavier
 function WeekChart({ days }: { days: HourDays }) {
-    const sums = WEEKDAYS.map(() => HOURS.map(() => 0)),
-        occurrences = WEEKDAYS.map(() => 0)
-    for (const row of days) {
-        const index = weekday(row.day)
-        occurrences[index]!++
-        row.counts.forEach((count, hour) => {
-            sums[index]![hour]! += count
-        })
-    }
-    const grid = sums.map((row, index) => row.map((sum) => (occurrences[index] ? sum / occurrences[index]! : 0))),
-        top = Math.max(...grid.flat())
+    const { wrapRef, tipRef, enter, move, hide } = useChartTooltip()
+    const { sums, occurrences, grid, top, busiest } = useMemo(() => {
+        const nextSums = WEEKDAYS.map(() => HOURS.map(() => 0)),
+            nextOccurrences = WEEKDAYS.map(() => 0)
+        for (const row of days) {
+            const index = weekday(row.day)
+            nextOccurrences[index]!++
+            row.counts.forEach((count, hour) => {
+                nextSums[index]![hour]! += count
+            })
+        }
+        const nextGrid = nextSums.map((row, index) =>
+                row.map((sum) => (nextOccurrences[index] ? sum / nextOccurrences[index]! : 0)),
+            ),
+            nextTop = Math.max(...nextGrid.flat()),
+            nextBusiest = nextGrid
+                .flatMap((row, index) => row.map((value, hour) => ({ index, hour, value })))
+                .reduce((best, cell) => (cell.value > best.value ? cell : best))
+        return {
+            sums: nextSums,
+            occurrences: nextOccurrences,
+            grid: nextGrid,
+            top: nextTop,
+            busiest: nextBusiest,
+        }
+    }, [days])
     const step = (value: number) =>
         value > 0 ? HEAT[Math.min(HEAT.length - 1, Math.ceil((value / top) * HEAT.length) - 1)]! : "var(--surface-3)"
     const describe = (index: number, hour: number) => {
@@ -287,9 +460,6 @@ function WeekChart({ days }: { days: HourDays }) {
             times = occurrences[index]!
         return `${WEEKDAYS[index]} ${formatHour(hour)} UTC: ${times === 1 ? `${formatCount(value)} messages` : `${formatAverage(value)} messages on average over ${times} days`}`
     }
-    const busiest = grid
-        .flatMap((row, index) => row.map((value, hour) => ({ index, hour, value })))
-        .reduce((best, cell) => (cell.value > best.value ? cell : best))
     const row = 18,
         height = row * WEEKDAYS.length,
         band = (WIDTH - PLOT_LEFT) / 24
@@ -308,90 +478,117 @@ function WeekChart({ days }: { days: HourDays }) {
                     More
                 </span>
             </div>
-            <svg
-                className="chart"
-                viewBox={`0 0 ${WIDTH} ${height + 20}`}
-                role="img"
-                aria-label={`Messages per UTC hour and weekday over the range. The busiest is ${describe(busiest.index, busiest.hour)}`}
-            >
-                {WEEKDAYS.map((name, index) => (
-                    <g key={name}>
-                        <text className="chart-axis" x={PLOT_LEFT - 8} y={index * row + row / 2 + 4} textAnchor="end">
-                            {name}
+            <div className="chart-wrap" ref={wrapRef}>
+                <svg
+                    className="chart"
+                    viewBox={`0 0 ${WIDTH} ${height + 20}`}
+                    role="img"
+                    aria-label={`Messages per UTC hour and weekday over the range. The busiest is ${describe(busiest.index, busiest.hour)}`}
+                    onPointerLeave={hide}
+                >
+                    {WEEKDAYS.map((name, index) => (
+                        <g key={name}>
+                            <text
+                                className="chart-axis"
+                                x={PLOT_LEFT - 8}
+                                y={index * row + row / 2 + 4}
+                                textAnchor="end"
+                            >
+                                {name}
+                            </text>
+                            {HOURS.map((hour) => {
+                                const label = describe(index, hour)
+                                const staggerIndex = index + hour
+                                return (
+                                    <g
+                                        key={hour}
+                                        className="heat-cell-group"
+                                        style={{ "--i": staggerIndex } as CSSProperties}
+                                        onPointerEnter={(event) => enter(label, event)}
+                                        onPointerMove={(event) => move(label, event)}
+                                        onPointerLeave={hide}
+                                    >
+                                        <rect
+                                            className="heat-cell"
+                                            x={PLOT_LEFT + hour * band + 1}
+                                            y={index * row + 1}
+                                            width={band - 2}
+                                            height={row - 2}
+                                            rx={3}
+                                            style={
+                                                {
+                                                    fill: step(grid[index]![hour]!),
+                                                    "--i": staggerIndex,
+                                                } as CSSProperties
+                                            }
+                                        />
+                                        <rect
+                                            className="chart-hit"
+                                            x={PLOT_LEFT + hour * band}
+                                            y={index * row}
+                                            width={band}
+                                            height={row}
+                                            aria-label={label}
+                                        />
+                                    </g>
+                                )
+                            })}
+                        </g>
+                    ))}
+                    {[0, 6, 12, 18].map((hour) => (
+                        <text key={hour} className="chart-axis" x={PLOT_LEFT + hour * band} y={height + 16}>
+                            {formatHour(hour)}
                         </text>
-                        {HOURS.map((hour) => (
-                            <g key={hour}>
-                                <rect
-                                    className="heat-cell"
-                                    x={PLOT_LEFT + hour * band + 1}
-                                    y={index * row + 1}
-                                    width={band - 2}
-                                    height={row - 2}
-                                    rx={3}
-                                    style={{ fill: step(grid[index]![hour]!) }}
-                                />
-                                <rect
-                                    className="chart-hit"
-                                    x={PLOT_LEFT + hour * band}
-                                    y={index * row}
-                                    width={band}
-                                    height={row}
-                                >
-                                    <title>{describe(index, hour)}</title>
-                                </rect>
-                            </g>
-                        ))}
-                    </g>
-                ))}
-                {[0, 6, 12, 18].map((hour) => (
-                    <text key={hour} className="chart-axis" x={PLOT_LEFT + hour * band} y={height + 16}>
-                        {formatHour(hour)}
-                    </text>
-                ))}
-            </svg>
+                    ))}
+                </svg>
+                <ChartTooltip ref={tipRef} />
+            </div>
             <details>
                 <summary>Show messages by hour as a table</summary>
-                <table className="chart-table">
-                    <thead>
-                        <tr>
-                            <th>Hour, UTC</th>
-                            <th>Messages</th>
-                            {WEEKDAYS.map((name) => (
-                                <th key={name}>{name}</th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {HOURS.map((hour) => (
-                            <tr key={hour}>
-                                <td>{formatHour(hour)}</td>
-                                <td>{formatCount(sums.reduce((sum, row) => sum + row[hour]!, 0))}</td>
-                                {WEEKDAYS.map((name, index) => (
-                                    <td key={name}>{formatAverage(grid[index]![hour]!)}</td>
+                <div className="chart-table-wrap">
+                    <table className="chart-table">
+                        <thead>
+                            <tr>
+                                <th>Hour, UTC</th>
+                                <th>Messages</th>
+                                {WEEKDAYS.map((name) => (
+                                    <th key={name}>{name}</th>
                                 ))}
                             </tr>
-                        ))}
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            {HOURS.map((hour) => (
+                                <tr key={hour}>
+                                    <td>{formatHour(hour)}</td>
+                                    <td>{formatCount(sums.reduce((sum, row) => sum + row[hour]!, 0))}</td>
+                                    {WEEKDAYS.map((name, index) => (
+                                        <td key={name}>{formatAverage(grid[index]![hour]!)}</td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
                 <p className="muted">Weekday columns are averages per day</p>
             </details>
         </>
     )
 }
 
-function BusiestHours({ days, range }: { days: HourDays; range: 7 | 30 }) {
+function BusiestHours({ days, range, channelId }: { days: HourDays; range: 7 | 30; channelId?: string | undefined }) {
     const totals = HOURS.map((hour) => days.reduce((sum, day) => sum + (day.counts[hour] ?? 0), 0))
     const top = Math.max(...totals),
         busiest = totals.indexOf(top)
     if (top === 0) return <p className="muted">No messages counted in this range yet</p>
+    const chartKey = `${range}:${channelId ?? "all"}`
     return (
         <>
             <p>
                 Busiest hour: <strong>{formatHour(busiest)} UTC</strong>, {formatCount(top)} messages
             </p>
-            <HourChart totals={totals} range={range} />
+            <HourChart key={`hour:${chartKey}`} totals={totals} range={range} />
             <h3>By weekday</h3>
-            <WeekChart days={days} />
+            <WeekChart key={`week:${chartKey}`} days={days} />
         </>
     )
 }
@@ -402,8 +599,18 @@ interface AnalyticsSectionProps {
     serverId: string
     connected: boolean
     catalog?: DashboardCatalog | undefined
+    catalogLoading?: boolean | undefined
+    catalogError?: boolean | undefined
 }
-export function AnalyticsSection({ client, sessionToken, serverId, connected, catalog }: AnalyticsSectionProps) {
+export function AnalyticsSection({
+    client,
+    sessionToken,
+    serverId,
+    connected,
+    catalog,
+    catalogLoading,
+    catalogError,
+}: AnalyticsSectionProps) {
     const [range, setRange] = useState<7 | 30>(7),
         [channelId, setChannelId] = useState<string>()
     // A range or channel change keeps the shown data until the new snapshot arrives
@@ -431,6 +638,8 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
             .map((row) => ({ id: row.channelId, name: row.channelId })) ?? []),
     ]
     const topTotal = remote?.topChannels[0]?.count ?? 0
+    const rangeStale = remote !== undefined && remote.range !== range
+    const hoursStale = remote !== undefined && (rangeStale || (remote.channelId ?? undefined) !== channelId)
     return (
         <>
             {error && (
@@ -438,7 +647,7 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
                     Live analytics are unavailable. Refresh your sign-in or check your server permission
                 </p>
             )}
-            {!remote && (
+            {!remote && !error && (
                 <section className="panel">
                     <p role="status">Loading analytics…</p>
                 </section>
@@ -528,12 +737,23 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
                             </p>
                         )}
                         {remote.topChannels.length ? (
-                            <ol className="top-channels">
-                                {remote.topChannels.map((row) => (
+                            <ol
+                                key={remote.range}
+                                className="top-channels"
+                                data-stale={rangeStale ? "true" : undefined}
+                            >
+                                {remote.topChannels.map((row, index) => (
                                     <li key={row.channelId}>
                                         <span className="top-channel-name">{channelName(row.channelId)}</span>
                                         <span className="top-channel-meter" aria-hidden="true">
-                                            <span style={{ width: `${Math.max(2, (row.count / topTotal) * 100)}%` }} />
+                                            <span
+                                                style={
+                                                    {
+                                                        width: `${Math.max(2, (row.count / topTotal) * 100)}%`,
+                                                        "--i": index,
+                                                    } as CSSProperties
+                                                }
+                                            />
                                         </span>
                                         <span className="top-channel-count">{formatCount(row.count)}</span>
                                     </li>
@@ -553,7 +773,8 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
                             label="Channel"
                             options={channelOptions}
                             value={channelId ? [channelId] : []}
-                            loading={!catalog}
+                            loading={catalogLoading ?? !catalog}
+                            allowManual={catalogError}
                             onChange={(ids) => setChannelId(ids[0])}
                         />
                         {(remote.channelId ?? undefined) !== channelId && (
@@ -561,7 +782,13 @@ export function AnalyticsSection({ client, sessionToken, serverId, connected, ca
                                 Loading the selected channel…
                             </p>
                         )}
-                        <BusiestHours days={remote.hours} range={remote.range} />
+                        <div data-stale={hoursStale ? "true" : undefined}>
+                            <BusiestHours
+                                days={remote.hours}
+                                range={remote.range}
+                                channelId={remote.channelId ?? undefined}
+                            />
+                        </div>
                     </section>
                 </>
             )}

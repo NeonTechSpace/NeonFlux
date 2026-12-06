@@ -55,8 +55,16 @@ const session = (userId: string): WebSession => ({
 const show = (userId: string) =>
     render(createElement(ServerDashboard, { session: session(userId), client, accessAvailable: true }))
 
-test("The tour opens on a manager's first visit, steps through with the keyboard focus on each step, and never opens again once finished", async () => {
+const openTour = async (ui: ReturnType<typeof render>) => {
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Dashboard tour" }))
+    })
+}
+
+test("The tour stays closed on a manager's first visit, opens on demand, steps through with heading focus, and restores focus without scrolling on close", async () => {
     const ui = show("1")
+    assert.equal(ui.queryByRole("dialog"), null, "Tour is opt-in and does not open automatically on first visit")
+    await openTour(ui)
     const tour = () => ui.getByRole("dialog", { name: tourSteps[0]!.title })
     assert.equal(tour().getAttribute("aria-modal"), "false")
     assert.ok(
@@ -77,40 +85,49 @@ test("The tour opens on a manager's first visit, steps through with the keyboard
     }
     // The steps explain the overview, sections, drafts, the audit log and where !setup and !help fit
     assert.match(tourSteps.map((step) => step.text).join(" "), /Overview.*sidebar.*drafts.*Audit log.*!setup.*!help/s)
+    const content = ui.container.querySelector(".content") as HTMLDivElement
+    const focusCalls: Array<FocusOptions | undefined> = []
+    const originalFocus = content.focus.bind(content)
+    content.focus = (options?: FocusOptions) => {
+        focusCalls.push(options)
+        originalFocus(options)
+    }
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Finish tour" }))
     })
-    assert.ok(ui.queryByRole("dialog") === null)
+    assert.equal(ui.queryByRole("dialog"), null)
+    assert.equal(document.activeElement, content)
+    assert.deepEqual(focusCalls, [{ preventScroll: true }])
     cleanup()
-    assert.ok(show("1").queryByRole("dialog") === null)
+    assert.equal(show("1").queryByRole("dialog"), null)
 })
 
-test("Escape dismisses the tour for good, another account still sees it, and the help link restarts it at the first step", async () => {
+test("Escape and Skip tour dismiss the tour, another account also starts closed, and Dashboard tour restarts at the first step", async () => {
     const ui = show("1")
+    await openTour(ui)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Next step" }))
     })
     await act(async () => {
         fireEvent.keyDown(ui.getByRole("dialog"), { key: "Escape" })
     })
-    assert.ok(ui.queryByRole("dialog") === null)
+    assert.equal(ui.queryByRole("dialog"), null)
     cleanup()
     const again = show("1")
-    assert.ok(again.queryByRole("dialog") === null)
-    await act(async () => {
-        fireEvent.click(again.getByRole("button", { name: "Dashboard tour" }))
-    })
+    assert.equal(again.queryByRole("dialog"), null)
+    await openTour(again)
     assert.ok(again.getByRole("dialog", { name: tourSteps[0]!.title }))
     await act(async () => {
         fireEvent.click(again.getByRole("button", { name: "Skip tour" }))
     })
-    assert.ok(again.queryByRole("dialog") === null)
+    assert.equal(again.queryByRole("dialog"), null)
     cleanup()
-    assert.ok(show("7").getByRole("dialog"))
+    assert.equal(show("7").queryByRole("dialog"), null)
 })
 
 test("Arrow keys navigate tour steps and the close button dismisses it", async () => {
     const ui = show("8")
+    await openTour(ui)
     const dialog = () => ui.getByRole("dialog")
     await act(async () => {
         fireEvent.keyDown(dialog(), { key: "ArrowRight" })
@@ -128,6 +145,7 @@ test("Arrow keys navigate tour steps and the close button dismisses it", async (
 
 test("Tour progress buttons are accessible, focusable, mark the active step with aria-current, and jump when clicked", async () => {
     const ui = show("9")
+    await openTour(ui)
     const dialog = ui.getByRole("dialog")
     const progress = within(dialog).getByRole("group", { name: "Tour steps" })
     assert.equal(progress.closest('[aria-hidden="true"]'), null)

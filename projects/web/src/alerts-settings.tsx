@@ -5,7 +5,68 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { IdList } from "./configuration-fields"
 import { idsValue } from "./configuration-values"
+import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
 import { localTime } from "./time"
+
+interface AlertsPresetValues extends Record<string, boolean> {
+    invites: boolean
+    bots: boolean
+    webhooks: boolean
+    privileges: boolean
+    impersonation: boolean
+    kickBots: boolean
+    deleteWebhooks: boolean
+    removePermissions: boolean
+}
+
+const ALERTS_PRESETS: readonly FeaturePreset<AlertsPresetValues>[] = [
+    {
+        id: "essential",
+        label: "Essential watch",
+        summary: "Bots, webhooks, privileges and impersonation · alerts only",
+        values: {
+            invites: false,
+            bots: true,
+            webhooks: true,
+            privileges: true,
+            impersonation: true,
+            kickBots: false,
+            deleteWebhooks: false,
+            removePermissions: false,
+        },
+    },
+    {
+        id: "full",
+        label: "Full watch",
+        summary: "All 5 alert signals · no automatic actions",
+        values: {
+            invites: true,
+            bots: true,
+            webhooks: true,
+            privileges: true,
+            impersonation: true,
+            kickBots: false,
+            deleteWebhooks: false,
+            removePermissions: false,
+        },
+    },
+    {
+        id: "active",
+        label: "Active defense",
+        summary: "All 5 alerts · automatic protective actions",
+        values: {
+            invites: true,
+            bots: true,
+            webhooks: true,
+            privileges: true,
+            impersonation: true,
+            kickBots: true,
+            deleteWebhooks: true,
+            removePermissions: true,
+        },
+    },
+]
 
 const alerts: ReadonlyArray<readonly [AlertKind, string, string]> = [
     [
@@ -66,6 +127,17 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
     // The invite list shows one page, and a revocation or page change names the page to read next
     const offset = data.invites?.offset ?? 0,
         page = (start: number) => (start > 0 ? { offset: start } : {})
+    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const presetGroup = useFeaturePresetGroup<AlertsPresetValues>({
+        invites: settings.invites,
+        bots: settings.bots,
+        webhooks: settings.webhooks,
+        privileges: settings.privileges,
+        impersonation: settings.impersonation,
+        kickBots: settings.kickBots,
+        deleteWebhooks: settings.deleteWebhooks,
+        removePermissions: settings.removePermissions,
+    })
     return (
         <div className="role-section">
             <section className="panel">
@@ -74,6 +146,13 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                     Route the Security group in Channel logs to a staff-only channel so invite codes stay private.
                     Actions below only run when their alert is on
                 </p>
+                <FeaturePresetsBar
+                    presets={ALERTS_PRESETS}
+                    values={presetGroup.values}
+                    apply={presetGroup.apply}
+                    disabled={awaiting}
+                    hint="Fill starter values into the alert and action forms below without changing expected lists, then save when ready"
+                />
             </section>
             {alerts.map(([kind, title, description]) => {
                 const action = actions[kind]
@@ -87,15 +166,25 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                             snapshot={{ revision, values: { enabled: settings[kind] } }}
                             operation={(values) => ({ type: "set", alert: kind, enabled: Boolean(values.enabled) })}
                             fields={(values, edit, disabled) => (
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values.enabled)}
+                                <>
+                                    <FeaturePresetSync
+                                        signal={presetGroup.signal}
+                                        values={values}
+                                        edit={edit}
                                         disabled={disabled}
-                                        onChange={(event) => edit("enabled", event.target.checked)}
+                                        fields={{ enabled: kind }}
+                                        sync={presetGroup.sync}
                                     />
-                                    {title} on
-                                </label>
+                                    <label>
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(values.enabled)}
+                                            disabled={disabled}
+                                            onChange={(event) => edit("enabled", event.target.checked)}
+                                        />
+                                        {title} on
+                                    </label>
+                                </>
                             )}
                         />
                         {action && (
@@ -111,15 +200,25 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                                     enabled: Boolean(values.enabled),
                                 })}
                                 fields={(values, edit, disabled) => (
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            checked={Boolean(values.enabled)}
+                                    <>
+                                        <FeaturePresetSync
+                                            signal={presetGroup.signal}
+                                            values={values}
+                                            edit={edit}
                                             disabled={disabled}
-                                            onChange={(event) => edit("enabled", event.target.checked)}
+                                            fields={{ enabled: action[0] }}
+                                            sync={presetGroup.sync}
                                         />
-                                        {action[1]} on
-                                    </label>
+                                        <label>
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(values.enabled)}
+                                                disabled={disabled}
+                                                onChange={(event) => edit("enabled", event.target.checked)}
+                                            />
+                                            {action[1]} on
+                                        </label>
+                                    </>
                                 )}
                             />
                         )}
@@ -155,6 +254,7 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                 title="Invites"
                 description={`NeonFlux reads the server's invites with its own permissions, which needs Manage community, and lists them with their codes, newest first, ${ALERT_INVITE_PAGE} at a time`}
                 submitLabel="Refresh invite list"
+                persistDraft={false}
                 snapshot={{ revision, values: { refresh: false } }}
                 operation={() => ({ type: "invites-refresh" })}
                 fields={(values, edit, disabled) => (
@@ -201,6 +301,7 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                             <label>
                                 <input
                                     type="checkbox"
+                                    className="confirm-check"
                                     checked={Boolean(values.confirm)}
                                     disabled={disabled}
                                     onChange={(event) => edit("confirm", event.target.checked)}

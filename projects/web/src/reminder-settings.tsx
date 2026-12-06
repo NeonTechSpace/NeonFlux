@@ -3,6 +3,30 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
+import type { FormValues } from "./settings-form"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+const REMINDER_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "light",
+        label: "Light",
+        summary: "Enabled · 10 per member",
+        values: { enabled: true, memberLimit: "10" },
+    },
+    {
+        id: "standard",
+        label: "Standard",
+        summary: "Enabled · 15 per member",
+        values: { enabled: true, memberLimit: "15" },
+    },
+    {
+        id: "generous",
+        label: "Generous",
+        summary: "Enabled · 25 per member",
+        values: { enabled: true, memberLimit: "25" },
+    },
+]
 
 // Staff see only the switch and the limit. A member's reminders stay between them and NeonFlux
 export function ReminderSettingsSection(props: ConfigSectionProps<"reminders">) {
@@ -33,6 +57,12 @@ export function ReminderSettingsSection(props: ConfigSectionProps<"reminders">) 
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={REMINDER_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"

@@ -112,12 +112,14 @@ export function MotionCanvas({
             size = 0,
             scale = 0,
             dot = 0,
+            lastX = Number.NaN,
+            lastY = Number.NaN,
             resolution: MediaQueryList | undefined
         const position = () => {
-            if (spark.current) {
-                spark.current.style.left = (play.x / MOTION_CAPTCHA_GRID) * 100 + "%"
-                spark.current.style.top = (play.y / MOTION_CAPTCHA_GRID) * 100 + "%"
-            }
+            if (!spark.current || (play.x === lastX && play.y === lastY)) return
+            lastX = play.x
+            lastY = play.y
+            spark.current.style.translate = `${(play.x / SPARK_SIZE) * 100}% ${(play.y / SPARK_SIZE) * 100}%`
         }
         const paint = () => {
             context.fillStyle = background!
@@ -163,9 +165,9 @@ export function MotionCanvas({
                 const step = Math.min((SPARK_PLAY_SPEED * dt) / 1000, play.target && !dx && !dy ? distance : Infinity)
                 play.x = Math.max(0, Math.min(255, play.x + (vx / distance) * step))
                 play.y = Math.max(0, Math.min(255, play.y + (vy / distance) * step))
+                position()
             }
             play.last = time
-            position()
             if (play.start === undefined || play.done) return
             const elapsed = time - play.start
             while (
@@ -305,7 +307,12 @@ export function MotionCanvas({
                     ref={spark}
                     className="spark"
                     aria-hidden="true"
-                    style={{ width: (SPARK_SIZE / 256) * 100 + "%", height: (SPARK_SIZE / 256) * 100 + "%" }}
+                    style={{
+                        left: 0,
+                        top: 0,
+                        width: (SPARK_SIZE / MOTION_CAPTCHA_GRID) * 100 + "%",
+                        height: (SPARK_SIZE / MOTION_CAPTCHA_GRID) * 100 + "%",
+                    }}
                 />
             </div>
             <div className="spark-labels" aria-hidden="true">

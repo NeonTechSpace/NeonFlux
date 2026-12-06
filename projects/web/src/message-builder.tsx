@@ -1,7 +1,50 @@
-import { useId, useState } from "react"
+import { useId, useRef, useState } from "react"
+import type { ReactNode } from "react"
 import type { PublishingContent, PublishingEmbed } from "@neonflux/contracts/publishing-base"
+import { useAnimatedMount } from "./neonflux-art"
 import { FormInputError } from "./settings-form"
 import { importMessage, validateMessage, validateResponseMessage } from "./message-content"
+
+function DisclosureCollapse({ open, children }: { open: boolean; children: () => ReactNode }) {
+    const presence = useAnimatedMount(open, 240)
+    if (!presence.mounted) return null
+    return (
+        <div
+            className="disclosure-collapse"
+            data-state={presence.state}
+            aria-hidden={presence.isClosing || undefined}
+            inert={presence.isClosing ? true : undefined}
+            onTransitionEnd={presence.onTransitionEnd}
+        >
+            <div className="disclosure-collapse-inner">{children()}</div>
+        </div>
+    )
+}
+
+function OptionalDisclosure<T>({
+    value,
+    render,
+}: {
+    value: T | undefined
+    render: (current: T, closing: boolean) => ReactNode
+}) {
+    const lastRef = useRef<T | undefined>(value)
+    if (value !== undefined) lastRef.current = value
+    const presence = useAnimatedMount(value !== undefined, 240)
+    const shown = value ?? lastRef.current
+    if (!presence.mounted || shown === undefined) return null
+    return (
+        <div
+            className="disclosure-collapse"
+            data-state={presence.state}
+            aria-hidden={presence.isClosing || undefined}
+            inert={presence.isClosing ? true : undefined}
+            onTransitionEnd={presence.onTransitionEnd}
+        >
+            <div className="disclosure-collapse-inner">{render(shown, presence.isClosing)}</div>
+        </div>
+    )
+}
 
 export function MessageBuilder({
     value,
@@ -36,6 +79,7 @@ export function MessageBuilder({
         maxLength: number,
         onChange: (value: string) => void,
         multiline = false,
+        fieldDisabled = disabled,
     ) => (
         <label>
             {label}
@@ -44,14 +88,14 @@ export function MessageBuilder({
                     rows={3}
                     maxLength={maxLength}
                     value={value}
-                    disabled={disabled}
+                    disabled={fieldDisabled}
                     onChange={(event) => onChange(event.target.value)}
                 />
             ) : (
                 <input
                     maxLength={maxLength}
                     value={value}
-                    disabled={disabled}
+                    disabled={fieldDisabled}
                     onChange={(event) => onChange(event.target.value)}
                 />
             )}
@@ -98,234 +142,365 @@ export function MessageBuilder({
                     Import / export JSON
                 </button>
             </div>
-            {embed && (
-                <fieldset className="builder-embed">
-                    <legend>Embed</legend>
-                    {input("Embed title", embed.title ?? "", 256, (title) => patchEmbed({ title }))}
-                    {input(
-                        "Embed description",
-                        embed.description ?? "",
-                        profile === "response" ? 4000 : 4096,
-                        (description) => patchEmbed({ description }),
-                        true,
-                    )}
-                    <div className="builder-columns">
-                        {profile === "publishing" &&
-                            input("Title URL", embed.url ?? "", 2048, (url) => {
-                                if (url) patchEmbed({ url })
-                                else remove("url")
-                            })}
-                        <label>
-                            Accent color
-                            <input
-                                type="color"
-                                value={`#${(embed.color ?? 0).toString(16).padStart(6, "0")}`}
-                                disabled={disabled}
-                                onChange={(event) => patchEmbed({ color: parseInt(event.target.value.slice(1), 16) })}
-                            />
-                        </label>
-                    </div>
-                    {profile === "publishing" &&
-                        input("Timestamp (ISO, optional)", embed.timestamp ?? "", 128, (timestamp) => {
-                            if (timestamp) patchEmbed({ timestamp })
-                            else remove("timestamp")
-                        })}
-                    {profile === "publishing" &&
-                        (["author", "footer", "thumbnail", "image"] as const).map((key) => {
-                            const section = embed[key]
-                            if (!section) return null
-                            const title =
-                                key === "author"
-                                    ? "Author"
-                                    : key === "footer"
-                                      ? "Footer"
-                                      : key === "thumbnail"
-                                        ? "Thumbnail"
-                                        : "Image"
-                            return (
-                                <fieldset key={key} className="builder-part">
-                                    <legend>{title}</legend>
-                                    <button
-                                        className="secondary remove-part"
-                                        type="button"
-                                        disabled={disabled}
-                                        onClick={() => remove(key)}
-                                    >
-                                        Remove {title.toLowerCase()}
-                                    </button>
-                                    {key === "author" && (
-                                        <>
-                                            {input("Author name", embed.author?.name ?? "", 256, (name) =>
-                                                patchEmbed({ author: { ...embed.author!, name } }),
-                                            )}
-                                            {input("Author URL", embed.author?.url ?? "", 2048, (url) => {
-                                                const author = { ...embed.author! }
-                                                if (url) author.url = url
-                                                else delete author.url
-                                                patchEmbed({ author })
-                                            })}
-                                            {input("Author icon URL", embed.author?.iconUrl ?? "", 2048, (iconUrl) => {
-                                                const author = { ...embed.author! }
-                                                if (iconUrl) author.iconUrl = iconUrl
-                                                else delete author.iconUrl
-                                                patchEmbed({ author })
-                                            })}
-                                        </>
+            <OptionalDisclosure
+                value={embed}
+                render={(shownEmbed, embedClosing) => {
+                    const embedDisabled = disabled || embedClosing
+                    return (
+                        <fieldset className="builder-embed">
+                            <legend>Embed</legend>
+                            {input(
+                                "Embed title",
+                                shownEmbed.title ?? "",
+                                256,
+                                (title) => patchEmbed({ title }),
+                                false,
+                                embedDisabled,
+                            )}
+                            {input(
+                                "Embed description",
+                                shownEmbed.description ?? "",
+                                profile === "response" ? 4000 : 4096,
+                                (description) => patchEmbed({ description }),
+                                true,
+                                embedDisabled,
+                            )}
+                            <div className="builder-columns">
+                                {profile === "publishing" &&
+                                    input(
+                                        "Title URL",
+                                        shownEmbed.url ?? "",
+                                        2048,
+                                        (url) => {
+                                            if (url) patchEmbed({ url })
+                                            else remove("url")
+                                        },
+                                        false,
+                                        embedDisabled,
                                     )}
-                                    {key === "footer" && (
-                                        <>
-                                            {input("Footer text", embed.footer?.text ?? "", 2048, (text) =>
-                                                patchEmbed({ footer: { ...embed.footer!, text } }),
-                                            )}
-                                            {input("Footer icon URL", embed.footer?.iconUrl ?? "", 2048, (iconUrl) => {
-                                                const footer = { ...embed.footer! }
-                                                if (iconUrl) footer.iconUrl = iconUrl
-                                                else delete footer.iconUrl
-                                                patchEmbed({ footer })
-                                            })}
-                                        </>
-                                    )}
-                                    {(key === "thumbnail" || key === "image") && (
-                                        <>
-                                            {input(`${title} URL`, embed[key]?.url ?? "", 2048, (url) =>
-                                                patchEmbed({ [key]: { ...embed[key]!, url } }),
-                                            )}
-                                            {input(
-                                                `${title} description`,
-                                                embed[key]?.description ?? "",
-                                                4096,
-                                                (description) => {
-                                                    const media = { ...embed[key]! }
-                                                    if (description) media.description = description
-                                                    else delete media.description
-                                                    patchEmbed({ [key]: media })
-                                                },
-                                            )}
-                                        </>
-                                    )}
-                                </fieldset>
-                            )
-                        })}
-                    {profile === "publishing" &&
-                        (embed.fields ?? []).map((field, index) => (
-                            <fieldset className="builder-part" key={index}>
-                                <legend>Field {index + 1}</legend>
-                                {input(`Field ${index + 1} name`, field.name, 256, (name) =>
-                                    patchEmbed({
-                                        fields: embed.fields!.map((row, i) => (i === index ? { ...row, name } : row)),
-                                    }),
-                                )}
-                                {input(
-                                    `Field ${index + 1} value`,
-                                    field.value,
-                                    1024,
-                                    (value) =>
-                                        patchEmbed({
-                                            fields: embed.fields!.map((row, i) =>
-                                                i === index ? { ...row, value } : row,
-                                            ),
-                                        }),
-                                    true,
-                                )}
                                 <label>
+                                    Accent color
                                     <input
-                                        type="checkbox"
-                                        disabled={disabled}
-                                        checked={field.inline ?? false}
+                                        type="color"
+                                        value={`#${(shownEmbed.color ?? 0).toString(16).padStart(6, "0")}`}
+                                        disabled={embedDisabled}
                                         onChange={(event) =>
-                                            patchEmbed({
-                                                fields: embed.fields!.map((row, i) =>
-                                                    i === index ? { ...row, inline: event.target.checked } : row,
-                                                ),
-                                            })
+                                            patchEmbed({ color: parseInt(event.target.value.slice(1), 16) })
                                         }
                                     />
-                                    Inline field {index + 1}
                                 </label>
-                                <button
-                                    type="button"
-                                    className="secondary"
-                                    disabled={disabled}
-                                    onClick={() => patchEmbed({ fields: embed.fields!.filter((_, i) => i !== index) })}
-                                >
-                                    Remove field {index + 1}
-                                </button>
-                            </fieldset>
-                        ))}
-                    {profile === "publishing" && (
+                            </div>
+                            {profile === "publishing" &&
+                                input(
+                                    "Timestamp (ISO, optional)",
+                                    shownEmbed.timestamp ?? "",
+                                    128,
+                                    (timestamp) => {
+                                        if (timestamp) patchEmbed({ timestamp })
+                                        else remove("timestamp")
+                                    },
+                                    false,
+                                    embedDisabled,
+                                )}
+                            {profile === "publishing" && (
+                                <>
+                                    <OptionalDisclosure
+                                        value={shownEmbed.author}
+                                        render={(author, partClosing) => {
+                                            const partDisabled = embedDisabled || partClosing
+                                            return (
+                                                <fieldset className="builder-part">
+                                                    <legend>Author</legend>
+                                                    <button
+                                                        className="secondary remove-part"
+                                                        type="button"
+                                                        disabled={partDisabled}
+                                                        onClick={() => remove("author")}
+                                                    >
+                                                        Remove author
+                                                    </button>
+                                                    {input(
+                                                        "Author name",
+                                                        author.name ?? "",
+                                                        256,
+                                                        (name) => patchEmbed({ author: { ...author, name } }),
+                                                        false,
+                                                        partDisabled,
+                                                    )}
+                                                    {input(
+                                                        "Author URL",
+                                                        author.url ?? "",
+                                                        2048,
+                                                        (url) => {
+                                                            const next = { ...author }
+                                                            if (url) next.url = url
+                                                            else delete next.url
+                                                            patchEmbed({ author: next })
+                                                        },
+                                                        false,
+                                                        partDisabled,
+                                                    )}
+                                                    {input(
+                                                        "Author icon URL",
+                                                        author.iconUrl ?? "",
+                                                        2048,
+                                                        (iconUrl) => {
+                                                            const next = { ...author }
+                                                            if (iconUrl) next.iconUrl = iconUrl
+                                                            else delete next.iconUrl
+                                                            patchEmbed({ author: next })
+                                                        },
+                                                        false,
+                                                        partDisabled,
+                                                    )}
+                                                </fieldset>
+                                            )
+                                        }}
+                                    />
+                                    <OptionalDisclosure
+                                        value={shownEmbed.footer}
+                                        render={(footer, partClosing) => {
+                                            const partDisabled = embedDisabled || partClosing
+                                            return (
+                                                <fieldset className="builder-part">
+                                                    <legend>Footer</legend>
+                                                    <button
+                                                        className="secondary remove-part"
+                                                        type="button"
+                                                        disabled={partDisabled}
+                                                        onClick={() => remove("footer")}
+                                                    >
+                                                        Remove footer
+                                                    </button>
+                                                    {input(
+                                                        "Footer text",
+                                                        footer.text ?? "",
+                                                        2048,
+                                                        (text) => patchEmbed({ footer: { ...footer, text } }),
+                                                        false,
+                                                        partDisabled,
+                                                    )}
+                                                    {input(
+                                                        "Footer icon URL",
+                                                        footer.iconUrl ?? "",
+                                                        2048,
+                                                        (iconUrl) => {
+                                                            const next = { ...footer }
+                                                            if (iconUrl) next.iconUrl = iconUrl
+                                                            else delete next.iconUrl
+                                                            patchEmbed({ footer: next })
+                                                        },
+                                                        false,
+                                                        partDisabled,
+                                                    )}
+                                                </fieldset>
+                                            )
+                                        }}
+                                    />
+                                    {(["thumbnail", "image"] as const).map((key) => {
+                                        const title = key === "thumbnail" ? "Thumbnail" : "Image"
+                                        return (
+                                            <OptionalDisclosure
+                                                key={key}
+                                                value={shownEmbed[key]}
+                                                render={(media, partClosing) => {
+                                                    const partDisabled = embedDisabled || partClosing
+                                                    return (
+                                                        <fieldset className="builder-part">
+                                                            <legend>{title}</legend>
+                                                            <button
+                                                                className="secondary remove-part"
+                                                                type="button"
+                                                                disabled={partDisabled}
+                                                                onClick={() => remove(key)}
+                                                            >
+                                                                Remove {title.toLowerCase()}
+                                                            </button>
+                                                            {input(
+                                                                `${title} URL`,
+                                                                media.url ?? "",
+                                                                2048,
+                                                                (url) => patchEmbed({ [key]: { ...media, url } }),
+                                                                false,
+                                                                partDisabled,
+                                                            )}
+                                                            {input(
+                                                                `${title} description`,
+                                                                media.description ?? "",
+                                                                4096,
+                                                                (description) => {
+                                                                    const next = { ...media }
+                                                                    if (description) next.description = description
+                                                                    else delete next.description
+                                                                    patchEmbed({ [key]: next })
+                                                                },
+                                                                false,
+                                                                partDisabled,
+                                                            )}
+                                                        </fieldset>
+                                                    )
+                                                }}
+                                            />
+                                        )
+                                    })}
+                                    <OptionalDisclosure
+                                        value={shownEmbed.fields?.length ? shownEmbed.fields : undefined}
+                                        render={(fields, partClosing) => {
+                                            const partDisabled = embedDisabled || partClosing
+                                            return (
+                                                <>
+                                                    {fields.map((field, index) => (
+                                                        <fieldset className="builder-part" key={index}>
+                                                            <legend>Field {index + 1}</legend>
+                                                            {input(
+                                                                `Field ${index + 1} name`,
+                                                                field.name,
+                                                                256,
+                                                                (name) =>
+                                                                    patchEmbed({
+                                                                        fields: fields.map((row, i) =>
+                                                                            i === index ? { ...row, name } : row,
+                                                                        ),
+                                                                    }),
+                                                                false,
+                                                                partDisabled,
+                                                            )}
+                                                            {input(
+                                                                `Field ${index + 1} value`,
+                                                                field.value,
+                                                                1024,
+                                                                (fieldValue) =>
+                                                                    patchEmbed({
+                                                                        fields: fields.map((row, i) =>
+                                                                            i === index
+                                                                                ? { ...row, value: fieldValue }
+                                                                                : row,
+                                                                        ),
+                                                                    }),
+                                                                true,
+                                                                partDisabled,
+                                                            )}
+                                                            <label>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    disabled={partDisabled}
+                                                                    checked={field.inline ?? false}
+                                                                    onChange={(event) =>
+                                                                        patchEmbed({
+                                                                            fields: fields.map((row, i) =>
+                                                                                i === index
+                                                                                    ? {
+                                                                                          ...row,
+                                                                                          inline: event.target.checked,
+                                                                                      }
+                                                                                    : row,
+                                                                            ),
+                                                                        })
+                                                                    }
+                                                                />
+                                                                Inline field {index + 1}
+                                                            </label>
+                                                            <button
+                                                                type="button"
+                                                                className="secondary"
+                                                                disabled={partDisabled}
+                                                                onClick={() =>
+                                                                    patchEmbed({
+                                                                        fields: fields.filter((_, i) => i !== index),
+                                                                    })
+                                                                }
+                                                            >
+                                                                Remove field {index + 1}
+                                                            </button>
+                                                        </fieldset>
+                                                    ))}
+                                                </>
+                                            )
+                                        }}
+                                    />
+                                    <div className="actions">
+                                        {(["author", "footer", "thumbnail", "image"] as const)
+                                            .filter((key) => !shownEmbed[key])
+                                            .map((key) => (
+                                                <button
+                                                    key={key}
+                                                    type="button"
+                                                    className="secondary"
+                                                    disabled={embedDisabled}
+                                                    onClick={() => patchEmbed({ [key]: defaults[key] })}
+                                                >
+                                                    Add {key}
+                                                </button>
+                                            ))}
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            disabled={embedDisabled || (shownEmbed.fields?.length ?? 0) >= 25}
+                                            onClick={() =>
+                                                patchEmbed({
+                                                    fields: [
+                                                        ...(shownEmbed.fields ?? []),
+                                                        { name: "", value: "", inline: false },
+                                                    ],
+                                                })
+                                            }
+                                        >
+                                            Add field
+                                        </button>
+                                    </div>
+                                </>
+                            )}
+                        </fieldset>
+                    )
+                }}
+            />
+            <DisclosureCollapse open={jsonOpen}>
+                {() => (
+                    <div className="json-editor">
+                        <label htmlFor={`${id}-json`}>Message JSON</label>
+                        <textarea
+                            id={`${id}-json`}
+                            rows={8}
+                            value={json}
+                            disabled={disabled}
+                            onChange={(event) => setJson(event.target.value)}
+                            placeholder={
+                                profile === "response"
+                                    ? '{"content":"Hello"}'
+                                    : '{"content":"Hello","embed":{"title":"Welcome"}}'
+                            }
+                        />
                         <div className="actions">
-                            {(["author", "footer", "thumbnail", "image"] as const)
-                                .filter((key) => !embed[key])
-                                .map((key) => (
-                                    <button
-                                        key={key}
-                                        type="button"
-                                        className="secondary"
-                                        disabled={disabled}
-                                        onClick={() => patchEmbed({ [key]: defaults[key] })}
-                                    >
-                                        Add {key}
-                                    </button>
-                                ))}
                             <button
                                 type="button"
                                 className="secondary"
-                                disabled={disabled || (embed.fields?.length ?? 0) >= 25}
-                                onClick={() =>
-                                    patchEmbed({
-                                        fields: [...(embed.fields ?? []), { name: "", value: "", inline: false }],
-                                    })
-                                }
+                                disabled={disabled}
+                                onClick={() => {
+                                    try {
+                                        const next = importMessage(json)
+                                        change(profile === "response" ? validateResponseMessage(next, false) : next)
+                                        setError("")
+                                    } catch (error) {
+                                        setError(
+                                            error instanceof FormInputError ? error.message : "Unable to import JSON",
+                                        )
+                                    }
+                                }}
                             >
-                                Add field
+                                Import JSON
+                            </button>
+                            <button
+                                type="button"
+                                className="secondary"
+                                disabled={disabled}
+                                onClick={() => setJson(JSON.stringify(message, null, 2))}
+                            >
+                                Export JSON
                             </button>
                         </div>
-                    )}
-                </fieldset>
-            )}
-            {jsonOpen && (
-                <div className="json-editor">
-                    <label htmlFor={`${id}-json`}>Message JSON</label>
-                    <textarea
-                        id={`${id}-json`}
-                        rows={8}
-                        value={json}
-                        disabled={disabled}
-                        onChange={(event) => setJson(event.target.value)}
-                        placeholder={
-                            profile === "response"
-                                ? '{"content":"Hello"}'
-                                : '{"content":"Hello","embed":{"title":"Welcome"}}'
-                        }
-                    />
-                    <div className="actions">
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={disabled}
-                            onClick={() => {
-                                try {
-                                    const next = importMessage(json)
-                                    change(profile === "response" ? validateResponseMessage(next, false) : next)
-                                    setError("")
-                                } catch (error) {
-                                    setError(error instanceof FormInputError ? error.message : "Unable to import JSON")
-                                }
-                            }}
-                        >
-                            Import JSON
-                        </button>
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={disabled}
-                            onClick={() => setJson(JSON.stringify(message, null, 2))}
-                        >
-                            Export JSON
-                        </button>
                     </div>
-                </div>
-            )}
+                )}
+            </DisclosureCollapse>
             {error && (
                 <p className="notice error" role="alert">
                     {error}

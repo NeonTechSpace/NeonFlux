@@ -36,7 +36,7 @@ export const lockMask = (row: { ownedPermissions?: string }) => BigInt(row.owned
 export const ownedPostingBits = (all: bigint, botPostingPermissions: string | undefined) =>
     SEND_MESSAGES | (all & BigInt(botPostingPermissions ?? "0"))
 export const defaultSettings = (): ModerationSettings => ({
-    manualModerationEnabled: true,
+    manualModerationEnabled: false,
     staffRoleIds: { moderation: [], cases: [], automod: [], security: [], appeals: [] },
     logChannelId: null,
     automodEnabled: false,
@@ -51,7 +51,7 @@ export const defaultSettings = (): ModerationSettings => ({
     honeypotEnabled: false,
     honeypotChannelIds: [],
     watchlistEnabled: false,
-    appealsEnabled: true,
+    appealsEnabled: false,
     defcon: 3,
 })
 // Some features read the actor together with other member facts, which they check themselves

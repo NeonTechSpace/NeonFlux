@@ -353,6 +353,7 @@ export default defineSchema({
         accessToken: v.optional(v.string()),
         userId: v.string(),
         userName: v.string(),
+        userAvatar: v.optional(v.union(v.string(), v.null())),
         servers: v.array(v.object({ id: v.string(), name: v.string() })),
         memberServers: v.array(v.object({ id: v.string(), name: v.string() })),
         expiresAt: v.number(),

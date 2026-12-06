@@ -123,15 +123,22 @@ function fixture() {
     }
     const reserve = (fields: Partial<BoardCard> = {}) =>
         work({ type: "reserve", name: "stars", messageId: MESSAGE, context: context(), card: card(fields) })
+    const enable = () =>
+        t.run(async (ctx) => {
+            const row = await ctx.db.query("boardSettings").first()
+            if (row) await ctx.db.patch(row._id, { enabled: true })
+            else await ctx.db.insert("boardSettings", { serverId: "10", enabled: true })
+        })
     /** A board with one post standing on Fluxer */
     const posted = async () => {
+        await enable()
         await manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
         await observe()
         const { grant } = await reserve()
         await settle(grant, "sent", "8001")
         return grant
     }
-    return { t, call, manage, work, context, observe, entries, settle, reserve, posted }
+    return { t, call, manage, work, context, observe, entries, settle, reserve, enable, posted }
 }
 const defcon = (t: ReturnType<typeof convexBackend>, level: 1 | 2 | 3) =>
     t.run(async (ctx) => {
@@ -158,7 +165,7 @@ test("Boards start with their defaults, change from chat, and every change reach
         posted: 0,
         createdAt: clock,
     })
-    assert.equal(added.enabled, true)
+    assert.equal(added.enabled, false)
     await f.manage({ type: "add", name: "stars", emoji: "🤡", channelId: "51", threshold: 2 }, 409)
     const changed = await f.manage({ type: "set", name: "stars", threshold: 5, selfReactions: true, bots: true })
     assert.deepEqual(
@@ -170,7 +177,7 @@ test("Boards start with their defaults, change from chat, and every change reach
     const back = await f.manage({ type: "ignore", name: "stars", channelId: "61", ignored: false })
     assert.deepEqual(back.boards[0].ignoredChannelIds, [])
     await f.manage({ type: "set", name: "other", threshold: 2 }, 404)
-    assert.equal((await f.manage({ type: "module", enabled: false })).enabled, false)
+    assert.equal((await f.manage({ type: "module", enabled: true })).enabled, true)
     const audit = await f.t.run((ctx) => ctx.db.query("auditLogEntries").collect())
     assert.equal(audit.filter((row) => row.feature === "boards").length, 5)
 })
@@ -184,6 +191,7 @@ test("A server has at most five boards", async () => {
 
 test("A count below the threshold, a board's channel, an ignored channel and a ticket store nothing", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.manage({ type: "ignore", name: "stars", channelId: "61", ignored: true })
     await f.t.run((ctx) => insertDocument(ctx, "tickets", "10", { channelId: "62" }))
@@ -206,6 +214,7 @@ test("A count below the threshold, a board's channel, an ignored channel and a t
 
 test("A queued post is reserved once with its card, and the record never holds the message's text", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const list = await f.work({ type: "list" })
@@ -231,6 +240,7 @@ test("A queued post is reserved once with its card, and the record never holds t
 
 test("Text a content rule catches is left out with a note, and the rest of the card still posts", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.t.run(async (ctx) => {
         await ctx.db.insert("moderationSettings", {
@@ -279,8 +289,9 @@ test("Text a content rule catches is left out with a note, and the rest of the c
     assert.match(exempt.grant.content.embed.description, /forbiddenword/)
 })
 
-test("DEFCON below 3, publishing off and the module off hold new posts, which go out afterwards", async () => {
+test("DEFCON below 3 and the module off hold new posts, while publishing off does not", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const hold = await defcon(f.t, 2)
@@ -291,16 +302,12 @@ test("DEFCON below 3, publishing off and the module off hold new posts, which go
     assert.deepEqual((await f.work({ type: "list" })).deliveries, [])
     await f.manage({ type: "module", enabled: true })
     await f.t.run((ctx) => insertDocument(ctx, "publishingSettings", "10", { enabled: false }))
-    assert.deepEqual((await f.work({ type: "list" })).deliveries, [])
-    await f.t.run(async (ctx) => {
-        const row = (await ctx.db.query("publishingSettings").first())!
-        await ctx.db.patch(row._id, { enabled: true })
-    })
     assert.equal((await f.work({ type: "list" })).deliveries.length, 1)
 })
 
 test("A claim made while the board stopped closes without a send, and the post waits for another try", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const { grant } = await f.reserve()
@@ -326,6 +333,7 @@ test("A claim made while the board stopped closes without a send, and the post w
 
 test("An unknown outcome is never posted again, shows in recovery and blocks further count changes", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const { grant } = await f.reserve()
@@ -377,6 +385,7 @@ test("A failed count update stays out of the recovery inbox, while a failed post
     assert.match(await inbox(), /A board post/)
 
     const other = fixture()
+    await other.enable()
     await other.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await other.observe()
     const { grant } = await other.reserve()
@@ -493,6 +502,7 @@ const resolve = (f: ReturnType<typeof fixture>, grant: Record<string, unknown>, 
 
 test("A source deleted during an unknown send keeps its removal, which runs once staff settle the post as sent", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const { grant } = await f.reserve()
@@ -519,6 +529,7 @@ test("A source deleted during an unknown send keeps its removal, which runs once
 
 test("A source deleted during an unknown send ends with the record when staff settle the post as never sent", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const { grant } = await f.reserve()
@@ -532,6 +543,7 @@ test("A source deleted during an unknown send ends with the record when staff se
 
 test("A post read back after an unknown outcome stands as sent, keeps its record past retention and never posts twice", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const { grant } = await f.reserve()
@@ -567,6 +579,7 @@ test("A post read back after an unknown outcome stands as sent, keeps its record
 
 test("Reading a post back twice counts it once, so a board's records are not evicted early", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const { grant } = await f.reserve()
@@ -660,6 +673,7 @@ test("A removal asked for during an unknown count edit runs once the edit is rea
 
 test("A deleted source without a post just ends, and a post still being sent is left to its outcome", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     await f.work({ type: "source-gone", messageIds: [MESSAGE] })
@@ -709,6 +723,7 @@ test("Member data shows a member's board posts, and delete queues their removal 
 
 test("Member data keeps a post whose outcome is unknown until staff settle it", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
     await f.observe()
     const { grant } = await f.reserve()

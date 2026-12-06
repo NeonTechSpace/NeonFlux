@@ -25,6 +25,7 @@ import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { MessageBuilder } from "./message-builder"
 import { validateMessage } from "./message-content"
+import { DisclosureCollapse } from "./neonflux-art"
 import { publicationChannels, selectableRoles } from "./catalog-options"
 
 type RoleSection = "reaction" | "autorole" | "verification"
@@ -64,9 +65,11 @@ export function RolesSection(props: SectionProps & { section: RoleSection }) {
                     catalogError={props.catalogError}
                 />
             ) : (
-                <section className="panel">
-                    <p role="status">Loading role settings…</p>
-                </section>
+                !error && (
+                    <section className="panel">
+                        <p role="status">Loading role settings…</p>
+                    </section>
+                )
             )}
         </>
     )
@@ -440,7 +443,7 @@ export function RoleSettings(props: Props) {
                                     />
                                     Advanced visual challenge
                                 </label>
-                                <p className="muted">
+                                <p className="field-help">
                                     Advanced mode sends a private timed challenge link when a member reacts. Members who
                                     cannot use it can ask server staff for help
                                 </p>
@@ -469,6 +472,7 @@ export function RoleSettings(props: Props) {
                         <label>
                             <input
                                 type="checkbox"
+                                className="confirm-check"
                                 checked={Boolean(draft.confirm)}
                                 disabled={disabled}
                                 onChange={(event) => edit("confirm", event.target.checked)}
@@ -605,6 +609,7 @@ export function RoleSettings(props: Props) {
                                                     <label>
                                                         <input
                                                             type="checkbox"
+                                                            className="confirm-check"
                                                             checked={Boolean(draft.confirm)}
                                                             disabled={disabled}
                                                             onChange={(event) => edit("confirm", event.target.checked)}
@@ -638,6 +643,7 @@ export function RoleSettings(props: Props) {
                                                     <label>
                                                         <input
                                                             type="checkbox"
+                                                            className="confirm-check"
                                                             checked={Boolean(draft.confirm)}
                                                             disabled={disabled}
                                                             onChange={(event) => edit("confirm", event.target.checked)}
@@ -696,7 +702,7 @@ export function RoleSettings(props: Props) {
                     )}
                 </>
             )}
-            <section className="panel">
+            <section className="panel recent-changes-panel">
                 <h2>Recent requests</h2>
                 {pending && (
                     <p role="status">
@@ -727,7 +733,7 @@ export function RoleSettings(props: Props) {
                             ))}
                     </ul>
                 )}
-                <p className="muted">
+                <p className="field-help">
                     The bot must be online. Changes expire after 2 minutes. Fluxer permissions or role hierarchy can
                     block a change
                 </p>
@@ -973,13 +979,13 @@ function PanelFields({
                     {Boolean(values.exclusive) && !posted.exclusive && (
                         <p className="field-help">Switching to one choice needs a new panel message</p>
                     )}
-                    {values.message === "edit" && (
+                    <DisclosureCollapse open={values.message === "edit"}>
                         <MessageBuilder
                             value={String(values.content)}
                             disabled={disabled}
                             onChange={(content) => edit("content", content)}
                         />
-                    )}
+                    </DisclosureCollapse>
                 </>
             ) : (
                 <label>
@@ -992,29 +998,27 @@ function PanelFields({
                     {existing ? "Publish a new panel message" : "Publish this panel"}
                 </label>
             )}
-            {(posted ? values.message === "new" : values.publish) && (
-                <>
-                    <SearchPicker
-                        catalog
-                        label="Publication channel"
-                        options={publicationChannels(catalog)}
-                        loading={catalogLoading}
-                        allowManual={catalogError}
-                        disabled={disabled}
-                        value={values.channelId ? [String(values.channelId)] : []}
-                        onChange={(ids) => edit("channelId", ids[0] ?? "")}
-                    />
-                    <MessageBuilder
-                        value={String(values.content)}
-                        disabled={disabled}
-                        onChange={(content) => edit("content", content)}
-                    />
-                    <p className="muted">
-                        Choose a channel where the bot can send messages and manage panel reactions
-                        {existing ? ". The earlier message stays and no longer gives roles" : ""}
-                    </p>
-                </>
-            )}
+            <DisclosureCollapse open={Boolean(posted ? values.message === "new" : values.publish)}>
+                <SearchPicker
+                    catalog
+                    label="Publication channel"
+                    options={publicationChannels(catalog)}
+                    loading={catalogLoading}
+                    allowManual={catalogError}
+                    disabled={disabled}
+                    value={values.channelId ? [String(values.channelId)] : []}
+                    onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                />
+                <MessageBuilder
+                    value={String(values.content)}
+                    disabled={disabled}
+                    onChange={(content) => edit("content", content)}
+                />
+                <p className="muted">
+                    Choose a channel where the bot can send messages and manage panel reactions
+                    {existing ? ". The earlier message stays and no longer gives roles" : ""}
+                </p>
+            </DisclosureCollapse>
         </>
     )
 }

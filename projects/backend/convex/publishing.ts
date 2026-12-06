@@ -58,7 +58,6 @@ import { syncTwitchPublishing, twitchPublishingFence } from "./twitchStore.ts"
 import { syncFeedPublishing, feedPublishingFence } from "./feedStore.ts"
 import { syncGiveawayPublishing, giveawayPublishingFence } from "./giveawaysStore.ts"
 import { syncBoardPublishing, boardPublishingFence } from "./boardsStore.ts"
-import { ringWork } from "./workSignal.ts"
 
 // Retained posts and attempts protect exact native IDs even for disabled consumers
 export async function publishingProtectsMessage(
@@ -102,7 +101,7 @@ async function settings(ctx: Read, serverId: string) {
 async function state(ctx: MutationCtx, serverId: string) {
     const existing = await settings(ctx, serverId)
     if (existing) return existing
-    const id = await ctx.db.insert("publishingSettings", { serverId, enabled: true, nextPostNo: 1 })
+    const id = await ctx.db.insert("publishingSettings", { serverId, enabled: false, nextPostNo: 1 })
     return (await ctx.db.get(id))!
 }
 async function reserveSource(ctx: MutationCtx, serverId: string, sourceId: string, now: number) {
@@ -236,7 +235,7 @@ export async function reservePublishing(
         current = await state(ctx, input.serverId),
         existing = input.existing
     if (existing && existing.serverId !== input.serverId) fail(409, "Publishing server changed")
-    if (!current.enabled) fail(403, "Publishing disabled")
+    if (input.provenance.type === "draft" && !current.enabled) fail(403, "Publishing disabled")
     if (existing) {
         const prior = existing.attemptId ? await ctx.db.get(existing.attemptId) : null
         const retryUnclaimedCard =
@@ -575,7 +574,7 @@ export const query = serviceQuery({
         )
         if (op.type === "settings") {
             const row = await settings(ctx, serverId)
-            return { type: "settings", settings: { enabled: row?.enabled ?? true } }
+            return { type: "settings", settings: { enabled: row?.enabled ?? false } }
         }
         if (op.type === "draft-show")
             return { type: "draft", draft: publicDraft(await draft(ctx, serverId, op.kind, op.name)) }
@@ -1122,8 +1121,6 @@ export async function applyPublishingConfiguration(
             ...(enabled !== undefined ? { enabled } : {}),
             ...(enabled === true && !current.enabled ? { activatedAt: now } : {}),
         })
-        // Event reminders that came due while publishing was off are listed again only from now on, so the bot hears of them at once
-        if (enabled === true && !current.enabled) await ringWork(ctx)
         const next = (await ctx.db.get(current._id))!
         return { duplicate: false, type: "settings", settings: { enabled: next.enabled } }
     }

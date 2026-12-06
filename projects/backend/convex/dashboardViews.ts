@@ -14,7 +14,7 @@ import { defaultRolesSettings } from "./rolesDomain.ts"
 import { publicDashboardRoleJob } from "./dashboardRoles.ts"
 import { publicDashboardMessageJob } from "./dashboardMessages.ts"
 import { readScopeFieldRevisions } from "./configurationScopeRevisions.ts"
-import { readSetupSections } from "./setupCheck.ts"
+import { readServerConfigured, readSetupSections } from "./setupCheck.ts"
 
 // One query per dashboard view, so the website subscribes only to what the open section shows
 // Template choices come in pages of names. A page also stops once it has read TEMPLATE_PAGE_BYTES, since every row carries
@@ -132,6 +132,8 @@ export const overview = query({
     args: viewArgs,
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardOverview> => {
         await dashboardSession(ctx, sessionToken, serverId)
-        return { serverId, sections: await readSetupSections(ctx, serverId) }
+        const sections = await readSetupSections(ctx, serverId)
+        const configured = await readServerConfigured(ctx, serverId, sections)
+        return { serverId, sections, configured }
     },
 })

@@ -80,7 +80,11 @@ export function reloadServerRuntime(
                 moderationRechecks.get(serverId)?.()
                 responsesRechecks.get(serverId)?.()
                 forgetEventCards(client, serverId)
-            }).pipe(Effect.andThen(levelingRechecks.get(serverId)?.() ?? Effect.void))
+            }).pipe(
+                Effect.andThen(levelingRechecks.get(serverId)?.() ?? Effect.void),
+                Effect.andThen(analyticsRuntimes.get(serverId)?.reload() ?? Effect.void),
+                Effect.andThen(helpDeskRuntimes.get(serverId)?.reload() ?? Effect.void),
+            )
         // The newcomer checklist is kept in memory too, so it is read again
         case "onboarding":
             return (onboardingRuntimes.get(serverId)?.reload() ?? Effect.void).pipe(Effect.catch(() => Effect.void))

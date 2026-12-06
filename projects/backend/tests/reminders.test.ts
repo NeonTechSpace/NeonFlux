@@ -74,7 +74,16 @@ function fixture() {
     const rows = () => t.run((ctx) => ctx.db.query("reminders").collect())
     const stored = () => t.run(async (ctx) => (await ctx.db.query("reminderSettings").first())?.stored)
     const dispatch = () => t.run((ctx) => dueWork(ctx as never, now, null))
-    return { t, post, manage, create, list, work, claim, outcome, rows, stored, dispatch }
+    const enable = () =>
+        t.run((ctx) =>
+            ctx.db.insert("reminderSettings", {
+                serverId: "10",
+                enabled: true,
+                memberLimit: REMINDER_MEMBER_LIMITS[1],
+                stored: 0,
+            }),
+        )
+    return { t, post, manage, create, list, work, claim, outcome, rows, stored, dispatch, enable }
 }
 // Writes the setting directly, since the chat form also needs a fresh read of staff roles that these tests have no part in
 const setModeration = (f: ReturnType<typeof fixture>, patch: Record<string, unknown>) =>
@@ -92,6 +101,7 @@ const setModeration = (f: ReturnType<typeof fixture>, patch: Record<string, unkn
 
 test("A member sets, lists and cancels reminders, with numbers of their own and the text stored as typed", async () => {
     const f = fixture()
+    await f.enable()
     const typed = '  keep   "this" exactly\nas typed <@&5> @everyone'.trim()
     const first = await f.create("21", 7200, typed)
     assert.equal(first.type, "created")
@@ -123,6 +133,7 @@ test("A member sets, lists and cancels reminders, with numbers of their own and 
 
 test("Requests outside the bounds are refused", async () => {
     const f = fixture()
+    await f.enable()
     for (const seconds of [59, 31536001])
         await f.manage({ type: "create", seconds, text: "x", channelId: "50" }, member("21"), 400)
     await f.manage({ type: "create", seconds: 60, text: "x".repeat(501), channelId: "50" }, member("21"), 400)
@@ -133,6 +144,8 @@ test("Requests outside the bounds are refused", async () => {
 
 test("Settings need a manager and are audited, a member keeps up to the limit, and a server holds a bounded number", async () => {
     const f = fixture()
+    assert.deepEqual(await f.create(), { type: "refused", reason: "off" })
+    await f.enable()
     await f.manage({ type: "settings", patch: { enabled: false } }, member("21"), 403)
     for (const patch of [{}, { memberLimit: 0 }, { memberLimit: 26 }])
         await f.manage({ type: "settings", patch }, manager, 400)
@@ -167,6 +180,7 @@ test("Settings need a manager and are audited, a member keeps up to the limit, a
 
 test("A reminder is claimed before it is sent and never handed out twice", async () => {
     const f = fixture()
+    await f.enable()
     await f.create()
     assert.deepEqual((await f.claim()).reminders, [])
     now += 3600000
@@ -184,6 +198,7 @@ test("A reminder is claimed before it is sent and never handed out twice", async
 
 test("An unknown outcome stays uncertain, is listed, is never repeated and expires after 30 days", async () => {
     const f = fixture()
+    await f.enable()
     await f.create()
     now += 3600000
     await f.claim()
@@ -200,6 +215,7 @@ test("An unknown outcome stays uncertain, is listed, is never repeated and expir
 
 test("A claim that never reported turns uncertain instead of being sent again", async () => {
     const f = fixture()
+    await f.enable()
     await f.create()
     now += 3600000
     await f.claim()
@@ -213,6 +229,7 @@ test("A claim that never reported turns uncertain instead of being sent again", 
 
 test("A failed read of the member sends nothing, so that reminder is tried again", async () => {
     const f = fixture()
+    await f.enable()
     await f.create()
     now += 3600000
     await f.claim()
@@ -225,6 +242,7 @@ test("A failed read of the member sends nothing, so that reminder is tried again
 
 test("A member who left is skipped and a reminder that cannot be delivered stays listed", async () => {
     const f = fixture()
+    await f.enable()
     await f.create()
     await f.create("22")
     now += 3600000
@@ -237,6 +255,7 @@ test("A member who left is skipped and a reminder that cannot be delivered stays
 
 test("DEFCON below 3 and the module switch hold delivery, and delivery resumes after", async () => {
     const f = fixture()
+    await f.enable()
     await f.create()
     now += 3600000
     assert.deepEqual((await f.dispatch()).kinds.reminders, ["10"])
@@ -257,6 +276,7 @@ test("DEFCON below 3 and the module switch hold delivery, and delivery resumes a
 
 test("An idle server costs nothing: A reminder due later is only a next due time", async () => {
     const f = fixture()
+    await f.enable()
     await f.create()
     const work = await f.dispatch()
     assert.deepEqual(work.kinds.reminders, [])
@@ -265,6 +285,7 @@ test("An idle server costs nothing: A reminder due later is only a next due time
 
 test("The text is checked against the content rules for the member, in the reminder's channel", async () => {
     const f = fixture()
+    await f.enable()
     await f.create("21", 60, "visit evil.example.test now")
     now += MINUTE
     await f.claim()
@@ -299,6 +320,7 @@ test("The text is checked against the content rules for the member, in the remin
 
 test("Member data rights show, export and delete a member's reminders, and each server stays apart", async () => {
     const f = fixture()
+    await f.enable()
     await f.create("70", 3600, "private words")
     await f.t.run(async (ctx) => {
         await ctx.db.insert("reminders", {

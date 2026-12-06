@@ -145,7 +145,19 @@ function fixture() {
             dms: announce.winnerIds.map((userId: string) => ({ userId, outcome: "sent" })),
         })
     }
-    return { t, post, manage, work, show, list, dispatch, setModeration, reserve, settle, running, drawn }
+    const enable = () =>
+        t.run(async (ctx) => {
+            const row = await ctx.db.query("giveawaySettings").first()
+            if (row) await ctx.db.patch(row._id, { enabled: true })
+            else
+                await ctx.db.insert("giveawaySettings", {
+                    serverId: "10",
+                    enabled: true,
+                    requiredRoleId: null,
+                    nextGiveawayNo: 1,
+                })
+        })
+    return { t, post, manage, work, show, list, dispatch, setModeration, reserve, settle, enable, running, drawn }
 }
 
 test("Settings and every action need a manager, and each change reaches the audit log", async () => {
@@ -153,7 +165,7 @@ test("Settings and every action need a manager, and each change reaches the audi
     const member = { ...manager, userId: "21", isOwner: false, nativePermissionAuthorized: false }
     await f.manage(startOp(), member, 403)
     await f.manage({ type: "settings", patch: { enabled: false } }, member, 403)
-    assert.deepEqual(await f.manage({ type: "settings", patch: { requiredRoleId: "77" } }), {
+    assert.deepEqual(await f.manage({ type: "settings", patch: { enabled: true, requiredRoleId: "77" } }), {
         type: "settings",
         settings: { enabled: true, requiredRoleId: "77" },
     })
@@ -177,6 +189,7 @@ test("Settings and every action need a manager, and each change reaches the audi
 
 test("The audit log keeps winners and hosts out, also when a new giveaway moves an old one off the dashboard's list", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     await f.drawn(no, ["7100000", "7200000"])
     await f.manage({ type: "reroll", giveawayNo: no, count: 1 })
@@ -199,8 +212,9 @@ test("The audit log keeps winners and hosts out, also when a new giveaway moves 
     assert.equal(JSON.stringify(changes.at(-1)).includes("hostId"), false)
 })
 
-test("A start is refused with its cause while its card could not go out", async () => {
+test("A start is refused while DEFCON holds it, and still works while publishing is off", async () => {
     const f = fixture()
+    await f.enable()
     await f.setModeration({ defcon: 2 })
     const held = await f.manage(startOp(), manager, 409)
     assert.match(held.reason ?? held.error, /DEFCON is below 3/)
@@ -208,13 +222,18 @@ test("A start is refused with its cause while its card could not go out", async 
     await f.t.run(async (ctx) => {
         await ctx.db.insert("publishingSettings", { serverId: "10", enabled: false, nextPostNo: 1 })
     })
-    const off = await f.manage(startOp(), manager, 409)
-    assert.match(off.reason ?? off.error, /Publishing is off here/)
-    assert.equal(await f.show(), undefined)
+    assert.equal((await f.manage(startOp())).type, "giveaway")
 })
 
 test("Bounds hold: Length, winners, prize, running limit and the module switch", async () => {
     const f = fixture()
+    const freshOff = await f.manage(startOp(), manager, 409)
+    assert.equal(freshOff.code, "REFUSED")
+    assert.equal(
+        freshOff.reason ?? freshOff.error,
+        "Giveaways are off here. Turn them on in the dashboard or with !giveaway module on",
+    )
+    await f.enable()
     for (const fields of [
         { lengthSeconds: 59 },
         { lengthSeconds: 5184001 },
@@ -234,11 +253,16 @@ test("Bounds hold: Length, winners, prize, running limit and the module switch",
     assert.match(refused.reason ?? refused.error, /already runs 25/)
     await f.manage({ type: "settings", patch: { enabled: false } })
     const off = await f.manage(startOp(), manager, 409)
-    assert.match(off.reason ?? off.error, /Giveaways are off/)
+    assert.equal(off.code, "REFUSED")
+    assert.equal(
+        off.reason ?? off.error,
+        "Giveaways are off here. Turn them on in the dashboard or with !giveaway module on",
+    )
 })
 
 test("A prize is checked against the content rules", async () => {
     const f = fixture()
+    await f.enable()
     await f.setModeration({ automodEnabled: true })
     await f.t.run(async (ctx) => {
         await ctx.db.insert("automodRules", {
@@ -268,6 +292,7 @@ test("A prize is checked against the content rules", async () => {
 
 test("A card goes through the publisher once, and only then does the giveaway wait for its end", async () => {
     const f = fixture()
+    await f.enable()
     const { giveaway } = await f.manage(startOp())
     assert.equal(giveaway.phase, "post")
     assert.deepEqual(await f.list(), [{ giveawayNo: 1, channelId: CHANNEL, action: "post" }])
@@ -295,6 +320,7 @@ test("A card goes through the publisher once, and only then does the giveaway wa
 
 test("An unknown post outcome is never reposted, holds the giveaway and goes on once staff settle it", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     const { grant } = await f.reserve()
     await f.settle(grant, "uncertain")
@@ -334,6 +360,7 @@ test("An unknown post outcome is never reposted, holds the giveaway and goes on 
 
 test("A card read back after an unknown outcome lets its giveaway go on", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     const { grant } = await f.reserve()
     const base = {
@@ -369,6 +396,7 @@ test("A card read back after an unknown outcome lets its giveaway go on", async 
 
 test("A card that never reached Fluxer is tried again, and a refused one ends the giveaway with a problem", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     const first = await f.reserve()
     // The bot gave up before its claim, so nothing was sent
@@ -394,6 +422,7 @@ test("A card that never reached Fluxer is tried again, and a refused one ends th
 
 test("A retry past the giveaway's end posts nothing and ends it with a problem staff can read", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     const { grant } = await f.reserve()
     await f.post("/publishing/outcome", {
@@ -418,6 +447,7 @@ test("A retry past the giveaway's end posts nothing and ends it with a problem s
 
 test("A reserve past the giveaway's end makes no attempt", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     now += 3600000
     assert.deepEqual(await f.reserve(), { type: "skipped" })
@@ -427,6 +457,7 @@ test("A reserve past the giveaway's end makes no attempt", async () => {
 
 test("A card held past its end by DEFCON ends unposted at any level, and cannot be drawn", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     await f.setModeration({ defcon: 2 })
     assert.deepEqual((await f.dispatch()).kinds.giveaways, [])
@@ -439,6 +470,7 @@ test("A card held past its end by DEFCON ends unposted at any level, and cannot 
 
 test("A claim after the giveaway's end sends nothing, even with a live grant", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp({ lengthSeconds: 60 }))
     const { grant } = await f.reserve()
     now += 61000
@@ -458,6 +490,7 @@ test("A claim after the giveaway's end sends nothing, even with a live grant", a
 
 test("A channel that is gone ends the giveaway with a problem shown in recovery", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     assert.deepEqual(await f.work({ type: "blocked", giveawayNo: 1, channelId: "51", reason: "channel" }), {
         type: "progress",
@@ -472,6 +505,7 @@ test("A channel that is gone ends the giveaway with a problem shown in recovery"
 
 test("A channel NeonFlux cannot post in ends a giveaway that never started, and promises no retry", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     await f.work({ type: "blocked", giveawayNo: 1, channelId: CHANNEL, reason: "permission" })
     const ended = await f.show()
@@ -485,6 +519,7 @@ test("A channel NeonFlux cannot post in ends a giveaway that never started, and 
 
 test("The draw is claimed once and winners are recorded once, even for a repeated report", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     assert.deepEqual(await f.work({ type: "draw-claim", giveawayNo: no }), { type: "skipped" })
     now += 3600000
@@ -503,6 +538,7 @@ test("The draw is claimed once and winners are recorded once, even for a repeate
 
 test("A draw whose bot stopped is free again after its claim runs out, and nothing was recorded", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     now += 3600000
     await f.work({ type: "draw-claim", giveawayNo: no })
@@ -514,6 +550,7 @@ test("A draw whose bot stopped is free again after its claim runs out, and nothi
 
 test("The edit is claimed once, a failed DM stops nothing, and a claim that never reported stays uncertain", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     now += 3600000
     await f.work({ type: "draw-claim", giveawayNo: no })
@@ -554,6 +591,7 @@ test("The edit is claimed once, a failed DM stops nothing, and a claim that neve
 
 test("A reroll draws new winners, excludes earlier ones and keeps both on the card", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     // A reroll needs a finished draw
     await f.manage({ type: "reroll", giveawayNo: no }, manager, 409)
@@ -586,6 +624,7 @@ test("A reroll draws new winners, excludes earlier ones and keeps both on the ca
 
 test("Cancel edits the card, and a cancelled giveaway draws nothing", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     await f.manage({ type: "cancel", giveawayNo: no })
     now += 3600000
@@ -619,6 +658,7 @@ test("Cancel edits the card, and a cancelled giveaway draws nothing", async () =
 
 test("A deleted card ends the giveaway with a problem, and a reroll refuses", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     now += 3600000
     await f.work({ type: "draw-claim", giveawayNo: no })
@@ -632,6 +672,7 @@ test("A deleted card ends the giveaway with a problem, and a reroll refuses", as
 
 test("A draw NeonFlux may not read says so and tries again later", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     now += 3600000
     await f.work({ type: "draw-claim", giveawayNo: no })
@@ -647,6 +688,7 @@ test("A draw NeonFlux may not read says so and tries again later", async () => {
 
 test("DEFCON below 3 and the module switch hold draws, and they resume after", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     now += 3600000
     assert.deepEqual((await f.dispatch()).kinds.giveaways, ["10"])
@@ -666,19 +708,21 @@ test("DEFCON below 3 and the module switch hold draws, and they resume after", a
     assert.equal((await f.work({ type: "draw-claim", giveawayNo: no })).type, "draw")
 })
 
-test("A new card waits while publishing is off", async () => {
+test("A new card still posts while publishing is off", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     await f.t.run(async (ctx) => {
         await ctx.db.insert("publishingSettings", { serverId: "10", enabled: false, nextPostNo: 1 })
     })
-    assert.deepEqual((await f.dispatch()).kinds.giveaways, [])
-    assert.deepEqual(await f.list(), [])
-    await f.work({ type: "reserve", giveawayNo: 1, context: context() }, 403)
+    assert.deepEqual((await f.dispatch()).kinds.giveaways, ["10"])
+    assert.deepEqual(await f.list(), [{ giveawayNo: 1, channelId: CHANNEL, action: "post" }])
+    assert.equal((await f.reserve()).type, "reserved")
 })
 
 test("The required role is copied when a giveaway starts, so a later change does not move it", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage({ type: "settings", patch: { requiredRoleId: "77" } })
     const no = await f.running()
     await f.manage({ type: "settings", patch: { requiredRoleId: null } })
@@ -690,6 +734,7 @@ test("The required role is copied when a giveaway starts, so a later change does
 
 test("A winner's data deletion removes only their ID and keeps the giveaway, and a host's follows the giveaway's end", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     await f.drawn(no, ["71", "72"])
     const page = await f.post("/service/member-data/export", { userId: "71", serverId: "10", cursor: null })
@@ -728,6 +773,7 @@ test("A winner's data deletion removes only their ID and keeps the giveaway, and
 
 test("Retention removes a giveaway 90 days after it ended, with its winners and tracked post", async () => {
     const f = fixture()
+    await f.enable()
     const no = await f.running()
     await f.drawn(no, ["71"])
     now += 89 * DAY
@@ -745,6 +791,7 @@ test("Retention removes a giveaway 90 days after it ended, with its winners and 
 
 test("A post with an unknown outcome keeps its giveaway past retention", async () => {
     const f = fixture()
+    await f.enable()
     await f.manage(startOp())
     const { grant } = await f.reserve()
     await f.settle(grant, "uncertain")
@@ -755,6 +802,7 @@ test("A post with an unknown outcome keeps its giveaway past retention", async (
 
 test("The dashboard shows settings and giveaways, and queues the same changes", async () => {
     const f = fixture()
+    await f.enable()
     const session = await f.t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
         args = { sessionToken: session.sessionToken, serverId: "10" }
     const snapshot = () => f.t.query(api.dashboardConfiguration.snapshot, { ...args, family: "giveaways" })

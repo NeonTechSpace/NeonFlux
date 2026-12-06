@@ -1707,6 +1707,13 @@ test("publisher DTO pagination works with suggestion-owned cards and fences inde
             },
         }),
     )
+    await f.run(
+        f.publishing.manage({
+            ...f.source(),
+            actor: owner,
+            operation: { type: "settings", patch: { enabled: true } },
+        }),
+    )
     for (const operation of [
         { type: "forget", postNo: 1, expectedGeneration: 1 },
         {

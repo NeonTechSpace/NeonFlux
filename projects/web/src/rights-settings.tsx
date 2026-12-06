@@ -59,7 +59,7 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                     Only the server owner can turn this on, change grants or limits, or clear suspensions
                 </p>
                 {settings.grants.length ? (
-                    <ul>
+                    <ul className="panel-list">
                         {settings.grants.map((grant) => (
                             <li key={grant.roleId}>
                                 {roleName(grant.roleId)}: {grant.rights.map((right) => rightNames[right]).join(", ")}
@@ -99,7 +99,8 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                 snapshot={{ revision, values: { roleId: "", ...unchecked } }}
                 operation={(values) => {
                     const rights = chosen(values)
-                    if (!values.roleId || !rights.length) throw new Error("Choose a role and at least one right")
+                    if (!values.roleId || !rights.length)
+                        throw new FormInputError("Choose a role and at least one right")
                     return { type: "grant", roleId: String(values.roleId), rights }
                 }}
                 fields={(values, edit, disabled) => (
@@ -200,7 +201,7 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                 />
             ))}
             <section className="panel" aria-label="Suspended members">
-                <h3>Suspended members</h3>
+                <h2>Suspended members</h2>
                 <p>{data.suspendedCount}</p>
                 <p className="muted">
                     Who they are stays with staff, and the chat command !mod rights status names them

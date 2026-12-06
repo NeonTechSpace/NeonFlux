@@ -5,6 +5,30 @@ import { ChoiceField, NumberField, TemplatePicker } from "./configuration-fields
 import { idValue, numberValue, templateValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
+import type { FormValues } from "./settings-form"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+const GREETING_LIMIT_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "quiet",
+        label: "Quiet server",
+        summary: "10 per minute · 90d history",
+        values: { claimsPerMinute: "10", retentionDays: "90" },
+    },
+    {
+        id: "active",
+        label: "Active community",
+        summary: "30 per minute · 180d history",
+        values: { claimsPerMinute: "30", retentionDays: "180" },
+    },
+    {
+        id: "high-traffic",
+        label: "High-traffic",
+        summary: "60 per minute · 365d history",
+        values: { claimsPerMinute: "60", retentionDays: "365" },
+    },
+]
 const routeLabels = { welcome: "Channel welcome", dm: "Direct-message welcome", goodbye: "Goodbye" }
 export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
     const { data, configRevision: revision, jobs } = props.remote,
@@ -37,6 +61,12 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={GREETING_LIMIT_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <NumberField
                             label="Max greetings per minute"
                             value={String(values.claimsPerMinute)}
@@ -58,7 +88,11 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
             />
             {(["welcome", "dm", "goodbye"] as GreetingsRoute[]).map((route) => {
                 const current = settings.routes[route],
-                    title = routeLabels[route]
+                    title = routeLabels[route],
+                    routeReady =
+                        Boolean(current.templateName && current.templateRevision) &&
+                        (route === "dm" || Boolean(current.channelId)),
+                    canToggle = routeReady || current.enabled
                 return (
                     <details key={route}>
                         <summary>
@@ -67,20 +101,28 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
                         <div className="role-section">
                             <ConfigForm<"greetings">
                                 {...common}
+                                connected={common.connected && canToggle}
                                 title={`${title} enabled`}
                                 description="Turn this greeting on or off for future members"
                                 snapshot={{ revision, values: { enabled: current.enabled } }}
                                 operation={(values) => ({ type: "module", route, enabled: Boolean(values.enabled) })}
                                 fields={(values, edit, disabled) => (
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            checked={Boolean(values.enabled)}
-                                            disabled={disabled}
-                                            onChange={(event) => edit("enabled", event.target.checked)}
-                                        />
-                                        {title} enabled
-                                    </label>
+                                    <>
+                                        <label>
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(values.enabled)}
+                                                disabled={disabled || !canToggle}
+                                                onChange={(event) => edit("enabled", event.target.checked)}
+                                            />
+                                            {title} enabled
+                                        </label>
+                                        {!routeReady && (
+                                            <p className="field-help">
+                                                Save the route settings below before turning this on
+                                            </p>
+                                        )}
+                                    </>
                                 )}
                             />
                             <ConfigForm<"greetings">

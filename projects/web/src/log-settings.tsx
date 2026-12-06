@@ -29,6 +29,7 @@ import { QueuedForm } from "./configuration-form"
 import { idValue, idsValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { ChoiceField } from "./configuration-fields"
+import { DisclosureCollapse } from "./neonflux-art"
 import { messageChannels, publicationChannels } from "./catalog-options"
 
 type LogSettingsQueue = (
@@ -208,8 +209,10 @@ function inferPresetValues(settings: MetadataLogsSettings): FormValues {
         byCategory.messages === byCategory.resources
             ? byCategory.messages
             : ""
+    const hasAnyRoute = metadataGroupCategories.some((category) => Boolean(byCategory[category]))
     const isThreeChannel = Boolean(modChannel && configChannel && serverChannel && !singleChannel)
-    const preset: MetadataLogsPreset = singleChannel ? "single" : isThreeChannel ? "three-channel" : "custom"
+    const preset: MetadataLogsPreset =
+        singleChannel || !hasAnyRoute ? "single" : isThreeChannel ? "three-channel" : "custom"
     return {
         preset,
         singleChannelId: singleChannel || byCategory.settings || byCategory.moderation || "",
@@ -374,7 +377,7 @@ export function LogsSection({
                     Live logging settings are unavailable. Your draft has been kept. Refresh your sign-in before saving
                 </p>
             )}
-            {!remote && (
+            {!remote && !error && (
                 <section className="panel">
                     <p role="status">Loading logging settings…</p>
                 </section>
@@ -405,10 +408,10 @@ export function LogsSection({
     )
 }
 
-function GroupColorLegend({ category }: { category: MetadataLogsGroupCategory }) {
-    const group = groups[category]
+function GroupColorLegend() {
+    const shades = ["#93c5fd", "#60a5fa", "#3b82f6", "#1d4ed8"]
     return (
-        <ul aria-label={`${group.title} color legend`} className="request-list">
+        <ul aria-label="Log color legend" className="request-list">
             {["Addition", "Neutral", "Change", "Deletion or failure"].map((label, index) => (
                 <li key={label}>
                     <span
@@ -418,7 +421,7 @@ function GroupColorLegend({ category }: { category: MetadataLogsGroupCategory })
                             width: 14,
                             height: 14,
                             marginRight: 8,
-                            backgroundColor: group.colors[index],
+                            backgroundColor: shades[index],
                             borderRadius: 3,
                         }}
                     />
@@ -466,7 +469,6 @@ export function LogSettings(props: LogSettingsProps) {
                 <p className="field-help">
                     {group.summary}. Current: {destination(settings, category, undefined, props.catalog)}
                 </p>
-                <GroupColorLegend category={category} />
             </div>
         )
     }
@@ -527,6 +529,7 @@ export function LogSettings(props: LogSettingsProps) {
                     }
                 }}
                 expectedBase={(meta) => ({
+                    enabled: settings.enabled,
                     ...Object.fromEntries(
                         metadataGroupCategories.map((category) => {
                             const ch = String(meta.baseValues[`route:${category}`] ?? "")
@@ -550,84 +553,77 @@ export function LogSettings(props: LogSettingsProps) {
                                 { value: "custom", label: "Custom (pick each group)" },
                             ]}
                         />
-                        {values.preset === "single" && (
-                            <>
-                                <SearchPicker
-                                    {...destinationPicker}
-                                    label="All logs channel"
+                        <DisclosureCollapse open={values.preset === "single"}>
+                            <SearchPicker
+                                {...destinationPicker}
+                                label="All logs channel"
+                                disabled={disabled}
+                                value={values.singleChannelId ? [String(values.singleChannelId)] : []}
+                                onChange={(selected) => edit("singleChannelId", selected[0] ?? "")}
+                            />
+                            <p className="field-help">
+                                Routes Bot Config, Moderation, Security, Bot Health, Messages, Members and Server to
+                                this channel
+                            </p>
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values.voiceOptIn)}
                                     disabled={disabled}
-                                    value={values.singleChannelId ? [String(values.singleChannelId)] : []}
-                                    onChange={(selected) => edit("singleChannelId", selected[0] ?? "")}
+                                    onChange={(event) => edit("voiceOptIn", event.target.checked)}
                                 />
-                                <p className="field-help">
-                                    Routes Bot Config, Moderation, Security, Bot Health, Messages, Members and Server to
-                                    this channel
-                                </p>
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values.voiceOptIn)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("voiceOptIn", event.target.checked)}
-                                    />
-                                    Include Voice activity (opt-in)
-                                </label>
-                            </>
-                        )}
-                        {values.preset === "three-channel" && (
-                            <>
-                                <SearchPicker
-                                    {...destinationPicker}
-                                    label="Moderation and Security channel"
+                                Include Voice activity (opt-in)
+                            </label>
+                        </DisclosureCollapse>
+                        <DisclosureCollapse open={values.preset === "three-channel"}>
+                            <SearchPicker
+                                {...destinationPicker}
+                                label="Moderation and Security channel"
+                                disabled={disabled}
+                                value={values.modChannelId ? [String(values.modChannelId)] : []}
+                                onChange={(selected) => edit("modChannelId", selected[0] ?? "")}
+                            />
+                            <SearchPicker
+                                {...destinationPicker}
+                                label="Bot Config and Bot Health channel"
+                                disabled={disabled}
+                                value={values.configChannelId ? [String(values.configChannelId)] : []}
+                                onChange={(selected) => edit("configChannelId", selected[0] ?? "")}
+                            />
+                            <SearchPicker
+                                {...destinationPicker}
+                                label="Server Activity channel"
+                                disabled={disabled}
+                                value={values.serverChannelId ? [String(values.serverChannelId)] : []}
+                                onChange={(selected) => edit("serverChannelId", selected[0] ?? "")}
+                            />
+                            <p className="field-help">
+                                Routes Moderation and Security to the first channel, Bot Config and Bot Health to the
+                                second, and Messages, Members and Server to the third
+                            </p>
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values.voiceOptIn)}
                                     disabled={disabled}
-                                    value={values.modChannelId ? [String(values.modChannelId)] : []}
-                                    onChange={(selected) => edit("modChannelId", selected[0] ?? "")}
+                                    onChange={(event) => edit("voiceOptIn", event.target.checked)}
                                 />
-                                <SearchPicker
-                                    {...destinationPicker}
-                                    label="Bot Config and Bot Health channel"
-                                    disabled={disabled}
-                                    value={values.configChannelId ? [String(values.configChannelId)] : []}
-                                    onChange={(selected) => edit("configChannelId", selected[0] ?? "")}
-                                />
-                                <SearchPicker
-                                    {...destinationPicker}
-                                    label="Server Activity channel"
-                                    disabled={disabled}
-                                    value={values.serverChannelId ? [String(values.serverChannelId)] : []}
-                                    onChange={(selected) => edit("serverChannelId", selected[0] ?? "")}
-                                />
-                                <p className="field-help">
-                                    Routes Moderation and Security to the first channel, Bot Config and Bot Health to
-                                    the second, and Messages, Members and Server to the third
-                                </p>
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values.voiceOptIn)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("voiceOptIn", event.target.checked)}
-                                    />
-                                    Include Voice activity in Server Activity channel (opt-in)
-                                </label>
-                            </>
-                        )}
-                        {values.preset === "custom" && (
-                            <>
-                                <h3>Bot &amp; Staff</h3>
-                                <p className="field-help">
-                                    Bot settings, moderation cases, security alerts, and health notices
-                                </p>
-                                {staffCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
-                                <h3>Server Activity (Fluxer only)</h3>
-                                <p className="field-help">
-                                    Fluxer-only server events that never appear in the Dashboard Audit Log
-                                </p>
-                                {activityCategories.map((category) =>
-                                    renderTierGroup(category, values, edit, disabled),
-                                )}
-                            </>
-                        )}
+                                Include Voice activity in Server Activity channel (opt-in)
+                            </label>
+                        </DisclosureCollapse>
+                        <DisclosureCollapse open={values.preset === "custom"}>
+                            <GroupColorLegend />
+                            <h3>Bot &amp; Staff</h3>
+                            <p className="field-help">
+                                Bot settings, moderation cases, security alerts, and health notices
+                            </p>
+                            {staffCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
+                            <h3>Server Activity (Fluxer only)</h3>
+                            <p className="field-help">
+                                Fluxer-only server events that never appear in the Dashboard Audit Log
+                            </p>
+                            {activityCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
+                        </DisclosureCollapse>
                     </>
                 )}
             />
@@ -701,19 +697,17 @@ export function LogSettings(props: LogSettingsProps) {
                                 { value: "listed", label: "Only these channels" },
                             ]}
                         />
-                        {values.scope === "listed" ? (
-                            <>
-                                <SearchPicker
-                                    {...picker}
-                                    label="Only log messages from these channels"
-                                    multiple
-                                    disabled={disabled}
-                                    value={JSON.parse(String(values.messageChannelIds)) as string[]}
-                                    onChange={(selected) => edit("messageChannelIds", JSON.stringify(selected))}
-                                />
-                                <p className="field-help">With none chosen, no message events are logged</p>
-                            </>
-                        ) : null}
+                        <DisclosureCollapse open={values.scope === "listed"}>
+                            <SearchPicker
+                                {...picker}
+                                label="Only log messages from these channels"
+                                multiple
+                                disabled={disabled}
+                                value={JSON.parse(String(values.messageChannelIds)) as string[]}
+                                onChange={(selected) => edit("messageChannelIds", JSON.stringify(selected))}
+                            />
+                            <p className="field-help">With none chosen, no message events are logged</p>
+                        </DisclosureCollapse>
                         <SearchPicker
                             {...picker}
                             label="Never log messages from these channels"
@@ -818,7 +812,7 @@ export function LogSettings(props: LogSettingsProps) {
                                                                 <option value="channel">Specific destination</option>
                                                             </select>
                                                         </label>
-                                                        {values.mode === "channel" && (
+                                                        <DisclosureCollapse open={values.mode === "channel"}>
                                                             <DestinationFields
                                                                 values={values}
                                                                 edit={edit}
@@ -826,7 +820,7 @@ export function LogSettings(props: LogSettingsProps) {
                                                                 label={title}
                                                                 props={props}
                                                             />
-                                                        )}
+                                                        </DisclosureCollapse>
                                                         <p className="field-help">
                                                             {auditAction
                                                                 ? `Inherit follows ${metadataEventLabel("audit-entry")}, then the ${group.title} group`

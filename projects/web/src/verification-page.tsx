@@ -455,7 +455,9 @@ export function VerificationChallenge({
             {view?.status === "failed" && !final && (
                 <div className="verification-result failed" role="alert">
                     <span className="result-mark" aria-hidden="true">
-                        ×
+                        <svg className="result-icon" viewBox="0 0 24 24">
+                            <path d="M6 6l12 12M18 6L6 18" />
+                        </svg>
                     </span>
                     <h2>No attempts remaining</h2>
                     <p>
@@ -470,7 +472,15 @@ export function VerificationChallenge({
                     role={view.deliveryOutcome === "failed" ? "alert" : "status"}
                 >
                     <span className="result-mark" aria-hidden="true">
-                        {view.deliveryOutcome === "failed" ? "!" : "✓"}
+                        {view.deliveryOutcome === "failed" ? (
+                            <svg className="result-icon" viewBox="0 0 24 24">
+                                <path d="M12 7v6M12 17h.01" />
+                            </svg>
+                        ) : (
+                            <svg className="result-icon" viewBox="0 0 24 24">
+                                <path d="M5 13l4 4L19 7" />
+                            </svg>
+                        )}
                     </span>
                     <h2>{view.deliveryOutcome === "failed" ? "Role delivery failed" : "Verification complete"}</h2>
                     <p>

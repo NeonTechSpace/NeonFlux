@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useState, type CSSProperties, type ReactNode } from "react"
 import type { RecoveryEntry } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
@@ -51,10 +51,13 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
     // Where each further page of stopped role removals starts, in the order they were opened
     const [pages, setPages] = useState<number[]>([])
     const first = pages[0]
-    const row = (entry: RecoveryEntry, index: number) => {
+    const renderRow = (entry: RecoveryEntry, index: number, staggered = false) => {
+        const itemProps = staggered
+            ? { className: "recovery-row", style: { "--i": index } as CSSProperties }
+            : undefined
         if (entry.kind === "feature")
             return (
-                <li key={index}>
+                <li key={index} {...itemProps}>
                     <strong>Now</strong>: {sectionNames[entry.feature]} is on but needs setup, such as a channel or a
                     first entry.{" "}
                     <a {...sectionLink(entry.feature, sectionHref, openSection)}>Open {sectionNames[entry.feature]}</a>
@@ -62,13 +65,13 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
             )
         if (entry.kind === "setup")
             return (
-                <li key={index}>
+                <li key={index} {...itemProps}>
                     <strong>{when(entry.at)}</strong>, permission check: {problemText(entry.problem)}
                 </li>
             )
         // A command names a member by mention, which chat shows by name. The dashboard has no member names, so it shows the ID the command also takes
         return (
-            <li key={index}>
+            <li key={index} {...itemProps}>
                 <strong>{when(entry.at)}</strong>: {mentionText(entry.summary, catalog)}
                 <br />
                 <span className="muted">
@@ -101,7 +104,7 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
                                 entry.source !== "removals" ||
                                 entry.at! >= first,
                         )
-                        .map(row)}
+                        .map((entry, index) => renderRow(entry, index))}
                 </ul>
             ) : (
                 <p role="status">Nothing needs attention</p>
@@ -121,7 +124,7 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
                     serverId={serverId}
                     before={before}
                     until={pages[index + 1]}
-                    row={row}
+                    row={(entry, itemIndex) => renderRow(entry, itemIndex, true)}
                     more={index === pages.length - 1 ? (next) => setPages([...pages, next]) : undefined}
                 />
             ))}

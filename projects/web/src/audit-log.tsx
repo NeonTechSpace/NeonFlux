@@ -11,9 +11,11 @@ import type { ConvexReactClient } from "convex/react"
 import { Fragment, useEffect, useRef, useState } from "react"
 import { FieldChanges } from "./change-table"
 import { dashboardApi } from "./dashboard-api"
+import type { NavigationGroup } from "./dashboard-location"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import type { MentionNames } from "./mentions"
+import { useAnimatedMount, useSlidingThumb } from "./neonflux-art"
 import { requestError } from "./request-error"
 import { localTime } from "./time"
 
@@ -67,6 +69,71 @@ export const auditFeatures: Record<DashboardAuditFeature, string> = {
     structure: "Server structure",
     mcp: "MCP access",
 }
+const auditFeatureGroupOf: Record<DashboardAuditFeature, NavigationGroup> = {
+    prefix: "Basics",
+    replies: "Basics",
+    nickname: "Basics",
+    presets: "Basics",
+    sidebar: "Basics",
+    structure: "Basics",
+    responses: "Basics",
+    moderation: "Moderation",
+    alerts: "Moderation",
+    lockdown: "Moderation",
+    antinuke: "Moderation",
+    jail: "Moderation",
+    rights: "Moderation",
+    "private-data": "Moderation",
+    cleanup: "Moderation",
+    logs: "Moderation",
+    roles: "Roles",
+    rolepicker: "Roles",
+    temproles: "Roles",
+    onboarding: "Roles",
+    memberlist: "Roles",
+    sticky: "Messaging",
+    publishing: "Messaging",
+    greetings: "Messaging",
+    schedules: "Messaging",
+    youtube: "Messaging",
+    twitch: "Messaging",
+    feeds: "Messaging",
+    tickets: "Community",
+    helpdesk: "Community",
+    showcase: "Community",
+    profile: "Community",
+    leveling: "Community",
+    milestones: "Community",
+    suggestions: "Community",
+    events: "Community",
+    counters: "Community",
+    boards: "Community",
+    reminders: "Community",
+    giveaways: "Community",
+    voice: "Community",
+    lfg: "Community",
+    commandrules: "Community",
+    analytics: "Insights",
+    "member-data": "Insights",
+    export: "Insights",
+    mcp: "Insights",
+}
+const auditFeatureGroupOrder: readonly NavigationGroup[] = [
+    "Basics",
+    "Moderation",
+    "Roles",
+    "Messaging",
+    "Community",
+    "Insights",
+]
+const auditFeatureGroups: ReadonlyArray<
+    readonly [NavigationGroup, ReadonlyArray<readonly [DashboardAuditFeature, string]>]
+> = auditFeatureGroupOrder.map((group) => [
+    group,
+    (Object.entries(auditFeatures) as Array<[DashboardAuditFeature, string]>).filter(
+        ([id]) => auditFeatureGroupOf[id] === group,
+    ),
+])
 const auditSourceLabels: Record<DashboardAuditSource, string> = {
     dashboard: "Dashboard",
     chat: "Chat",
@@ -120,6 +187,51 @@ function EntryDetail({
                 </p>
             )}
         </>
+    )
+}
+
+function AuditDetailRow({
+    open: isOpen,
+    client,
+    sessionToken,
+    serverId,
+    entryId,
+    names,
+}: {
+    open: boolean
+    client: ConvexReactClient
+    sessionToken: string
+    serverId: string
+    entryId: string
+    names?: MentionNames | undefined
+}) {
+    const presence = useAnimatedMount(isOpen, 240)
+    if (!presence.mounted) return null
+    return (
+        <tr
+            className="audit-detail"
+            data-state={presence.state}
+            aria-hidden={presence.isClosing || undefined}
+            inert={presence.isClosing ? true : undefined}
+        >
+            <td colSpan={6}>
+                <div
+                    className="audit-detail-collapse"
+                    data-state={presence.state}
+                    onTransitionEnd={presence.onTransitionEnd}
+                >
+                    <div className="audit-detail-inner">
+                        <EntryDetail
+                            client={client}
+                            sessionToken={sessionToken}
+                            serverId={serverId}
+                            entryId={entryId}
+                            names={names}
+                        />
+                    </div>
+                </div>
+            </td>
+        </tr>
     )
 }
 
@@ -239,7 +351,10 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         [queryInput, setQueryInput] = useState(""),
         [debouncedQuery, setDebouncedQuery] = useState(""),
         [cursors, setCursors] = useState<string[]>([]),
+        [dir, setDir] = useState<"newer" | "older" | "filter">("filter"),
         [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+    const streamBarRef = useRef<HTMLDivElement>(null)
+    useSlidingThumb(streamBarRef, stream)
 
     const [unmaskRequested, setUnmaskRequested] = useState(false),
         [unmaskState, setUnmaskState] = useState<"idle" | "checking" | "unmasked" | "refused" | "failed">("idle"),
@@ -250,6 +365,25 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         [drawerLoading, setDrawerLoading] = useState(false),
         [drawerError, setDrawerError] = useState(""),
         [drawerData, setDrawerData] = useState<Extract<DashboardPrivateData, { type: "case" }> | null>(null)
+    const drawerPresence = useAnimatedMount(drawerCaseNo !== null, 220)
+    const lastCaseNoRef = useRef<number | null>(null)
+    const lastDrawerRef = useRef<{
+        data: Extract<DashboardPrivateData, { type: "case" }> | null
+        loading: boolean
+        error: string
+    }>({ data: null, loading: false, error: "" })
+    const prevServerIdRef = useRef(serverId)
+    const serverChanged = prevServerIdRef.current !== serverId
+    if (serverChanged) {
+        lastCaseNoRef.current = null
+        lastDrawerRef.current = { data: null, loading: false, error: "" }
+    } else if (drawerCaseNo !== null) {
+        lastCaseNoRef.current = drawerCaseNo
+        lastDrawerRef.current = { data: drawerData, loading: drawerLoading, error: drawerError }
+    } else if (!drawerPresence.mounted) {
+        lastCaseNoRef.current = null
+        lastDrawerRef.current = { data: null, loading: false, error: "" }
+    }
 
     useEffect(() => {
         const timer = setTimeout(() => setDebouncedQuery(queryInput.trim().toLowerCase()), 200)
@@ -279,23 +413,32 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         : []
     const visibleCaseKey = visibleCaseNos.join(",")
 
+    const closeDrawerNow = () => {
+        lastCaseNoRef.current = null
+        lastDrawerRef.current = { data: null, loading: false, error: "" }
+        drawerPresence.closeNow()
+        setDrawerCaseNo(null)
+        setDrawerLoading(false)
+        setDrawerData(null)
+        setDrawerError("")
+    }
+
     const clearUnmasked = () => {
         setUnmaskRequested(false)
         setUnmaskState("idle")
         setUnmaskError("")
         setUnmaskedCases({})
-        setDrawerCaseNo(null)
-        setDrawerData(null)
-        setDrawerError("")
+        closeDrawerNow()
     }
 
     // Clear unmasked details if the active server changes
     useEffect(() => {
+        prevServerIdRef.current = serverId
         clearUnmasked()
     }, [serverId])
 
     const prevCheckState = useRef(check?.state)
-    const hasPrivateDetails = Object.keys(unmaskedCases).length > 0 || drawerCaseNo !== null
+    const hasPrivateDetails = Object.keys(unmaskedCases).length > 0 || drawerCaseNo !== null || drawerPresence.mounted
 
     // Re-mask immediately if live access check is refused/failed, stops being passed, or expires
     useEffect(() => {
@@ -352,16 +495,12 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                         setUnmaskState("checking")
                     } else if (result.status === "refused") {
                         setUnmaskedCases({})
-                        setDrawerCaseNo(null)
-                        setDrawerData(null)
-                        setDrawerError("")
+                        closeDrawerNow()
                         setUnmaskState("refused")
                         setUnmaskRequested(false)
                     } else if (result.status === "failed") {
                         setUnmaskedCases({})
-                        setDrawerCaseNo(null)
-                        setDrawerData(null)
-                        setDrawerError("")
+                        closeDrawerNow()
                         setUnmaskState("failed")
                         setUnmaskRequested(false)
                     } else if (result.status === "ok" && result.data.type === "timeline-unmask") {
@@ -431,89 +570,94 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
 
     return (
         <section className="panel" aria-labelledby="audit-title">
-            <div className="panel-heading">
-                <h2 id="audit-title">Audit log</h2>
-                <div className="audit-controls">
-                    <div role="group" aria-label="Timeline stream" className="actions">
-                        {streamOptions.map((option) => (
-                            <button
-                                key={option.id}
-                                type="button"
-                                className={stream === option.id ? undefined : "secondary"}
-                                aria-pressed={stream === option.id}
-                                onClick={() => {
-                                    setStream(option.id)
-                                    setCursors([])
-                                }}
-                            >
-                                {option.label}
-                            </button>
-                        ))}
-                    </div>
-                    <label className="inline-field">
-                        Filter page
-                        <input
-                            type="search"
-                            value={queryInput}
-                            placeholder="Actor, action or change…"
-                            onChange={(event) => setQueryInput(event.target.value)}
-                        />
-                    </label>
-                    <label className="inline-field">
-                        Source
-                        <select
-                            value={source}
-                            onChange={(event) => {
-                                setSource(event.target.value as DashboardAuditSource | "")
-                                setCursors([])
-                            }}
-                        >
-                            <option value="">All sources</option>
-                            {Object.entries(auditSourceLabels).map(([id, label]) => (
-                                <option key={id} value={id}>
-                                    {label}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                    <label className="inline-field">
-                        Feature
-                        <select
-                            value={feature}
-                            onChange={(event) => {
-                                setFeature(event.target.value)
-                                setCursors([])
-                            }}
-                        >
-                            <option value="">All features</option>
-                            {Object.entries(auditFeatures).map(([id, name]) => (
-                                <option key={id} value={id}>
-                                    {name}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                    {(hasCases || isUnmasked) && (
-                        <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => {
-                                if (isUnmasked || unmaskRequested) clearUnmasked()
-                                else {
-                                    setUnmaskState("checking")
-                                    setUnmaskRequested(true)
-                                }
-                            }}
-                        >
-                            {isUnmasked ? "Hide private cases" : "Show private cases"}
-                        </button>
-                    )}
-                </div>
-            </div>
+            <h2 id="audit-title">Audit log</h2>
             <p className="muted">
                 History of setting changes and moderation cases (kept 180 days). Private details stay hidden until
                 verified
             </p>
+            <div className="audit-controls">
+                <div ref={streamBarRef} className="segmented-bar" role="group" aria-label="Audit stream">
+                    {streamOptions.map((option) => (
+                        <button
+                            key={option.id}
+                            type="button"
+                            className={stream === option.id ? "seg-btn is-active" : "seg-btn"}
+                            aria-pressed={stream === option.id}
+                            onClick={() => {
+                                setDir("filter")
+                                setStream(option.id)
+                                setCursors([])
+                            }}
+                        >
+                            {option.label}
+                        </button>
+                    ))}
+                </div>
+                <label className="inline-field">
+                    Filter page
+                    <input
+                        type="search"
+                        value={queryInput}
+                        placeholder="Actor, action or change…"
+                        onChange={(event) => setQueryInput(event.target.value)}
+                    />
+                </label>
+                <label className="inline-field">
+                    Source
+                    <select
+                        value={source}
+                        onChange={(event) => {
+                            setDir("filter")
+                            setSource(event.target.value as DashboardAuditSource | "")
+                            setCursors([])
+                        }}
+                    >
+                        <option value="">All sources</option>
+                        {Object.entries(auditSourceLabels).map(([id, label]) => (
+                            <option key={id} value={id}>
+                                {label}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                <label className="inline-field">
+                    Feature
+                    <select
+                        value={feature}
+                        onChange={(event) => {
+                            setDir("filter")
+                            setFeature(event.target.value)
+                            setCursors([])
+                        }}
+                    >
+                        <option value="">All features</option>
+                        {auditFeatureGroups.map(([group, entries]) => (
+                            <optgroup key={group} label={group}>
+                                {entries.map(([id, name]) => (
+                                    <option key={id} value={id}>
+                                        {name}
+                                    </option>
+                                ))}
+                            </optgroup>
+                        ))}
+                    </select>
+                </label>
+                {(hasCases || isUnmasked) && (
+                    <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                            if (isUnmasked || unmaskRequested) clearUnmasked()
+                            else {
+                                setUnmaskState("checking")
+                                setUnmaskRequested(true)
+                            }
+                        }}
+                    >
+                        {isUnmasked ? "Hide private cases" : "Show private cases"}
+                    </button>
+                )}
+            </div>
             {unmaskState === "checking" && <p role="status">Checking your access with NeonFlux…</p>}
             {isUnmasked && (
                 <p className="muted" role="status">
@@ -558,7 +702,12 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                             <th>Change</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody
+                        key={`${stream}:${source}:${feature}:${cursor ?? "top"}`}
+                        className="audit-tbody"
+                        data-dir={dir}
+                        data-loading={!current ? "true" : undefined}
+                    >
                         {visibleEntries.map((entry) => {
                             if (entry.kind === "moderation-case") {
                                 const unmasked = unmaskedCases[String(entry.caseNo)]
@@ -616,15 +765,16 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                                             )}
                                         </td>
                                         <td data-label="Change">
-                                            {entry.kind === "private-data-viewed"
-                                                ? `${entry.setting}. ${entry.summary}`
-                                                : entry.summary}
-                                            {entry.detail && (
-                                                <>
-                                                    {" "}
+                                            <div className="audit-change-cell">
+                                                <span>
+                                                    {entry.kind === "private-data-viewed"
+                                                        ? `${entry.setting}. ${entry.summary}`
+                                                        : entry.summary}
+                                                </span>
+                                                {entry.detail && (
                                                     <button
                                                         type="button"
-                                                        className="secondary"
+                                                        className="secondary audit-detail-btn"
                                                         aria-expanded={open.has(entry.id)}
                                                         onClick={() => {
                                                             const nextOpen = new Set(open)
@@ -634,22 +784,19 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                                                     >
                                                         Details
                                                     </button>
-                                                </>
-                                            )}
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
-                                    {entry.detail && open.has(entry.id) && (
-                                        <tr className="audit-detail">
-                                            <td colSpan={6}>
-                                                <EntryDetail
-                                                    client={client}
-                                                    sessionToken={sessionToken}
-                                                    serverId={serverId}
-                                                    entryId={entry.id}
-                                                    names={catalog}
-                                                />
-                                            </td>
-                                        </tr>
+                                    {entry.detail && (
+                                        <AuditDetailRow
+                                            open={open.has(entry.id)}
+                                            client={client}
+                                            sessionToken={sessionToken}
+                                            serverId={serverId}
+                                            entryId={entry.id}
+                                            names={catalog}
+                                        />
                                     )}
                                 </Fragment>
                             )
@@ -657,25 +804,38 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                     </tbody>
                 </table>
             )}
-            {drawerCaseNo !== null && (
-                <CaseDetailDrawer
-                    caseNo={drawerCaseNo}
-                    data={drawerData}
-                    loading={drawerLoading}
-                    error={drawerError}
-                    onClose={() => {
-                        setDrawerCaseNo(null)
-                        setDrawerData(null)
-                        setDrawerError("")
-                    }}
-                />
+            {!serverChanged && drawerPresence.mounted && lastCaseNoRef.current !== null && (
+                <div
+                    className="disclosure-collapse"
+                    data-state={drawerPresence.state}
+                    aria-hidden={drawerPresence.isClosing || undefined}
+                    inert={drawerPresence.isClosing ? true : undefined}
+                    onTransitionEnd={drawerPresence.onTransitionEnd}
+                >
+                    <div className="disclosure-collapse-inner">
+                        <CaseDetailDrawer
+                            caseNo={drawerCaseNo ?? lastCaseNoRef.current}
+                            data={drawerCaseNo !== null ? drawerData : lastDrawerRef.current.data}
+                            loading={drawerCaseNo !== null ? drawerLoading : lastDrawerRef.current.loading}
+                            error={drawerCaseNo !== null ? drawerError : lastDrawerRef.current.error}
+                            onClose={() => {
+                                setDrawerCaseNo(null)
+                                setDrawerData(null)
+                                setDrawerError("")
+                            }}
+                        />
+                    </div>
+                </div>
             )}
             <div className="actions">
                 <button
                     type="button"
                     className="secondary"
                     disabled={!cursors.length}
-                    onClick={() => setCursors(cursors.slice(0, -1))}
+                    onClick={() => {
+                        setDir("newer")
+                        setCursors(cursors.slice(0, -1))
+                    }}
                 >
                     Newer
                 </button>
@@ -683,7 +843,12 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                     type="button"
                     className="secondary"
                     disabled={!next}
-                    onClick={() => next && setCursors([...cursors, next])}
+                    onClick={() => {
+                        if (next) {
+                            setDir("older")
+                            setCursors([...cursors, next])
+                        }
+                    }}
                 >
                     Older
                 </button>

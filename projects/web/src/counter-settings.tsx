@@ -12,6 +12,7 @@ import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField } from "./configuration-fields"
 import { SearchPicker } from "./search-picker"
+import { DisclosureCollapse } from "./neonflux-art"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 
@@ -162,7 +163,7 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
                                     { value: "role", label: "Members of a role" },
                                 ]}
                             />
-                            {values.kind === "role" && (
+                            <DisclosureCollapse open={values.kind === "role"}>
                                 <SearchPicker
                                     catalog
                                     label="Counted role"
@@ -173,7 +174,7 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
                                     disabled={disabled}
                                     onChange={(ids) => edit("roleId", ids[0] ?? "")}
                                 />
-                            )}
+                            </DisclosureCollapse>
                             <SearchPicker
                                 catalog
                                 label="Channel to rename"

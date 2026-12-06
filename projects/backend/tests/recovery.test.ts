@@ -199,6 +199,7 @@ test("the recovery inbox collects open and recent problems from each source, cur
             problem: "permission",
             problemAt: now - 6.605 * hour,
         })
+        await insertDocument(ctx, "boardSettings", "10", { enabled: true })
         await insertDocument(ctx, "boards", "10", {
             name: "stars",
             emoji: "⭐",

@@ -495,7 +495,7 @@ test("SafetySettings shows the active Moderation log channel read-only and links
     const form = section(ui, "Moderation and staff")
     assert.equal(form.queryByLabelText("Moderation log channel"), null)
     assert.ok(form.getByText(/Moderation log channel:/))
-    fireEvent.click(form.getByRole("button", { name: "Configure in Logging" }))
+    fireEvent.click(form.getByRole("button", { name: "Configure in Channel logs" }))
     assert.deepEqual(opened, ["logs"])
     fireEvent.click(form.getByLabelText("Appeals enabled"))
     await submit(form)
@@ -2340,4 +2340,23 @@ test("Track C Commit 2 leaf UI forms queue leveling XP ops, ticket panels, sugge
         outcome: "sent",
         messageId: "999",
     })
+})
+
+test("Greeting enabled switch is disabled with a clear hint until the route has a template and channel", () => {
+    const empty = { revision: 0, enabled: false, timing: "join" as const }
+    const dmWithTemplate = { ...empty, templateName: "welcome", templateRevision: 1 }
+    const { ui } = setup(GreetingSettings, "greetings", {
+        settings: {
+            claimsPerMinute: 10,
+            retentionDays: 180,
+            routes: { welcome: empty, dm: dmWithTemplate, goodbye: dmWithTemplate },
+        },
+    })
+    const welcome = section(ui, "Channel welcome enabled")
+    assert.equal((welcome.getByLabelText("Channel welcome enabled") as HTMLInputElement).disabled, true)
+    assert.ok(welcome.getByText("Save the route settings below before turning this on"))
+    const dm = section(ui, "Direct-message welcome enabled")
+    assert.equal((dm.getByLabelText("Direct-message welcome enabled") as HTMLInputElement).disabled, false)
+    const goodbye = section(ui, "Goodbye enabled")
+    assert.equal((goodbye.getByLabelText("Goodbye enabled") as HTMLInputElement).disabled, true)
 })

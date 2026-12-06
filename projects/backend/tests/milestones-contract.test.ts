@@ -758,7 +758,7 @@ test("anniversary dedupe binds raw epoch and completed civil year independently 
     assert.equal(fences[0]!.year, 2)
 })
 
-for (const scope of ["route", "module", "publisher"] as const) {
+for (const scope of ["route", "module"] as const) {
     test(`milestone ${scope} activation cutoff fences existing unclaimed attempts and future reservations`, async (t) => {
         const f = await fixture(t)
         await f.open()
@@ -775,7 +775,7 @@ for (const scope of ["route", "module", "publisher"] as const) {
                 )
             f.advance(1)
             await f.manage({ type: "enable", kind: "birthday", expectedRevision: disabled.revision })
-        } else if (scope === "module") {
+        } else {
             const current = await f.status(),
                 disabled = await f.manage({
                     type: "settings",
@@ -785,10 +785,6 @@ for (const scope of ["route", "module", "publisher"] as const) {
             assert(!disabled.duplicate && disabled.type === "settings")
             f.advance(1)
             await f.manage({ type: "settings", expectedRevision: disabled.settings.revision, enabled: true })
-        } else {
-            await f.publishingManage({ type: "settings", patch: { enabled: false } })
-            f.advance(1)
-            await f.publishingManage({ type: "settings", patch: { enabled: true } })
         }
         assert.equal((await f.dispatch(grant, row)).claimed, false)
         const closed = await f.post(grant.postNo)
@@ -1742,6 +1738,7 @@ test("birthday payload and replay receipts omit date while publisher grants keep
     }))
     assert(!JSON.stringify(retained).includes('"monthDay"'))
     assert(!JSON.stringify(retained.receipts).includes("01-02"))
+    await f.publishingManage({ type: "settings", patch: { enabled: true } })
     for (const operation of [
         { type: "forget", postNo: grant.postNo, expectedGeneration: grant.generation },
         {

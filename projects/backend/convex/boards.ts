@@ -196,7 +196,7 @@ async function observe(
 ): Promise<BoardWorkResult> {
     const none = { type: "progress", recorded: false } as const,
         board = await readBoard(ctx, serverId, op.name)
-    if (!board || board.problem || (await readBoardSettings(ctx, serverId))?.enabled === false) return none
+    if (!board || board.problem || !(await readBoardSettings(ctx, serverId))?.enabled) return none
     const row = await boardEntry(ctx, serverId, op.messageId, board._id)
     if (!row) {
         const inChannel = (id: string) => id === op.channelId || id === op.parentChannelId
@@ -310,7 +310,7 @@ export const work = serviceMutation({
                 )
                 .take(BOARD_WORK_BATCH)
             const deliveries = []
-            if ((await boardAutomation(ctx, serverId)) && (await readBoardSettings(ctx, serverId))?.enabled !== false) {
+            if ((await boardAutomation(ctx, serverId)) && Boolean((await readBoardSettings(ctx, serverId))?.enabled)) {
                 const due = await ctx.db
                     .query("boardEntries")
                     .withIndex("by_server_due", (q) =>
@@ -405,7 +405,7 @@ export const work = serviceMutation({
         if (!board || !row || row.state !== "queued") return { type: "skipped" }
         if (
             !(await boardAutomation(ctx, serverId)) ||
-            (await readBoardSettings(ctx, serverId))?.enabled === false ||
+            !(await readBoardSettings(ctx, serverId))?.enabled ||
             board.problem
         )
             return { type: "skipped" }

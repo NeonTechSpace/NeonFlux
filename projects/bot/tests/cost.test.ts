@@ -460,14 +460,14 @@ const boardReaction = (bot: Bot, userId: string, count: number) => {
 
 const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => ReturnType<typeof measure> }> = {
     // The server's first message reads what evaluation needs: the server, its roles, the bot's member and the channel. The author's
-    // member comes with the message and fills the cache. One evaluation answers the gate and judges the message, and AFK and responses run side by side
+    // member comes with the message and fills the cache. One evaluation answers the gate and judges the message, AFK and responses run side by side, and analytics checks its switch lazily
     "the first ordinary message after startup, with no matching response": {
-        expected: { fluxer: 4, backend: 4, delivered: 1 },
+        expected: { fluxer: 4, backend: 5, delivered: 1 },
         run: (t) => measure(t, (bot) => ({ event: ["MESSAGE_CREATE", ordinary(bot)] })),
     },
     // Fluxer attaches no member to a webhook's message, a direct message or a message of an author who left, so evaluation reads the author
     "the first ordinary message after startup, without the author's member": {
-        expected: { fluxer: 5, backend: 4, delivered: 1 },
+        expected: { fluxer: 5, backend: 5, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => ({ event: ["MESSAGE_CREATE", ordinary(bot, "Hello everyone", undefined, false)] })),
     },
@@ -667,10 +667,10 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
         expected: { fluxer: 10, backend: 13, delivered: 1 },
         run: (t) => measure(t, (bot, native, panels) => ({ event: reactionAdd(panels.reaction, native.targetId) })),
     },
-    // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, and the
-    // first join asks once whether the member has temporary roles to get back
+    // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, analytics
+    // checks its switch lazily on first activity, and the first join asks once whether the member has temporary roles to get back
     "a member join": {
-        expected: { fluxer: 11, backend: 9, delivered: 1 },
+        expected: { fluxer: 11, backend: 10, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => {
                 const userId = bot.fixtures.nextId()
@@ -691,7 +691,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // With jail on and nobody jailed a join reads only memory, so it costs what any join costs
     "a member join with jail on": {
         // Its pass at startup already read what the join's role check would read again
-        expected: { fluxer: 8, backend: 9, delivered: 1 },
+        expected: { fluxer: 8, backend: 10, delivered: 1 },
         run: (t) => {
             jailOn = true
             t.after(() => {
@@ -736,9 +736,9 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
                 return { prepare: bot.emit(first[0], first[1]), event: join() }
             }),
     },
-    // Greeting discovery runs only after an observation that recorded a change
+    // Greeting discovery runs only after an observation that recorded a change. Analytics checks its switch lazily on first activity
     "a member leave": {
-        expected: { fluxer: 3, backend: 4, delivered: 1 },
+        expected: { fluxer: 3, backend: 5, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => ({
                 event: [

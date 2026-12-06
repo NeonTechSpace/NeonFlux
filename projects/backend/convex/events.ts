@@ -828,7 +828,11 @@ export async function applyEventsManagement(
                 )
                 .first())
         )
-            fail(409, "Event command namespace occupied")
+            fail(
+                409,
+                "A custom command named event already exists. Rename or remove it before enabling events",
+                "REFUSED",
+            )
         // Discussion threads apply to events published while they are on
         await ctx.db.patch(state._id, {
             [op.type === "settings" ? "enabled" : "threads"]: op.enabled,

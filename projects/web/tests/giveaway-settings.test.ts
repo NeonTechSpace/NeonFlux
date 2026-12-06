@@ -241,3 +241,14 @@ test("The reminder section shows only the switch and the limit", async () => {
     await submit(form, "Save reminders")
     assert.deepEqual(calls, [{ type: "settings", patch: { enabled: true, memberLimit: 5 } }])
 })
+
+test("Starting a giveaway is disabled with a clear note while giveaways are turned off", () => {
+    const { ui } = setup({ settings: { enabled: false, requiredRoleId: null }, giveaways: [] })
+    const form = section(ui, "Start a giveaway")
+    assert.ok(form.getByText("Turn on giveaways above before starting one"))
+    fireEvent.change(form.getByLabelText("Prize"), { target: { value: "Sticker pack" } })
+    assert.equal(
+        (form.getByRole("button", { name: "Start giveaway", hidden: true }) as HTMLButtonElement).disabled,
+        true,
+    )
+})

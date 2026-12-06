@@ -114,33 +114,41 @@ export function ServerExportSection({
                 Server owner only. Every export is logged in the audit log, or DM{" "}
                 <code>{dmCommand("!export", serverId, multi)}</code> to NeonFlux
             </p>
-            {state.phase === "checking" && <p role="status">Checking with NeonFlux that you own this server…</p>}
-            {state.phase === "reading" && <p role="status">Reading the export… {state.records} records so far</p>}
-            {state.phase === "refused" && (
-                <p className="notice error" role="alert">
-                    Only the server owner can export this server's data
-                </p>
-            )}
-            {state.phase === "failed" && (
-                <p className="notice error" role="alert">
-                    NeonFlux could not check your access. The bot may be offline
-                </p>
-            )}
-            {state.phase === "error" && (
-                <p className="notice error" role="alert">
-                    The export could not be read. Check your connection and try again
-                </p>
-            )}
-            {state.phase === "ready" && (
-                <p role="status">
-                    The export is ready with {state.records} {state.records === 1 ? "record" : "records"}{" "}
-                    <a className="button" href={state.url} download={state.name}>
-                        Save {state.name}
-                    </a>
-                </p>
+            {state.phase !== "idle" && (
+                <div className="phase-stage" key={state.phase}>
+                    {state.phase === "checking" && (
+                        <p role="status">Checking with NeonFlux that you own this server…</p>
+                    )}
+                    {state.phase === "reading" && (
+                        <p role="status">Reading the export… {state.records} records so far</p>
+                    )}
+                    {state.phase === "refused" && (
+                        <p className="notice error" role="alert">
+                            Only the server owner can export this server's data
+                        </p>
+                    )}
+                    {state.phase === "failed" && (
+                        <p className="notice error" role="alert">
+                            NeonFlux could not check your access. The bot may be offline
+                        </p>
+                    )}
+                    {state.phase === "error" && (
+                        <p className="notice error" role="alert">
+                            The export could not be read. Check your connection and try again
+                        </p>
+                    )}
+                    {state.phase === "ready" && (
+                        <p role="status">
+                            The export is ready with {state.records} {state.records === 1 ? "record" : "records"}{" "}
+                            <a className="button" href={state.url} download={state.name}>
+                                Save {state.name}
+                            </a>
+                        </p>
+                    )}
+                </div>
             )}
             <div className="actions">
-                <button type="button" disabled={busy} onClick={begin}>
+                <button type="button" disabled={busy} data-saving={busy ? "true" : undefined} onClick={begin}>
                     {state.phase === "idle" ? "Export server data" : "Export again"}
                 </button>
             </div>

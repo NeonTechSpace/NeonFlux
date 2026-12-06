@@ -20,7 +20,7 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
             <ConfigForm<"publishing">
                 {...common}
                 title="Publishing"
-                description="Turn on scheduled messages, greetings, and event posts"
+                description="Allow sending saved drafts and reusable templates to channels"
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({ type: "settings", patch: { enabled: Boolean(values.enabled) } })}
                 fields={(values, edit, disabled) => (

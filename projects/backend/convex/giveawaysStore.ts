@@ -12,7 +12,7 @@ import {
     type GiveawaySettingsPatch,
     type GiveawayView,
 } from "@neonflux/contracts/giveaways"
-import { defconHoldsAutomation, publisherSettings } from "./schedulesStore.ts"
+import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { decode, fail } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 
@@ -130,9 +130,8 @@ export const problemFields = (problem: GiveawayProblem | undefined, now: number)
 /** Draws wait while the module is off or DEFCON is below 3, and resume after */
 export const giveawayDraws = async (ctx: Read, serverId: string) =>
     (await readGiveawaySettings(ctx, serverId)).enabled && !(await defconHoldsAutomation(ctx, serverId))
-/** New cards also wait while publishing is off */
-export const giveawayPosts = async (ctx: Read, serverId: string) =>
-    (await publisherSettings(ctx, serverId))?.enabled !== false && (await giveawayDraws(ctx, serverId))
+/** New cards wait while the module is off or DEFCON is below 3, like draws */
+export const giveawayPosts = async (ctx: Read, serverId: string) => giveawayDraws(ctx, serverId)
 
 // A card's tracked post and attempt, once nothing about them is unknown
 export async function releaseGiveawayPost(ctx: MutationCtx, serverId: string, postNo: number) {

@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom"
 import { StrictMode, createElement } from "react"
 import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
+import { DashboardOverviewSection } from "@neonflux/contracts/setup"
 import type {
     DashboardConfigurationSnapshot,
     DashboardOverview,
@@ -11,7 +12,7 @@ import type {
     DashboardSetupCheck,
 } from "@neonflux/backend/dashboard-contracts"
 import type { WebSession } from "../src/dashboard-api.ts"
-import { dashboardLocationFromPath } from "../src/dashboard-location.ts"
+import { dashboardLocationFromPath, sectionDescriptions } from "../src/dashboard-location.ts"
 import { Dashboard, ManagedDashboard, ServerDashboard, dashboardHref, dashboardSearch } from "../src/dashboard.tsx"
 import { AmbientLava, MotionToggle, useMotionPreference } from "../src/ambient-lava.tsx"
 import type { DashboardLocation, NavigateOptions } from "../src/dashboard.tsx"
@@ -38,7 +39,10 @@ await preloadSections()
 afterEach(() => {
     cleanup()
     window.sessionStorage.clear()
+    window.localStorage.clear()
     setupCheck = null
+    overviewSections = defaultOverviewSections
+    overviewConfigured = undefined
 })
 
 const servers = [
@@ -77,13 +81,17 @@ function nickname(serverId: string): DashboardConfigurationSnapshot {
         jobs: [],
     }
 }
+const defaultOverviewSections: DashboardOverview["sections"] = [
+    { id: "custom", state: "setup" },
+    { id: "moderation", state: "on" },
+    { id: "cleanup", state: "off" },
+]
+let overviewSections: DashboardOverview["sections"] = defaultOverviewSections
+let overviewConfigured: boolean | undefined = undefined
 const overview = (serverId: string): DashboardOverview => ({
     serverId,
-    sections: [
-        { id: "custom", state: "setup" },
-        { id: "moderation", state: "on" },
-        { id: "cleanup", state: "off" },
-    ],
+    sections: overviewSections,
+    ...(overviewConfigured !== undefined ? { configured: overviewConfigured } : {}),
 })
 // Views the sections render. Other configuration families stay loading, which is enough to count their subscriptions
 let setupCheck: DashboardSetupCheck | null = null
@@ -182,6 +190,10 @@ const nav = (ui: ReturnType<typeof render>, name: string) =>
     within(ui.getByRole("navigation", { name: "Configuration sections" })).getByRole("link", {
         name: new RegExp(`^${name}`),
     })
+const navGroup = (ui: ReturnType<typeof render>, group: string) =>
+    within(ui.getByRole("navigation", { name: "Configuration sections" })).getByRole("button", {
+        name: new RegExp(`^${group}`),
+    })
 
 test("Multi-server mode opens on a server picker, a server opens on its overview, and the header switches back", async () => {
     const { ui, watched, live } = harness("multi")
@@ -217,7 +229,7 @@ test("Multi-server mode opens on a server picker, a server opens on its overview
     assert.ok(ui.getByRole("heading", { name: "Choose a server" }))
     assert.deepEqual(live(), [])
 })
-test("Find a section replaces the groups with matching sections, Enter opens the first, Escape restores the groups and drafts survive", async () => {
+test("Find a section searches across collapsed groups, Enter opens the first, Escape restores the groups and drafts survive", async () => {
     const { ui } = harness("single", servers.slice(0, 1))
     const navigationRegion = () => within(ui.getByRole("navigation", { name: "Configuration sections" }))
     const search = () => navigationRegion().getByRole("searchbox", { name: "Find a section" }) as HTMLInputElement
@@ -225,8 +237,8 @@ test("Find a section replaces the groups with matching sections, Enter opens the
         navigationRegion()
             .queryAllByRole("link")
             .map((link) => link.textContent)
-    const allSections = names().length
-    assert.ok(allSections > 30)
+    // Only Overview + Basics (6 sections) start expanded on first visit
+    assert.equal(names().length, 7)
     // A draft in one section keeps its marker when that section appears in the results, and survives moving by search
     await act(async () => {
         fireEvent.click(nav(ui, "General"))
@@ -240,7 +252,7 @@ test("Find a section replaces the groups with matching sections, Enter opens the
     )
     assert.ok(nav(ui, "General").textContent?.includes("unsaved draft"))
     assert.equal(navigationRegion().getByRole("status").textContent, "4 sections match")
-    // Enter opens the first result
+    // Enter opens the first result even when its group was collapsed
     await act(async () => {
         fireEvent.change(search(), { target: { value: "tickets" } })
     })
@@ -266,10 +278,12 @@ test("Find a section replaces the groups with matching sections, Enter opens the
     await act(async () => {
         fireEvent.keyDown(search(), { key: "Enter" })
     })
-    // Escape clears the field and brings the groups back, and the draft marker is still on General
+    // Escape clears the field and brings the groups back, with Community auto-expanded from visiting Tickets
     fireEvent.keyDown(search(), { key: "Escape" })
     assert.equal(search().value, "")
-    assert.equal(names().length, allSections)
+    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "true")
+    assert.equal(navGroup(ui, "Community").getAttribute("aria-expanded"), "true")
+    assert.equal(navGroup(ui, "Moderation").getAttribute("aria-expanded"), "false")
     assert.ok(navigationRegion().getByText("Basics"))
     assert.equal(navigationRegion().getByRole("status").textContent, "")
     assert.ok(nav(ui, "General").textContent?.includes("unsaved draft"))
@@ -282,18 +296,21 @@ test("Sections that print DM commands learn from the session mode whether to nam
             await act(async () => {
                 fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
             })
+        fireEvent.click(navGroup(ui, "Insights"))
         await act(async () => {
             fireEvent.click(nav(ui, "Server export"))
         })
         const command = await ui.findByText(mode === "multi" ? `!export --server ${servers[0]!.id}` : "!export")
         assert.equal(command.tagName, "CODE")
         cleanup()
+        window.localStorage.clear()
     }
 })
 test("Only the open section keeps live subscriptions, whichever sections were opened before", async () => {
     const { ui, live } = harness("single", servers.slice(0, 1))
     const most = new Map<string, number>()
-    for (const [, items] of navigation)
+    for (const [group, items] of navigation) {
+        if (navGroup(ui, group).getAttribute("aria-expanded") !== "true") fireEvent.click(navGroup(ui, group))
         for (const [id, name] of items) {
             await act(async () => {
                 fireEvent.click(nav(ui, name))
@@ -305,6 +322,7 @@ test("Only the open section keeps live subscriptions, whichever sections were op
                 `${id} leaves the overview unsubscribed`,
             )
         }
+    }
     assert.ok(
         Math.max(...most.values()) <= 3,
         `at most three live queries per section (section queries plus scoped presence), found ${JSON.stringify(Object.fromEntries(most))}`,
@@ -332,10 +350,13 @@ test("Section links come from the address, keep the browser's own handling for m
     })
     assert.ok(ui.getByRole("heading", { name: "Synthetic beta" }))
     assert.equal(nav(ui, "Role picker").getAttribute("aria-current"), "page")
+    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "false")
+    fireEvent.click(navGroup(ui, "Basics"))
     assert.equal(nav(ui, "General").getAttribute("href"), "/servers/3/general")
     assert.equal(nav(ui, "Overview").getAttribute("href"), "/servers/3")
     fireEvent.click(nav(ui, "General"))
     assert.deepEqual(moves, [{ server: "3", section: "general" }])
+    fireEvent.click(navGroup(ui, "Community"))
     fireEvent.click(nav(ui, "Tickets"), { ctrlKey: true })
     assert.equal(moves.length, 1)
     rerender({
@@ -401,7 +422,7 @@ test("Single-server mode opens straight on its server without a picker or switch
     assert.ok(ui.queryByRole("button", { name: "Switch server" }) === null)
     assert.ok(ui.getByRole("heading", { name: "Synthetic Alpha" }))
     assert.deepEqual(watched.sort(), ["dashboardViews:overview:2", "setupCheck:view:2"])
-    assert.ok(ui.getByText("Needs setup"))
+    assert.ok(ui.getByRole("heading", { name: "Needs setup" }))
 })
 test("A disabled picker closes its open result list", () => {
     const options = [{ id: "5", name: "general" }],
@@ -1250,7 +1271,7 @@ test("Mobile drawer section selection focuses content without stealing focus bac
     let mediaListener: ((event: MediaQueryListEvent) => void) | undefined
     const mediaQuery = {
         matches: true,
-        media: "(max-width: 760px)",
+        media: "(max-width: 900px)",
         addEventListener: (type: string, listener: (event: MediaQueryListEvent) => void) => {
             if (type === "change") mediaListener = listener
         },
@@ -1259,7 +1280,7 @@ test("Mobile drawer section selection focuses content without stealing focus bac
         },
     }
     window.matchMedia = ((query: string) =>
-        query === "(max-width: 760px)"
+        query === "(max-width: 900px)"
             ? mediaQuery
             : {
                   matches: false,
@@ -1291,8 +1312,7 @@ test("Mobile drawer section selection focuses content without stealing focus bac
             fireEvent.click(trigger)
         })
         const closeBtn = within(drawerNav).getByRole("button", { name: "Close sections menu" })
-        const links = within(drawerNav).getAllByRole("link")
-        const lastLink = links.at(-1)!
+        const lastFocusable = within(drawerNav).getByRole("button", { name: "Insights" })
         assert.equal(document.activeElement, closeBtn)
         const shiftTab = new window.KeyboardEvent("keydown", {
             key: "Tab",
@@ -1302,17 +1322,17 @@ test("Mobile drawer section selection focuses content without stealing focus bac
         })
         fireEvent(closeBtn, shiftTab)
         assert.equal(shiftTab.defaultPrevented, true)
-        assert.equal(document.activeElement, lastLink)
+        assert.equal(document.activeElement, lastFocusable)
         const forwardTab = new window.KeyboardEvent("keydown", {
             key: "Tab",
             bubbles: true,
             cancelable: true,
         })
-        fireEvent(lastLink, forwardTab)
+        fireEvent(lastFocusable, forwardTab)
         assert.equal(forwardTab.defaultPrevented, true)
         assert.equal(document.activeElement, closeBtn)
 
-        // Widening the viewport past 760px closes the drawer and restores body overflow
+        // Widening the viewport past 900px closes the drawer and restores body overflow
         assert.ok(mediaListener)
         mediaQuery.matches = false
         await act(async () => {
@@ -1414,15 +1434,138 @@ test("CommandPalette and SearchPicker preserve native Home/End caret movement wh
     assert.equal(picker.getAllByRole("option")[1]!.getAttribute("aria-selected"), "true")
 })
 
-test("Overview All tab counts every navigation section while setup progress counts tracked features", () => {
-    const { ui } = harness("single", servers.slice(0, 1))
+test("Overview active server shows Needs setup, Active features, and a category-filtered catalog with All (52)", () => {
+    const { ui, live } = harness("single", servers.slice(0, 1))
     const allNavCount = navigation.reduce((sum, [, items]) => sum + items.length, 0)
     assert.equal(allNavCount, 52)
+    assert.deepEqual(live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
     assert.ok(ui.getByText(/1 of 3 features are on/))
     const progress = ui.getByRole("progressbar", { name: "Features on" })
     assert.equal(progress.getAttribute("max"), "3")
     assert.equal(progress.getAttribute("value"), "1")
-    assert.ok(ui.getByRole("button", { name: `All (${allNavCount})` }))
+
+    const setupRegion = within(ui.getByRole("heading", { name: "Needs setup" }).closest("section")!)
+    assert.equal(setupRegion.getAllByRole("link").length, 1)
+    assert.ok(setupRegion.getByText("Custom commands"))
+    assert.ok(setupRegion.getByText("Finish setup"))
+
+    const activeRegion = within(ui.getByRole("heading", { name: "Active features" }).closest("section")!)
+    assert.equal(activeRegion.getAllByRole("link").length, 1)
+    assert.ok(activeRegion.getByText("Moderation and safety"))
+    assert.ok(activeRegion.getByText("Configure"))
+
+    const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
+    assert.ok(catalog.getByRole("button", { name: `All (${allNavCount})` }))
+    // Default view shows only Basics (6 cards) rather than dumping all 52 at once
+    assert.equal(catalog.getAllByRole("link").length, 6)
+    assert.equal(catalog.getByRole("button", { name: "Basics" }).getAttribute("aria-pressed"), "true")
+
+    // Switching category updates the visible cards cleanly
+    fireEvent.click(catalog.getByRole("button", { name: "Moderation" }))
+    assert.equal(catalog.getAllByRole("link").length, 9)
+    // Off features never show noisy Off pills
+    assert.equal(catalog.queryByText("Off"), null)
+
+    // Filtering by Off searches across all categories
+    fireEvent.click(catalog.getByRole("button", { name: "Off (1)" }))
+    assert.equal(catalog.getAllByRole("link").length, 1)
+    assert.ok(catalog.getByText("Message cleanup"))
+    assert.equal(catalog.getByRole("link").getAttribute("data-state"), "off")
+
+    // Inline search matches across all categories by title and plain-English description
+    fireEvent.click(catalog.getByRole("button", { name: `All (${allNavCount})` }))
+    const catalogSearch = catalog.getByRole("searchbox", { name: "Search features and tools" })
+    fireEvent.change(catalogSearch, { target: { value: "transcripts" } })
+    assert.equal(catalog.getAllByRole("link").length, 1)
+    assert.ok(catalog.getByText("Tickets"))
+
+    // Clearing search and selecting All categories shows all 52 sections
+    fireEvent.change(catalogSearch, { target: { value: "" } })
+    fireEvent.click(catalog.getByRole("button", { name: "All categories" }))
+    assert.equal(catalog.getAllByRole("link").length, allNavCount)
+})
+
+test("Overview fresh server shows 3 quick-start presets and 4 starter features until Browse all sections is clicked", () => {
+    const trackedIds = navigation.flatMap(([, items]) => items.map(([id]) => id)).slice(0, 39)
+    overviewSections = trackedIds.map((id) => ({ id: id as DashboardOverview["sections"][number]["id"], state: "off" }))
+    const { ui, live } = harness("single", servers.slice(0, 1))
+    assert.deepEqual(live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
+    assert.ok(ui.getByText("No features are turned on yet. Pick a preset or turn on one feature below"))
+    assert.equal(ui.container.querySelectorAll(".starter-card").length, 3)
+    assert.equal(ui.container.querySelectorAll(".feature-card").length, 4)
+    assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
+    assert.ok(ui.getByRole("link", { name: "All 6 presets" }))
+    const browseBtn = ui.getByRole("button", { name: "Browse all sections (52)" })
+    assert.equal(browseBtn.getAttribute("aria-expanded"), "false")
+    fireEvent.click(browseBtn)
+    assert.equal(browseBtn.getAttribute("aria-expanded"), "true")
+    const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
+    assert.ok(catalog.getByRole("button", { name: "All (52)" }))
+    assert.equal(catalog.getAllByRole("link").length, 6)
+    fireEvent.click(ui.getByRole("button", { name: "Hide feature catalog" }))
+    assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
+})
+
+test("Collapsible sidebar groups default to Basics, persist toggles, mark collapsed drafts, auto-expand on navigation, and / opens palette", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "true")
+    for (const group of ["Moderation", "Roles", "Messaging", "Community", "Insights"]) {
+        assert.equal(navGroup(ui, group).getAttribute("aria-expanded"), "false")
+    }
+    fireEvent.click(navGroup(ui, "Moderation"))
+    assert.equal(navGroup(ui, "Moderation").getAttribute("aria-expanded"), "true")
+    assert.ok(nav(ui, "Moderation and safety"))
+    const stored = JSON.parse(window.localStorage.getItem("neonflux:sidebar-groups") ?? "[]") as string[]
+    assert.deepEqual(stored.sort(), ["Basics", "Moderation"])
+    fireEvent.click(navGroup(ui, "Moderation"))
+    assert.equal(navGroup(ui, "Moderation").getAttribute("aria-expanded"), "false")
+
+    // Creating a draft in General and collapsing Basics shows the collapsed draft dot
+    await act(async () => {
+        fireEvent.click(nav(ui, "General"))
+    })
+    fireEvent.change(prefix(ui), { target: { value: "$" } })
+    fireEvent.click(navGroup(ui, "Basics"))
+    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "false")
+    assert.ok(navGroup(ui, "Basics").querySelector(".nav-group-draft"))
+
+    // Pressing / inside an input does not open the palette, while pressing / outside inputs opens it
+    fireEvent.keyDown(prefix(ui), { key: "/" })
+    assert.equal(ui.queryByRole("dialog", { name: "Command palette" }), null)
+    await act(async () => {
+        fireEvent.keyDown(window, { key: "/" })
+    })
+    const dialog = ui.getByRole("dialog", { name: "Command palette" })
+    const paletteInput = within(dialog).getByRole("searchbox", { name: "Jump to a section" })
+    fireEvent.change(paletteInput, { target: { value: "tickets" } })
+    await act(async () => {
+        fireEvent.keyDown(dialog, { key: "Enter" })
+    })
+    assert.equal(navGroup(ui, "Community").getAttribute("aria-expanded"), "true")
+    assert.equal(nav(ui, "Tickets").getAttribute("aria-current"), "page")
+    cleanup()
+
+    // Direct landing on a non-Basics section with no stored preference opens only that section's group
+    window.localStorage.clear()
+    const directMod = harness("single", servers.slice(0, 1), undefined, undefined, {
+        location: { server: "2", section: "moderation" },
+        navigate: () => {},
+    })
+    assert.equal(navGroup(directMod.ui, "Moderation").getAttribute("aria-expanded"), "true")
+    assert.equal(navGroup(directMod.ui, "Basics").getAttribute("aria-expanded"), "false")
+    assert.equal(nav(directMod.ui, "Moderation and safety").getAttribute("aria-current"), "page")
+})
+
+test("Every navigation section has a plain-English description without em dashes, semicolons, or trailing periods", () => {
+    const allIds = navigation.flatMap(([, items]) => items.map(([id]) => id))
+    assert.equal(allIds.length, 52)
+    for (const id of allIds) {
+        const text = sectionDescriptions[id]
+        assert.ok(text && text.length >= 20, `${id} has a clear description`)
+        assert.equal(text.includes("\u2014"), false, `${id} contains no em dash`)
+        assert.equal(text.includes(";"), false, `${id} contains no semicolon`)
+        assert.equal(text.endsWith("."), false, `${id} has no trailing period`)
+    }
 })
 
 test("ServerPicker links preserve modified clicks and use role-picker aria-label only when rolepicker is the sole feature", async () => {
@@ -1544,4 +1687,473 @@ test("CommandPalette tailors labels and empty copy for single-mode sections and 
     assert.ok(within(memberDialog).getByRole("listbox", { name: "Matching servers" }))
     fireEvent.change(memberInput, { target: { value: "zzzzzz" } })
     assert.ok(within(memberDialog).getByText("No matching servers"))
+})
+
+test("Overview Clockwork Bench renders NeonFluxMascot, bench telemetry, state-aware actions, painted starter bays, and art-backed permission dock", async () => {
+    setupCheck = {
+        serverId: "2",
+        state: "done",
+        requestedAt: 1,
+        checkedAt: 2,
+        problems: [{ kind: "permissions", feature: "moderation", permissions: ["KickMembers"] }],
+    }
+    const active = harness("single", servers.slice(0, 1))
+    assert.deepEqual(active.live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
+    const stage = active.ui.container.querySelector(".command-stage")
+    assert.ok(stage)
+    assert.equal(stage.hasAttribute("data-glass"), false)
+    assert.equal(stage.classList.contains("panel"), false)
+    assert.ok(stage.classList.contains("is-active"))
+    assert.equal(stage.querySelector(".status-ring-wrap"), null)
+    assert.equal(stage.querySelector(".stage-badge"), null)
+    assert.equal(stage.querySelector(".live-jewel"), null)
+    assert.equal(stage.querySelector(".stage-kicker-star"), null)
+    const activeEyebrow = stage.querySelector(".stage-eyebrow")
+    assert.ok(activeEyebrow?.classList.contains("is-setup"))
+    assert.equal(activeEyebrow?.textContent, "Needs setup")
+
+    const telemetry = stage.querySelector(".bench-telemetry")
+    assert.equal(telemetry?.getAttribute("aria-hidden"), "true")
+    assert.deepEqual(
+        [...(telemetry?.querySelectorAll(".bench-metric-value") ?? [])].map((node) => node.textContent),
+        ["1", "1", "1"],
+    )
+    assert.ok(telemetry?.querySelector(".bench-rail-on"))
+    assert.ok(telemetry?.querySelector(".bench-rail-setup"))
+
+    const withMotionEnabled = (fn: () => void) => {
+        const originalElement = globalThis.Element
+        const originalGetAnimations = dom.window.Element.prototype.getAnimations
+        Object.defineProperty(globalThis, "Element", { value: dom.window.Element, configurable: true })
+        dom.window.Element.prototype.getAnimations = () => []
+        try {
+            fn()
+        } finally {
+            dom.window.Element.prototype.getAnimations = originalGetAnimations
+            if (originalElement === undefined) delete (globalThis as { Element?: unknown }).Element
+            else Object.defineProperty(globalThis, "Element", { value: originalElement, configurable: true })
+        }
+    }
+    const compactMascot = stage.querySelector(".bench-stage-right .mascot-stage.mascot-compact") as HTMLElement | null
+    assert.ok(compactMascot)
+    assert.equal(compactMascot.classList.contains("is-boing"), false)
+    withMotionEnabled(() => {
+        fireEvent.click(compactMascot)
+    })
+    assert.equal(compactMascot.classList.contains("is-boing"), true)
+
+    const finishSetupCta = within(stage as HTMLElement).getByRole("link", { name: "Finish setup" })
+    assert.ok(within(stage as HTMLElement).getByRole("link", { name: "Setup presets" }))
+
+    // Distinct active section silhouettes: horizontal setup strips, painted switchboard cards with quiet state tag, and crisp catalog
+    assert.ok(active.ui.container.querySelector(".setup-strip-list .feature-card.state-setup .art-emblem"))
+    const switchboardCard = active.ui.container.querySelector(".active-switchboard-grid .feature-card.state-on")
+    assert.equal(switchboardCard?.hasAttribute("data-glass"), false)
+    assert.ok(switchboardCard?.querySelector(".art-emblem"))
+    assert.equal(switchboardCard?.querySelector(".live-jewel"), null)
+    assert.equal(switchboardCard?.querySelector(".state-tag.on")?.textContent, "On")
+    assert.ok(active.ui.container.querySelector(".catalog-search .icon"))
+    assert.equal(active.ui.container.querySelector(".feature-card-arrow"), null)
+
+    // Permission check lives inside the integrated dock with the alarm beacon when problems exist and toggles details cleanly
+    const dock = stage.querySelector(".command-stage-dock")
+    assert.ok(dock)
+    assert.equal(dock.querySelector(".health-dot"), null)
+    assert.equal(dock.querySelector(".health-art img")?.getAttribute("src"), "/art/b-25-errors-beacon.webp")
+    assert.equal(dock.querySelector(".live-object-testing-flask"), null)
+    const problemCopy = "Moderation and safety: Grant Kick members to the NeonFlux role"
+    assert.ok(within(dock as HTMLElement).getByText(problemCopy))
+    const toggleBtn = within(dock as HTMLElement).getByRole("button", { name: "Hide details" })
+    assert.equal(toggleBtn.getAttribute("aria-expanded"), "true")
+    fireEvent.click(toggleBtn)
+    assert.equal(within(dock as HTMLElement).queryByText(problemCopy), null)
+    const showBtn = within(dock as HTMLElement).getByRole("button", { name: "Show details" })
+    assert.equal(showBtn.getAttribute("aria-expanded"), "false")
+    fireEvent.click(showBtn)
+    assert.ok(within(dock as HTMLElement).getByText(problemCopy))
+
+    // State-aware primary CTA navigates directly to the first item needing setup (Custom commands)
+    await act(async () => {
+        fireEvent.click(finishSetupCta)
+    })
+    assert.equal(nav(active.ui, "Custom commands").getAttribute("aria-current"), "page")
+    cleanup()
+
+    // Active server with multiple setup items shows the count in Finish setup, and healthy checks show the testing flask
+    overviewSections = [
+        { id: "custom", state: "setup" },
+        { id: "greetings", state: "setup" },
+        { id: "moderation", state: "on" },
+    ]
+    setupCheck = {
+        serverId: "2",
+        state: "done",
+        requestedAt: 1,
+        checkedAt: Date.now(),
+        problems: [],
+    }
+    const multiSetup = harness("single", servers.slice(0, 1))
+    const multiStage = multiSetup.ui.container.querySelector(".command-stage")
+    assert.ok(within(multiStage as HTMLElement).getByRole("link", { name: "Finish setup (2)" }))
+    assert.ok(within(multiStage as HTMLElement).getByRole("link", { name: "Setup presets" }))
+    const healthyDock = multiStage?.querySelector(".command-stage-dock")
+    assert.ok(healthyDock?.querySelector(".live-object-testing-flask.health-art"))
+    assert.equal(healthyDock?.querySelector('img[src="/art/b-25-errors-beacon.webp"]'), null)
+    cleanup()
+
+    // Active server with zero setup items offers Setup presets and General settings with live eyebrow and no setup rail
+    overviewSections = [
+        { id: "moderation", state: "on" },
+        { id: "logs", state: "on" },
+        { id: "cleanup", state: "off" },
+    ]
+    setupCheck = null
+    const allConfigured = harness("single", servers.slice(0, 1))
+    const configuredStage = allConfigured.ui.container.querySelector(".command-stage")
+    const liveEyebrow = configuredStage?.querySelector(".stage-eyebrow.is-live")
+    assert.equal(liveEyebrow?.textContent, "Active server")
+    assert.ok(within(configuredStage as HTMLElement).getByRole("link", { name: "Setup presets" }))
+    assert.ok(within(configuredStage as HTMLElement).getByRole("link", { name: "General settings" }))
+    assert.equal(configuredStage?.querySelector(".bench-rail-setup"), null)
+    const activeLogsScroll = allConfigured.ui.container.querySelector(
+        ".active-switchboard-grid .live-object-logs-scroll",
+    )
+    assert.ok(activeLogsScroll)
+    assert.equal(activeLogsScroll.querySelector("img")?.getAttribute("width"), "40")
+    assert.equal(allConfigured.ui.container.querySelectorAll(".active-switchboard-grid .art-emblem").length, 1)
+    cleanup()
+
+    // Setup strip renders the painted logs scroll LiveObject when Channel logs needs setup
+    overviewSections = [
+        { id: "logs", state: "setup" },
+        { id: "moderation", state: "on" },
+    ]
+    const setupLogs = harness("single", servers.slice(0, 1))
+    const setupLogsScroll = setupLogs.ui.container.querySelector(".setup-strip-list .live-object-logs-scroll")
+    assert.ok(setupLogsScroll)
+    assert.equal(setupLogsScroll.querySelector("img")?.getAttribute("width"), "44")
+    assert.equal(setupLogs.ui.container.querySelectorAll(".setup-strip-list .art-emblem").length, 0)
+    cleanup()
+
+    // Fresh server shows hero mascot, Explore presets CTA, painted starter bays with manifests, and horizontal quick-launch rows
+    overviewSections = [
+        { id: "moderation", state: "off" },
+        { id: "leveling", state: "off" },
+        { id: "tickets", state: "off" },
+    ]
+    const fresh = harness("single", servers.slice(0, 1))
+    assert.deepEqual(fresh.live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
+    const freshStage = fresh.ui.container.querySelector(".command-stage")
+    assert.ok(freshStage?.classList.contains("is-fresh"))
+    assert.equal(freshStage?.hasAttribute("data-glass"), false)
+    assert.equal(freshStage?.querySelector(".status-ring-wrap"), null)
+    assert.equal(freshStage?.querySelector(".bench-telemetry"), null)
+    const standbyEyebrow = freshStage?.querySelector(".stage-eyebrow.is-standby")
+    assert.equal(standbyEyebrow?.textContent, "Get started")
+    const heroMascot = freshStage?.querySelector(
+        ".command-stage-main > .mascot-stage.mascot-hero",
+    ) as HTMLElement | null
+    assert.ok(heroMascot)
+    withMotionEnabled(() => {
+        fireEvent.click(heroMascot)
+    })
+    assert.equal(heroMascot.classList.contains("is-boing"), true)
+    assert.ok(within(freshStage as HTMLElement).getByRole("link", { name: "Explore presets" }))
+    assert.ok(within(freshStage as HTMLElement).getByRole("link", { name: "General settings" }))
+    const allPresetsLink = fresh.ui.getByRole("link", { name: "All 6 presets" })
+    assert.ok(allPresetsLink.querySelector(".button-arrow"))
+    const starterCards = [...fresh.ui.container.querySelectorAll(".starter-card")]
+    assert.deepEqual(
+        starterCards.map((card) => card.getAttribute("data-tone")),
+        ["blue", "violet", "pink"],
+    )
+    assert.deepEqual(
+        starterCards.map((card) => card.querySelector(".starter-card-cta")?.textContent),
+        ["Preview safety bundle", "Preview community kit", "Preview support kit"],
+    )
+    assert.ok(
+        starterCards.every(
+            (card) =>
+                !card.hasAttribute("data-glass") &&
+                card.querySelector(".art-emblem img") !== null &&
+                (card.querySelector(".starter-manifest")?.textContent?.length ?? 0) > 0 &&
+                card.querySelectorAll(".starter-chip").length === 0,
+        ),
+    )
+    const quickLaunchCards = [...fresh.ui.container.querySelectorAll(".quick-launch-grid .feature-card")]
+    assert.deepEqual(
+        quickLaunchCards.map((card) => card.querySelector(".feature-card-title")?.textContent),
+        ["Greetings", "Reaction roles", "Channel logs", "Custom commands"],
+    )
+    assert.equal(fresh.ui.container.querySelectorAll(".quick-launch-grid .live-object-logs-scroll").length, 1)
+    assert.equal(fresh.ui.container.querySelectorAll(".quick-launch-grid .art-emblem").length, 3)
+})
+
+test("Overview hides starter presets when configured is true even if all 39 features are off", () => {
+    overviewSections = DashboardOverviewSection.literals.map((id) => ({ id, state: "off" }))
+    overviewConfigured = true
+    const { ui } = harness("single", servers.slice(0, 1))
+    const stage = ui.container.querySelector(".command-stage")
+    assert.ok(stage?.classList.contains("is-active"))
+    assert.equal(stage?.classList.contains("is-fresh"), false)
+    const eyebrow = stage?.querySelector(".stage-eyebrow")
+    assert.equal(eyebrow?.textContent, "Configured")
+    assert.equal(eyebrow?.classList.contains("is-standby"), true)
+    assert.equal(eyebrow?.classList.contains("is-live"), false)
+    assert.equal(stage?.querySelector(".bench-metric-value.is-live"), null)
+    assert.equal(stage?.querySelector(".bench-rail-on"), null)
+    assert.ok(ui.getByText("0 of 39 features are on. Pick a preset or turn on a feature below"))
+    assert.equal(ui.queryByRole("heading", { name: "Start with a preset" }), null)
+    assert.equal(ui.queryByRole("heading", { name: "Or turn on one feature" }), null)
+    assert.equal(ui.container.querySelectorAll(".starter-card").length, 0)
+    assert.ok(ui.getByRole("heading", { name: "All features and tools" }))
+})
+
+test("Collapsing sidebar clears search, focuses expanded category header, uses GPU tooltip coords, and preserves category data-group", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    const navRegion = within(ui.getByRole("navigation", { name: "Configuration sections" }))
+    const search = navRegion.getByRole("searchbox", { name: "Find a section" }) as HTMLInputElement
+    fireEvent.change(search, { target: { value: "tickets" } })
+    assert.equal(navRegion.queryByText("Basics"), null)
+
+    // H1: collapsing sidebar clears search so the rail never gets trapped in search results
+    fireEvent.click(ui.getByRole("button", { name: "Collapse sidebar" }))
+    assert.equal(search.value, "")
+    assert.ok(ui.container.querySelector(".nav-group[data-group='basics']"))
+
+    // Collapsed tooltip sets CSS custom properties (--tip-x / --tip-y) for GPU transforms
+    const generalLink = nav(ui, "General")
+    assert.equal(generalLink.getAttribute("data-group"), "basics")
+    generalLink.getBoundingClientRect = () =>
+        ({
+            top: 100,
+            left: 0,
+            right: 48,
+            bottom: 132,
+            width: 48,
+            height: 32,
+            x: 0,
+            y: 100,
+            toJSON: () => {},
+        }) as DOMRect
+    fireEvent.focus(generalLink)
+    const tip = ui.container.querySelector(".sidebar-rail-tooltip") as HTMLElement | null
+    assert.ok(tip)
+    assert.equal(tip.style.getPropertyValue("--tip-x"), "58px")
+    assert.equal(tip.style.getPropertyValue("--tip-y"), "116px")
+    assert.equal(tip.style.top, "")
+    assert.equal(tip.style.left, "")
+
+    // M7 + clean rail a11y: .nav-rail-cat has no redundant title and focuses/scrolls the expanded group toggle
+    const modRailCat = ui.getByRole("button", { name: "Expand Moderation section" })
+    assert.equal(modRailCat.getAttribute("title"), null)
+    const scrolled: HTMLElement[] = []
+    const originalScroll = window.HTMLElement.prototype.scrollIntoView
+    window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+        scrolled.push(this)
+    }
+    try {
+        await act(async () => {
+            fireEvent.click(modRailCat)
+        })
+        const modToggle = ui.container.querySelector('button[aria-controls="nav-group-moderation"]') as HTMLElement
+        assert.ok(modToggle)
+        assert.equal(modToggle.getAttribute("aria-expanded"), "true")
+        assert.equal(document.activeElement, modToggle)
+        assert.ok(scrolled.includes(modToggle))
+
+        // Navigating to a section adds data-group onto section-stage
+        await act(async () => {
+            fireEvent.click(nav(ui, "Moderation and safety"))
+        })
+        const stage = ui.container.querySelector("header.section-stage")
+        assert.equal(stage?.getAttribute("data-group"), "moderation")
+    } finally {
+        window.HTMLElement.prototype.scrollIntoView = originalScroll
+    }
+})
+
+test("Escape closes CommandPalette without closing the mobile drawer, and CommandPalette groups categories with ServerIcon", async () => {
+    const { ui } = harness("multi", [
+        { id: "2", name: "Alpha Guild", icon: "/icons/alpha.png" },
+        { id: "3", name: "Beta Guild", icon: "//evil.example/bad.png" },
+    ])
+    // safeServerIconUrl accepts relative / paths and rejects protocol-relative // URLs
+    const alphaCard = ui.getByRole("link", { name: "Configure Alpha Guild" })
+    const betaCard = ui.getByRole("link", { name: "Configure Beta Guild" })
+    assert.equal(alphaCard.querySelector("img")?.getAttribute("src"), "/icons/alpha.png")
+    assert.equal(betaCard.querySelector("img"), null)
+
+    await act(async () => {
+        fireEvent.click(alphaCard)
+    })
+    const trigger = ui.container.querySelector(".section-menu") as HTMLButtonElement
+    const content = ui.container.querySelector(".content") as HTMLElement
+    await act(async () => {
+        fireEvent.click(trigger)
+    })
+    assert.equal(trigger.getAttribute("aria-expanded"), "true")
+    assert.equal(content.hasAttribute("inert"), true)
+
+    // Open command palette while drawer is open
+    await act(async () => {
+        fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    })
+    const dialog = ui.getByRole("dialog", { name: "Command palette" })
+
+    // Empty query groups sections by the 6 categories plus Overview with data-group attributes
+    const groups = [...dialog.querySelectorAll(".palette-group")]
+    const groupLabels = groups.map((node) => node.querySelector(".palette-group-label")?.textContent)
+    assert.deepEqual(groupLabels, [
+        "Overview",
+        "Basics",
+        "Moderation",
+        "Roles",
+        "Messaging",
+        "Community",
+        "Insights",
+        "Servers",
+    ])
+    assert.equal(groups[1]?.getAttribute("data-group"), "basics")
+    assert.equal(groups[2]?.getAttribute("data-group"), "moderation")
+
+    // Servers use compact ServerIcon (no generic palette-server-mark) and avoid duplicate Current prefix
+    assert.equal(dialog.querySelector(".palette-server-mark"), null)
+    const serverGroup = groups.at(-1)!
+    assert.ok(serverGroup.querySelector(".palette-server-icon"))
+    const currentServerBtn = within(serverGroup as HTMLElement).getByRole("option", { name: /Alpha Guild/ })
+    assert.equal(currentServerBtn.querySelector(".palette-badge.active")?.textContent, "Current")
+    assert.equal(currentServerBtn.querySelector(".palette-item-meta")?.textContent, "Managed")
+
+    // Searching preserves data-group on matching section rows
+    const input = within(dialog).getByRole("searchbox", { name: "Jump to a section or server" })
+    fireEvent.change(input, { target: { value: "audit" } })
+    const auditOption = within(dialog).getByRole("option", { name: /Audit log/ })
+    assert.equal(auditOption.getAttribute("data-group"), "insights")
+
+    // L3: Escape closes only CommandPalette, keeping the mobile drawer open
+    await act(async () => {
+        fireEvent.keyDown(window, { key: "Escape" })
+    })
+    assert.equal(ui.queryByRole("dialog", { name: "Command palette" }), null)
+    assert.equal(trigger.getAttribute("aria-expanded"), "true")
+})
+
+test("Fresh overview Hide feature catalog works even with unsaved drafts, starter cards set preset-focus, and rail caps at 100%", async () => {
+    const trackedIds = DashboardOverviewSection.literals
+    overviewSections = trackedIds.map((id) => ({ id, state: "off" }))
+    const { ui } = harness("single", servers.slice(0, 1))
+    // Starter card #3 avoids duplicate kicker/title and aligns manifests with presetsDomain
+    const starterCards = [...ui.container.querySelectorAll(".starter-card")]
+    assert.equal(starterCards[2]?.querySelector(".starter-card-kicker")?.textContent, "Help and tickets")
+    assert.equal(starterCards[2]?.querySelector(".starter-card-title")?.textContent, "Support desk")
+    assert.equal(
+        starterCards[0]?.querySelector(".starter-manifest")?.textContent,
+        "AutoMod · Alt guard · Probation · Lockdown prep",
+    )
+
+    // Create a draft in General then return to Overview so drafts.size > 0
+    await act(async () => {
+        fireEvent.click(nav(ui, "General"))
+    })
+    fireEvent.change(prefix(ui), { target: { value: "$" } })
+    await act(async () => {
+        fireEvent.click(nav(ui, "Overview"))
+    })
+    // H2: catalog auto-opens for drafts, and Hide feature catalog still hides it
+    assert.ok(ui.getByRole("heading", { name: "All features and tools" }))
+    const hideBtn = ui.getByRole("button", { name: "Hide feature catalog" })
+    fireEvent.click(hideBtn)
+    assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
+    assert.ok(ui.getByRole("button", { name: "Browse all sections (52)" }))
+
+    // Clicking safety starter card stores neonflux:preset-focus = "security"
+    const liveSafetyCard = ui.container.querySelector(".starter-card") as HTMLElement
+    assert.ok(liveSafetyCard)
+    fireEvent.click(liveSafetyCard)
+    assert.equal(window.sessionStorage.getItem("neonflux:preset-focus"), "security")
+    cleanup()
+
+    // M1: rail width caps so onPercent + setupPercent never exceed 100%
+    overviewSections = trackedIds.map((id, index) => ({ id, state: index === 0 ? "setup" : "on" }))
+    const capped = harness("single", servers.slice(0, 1))
+    const onBar = capped.ui.container.querySelector(".bench-rail-on") as HTMLElement
+    const setupBar = capped.ui.container.querySelector(".bench-rail-setup") as HTMLElement
+    assert.ok(onBar && setupBar)
+    assert.ok(parseFloat(onBar.style.width) + parseFloat(setupBar.style.width) <= 100)
+    // Feature cards and category tabs carry data-group
+    assert.equal(capped.ui.container.querySelector(".category-tab[data-group='basics']")?.textContent, "Basics")
+    assert.ok(capped.ui.container.querySelector(".feature-card[data-group='basics']"))
+})
+
+test("Offline dashboard skips auto permission check, shows member offline banner with matching ServerIcon, and Overview handles errors cleanly", () => {
+    const mutations: string[] = []
+    const offlineClient = {
+        connectionState: () => ({ isWebSocketConnected: false }),
+        subscribeToConnectionState: () => () => {},
+        action: async () => new Promise(() => {}),
+        mutation: async (ref: unknown) => {
+            mutations.push(getFunctionName(ref as never))
+            return null
+        },
+        watchQuery: (ref: unknown) => ({
+            localQueryResult: () => {
+                if (getFunctionName(ref as never) === "dashboardViews:overview") throw new Error("unavailable")
+                return undefined
+            },
+            onUpdate: () => () => {},
+        }),
+    } as unknown as ConvexReactClient
+
+    // H7: offline + overview error renders Unavailable cleanly and skips auto setupCheck:request
+    const managerSession: WebSession = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        user: { id: "1", name: "Synthetic user" },
+        mode: "single",
+        servers: [servers[0]!],
+    }
+    const ui = render(
+        createElement(ServerDashboard, { session: managerSession, client: offlineClient, accessAvailable: true }),
+    )
+    assert.deepEqual(mutations, [])
+    assert.equal(ui.container.querySelector(".stage-eyebrow.is-error")?.textContent, "Unavailable")
+    assert.ok(ui.getByText("Setup progress could not be loaded right now"))
+    assert.equal((ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled, true)
+    cleanup()
+
+    // M8 + consistent ServerIcon in member-only view
+    const memberSession: WebSession = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        user: { id: "1", name: "Member user" },
+        mode: "single",
+        servers: [],
+        memberServers: [{ id: "5", name: "Member Guild", icon: null, features: ["rolepicker"] }],
+    }
+    const memberUi = render(
+        createElement(ServerDashboard, { session: memberSession, client: offlineClient, accessAvailable: true }),
+    )
+    assert.ok(memberUi.getByText("Offline. Reconnecting to NeonFlux…"))
+    const headerIcon = memberUi.container.querySelector(".server-header .server-icon")
+    assert.ok(headerIcon)
+    assert.equal(headerIcon.classList.contains("large"), false)
+})
+
+test("DashboardTour hides Skip tour on the final step and uses primary button styling", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Dashboard tour" }))
+    })
+    assert.ok(ui.getByRole("button", { name: "Skip tour" }))
+    for (let step = 0; step < 4; step++) {
+        await act(async () => {
+            fireEvent.click(ui.getByRole("button", { name: "Next step" }))
+        })
+    }
+    const finishBtn = ui.getByRole("button", { name: "Finish tour" })
+    assert.equal(finishBtn.classList.contains("primary"), false)
+    assert.equal(ui.queryByRole("button", { name: "Skip tour" }), null)
 })

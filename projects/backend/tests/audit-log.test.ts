@@ -105,7 +105,7 @@ test("Website and command setting changes record who changed what, newest first,
         { saved: true, revision: 2 },
     )
     await t.mutation(internal.analytics.manage, {
-        request: { serverId: "10", actorId: "99", managerAuthorized: true, enabled: false },
+        request: { serverId: "10", actorId: "99", managerAuthorized: true, enabled: true },
     })
 
     const entries = (await page()).entries.map(({ source, actorId, actorName, feature, setting, summary, kind }) => ({
@@ -124,7 +124,7 @@ test("Website and command setting changes record who changed what, newest first,
             actorName: undefined,
             feature: "analytics",
             setting: "switch",
-            summary: "enabled: on → off",
+            summary: "enabled: off → on",
             kind: "setting",
         },
         {
@@ -176,7 +176,7 @@ test("Website and command setting changes record who changed what, newest first,
         [true, true, true, true, true],
     )
     const [analytics, website, , created, leveling] = await Promise.all(listed.map((entry) => detail(entry.id)))
-    assert.deepEqual(analytics, { changes: [{ path: "enabled", before: true, after: false }], more: 0 })
+    assert.deepEqual(analytics, { changes: [{ path: "enabled", before: false, after: true }], more: 0 })
     assert.deepEqual(website, { changes: [{ path: "prefix", before: "?", after: "$" }], more: 0 })
     assert.deepEqual(leveling!.changes, [{ path: "xpPerMessage", before: 15, after: 25 }])
     assert.ok(

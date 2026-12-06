@@ -82,6 +82,8 @@ function fixture(ctx: TestContext) {
     }
     const evaluate = async (content: string, extras: Partial<ResponseEvaluateRequest> = {}) =>
         read<ResponseEvaluateResult>(await post("/responses/evaluate", event(content, extras)))
+    const enable = (customEnabled = true, autoEnabled = true) =>
+        t.run((c) => c.db.insert("responseSettings", { serverId, customEnabled, autoEnabled }))
     return {
         t,
         post,
@@ -90,6 +92,7 @@ function fixture(ctx: TestContext) {
         manage,
         create,
         evaluate,
+        enable,
         now: () => now,
         advance: (ms: number) => {
             now += ms
@@ -189,7 +192,7 @@ test("Create, show, update, list, disable, enable and delete preserve canonical 
     await f.manage({ type: "enable", name: "salute" })
     const listed = await f.manage({ type: "list" })
     assert.ok(!listed.duplicate && listed.type === "list")
-    assert.equal(listed.moduleEnabled, true)
+    assert.equal(listed.moduleEnabled, false)
     assert.equal(listed.definitions[0]?.enabled, true)
     assert.deepEqual(await f.manage({ type: "delete", name: "salute" }), {
         duplicate: false,
@@ -354,6 +357,7 @@ test("Validators remain authoritative when called through internal mutation entr
 
 test("Custom commands match a whole first token and render only supported templates once", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("greet", "custom", {
         reply: { type: "text", text: "{user.name}|{user.id}|{user.mention}|{channel.id}|{server.id}|{args}" },
     })
@@ -366,6 +370,7 @@ test("Custom commands match a whole first token and render only supported templa
 
 test("Automatic ordering uses priority, exact mode, then stable name and excludes every prefix message", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("zexact", "auto")
     await f.create("contains", "auto", { trigger: { mode: "contains", text: "  hello  " } })
     await f.create("aexact", "auto")
@@ -392,6 +397,7 @@ test("Automatic ordering uses priority, exact mode, then stable name and exclude
 
 test("Channel and any-role scopes apply together in the backend", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("scoped")
     await f.manage({ type: "update", name: "scoped", field: "channels", channelIds: ["30"] })
     await f.manage({ type: "update", name: "scoped", field: "roles", roleIds: ["40", "41"] })
@@ -406,6 +412,7 @@ test("Channel and any-role scopes apply together in the backend", async (ctx) =>
 
 test("An unknown command lists the custom commands the member could use here, for a typo hint", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("open")
     await f.create("elsewhere")
     await f.manage({ type: "update", name: "elsewhere", field: "channels", channelIds: ["30"] })
@@ -428,6 +435,7 @@ test("An unknown command lists the custom commands the member could use here, fo
 
 test("Channel restrictions treat a message in a thread as in its parent channel", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("scoped")
     await f.manage({ type: "update", name: "scoped", field: "channels", channelIds: ["30"] })
     assert.deepEqual(await f.evaluate("!scoped", { channelId: "31" }), { send: false, defined: true })
@@ -437,6 +445,7 @@ test("Channel restrictions treat a message in a thread as in its parent channel"
 
 test("Both module switches preserve definitions and management remains available while off", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("customrule")
     await f.create("automatic", "auto")
     for (const kind of ["custom", "auto"] as const) await f.manage({ type: "module", enabled: false }, kind)
@@ -460,6 +469,7 @@ test("Both module switches preserve definitions and management remains available
 
 test("Rendered bounds are checked after substitutions for text and embed fields", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("args", "custom", { reply: { type: "text", text: "{args}" } })
     await error(
         await f.post("/responses/evaluate", f.event(`!args ${"x".repeat(2001)}`)),
@@ -496,6 +506,7 @@ test("Rendered bounds are checked after substitutions for text and embed fields"
 
 test("Stored and rendered required fields must remain nonempty after SDK field normalization", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     for (const reply of [
         { type: "text", text: " \u000c\u202e " },
         { type: "embed", embed: { title: "Title", description: "\u202e" } },
@@ -574,6 +585,7 @@ test("Stored and rendered required fields must remain nonempty after SDK field n
 
 test("Setting a cooldown to zero ends a wait that was already running", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("wait")
     await f.manage({ type: "update", name: "wait", field: "cooldown", cooldownSeconds: 60 })
     assert.equal((await read<ResponseEvaluateResult>(await f.post("/responses/evaluate", f.event("!wait")))).send, true)
@@ -587,6 +599,7 @@ test("Setting a cooldown to zero ends a wait that was already running", async (c
 
 test("Immutable event receipts prevent lost-response retries and concurrent duplicate evaluations", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("once")
     await f.manage({ type: "update", name: "once", field: "cooldown", cooldownSeconds: 0 })
     const event = f.event("!once")
@@ -619,6 +632,7 @@ test("Management replay stays duplicate after delete and recreate and after a mo
 
 test("Cooldown is per definition and user across channels", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("cool")
     const event = f.event("!cool")
     assert.equal((await read<ResponseEvaluateResult>(await f.post("/responses/evaluate", event))).send, true)
@@ -633,6 +647,7 @@ test("Cooldown is per definition and user across channels", async (ctx) => {
 
 test("Delete preserves receipts and AFK records and old cooldowns do not bind a recreated definition", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("delete")
     const event = f.event("!delete")
     assert.equal((await read<ResponseEvaluateResult>(await f.post("/responses/evaluate", event))).send, true)
@@ -648,6 +663,7 @@ test("Delete preserves receipts and AFK records and old cooldowns do not bind a 
 
 test("Cleanup expires receipts and cooldowns in bounded batches", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.create("expiry")
     const event = f.event("!expiry")
     assert.equal((await read<ResponseEvaluateResult>(await f.post("/responses/evaluate", event))).send, true)
@@ -680,6 +696,7 @@ test("Only a reply reserves its message, so silent evaluations write nothing", a
     assert.equal((await f.t.run((c) => c.db.query("responseSettings").collect())).length, 0)
     await f.create("future")
     await f.manage({ type: "update", name: "future", field: "cooldown", cooldownSeconds: 0 })
+    await f.manage({ type: "module", enabled: true })
     // A message that matched nothing at first may reply after a definition appears, and then exactly once
     assert.equal((await read<ResponseEvaluateResult>(await f.post("/responses/evaluate", noMatch))).send, true)
     assert.deepEqual(await read(await f.post("/responses/evaluate", noMatch)), { send: false, defined: true })
@@ -694,6 +711,7 @@ test("Only a reply reserves its message, so silent evaluations write nothing", a
 
 test("The autoresponder test picks what evaluate picks, reports a cooldown fall-through and writes nothing but its own receipt", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const sample = (text: string, extras: Record<string, unknown> = {}) => ({
         type: "test",
         text,
@@ -785,6 +803,7 @@ test("The autoresponder test picks what evaluate picks, reports a cooldown fall-
 
 test("Role IDs are requested only when a definition could reply", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const { roleIds: _roleIds, ...unscoped } = f.event("!open")
     const withoutRoles = (content: string, extras: Partial<ResponseEvaluateRequest> = {}) => {
         const { roleIds: _, ...event } = f.event(content, extras)

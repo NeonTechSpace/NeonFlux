@@ -49,7 +49,7 @@ export const readAnalyticsSettings = (ctx: QueryCtx | MutationCtx, serverId: str
         .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
 const enabledFor = async (ctx: QueryCtx | MutationCtx, serverId: string) =>
-    (await readAnalyticsSettings(ctx, serverId))?.enabled ?? true
+    (await readAnalyticsSettings(ctx, serverId))?.enabled ?? false
 // Range reads hold one row per UTC day from `from` to `to`, so they read at most one row per day. Newest first, so the bound can never drop recent days
 const days = (from: number, to: number) => (to - from) / DAY_MS + 1
 const serverDays = (ctx: QueryCtx, serverId: string, from: number, to: number) =>
@@ -107,7 +107,7 @@ export async function writeAnalyticsEnabled(
 ): Promise<DashboardSaveResult> {
     const old = await readAnalyticsSettings(ctx, serverId),
         revision = old?.revision ?? 0,
-        currentEnabled = old?.enabled ?? true
+        currentEnabled = old?.enabled ?? false
     const expectedFieldRevs = validExpectedFieldRevs(rawExpectedFieldRevs)
     let mergedFromRevision: number | undefined
     if (expectedRevision !== undefined && expectedRevision !== revision) {
@@ -134,8 +134,12 @@ export async function writeAnalyticsEnabled(
     }
     if (currentEnabled === enabled)
         return { saved: true, revision, ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}) }
-    // The bot learns a change from chat or a restore as it makes it. A website or MCP change wakes the bot's reload pass
-    const website = actor.source === "dashboard" || actor.source === "mcp" || actor.source === "website"
+    // The bot learns a change from chat or a restore as it makes it. A website, MCP or preset change wakes the bot's reload pass
+    const website =
+        actor.source === "dashboard" ||
+        actor.source === "mcp" ||
+        actor.source === "website" ||
+        actor.source === "preset"
     const next = {
         enabled,
         revision: revision + 1,
@@ -175,7 +179,7 @@ export const settings = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<AnalyticsSettings> => {
         const row = await readAnalyticsSettings(ctx, decode(AnalyticsSettingsRequest, request).serverId)
-        return { enabled: row?.enabled ?? true, revision: row?.revision ?? 0 }
+        return { enabled: row?.enabled ?? false, revision: row?.revision ?? 0 }
     },
 })
 
@@ -333,7 +337,7 @@ export const dashboard = query({
         const series = (length: number) => Array.from({ length }, (_, index) => today - (length - 1 - index) * DAY_MS)
         return {
             serverId: input.serverId,
-            enabled: settings?.enabled ?? true,
+            enabled: settings?.enabled ?? false,
             revision: settings?.revision ?? 0,
             ...(fieldMeta ? { fieldMeta } : {}),
             members: series(30).map((day) => {

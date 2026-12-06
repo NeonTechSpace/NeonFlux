@@ -16,6 +16,7 @@ import type { SectionProps } from "./dashboard-sections"
 import { useStoredDraft } from "./drafts"
 import { useLiveQuery } from "./live-query"
 import { mentionText } from "./mentions"
+import { useAnimatedMount, useFlipOrder } from "./neonflux-art"
 import { changeText, diffRows } from "./structure-diff"
 import { localTime } from "./time"
 
@@ -90,9 +91,11 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
     const [preview, setPreview] = useState<DashboardStructurePreview | "loading">()
     const [problem, setProblem] = useState(""),
         [announcement, setAnnouncement] = useState(""),
-        [dragged, setDragged] = useState<string>()
+        [dragged, setDragged] = useState<string>(),
+        [dragOverId, setDragOverId] = useState<string>()
     const [sent, setSent] = useState<number>(),
         [kept, setKept] = useState<ReadonlySet<string>>()
+    const treeRef = useRef<HTMLOListElement | null>(null)
     const sessionTokenRef = useRef(sessionToken)
     sessionTokenRef.current = sessionToken
     const sessionKey = sessionIdentity(sessionToken)
@@ -104,7 +107,10 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                 setProblem("NeonFlux could not be asked to read the server. Refresh your sign-in or try again"),
             )
     }, [client, sessionKey, serverId])
-    useEffect(request, [request])
+    useEffect(() => {
+        if (!connected) return
+        request()
+    }, [connected, request])
     const read = data?.read ?? null,
         busy = data?.state === "queued" || data?.state === "applying"
     // A sent draft ends once its results arrive, and stays to send again when the save failed before it was claimed
@@ -195,6 +201,11 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
     const listed = (id: string) => marks.has(id) || Boolean(kept?.has(id))
     const shown = (entry: StructureEntry) =>
         !only || listed(entry.id) || siblings(layout, entry.id).some((child) => listed(child.id))
+    const orderKey = layout
+        .filter(shown)
+        .map((entry) => `${entry.id}:${entry.parentId ?? ""}`)
+        .join("|")
+    useFlipOrder(treeRef, orderKey)
     useEffect(() => {
         if (!kept) return
         if (!drafted) setKept(undefined)
@@ -250,23 +261,32 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
             roles: catalog?.roles,
         })
     // The review adds what saving does with each change to its row
+    const activePreview = preview && preview !== "loading" ? preview : undefined
+    const lastPreviewRef = useRef<DashboardStructurePreview | undefined>(activePreview)
+    if (activePreview) lastPreviewRef.current = activePreview
+    const previewPresence = useAnimatedMount(Boolean(read && activePreview), 220)
+    const shownPreview = activePreview ?? lastPreviewRef.current
+    const lastDraftReadAtRef = useRef<number | undefined>(undefined)
+    if (read && draft.value) lastDraftReadAtRef.current = base.value?.readAt ?? read.readAt
+    const draftNotePresence = useAnimatedMount(Boolean(read && draft.value), 220)
+    const displayedDraftReadAt =
+        (read && draft.value ? (base.value?.readAt ?? read.readAt) : lastDraftReadAtRef.current) ?? read?.readAt
     const reviewed = new Map<string, string[]>()
-    if (preview && preview !== "loading")
-        for (const { change, disposition, reason: why } of preview.items)
+    if (activePreview)
+        for (const { change, disposition, reason: why } of activePreview.items)
             reviewed.set(change.channelId, [
                 ...(reviewed.get(change.channelId) ?? []),
                 `${change.type === "rename" ? "Rename" : "Move"}: ${dispositions[disposition]}${why ? ` (${reason(why)})` : ""}`,
             ])
     // The count by outcome sits by Save changes, where a change that will not be saved may be far above
-    const summary =
-        preview && preview !== "loading"
-            ? (Object.keys(dispositions) as StructureDisposition[])
-                  .flatMap((kind) => {
-                      const count = preview.items.filter((item) => item.disposition === kind).length
-                      return count ? [`${dispositions[kind]}: ${count}`] : []
-                  })
-                  .join(", ")
-            : ""
+    const summary = shownPreview
+        ? (Object.keys(dispositions) as StructureDisposition[])
+              .flatMap((kind) => {
+                  const count = shownPreview.items.filter((item) => item.disposition === kind).length
+                  return count ? [`${dispositions[kind]}: ${count}`] : []
+              })
+              .join(", ")
+        : ""
     const threads = (id: string) => {
         const active = read?.threads.filter((thread) => thread.parentId === id) ?? [],
             closed = data?.archived.find((page) => page.channelId === id)
@@ -319,18 +339,36 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                 event.dataTransfer?.setData("text/plain", entry.id)
                 setDragged(entry.id)
             },
-            onDragEnd: () => setDragged(undefined),
+            onDragEnd: () => {
+                setDragged(undefined)
+                setDragOverId(undefined)
+            },
             onDragOver: (event: DragEvent) => {
-                if (dragged && dragged !== entry.id) event.preventDefault()
+                if (dragged && dragged !== entry.id) {
+                    event.preventDefault()
+                    if (dragOverId !== entry.id) setDragOverId(entry.id)
+                }
+            },
+            onDragLeave: (event: DragEvent) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setDragOverId((current) => (current === entry.id ? undefined : current))
+                }
             },
             onDrop: (event: DragEvent) => {
                 event.preventDefault()
                 if (dragged && dragged !== entry.id) drop(dragged, entry.id)
                 setDragged(undefined)
+                setDragOverId(undefined)
             },
         }
         return (
-            <div className="structure-row" {...dragProps}>
+            <div
+                className="structure-row"
+                data-kind={entry.type}
+                data-flip-id={entry.id}
+                data-drag-over={dragOverId === entry.id ? "true" : undefined}
+                {...dragProps}
+            >
                 <span className="structure-kind">{kinds[entry.type]}</span>
                 <input
                     aria-label={`Name of ${label}`}
@@ -461,13 +499,23 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
             {read && (
                 <section className="panel" aria-labelledby="structure-tree-title">
                     <h2 id="structure-tree-title">Categories and channels</h2>
-                    {draft.value && (
-                        <p className="draft-note" role="status">
-                            Unsaved draft, started from the read of {localTime(base.value?.readAt ?? read.readAt)}{" "}
-                            <button type="button" className="secondary" onClick={discard}>
-                                Discard draft
-                            </button>
-                        </p>
+                    {draftNotePresence.mounted && displayedDraftReadAt !== undefined && (
+                        <div
+                            className="notice-collapse"
+                            data-state={draftNotePresence.state}
+                            aria-hidden={draftNotePresence.isClosing || undefined}
+                            inert={draftNotePresence.isClosing ? true : undefined}
+                            onTransitionEnd={draftNotePresence.onTransitionEnd}
+                        >
+                            <div className="notice-collapse-inner">
+                                <p className="draft-note" role="status">
+                                    Unsaved draft, started from the read of {localTime(displayedDraftReadAt)}{" "}
+                                    <button type="button" className="secondary" onClick={discard}>
+                                        Discard draft
+                                    </button>
+                                </p>
+                            </div>
+                        </div>
                     )}
                     {draft.value && (
                         <label>
@@ -483,7 +531,7 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                         {announcement}
                     </p>
                     {only && marks.size === 0 && <p className="muted">No changes yet</p>}
-                    <ol className="structure-tree">
+                    <ol ref={treeRef} className="structure-tree">
                         {siblings(layout, null)
                             .filter(shown)
                             .map((top) => (
@@ -521,36 +569,44 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                             </button>
                         </div>
                     )}
-                    {preview && preview !== "loading" && (
-                        <>
-                            <h3>What saving changes</h3>
-                            <p className="muted">
-                                Each change above says what saving does with it, checked against the read of{" "}
-                                {localTime(preview.readAt)}. Saving reads the server again and checks every change once
-                                more
-                            </p>
-                            {preview.items.length === 0 && <p>Your draft changes nothing</p>}
-                            {preview.items.length > STRUCTURE_CHANGES && (
-                                <p className="error-text" role="alert">
-                                    Save at most {STRUCTURE_CHANGES} changes at once
+                    {previewPresence.mounted && shownPreview && (
+                        <div
+                            className="notice-collapse"
+                            data-state={previewPresence.state}
+                            aria-hidden={previewPresence.isClosing || undefined}
+                            inert={previewPresence.isClosing ? true : undefined}
+                            onTransitionEnd={previewPresence.onTransitionEnd}
+                        >
+                            <div className="notice-collapse-inner">
+                                <h3>What saving changes</h3>
+                                <p className="muted">
+                                    Each change above says what saving does with it, checked against the read of{" "}
+                                    {localTime(shownPreview.readAt)}. Saving reads the server again and checks every
+                                    change once more
                                 </p>
-                            )}
-                            {summary && <p>{summary}</p>}
-                            <div className="actions">
-                                <button
-                                    type="button"
-                                    disabled={
-                                        !connected ||
-                                        busy ||
-                                        preview.items.length > STRUCTURE_CHANGES ||
-                                        !preview.items.some((item) => item.disposition === "apply")
-                                    }
-                                    onClick={save}
-                                >
-                                    Save changes
-                                </button>
+                                {shownPreview.items.length === 0 && <p>Your draft changes nothing</p>}
+                                {shownPreview.items.length > STRUCTURE_CHANGES && (
+                                    <p className="error-text" role="alert">
+                                        Save at most {STRUCTURE_CHANGES} changes at once
+                                    </p>
+                                )}
+                                {summary && <p>{summary}</p>}
+                                <div className="actions">
+                                    <button
+                                        type="button"
+                                        disabled={
+                                            !connected ||
+                                            busy ||
+                                            shownPreview.items.length > STRUCTURE_CHANGES ||
+                                            !shownPreview.items.some((item) => item.disposition === "apply")
+                                        }
+                                        onClick={save}
+                                    >
+                                        Save changes
+                                    </button>
+                                </div>
                             </div>
-                        </>
+                        </div>
                     )}
                 </section>
             )}

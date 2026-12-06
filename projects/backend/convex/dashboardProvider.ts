@@ -77,12 +77,16 @@ async function fluxerApi(): Promise<string> {
 }
 /** The part of a verified identity that a website save hands its enqueue mutation, which renews the session with it */
 export const renewalIdentity = v.object({
-    user: v.object({ id: v.string(), name: v.string() }),
+    user: v.object({
+        id: v.string(),
+        name: v.string(),
+        avatar: v.optional(v.union(v.string(), v.null())),
+    }),
     servers: v.array(v.object({ id: v.string(), name: v.string(), icon: v.union(v.string(), v.null()) })),
 })
 /** Servers are the ones the user manages. Member servers are the user's other servers, for member features */
 export interface ProviderIdentity {
-    user: { id: string; name: string }
+    user: { id: string; name: string; avatar?: string | null }
     servers: Array<{ id: string; name: string; icon: string | null }>
     memberServers: Array<{ id: string; name: string; icon: string | null }>
     ownedServerIds: string[]
@@ -93,6 +97,14 @@ const iconUrl = (serverId: string, hash: unknown) =>
     typeof hash === "string" && hash !== "a_" && hash.length <= 128 && /^[A-Za-z0-9_]+$/.test(hash)
         ? `https://fluxerusercontent.com/icons/${serverId}/${hash}.webp?size=128&animated=false`
         : null
+// Same user avatar path as the Fluxer SDK asset helper, static WebP at dashboard size, or Fluxer's default avatar when null
+const avatarUrl = (userId: string, hash: unknown): string | null | undefined => {
+    if (hash === undefined) return undefined
+    if (typeof hash === "string" && hash !== "a_" && hash.length <= 128 && /^[A-Za-z0-9_]+$/.test(hash))
+        return `https://fluxerusercontent.com/avatars/${userId}/${hash}.webp?size=128&animated=false`
+    if (hash === null) return `https://fluxerstatic.com/avatars/${BigInt(userId) % 6n}.png`
+    return null
+}
 const MAX_PERMISSION_BITS = 18446744073709551615n
 const parseRolePermissions = (value: unknown): string => {
     if (typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value) && BigInt(value) <= MAX_PERMISSION_BITS)
@@ -219,7 +231,7 @@ export function configuredClientId(): string {
     return clientId
 }
 export interface ProviderUser {
-    user: { id: string; name: string }
+    user: { id: string; name: string; avatar?: string | null }
     api: string
 }
 async function authorizeProviderUser(accessToken: string, requiredScopes: readonly string[]): Promise<ProviderUser> {
@@ -246,10 +258,12 @@ async function authorizeProviderUser(accessToken: string, requiredScopes: readon
         !requiredScopes.every((scope) => scopes.includes(scope))
     )
         throw denied()
+    const avatar = avatarUrl(user.id, user.avatar)
     return {
         user: {
             id: user.id,
             name: typeof user.global_name === "string" ? user.global_name.slice(0, 256) : user.username,
+            ...(avatar !== undefined ? { avatar } : {}),
         },
         api,
     }

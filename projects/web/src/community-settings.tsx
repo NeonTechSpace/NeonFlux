@@ -8,8 +8,54 @@ import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, NumberField, TemplatePicker } from "./configuration-fields"
 import { idValue, idsValue, numberValue, templateValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
+import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { messageChannels, postChannels, publicationChannels, selectableRoles } from "./catalog-options"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+import { DisclosureCollapse } from "./neonflux-art"
+
+const LEVELING_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "casual",
+        label: "Casual chat",
+        summary: "10 XP · 120s cooldown · reward-only notices",
+        values: {
+            enabled: true,
+            xpPerMessage: "10",
+            cooldownSeconds: "120",
+            levelUp: "here",
+            levelUpRewardsOnly: true,
+            rewardMode: "stack",
+        },
+    },
+    {
+        id: "gaming",
+        label: "Active gaming",
+        summary: "20 XP · 60s cooldown · in-channel notices",
+        values: {
+            enabled: true,
+            xpPerMessage: "20",
+            cooldownSeconds: "60",
+            levelUp: "here",
+            levelUpRewardsOnly: false,
+            rewardMode: "stack",
+        },
+    },
+    {
+        id: "fast",
+        label: "Fast climb",
+        summary: "30 XP · 45s cooldown · in-channel notices",
+        values: {
+            enabled: true,
+            xpPerMessage: "30",
+            cooldownSeconds: "45",
+            levelUp: "here",
+            levelUpRewardsOnly: false,
+            rewardMode: "stack",
+        },
+    },
+]
 
 export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
     const { data, configRevision: revision, jobs } = props.remote,
@@ -70,6 +116,12 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={LEVELING_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"
@@ -149,7 +201,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                                 { value: "channel", label: "In one channel" },
                             ]}
                         />
-                        {values.levelUp === "channel" && (
+                        <DisclosureCollapse open={values.levelUp === "channel"}>
                             <SearchPicker
                                 {...picks}
                                 label="Level-up message channel"
@@ -158,8 +210,8 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                                 disabled={disabled}
                                 onChange={(ids) => edit("levelUpChannelId", ids[0] ?? "")}
                             />
-                        )}
-                        {values.levelUp !== "off" && (
+                        </DisclosureCollapse>
+                        <DisclosureCollapse open={values.levelUp !== "off"}>
                             <label>
                                 <input
                                     type="checkbox"
@@ -169,7 +221,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                                 />
                                 Only levels with a reward role
                             </label>
-                        )}
+                        </DisclosureCollapse>
                     </>
                 )}
             />
@@ -366,6 +418,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                         <label>
                             <input
                                 type="checkbox"
+                                className="confirm-check"
                                 checked={Boolean(values.confirm)}
                                 disabled={disabled}
                                 onChange={(event) => edit("confirm", event.target.checked)}
@@ -514,7 +567,7 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
             <ConfigForm<"milestones">
                 {...common}
                 title="Milestones"
-                description="Birthday and join-anniversary announcements require member opt-in and publishing enabled"
+                description="Birthday and join-anniversary announcements require member opt-in"
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({
                     type: "settings",
@@ -880,6 +933,7 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                                                         <label>
                                                             <input
                                                                 type="checkbox"
+                                                                className="confirm-check"
                                                                 checked={Boolean(values.confirm)}
                                                                 disabled={disabled}
                                                                 onChange={(event) =>

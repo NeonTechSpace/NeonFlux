@@ -1399,6 +1399,7 @@ test("Track C Commit 2: leveling XP/resets, giveaways pagination, temproles gran
     assert.equal(evAfterMove.data.events[0]!.occurrences![0]!.localMinute, movedMinute)
 
     // 7. Published posts edit (with dashboardConfigurationPublishingFence), resolve, forget + pagination
+    await f.apply("publishing", { type: "settings", patch: { enabled: true } })
     await f.apply("publishing", {
         type: "draft-create",
         kind: "draft",

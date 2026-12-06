@@ -50,7 +50,10 @@ test("The rights and moderation adapters round trip a right, its grant, its limi
         moderation.manage({
             ...f.source(),
             actor: owner,
-            operation: { type: "settings", patch: { staffRoleIds: { moderation: ["50"] } } },
+            operation: {
+                type: "settings",
+                patch: { manualModerationEnabled: true, staffRoleIds: { moderation: ["50"] } },
+            },
         } as never),
     )
     await manageRights({ type: "module", enabled: true })
@@ -93,6 +96,13 @@ test("The jail and moderation adapters round trip a setup, a jail, its record an
     const jail = createJailStore(f.config),
         moderation = createModerationStore(f.config),
         run = (effect: unknown): Promise<any> => f.run(effect)
+    await run(
+        moderation.manage({
+            ...f.source(),
+            actor: owner,
+            operation: { type: "settings", patch: { manualModerationEnabled: true } },
+        } as never),
+    )
     await run(
         jail.manage({
             ...f.source(),

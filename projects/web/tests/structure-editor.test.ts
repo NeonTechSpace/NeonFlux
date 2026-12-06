@@ -592,3 +592,12 @@ test("Stage channels show the Stage label, offer no closed thread button, and ed
         },
     ])
 })
+
+test("Structure rows carry data-kind and disconnected mount skips initial request", () => {
+    const { calls, convex } = client(view())
+    const ui = render(createElement(StructureSection, { ...props(convex), connected: false }))
+    assert.equal(calls.length, 0)
+    const rows = [...ui.container.querySelectorAll(".structure-row")]
+    assert.equal(rows[0]?.getAttribute("data-kind"), "category")
+    assert.ok(rows.some((row) => row.getAttribute("data-kind") === "text"))
+})

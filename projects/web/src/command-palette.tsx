@@ -1,7 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import type { PointerEvent } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
 import { Icon, navigation, sectionIcons, type SectionId } from "./dashboard-sections"
 import { fuzzyOptions } from "./fuzzy"
+import { useAnimatedMount } from "./neonflux-art"
+import { ServerIcon } from "./server-picker"
 
 type ManagedServer = DashboardSession["servers"][number]
 type MemberServer = NonNullable<DashboardSession["memberServers"]>[number]
@@ -11,11 +14,70 @@ interface CommandItem {
     kind: "section" | "server"
     name: string
     subtitle: string
+    groupKey?: string | undefined
     iconPath?: string
+    server?: ManagedServer | MemberServer
     draft?: boolean
     active?: boolean
     run: () => void
 }
+
+interface PaletteRowProps {
+    item: CommandItem
+    index: number
+    optionId: string
+    selected: boolean
+    showMeta: boolean
+    registerOption: (index: number, element: HTMLButtonElement | null) => void
+    onHoverIndex: (index: number, clientX: number, clientY: number) => void
+}
+
+const PaletteRow = memo(function PaletteRow({
+    item,
+    index,
+    optionId,
+    selected,
+    showMeta,
+    registerOption,
+    onHoverIndex,
+}: PaletteRowProps) {
+    const setRef = useCallback(
+        (element: HTMLButtonElement | null) => {
+            registerOption(index, element)
+        },
+        [registerOption, index],
+    )
+    const handlePointerMove = useCallback(
+        (event: PointerEvent<HTMLButtonElement>) => {
+            onHoverIndex(index, event.clientX, event.clientY)
+        },
+        [onHoverIndex, index],
+    )
+    return (
+        <button
+            ref={setRef}
+            id={optionId}
+            type="button"
+            tabIndex={-1}
+            role="option"
+            aria-selected={selected}
+            data-group={item.groupKey}
+            className={`palette-item${selected ? " is-selected" : ""}`}
+            onPointerMove={handlePointerMove}
+            onClick={item.run}
+        >
+            {item.iconPath ? (
+                <Icon path={item.iconPath} />
+            ) : item.server ? (
+                <ServerIcon server={item.server} compact className="palette-server-icon" />
+            ) : null}
+            <span className="palette-item-name">{item.name}</span>
+            {item.draft && <span className="palette-badge draft">Draft</span>}
+            {item.active && <span className="palette-badge active">Current</span>}
+            {showMeta && <span className="palette-item-meta">{item.subtitle}</span>}
+        </button>
+    )
+})
 
 export interface CommandPaletteProps {
     open: boolean
@@ -30,9 +92,11 @@ export interface CommandPaletteProps {
     onSelectServer: (serverId: string) => void
 }
 
-const sectionCatalog: ReadonlyArray<{ id: SectionId; name: string; group: string }> = [
+const sectionCatalog: ReadonlyArray<{ id: SectionId; name: string; group: string; groupKey?: string }> = [
     { id: "overview", name: "Overview", group: "Summary" },
-    ...navigation.flatMap(([group, items]) => items.map(([id, name]) => ({ id, name, group }))),
+    ...navigation.flatMap(([group, items]) =>
+        items.map(([id, name]) => ({ id, name, group, groupKey: group.toLowerCase() })),
+    ),
 ]
 
 export function CommandPalette({
@@ -59,6 +123,7 @@ export function CommandPalette({
     const onCloseRef = useRef(onClose)
     onCloseRef.current = onClose
     const listId = useId()
+    const presence = useAnimatedMount(open, 180)
 
     useEffect(() => {
         if (!open) return
@@ -96,6 +161,7 @@ export function CommandPalette({
                     kind: "section",
                     name: entry.name,
                     subtitle: entry.group,
+                    groupKey: entry.groupKey,
                     iconPath: sectionIcons[entry.id],
                     draft: drafts.has(entry.id),
                     active: currentSection === entry.id,
@@ -112,7 +178,8 @@ export function CommandPalette({
                     id: `server:${server.id}`,
                     kind: "server",
                     name: server.name,
-                    subtitle: server.id === currentServerId ? "Current server" : "Manage server",
+                    subtitle: server.id === currentServerId ? "Managed" : "Manage server",
+                    server,
                     active: server.id === currentServerId,
                     run: () => {
                         onSelectServer(server.id)
@@ -125,7 +192,8 @@ export function CommandPalette({
                     id: `member:${server.id}`,
                     kind: "server",
                     name: server.name,
-                    subtitle: server.id === currentServerId ? "Current member server" : "Member features",
+                    subtitle: server.id === currentServerId ? "Member" : "Member features",
+                    server,
                     active: server.id === currentServerId,
                     run: () => {
                         onSelectServer(server.id)
@@ -147,21 +215,65 @@ export function CommandPalette({
         onClose,
     ])
 
+    const trimmedQuery = query.trim()
+
     const matches = useMemo(() => {
-        const trimmed = query.trim()
-        if (!trimmed) return items
+        if (!trimmedQuery) return items
         const searchable = items.map((item) => ({ id: item.id, name: `${item.name} ${item.subtitle}` }))
         const byId = new Map(items.map((item) => [item.id, item]))
-        return fuzzyOptions(searchable, trimmed)
+        return fuzzyOptions(searchable, trimmedQuery)
             .map((option) => byId.get(option.id))
             .filter((item): item is CommandItem => item !== undefined)
-    }, [items, query])
+    }, [items, trimmedQuery])
+
+    const sectionMatches = useMemo(() => matches.filter((item) => item.kind === "section"), [matches])
+    const serverMatches = useMemo(() => matches.filter((item) => item.kind === "server"), [matches])
+    const ordered = useMemo(() => [...sectionMatches, ...serverMatches], [sectionMatches, serverMatches])
+    const groupedSections = useMemo(() => {
+        if (trimmedQuery || !sectionMatches.length) return null
+        const groups: Array<{
+            heading: string
+            groupKey?: string | undefined
+            items: CommandItem[]
+            offset: number
+        }> = []
+        let offset = 0
+        const overviewItem = sectionMatches.find((item) => item.id === "section:overview")
+        if (overviewItem) {
+            groups.push({ heading: "Overview", items: [overviewItem], offset })
+            offset += 1
+        }
+        for (const [group] of navigation) {
+            const groupKey = group.toLowerCase()
+            const groupItems = sectionMatches.filter((item) => item.groupKey === groupKey)
+            if (!groupItems.length) continue
+            groups.push({ heading: group, groupKey, items: groupItems, offset })
+            offset += groupItems.length
+        }
+        return groups
+    }, [trimmedQuery, sectionMatches])
+
+    const registerOption = useCallback((index: number, element: HTMLButtonElement | null) => {
+        optionRefs.current[index] = element
+    }, [])
+
+    const handleHoverIndex = useCallback((index: number, clientX: number, clientY: number) => {
+        const prev = pointerCoordsRef.current
+        const moved = !prev || prev.x !== clientX || prev.y !== clientY
+        pointerCoordsRef.current = { x: clientX, y: clientY }
+        if (!moved) return
+        if (ignorePointerUntilMoveRef.current) {
+            ignorePointerUntilMoveRef.current = false
+            if (!prev) return
+        }
+        setActiveIndex((current) => (current === index ? current : index))
+    }, [])
 
     useEffect(() => {
         setActiveIndex(0)
     }, [query, open])
 
-    const clampedIndex = matches.length ? Math.min(activeIndex, matches.length - 1) : -1
+    const clampedIndex = ordered.length ? Math.min(activeIndex, ordered.length - 1) : -1
 
     useEffect(() => {
         if (!open || !keyboardNavRef.current || clampedIndex < 0) return
@@ -169,7 +281,7 @@ export function CommandPalette({
         optionRefs.current[clampedIndex]?.scrollIntoView?.({ block: "nearest" })
     }, [open, clampedIndex])
 
-    if (!open) return null
+    if (!presence.mounted) return null
 
     const hasSections = Boolean(currentServerId && currentSection !== undefined)
     const hasServers = multi && (servers.length > 0 || memberServers.length > 0)
@@ -192,9 +304,6 @@ export function CommandPalette({
               ? "No matching sections"
               : "No matching servers"
 
-    const sectionMatches = matches.filter((item) => item.kind === "section")
-    const serverMatches = matches.filter((item) => item.kind === "server")
-    const ordered = [...sectionMatches, ...serverMatches]
     optionRefs.current.length = ordered.length
     const activeOptionId = clampedIndex >= 0 && ordered[clampedIndex] ? `${listId}-opt-${clampedIndex}` : undefined
 
@@ -204,49 +313,30 @@ export function CommandPalette({
         setActiveIndex(nextIndex)
     }
 
-    const renderGroup = (heading: string, groupItems: CommandItem[], offset: number) => {
+    const renderGroup = (
+        heading: string,
+        groupItems: CommandItem[],
+        offset: number,
+        groupKey?: string,
+        showMeta = true,
+    ) => {
         if (!groupItems.length) return null
         return (
-            <div className="palette-group">
+            <div className="palette-group" data-group={groupKey} key={`${groupKey ?? "group"}:${heading}`}>
                 <p className="palette-group-label">{heading}</p>
                 {groupItems.map((item, localIndex) => {
                     const index = offset + localIndex
-                    const selected = index === clampedIndex
                     return (
-                        <button
+                        <PaletteRow
                             key={item.id}
-                            ref={(element) => {
-                                optionRefs.current[index] = element
-                            }}
-                            id={`${listId}-opt-${index}`}
-                            type="button"
-                            tabIndex={-1}
-                            role="option"
-                            aria-selected={selected}
-                            className={`palette-item${selected ? " is-selected" : ""}`}
-                            onPointerMove={(event) => {
-                                const prev = pointerCoordsRef.current
-                                const moved = !prev || prev.x !== event.clientX || prev.y !== event.clientY
-                                pointerCoordsRef.current = { x: event.clientX, y: event.clientY }
-                                if (!moved) return
-                                if (ignorePointerUntilMoveRef.current) {
-                                    ignorePointerUntilMoveRef.current = false
-                                    if (!prev) return
-                                }
-                                if (activeIndex !== index) setActiveIndex(index)
-                            }}
-                            onClick={item.run}
-                        >
-                            {item.iconPath ? (
-                                <Icon path={item.iconPath} />
-                            ) : (
-                                <span className="palette-server-dot" aria-hidden="true" />
-                            )}
-                            <span className="palette-item-name">{item.name}</span>
-                            {item.draft && <span className="palette-badge draft">Draft</span>}
-                            {item.active && <span className="palette-badge active">Current</span>}
-                            <span className="palette-item-meta">{item.subtitle}</span>
-                        </button>
+                            item={item}
+                            index={index}
+                            optionId={`${listId}-opt-${index}`}
+                            selected={index === clampedIndex}
+                            showMeta={showMeta}
+                            registerOption={registerOption}
+                            onHoverIndex={handleHoverIndex}
+                        />
                     )
                 })}
             </div>
@@ -256,13 +346,18 @@ export function CommandPalette({
     return (
         <div
             className="palette-backdrop"
+            data-state={presence.state}
+            aria-hidden={presence.isClosing || undefined}
+            inert={presence.isClosing ? true : undefined}
+            onTransitionEnd={presence.onTransitionEnd}
             onClick={(event) => {
-                if (event.target === event.currentTarget) onClose()
+                if (!presence.isClosing && event.target === event.currentTarget) onClose()
             }}
         >
             <div
                 ref={dialogRef}
                 className="palette-dialog"
+                data-state={presence.state}
                 role="dialog"
                 aria-modal="true"
                 aria-label="Command palette"
@@ -333,7 +428,17 @@ export function CommandPalette({
                 <div id={listId} className="palette-results" role="listbox" aria-label={resultsLabel}>
                     {ordered.length ? (
                         <>
-                            {renderGroup("Sections", sectionMatches, 0)}
+                            {groupedSections
+                                ? groupedSections.map((group) =>
+                                      renderGroup(
+                                          group.heading,
+                                          group.items,
+                                          group.offset,
+                                          group.groupKey,
+                                          group.groupKey === undefined,
+                                      ),
+                                  )
+                                : renderGroup("Sections", sectionMatches, 0)}
                             {renderGroup("Servers", serverMatches, sectionMatches.length)}
                         </>
                     ) : (

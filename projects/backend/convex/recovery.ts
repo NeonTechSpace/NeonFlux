@@ -882,9 +882,8 @@ async function readAntiNukeEntries(ctx: QueryCtx, serverId: string, now: number)
 }
 
 async function readCurrent(ctx: QueryCtx, serverId: string, now: number) {
-    // Custom commands and autoresponders start on, so having none yet is not a problem
     const entries: RecoveryEntry[] = (await readSetupSections(ctx, serverId))
-        .filter((section) => section.state === "setup" && section.id !== "custom" && section.id !== "auto")
+        .filter((section) => section.state === "setup")
         .map((section) => ({ kind: "feature", feature: section.id }))
     const defcon = moderationConfig(await readModeration(ctx, serverId)).defcon
     if (defcon < 3)

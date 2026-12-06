@@ -701,8 +701,8 @@ test("Exact membership observations revoke old epochs, opaque errors reject and 
     )
     assert.equal((await read(await f.personal({ type: "me" }))).enrollments.length, 1)
 })
-test("Module, route and publisher activation fence undispatched reservations and shortened deadlines", async (t) => {
-    for (const scope of ["module", "route", "publisher"]) {
+test("Module and route activation fence undispatched reservations and shortened deadlines", async (t) => {
+    for (const scope of ["module", "route"]) {
         const f = await fixture(t)
         await f.open()
         f.advance(120000)
@@ -715,10 +715,6 @@ test("Module, route and publisher activation fence undispatched reservations and
         if (scope === "route") {
             await read(await f.change("disable"))
             await read(await f.change("enable"))
-        }
-        if (scope === "publisher") {
-            await read(await f.publish({ type: "settings", patch: { enabled: false } }))
-            await read(await f.publish({ type: "settings", patch: { enabled: true } }))
         }
         assert.equal((await read(await f.dispatch(grant))).claimed, false)
         assert.equal((await f.deliveries())[0]!.reason, "activation-cutoff")
@@ -1045,9 +1041,6 @@ const switches = {
     },
     route: (f: Awaited<ReturnType<typeof fixture>>) => async (enabled: boolean) => {
         await read(await f.change(enabled ? "enable" : "disable"))
-    },
-    publishing: (f: Awaited<ReturnType<typeof fixture>>) => async (enabled: boolean) => {
-        await read(await f.publish({ type: "settings", patch: { enabled } }))
     },
 }
 for (const [scope, toggle] of Object.entries(switches))

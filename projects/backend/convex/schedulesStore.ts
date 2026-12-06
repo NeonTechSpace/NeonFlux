@@ -28,11 +28,6 @@ export const scheduleSettings = (ctx: SchedulesRead, serverId: string) =>
         .query("scheduleSettings")
         .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
-export const publisherSettings = (ctx: SchedulesRead, serverId: string) =>
-    ctx.db
-        .query("publishingSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
 /** Whether DEFCON holds automatic posts, which need level 3 */
 export async function defconHoldsAutomation(ctx: SchedulesRead, serverId: string) {
     const moderation = await ctx.db
@@ -230,12 +225,11 @@ export async function scheduleAutomation(
 }
 export async function scheduleAvailability(ctx: SchedulesRead, row: Doc<"scheduleDeliveries">) {
     const definition = await scheduleRow(ctx, row.serverId, row.scheduleNo),
-        module = await scheduleSettings(ctx, row.serverId),
-        publisher = await publisherSettings(ctx, row.serverId)
+        module = await scheduleSettings(ctx, row.serverId)
     return {
         cancelled: definition.cancelled,
-        enabled: definition.enabled && (module?.enabled ?? false) && (publisher?.enabled ?? true),
-        cutoff: Math.max(definition.activatedAt, module?.activatedAt ?? 0, publisher?.activatedAt ?? 0),
+        enabled: definition.enabled && (module?.enabled ?? false),
+        cutoff: Math.max(definition.activatedAt, module?.activatedAt ?? 0),
     }
 }
 export async function closeScheduleDelivery(

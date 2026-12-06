@@ -109,7 +109,157 @@ test("A preset lists the exact changes and applies only after confirmation, with
     const form = section(ui, "Apply gaming")
     // Nothing is applied until the manager confirms the listed changes
     assert.equal((form.getByRole("button", { name: "Apply preset", hidden: true }) as HTMLButtonElement).disabled, true)
-    fireEvent.click(form.getByLabelText("Confirm the 1 changes"))
+    fireEvent.click(form.getByLabelText("Confirm the 1 change"))
     await submit(form)
     assert.deepEqual(calls, [{ operation: { type: "apply", name: "gaming", token }, revision: 3 }])
+})
+
+test("Multi-family preset plans show unique family scope chips and group changes by family", async () => {
+    const token = "1a2b3c4d"
+    const { ui, calls } = setup("presets", {
+        presets: [
+            {
+                name: "support",
+                kind: "community",
+                description:
+                    "Private support tickets with a starter category, 90-day history, help desk follow-ups, publishing, reminders, analytics and leveling off",
+                token,
+                changes: [
+                    { family: "tickets", setting: "tickets", from: "off", to: "on" },
+                    { family: "tickets", setting: "ticket history days", from: "30", to: "90" },
+                    { family: "helpdesk", setting: "help desk reply reminder hours", from: "24", to: "12" },
+                    { family: "profile", setting: "profiles", from: "off", to: "on" },
+                    { family: "reminders", setting: "reminders", from: "off", to: "on" },
+                ],
+            },
+            { name: "balanced", kind: "security", description: "Balanced safety", token: "eeeeeeee", changes: [] },
+        ],
+    })
+    const cards = [...ui.container.querySelectorAll(".preset-card")]
+    assert.equal(cards.length, 2)
+    const [supportCard, matchedCard] = cards as [HTMLElement, HTMLElement]
+    assert.equal(matchedCard.querySelector(".preset-families"), null)
+
+    const chips = [...supportCard.querySelectorAll(".preset-families .preset-family-chip")].map(
+        (node) => node.textContent,
+    )
+    assert.deepEqual(chips, ["Tickets", "Help desk", "Profiles", "Reminders"])
+
+    const diffScroll = supportCard.querySelector(".preset-diff .preset-diff-scroll")
+    assert.ok(diffScroll)
+    const groupsRegion = within(supportCard).getByRole("group", { name: "Changes of support", hidden: true })
+    assert.ok(groupsRegion.classList.contains("preset-diff-groups"))
+    const groupLabels = [...groupsRegion.querySelectorAll(".preset-diff-group-label")].map((node) => node.textContent)
+    assert.deepEqual(groupLabels, ["Tickets", "Help desk", "Profiles", "Reminders"])
+
+    const ticketList = within(groupsRegion).getByRole("list", { name: "Tickets changes of support", hidden: true })
+    assert.deepEqual(
+        [...ticketList.querySelectorAll("li")].map((node) => node.textContent),
+        ["tickets: off → on", "ticket history days: 30 → 90"],
+    )
+    const helpdeskList = within(groupsRegion).getByRole("list", { name: "Help desk changes of support", hidden: true })
+    assert.deepEqual(
+        [...helpdeskList.querySelectorAll("li")].map((node) => node.textContent),
+        ["help desk reply reminder hours: 24 → 12"],
+    )
+
+    const form = section(ui, "Apply support")
+    fireEvent.click(form.getByLabelText("Confirm the 5 changes"))
+    await submit(form)
+    assert.deepEqual(calls, [{ operation: { type: "apply", name: "support", token }, revision: 3 }])
+})
+
+test("Preset confirmation resets immediately when plan.token changes, scope chips carry data-group, balanced tier reads Standard, and preset-focus scrolls security into view", async () => {
+    window.sessionStorage.setItem("neonflux:preset-focus", "security")
+    const scrolledIds: string[] = []
+    const originalScroll = window.HTMLElement.prototype.scrollIntoView
+    window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+        if (this.id) scrolledIds.push(this.id)
+    }
+    const calls: Array<{ operation: DashboardConfigurationOperationMap["presets"]; revision: number }> = []
+    const makeProps = (token: string, configRevision: number) =>
+        ({
+            remote: {
+                family: "presets",
+                serverId: "2",
+                configRevision,
+                jobs: [],
+                data: {
+                    presets: [
+                        {
+                            name: "balanced",
+                            kind: "security",
+                            description: "Layered automod",
+                            token,
+                            changes: [
+                                { family: "moderation", setting: "automod", from: "off", to: "on" },
+                                { family: "publishing", setting: "publishing", from: "off", to: "on" },
+                                { family: "analytics", setting: "analytics", from: "off", to: "on" },
+                                { family: "tickets", setting: "tickets", from: "off", to: "on" },
+                            ],
+                        },
+                    ],
+                },
+            },
+            connected: true,
+            catalog,
+            queue: async (operation: DashboardConfigurationOperationMap["presets"], revision: number) => {
+                calls.push({ operation, revision })
+                return { queued: true, conflict: false, revision, jobId: "job1" }
+            },
+        }) as unknown as ConfigSectionProps<"presets">
+
+    try {
+        const ui = render(createElement(PresetSettings as never, makeProps("tok-1", 3) as never))
+        // Consumed sessionStorage focus hint and scrolled Security baselines heading into view
+        assert.equal(window.sessionStorage.getItem("neonflux:preset-focus"), null)
+        assert.deepEqual(scrolledIds, ["presets-security-title"])
+
+        // Section stage carries data-group="basics" and no dead is-presets class
+        const stage = ui.container.querySelector("header.section-stage")
+        assert.equal(stage?.getAttribute("data-group"), "basics")
+        assert.equal(stage?.classList.contains("is-presets"), false)
+
+        // Balanced security tier label reads Standard (not repeating Balanced)
+        assert.equal(ui.container.querySelector(".security-meter-label")?.textContent, "Standard")
+
+        // Scope chips carry unified navigation group colors
+        const chipGroups = [...ui.container.querySelectorAll(".preset-family-chip")].map((node) => [
+            node.textContent,
+            node.getAttribute("data-group"),
+        ])
+        assert.deepEqual(chipGroups, [
+            ["Moderation", "moderation"],
+            ["Publishing", "messaging"],
+            ["Analytics", "insights"],
+            ["Tickets", "community"],
+        ])
+
+        // H3: checking Confirm then receiving a new token resets checkbox immediately and blocks apply
+        const formBefore = section(ui, "Apply balanced")
+        const checkboxBefore = formBefore.getByLabelText("Confirm the 4 changes") as HTMLInputElement
+        fireEvent.click(checkboxBefore)
+        assert.equal(checkboxBefore.checked, true)
+        assert.equal(
+            (formBefore.getByRole("button", { name: "Apply preset", hidden: true }) as HTMLButtonElement).disabled,
+            false,
+        )
+
+        ui.rerender(createElement(PresetSettings as never, makeProps("tok-2", 4) as never))
+        const formAfter = section(ui, "Apply balanced")
+        const checkboxAfter = formAfter.getByLabelText("Confirm the 4 changes") as HTMLInputElement
+        assert.equal(checkboxAfter.checked, false)
+        assert.equal(
+            (formAfter.getByRole("button", { name: "Apply preset", hidden: true }) as HTMLButtonElement).disabled,
+            true,
+        )
+
+        // Re-confirming submits the new token cleanly
+        fireEvent.click(checkboxAfter)
+        await submit(formAfter)
+        assert.deepEqual(calls, [{ operation: { type: "apply", name: "balanced", token: "tok-2" }, revision: 4 }])
+    } finally {
+        window.HTMLElement.prototype.scrollIntoView = originalScroll
+        window.sessionStorage.clear()
+    }
 })

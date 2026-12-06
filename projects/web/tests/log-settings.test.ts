@@ -256,8 +256,9 @@ test("All eight group palettes in two tiers and every event type and audit actio
     const { ui } = setup()
     assert.ok(ui.getByText("Bot & Staff"))
     assert.ok(ui.getByText("Server Activity (Fluxer only)"))
+    assert.equal(within(ui.getByRole("list", { name: "Log color legend" })).getAllByRole("listitem").length, 4)
     for (const name of ["Bot Config", "Moderation", "Security", "Bot Health", "Messages", "Members", "Server", "Voice"])
-        assert.equal(within(ui.getByRole("list", { name: `${name} color legend` })).getAllByRole("listitem").length, 4)
+        assert.ok(ui.getByRole("combobox", { name: `${name} destination`, hidden: true }))
     assert.equal(ui.getAllByRole("combobox", { name: / routing$/, hidden: true }).length, metadataEventSelectors.length)
     assert.ok(ui.container.querySelector("input[type=color]") === null)
     assert.ok(ui.getByText(/Messages logs include edited and deleted message text/))
@@ -471,4 +472,31 @@ test("Stage instance event overrides queue exact stage-create selectors under Se
         channelId: "456",
         ownerId: "999",
     })
+})
+
+test("Fresh unconfigured logs default to the 1-Channel preset and send enabled in expectedBase", async () => {
+    const remote = snapshot()
+    remote.settings.enabled = false
+    remote.settings.routes = metadataGroupCategories.map((category) => ({ category, revision: 1, enabled: false }))
+    const bases: Array<Record<string, unknown> | undefined> = []
+    const ui = render(
+        createElement(LogSettings, {
+            remote,
+            connected: true,
+            catalog: {
+                serverId: "2",
+                roles: [],
+                channels: [{ id: "456", name: "⭐ Event Log", type: 0 }],
+            },
+            queue: async (_operation, revision, _requestId, expectedBase) => {
+                bases.push(expectedBase)
+                return { queued: true, conflict: false, revision, jobId: "job1" }
+            },
+        }),
+    )
+    const routing = section(ui, "Log routing")
+    assert.equal((routing.getByLabelText("Routing preset") as HTMLSelectElement).value, "single")
+    selectChannel(routing, "All logs channel", "⭐ evnt")
+    await submit(routing)
+    assert.equal(bases[0]?.enabled, false)
 })

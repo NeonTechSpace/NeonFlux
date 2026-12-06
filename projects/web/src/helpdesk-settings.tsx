@@ -8,6 +8,46 @@ import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+const HELPDESK_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "fast",
+        label: "Fast support",
+        summary: "12h reminder · Solved tag · guided greeting",
+        values: {
+            greeting:
+                "Thanks for posting. Share steps, screenshots, or error details to help staff reply faster. Run !solved when finished",
+            solvedTag: "Solved",
+            nudgeHours: "12",
+            autoArchive: true,
+        },
+    },
+    {
+        id: "async",
+        label: "Async Q&A",
+        summary: "48h reminder · Answered tag · calm greeting",
+        values: {
+            greeting:
+                "Thanks for asking. Staff or community members will reply when available. Run !solved once you have an answer",
+            solvedTag: "Answered",
+            nudgeHours: "48",
+            autoArchive: true,
+        },
+    },
+    {
+        id: "quiet",
+        label: "Quiet forum",
+        summary: "No greeting · no reminder · Solved tag",
+        values: {
+            greeting: "",
+            solvedTag: "Solved",
+            nudgeHours: "",
+            autoArchive: true,
+        },
+    },
+]
 
 /** Forum and media channels, which hold posts */
 const forumChannels = (catalog?: DashboardCatalog) =>
@@ -154,6 +194,12 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                 }}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={HELPDESK_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             Greeting on new posts
                             <textarea

@@ -116,7 +116,6 @@ export function schedulesBoundary(overrides: Partial<SchedulesStore> = {}) {
                                 settings: { enabled: false, revision: 1, activatedAt: 0 },
                                 definitions: 1,
                                 receipts: 0,
-                                publishing: { enabled: true },
                                 limits: { definitions: 50 },
                             },
             )

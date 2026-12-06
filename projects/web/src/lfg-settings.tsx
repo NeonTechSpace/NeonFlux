@@ -5,6 +5,30 @@ import { NumberField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
+import type { FormValues } from "./settings-form"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+const LFG_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "squads",
+        label: "Quick squads",
+        summary: "45m expiry · max 5 · 1 per host",
+        values: { enabled: true, expiryMinutes: "45", maxSize: "5", memberGroups: "1", serverGroups: "15" },
+    },
+    {
+        id: "raids",
+        label: "Raid groups",
+        summary: "120m expiry · max 12 · 2 per host",
+        values: { enabled: true, expiryMinutes: "120", maxSize: "12", memberGroups: "2", serverGroups: "25" },
+    },
+    {
+        id: "lobbies",
+        label: "Open lobbies",
+        summary: "180m expiry · max 25 · 3 per host",
+        values: { enabled: true, expiryMinutes: "180", maxSize: "25", memberGroups: "3", serverGroups: "40" },
+    },
+]
 
 const channelValue = (value: string | boolean | undefined, label: string) =>
     typeof value === "string" && value ? idValue(value, label) : null
@@ -23,7 +47,7 @@ export function LfgSettings(props: ConfigSectionProps<"lfg">) {
                 <p className="muted">
                     Members post a group with !lfg "activity" size and others join with !lfg join. A full group, or one
                     its host starts, gets a temporary voice room from the chosen generator that only the group can see,
-                    and its members are mentioned once. Open groups now {data.open}
+                    and its members are mentioned once. Open groups now: {data.open}
                 </p>
             </section>
             <ConfigForm<"lfg">
@@ -71,6 +95,12 @@ export function LfgSettings(props: ConfigSectionProps<"lfg">) {
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={LFG_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"

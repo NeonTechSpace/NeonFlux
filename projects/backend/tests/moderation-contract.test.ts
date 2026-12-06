@@ -41,7 +41,12 @@ test("The bot's moderation adapter decodes a real warning limit penalty, and a l
             actor: owner,
             operation: {
                 type: "settings",
-                patch: { warningPenaltyEnabled: true, automodMode: "enforce", logChannelId: "500" },
+                patch: {
+                    manualModerationEnabled: true,
+                    warningPenaltyEnabled: true,
+                    automodMode: "enforce",
+                    logChannelId: "500",
+                },
             },
         }),
     )

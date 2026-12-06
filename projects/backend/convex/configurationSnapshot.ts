@@ -144,7 +144,7 @@ export async function configurationData(
                     .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId))
                     .take(MAX_DEFINITIONS)
             data = {
-                settings: { customEnabled: row?.customEnabled ?? true, autoEnabled: row?.autoEnabled ?? true },
+                settings: { customEnabled: row?.customEnabled ?? false, autoEnabled: row?.autoEnabled ?? false },
                 definitions: rows.map(definition),
             }
             break
@@ -254,7 +254,7 @@ export async function configurationData(
                         (row) => row.postNo,
                     )
             data = {
-                settings: { enabled: row?.enabled ?? true },
+                settings: { enabled: row?.enabled ?? false },
                 drafts: page("drafts", rows, (row) => `${row.kind}:${row.name}`).map(publicDraft),
                 ...(postRows ? { posts: await Promise.all(postRows.map((postRow) => publicPost(ctx, postRow))) } : {}),
             }

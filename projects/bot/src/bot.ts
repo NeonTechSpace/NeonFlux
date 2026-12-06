@@ -90,7 +90,7 @@ import { startSuggestionsWorker } from "./suggestion-worker.ts"
 import { handleSuggestionReaction, handleSuggestionReactionsCleared } from "./suggestion-reactions.ts"
 import { handleSuggestionForumThreadCreate } from "./suggestion-forum.ts"
 import { handleLfgCardReaction } from "./lfg-reactions.ts"
-import { handleEventCardReaction } from "./event-reactions.ts"
+import { forgetEventCards, handleEventCardReaction } from "./event-reactions.ts"
 import { contained, warnFailure } from "./contained.ts"
 import type { CleanupStore } from "./cleanup-store.ts"
 import { parseCleanupCommand } from "./cleanup-command.ts"
@@ -2396,20 +2396,41 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                             return
                                         }
                                         if (!privateInvocation && name === "preset") {
-                                            // A preset can enable moderation, autoresponders or leveling
+                                            const parsedPreset = command
+                                                ? usage(parsePresetCommand(command.args))
+                                                : quotingError("preset help")
+                                            const applyingPreset =
+                                                !("error" in parsedPreset) &&
+                                                parsedPreset.type === "apply" &&
+                                                Boolean(parsedPreset.token)
+                                            // A preset can change moderation, leveling, events, analytics or help desk settings
                                             yield* handlePresetCommand(
                                                 stores.presets,
                                                 config,
-                                                command
-                                                    ? usage(parsePresetCommand(command.args))
-                                                    : quotingError("preset help"),
+                                                parsedPreset,
                                                 context,
                                             ).pipe(
                                                 Effect.ensuring(
                                                     Effect.sync(() => {
                                                         moderationHints?.recheck()
                                                         clearResponsesAutoIdle()
-                                                    }).pipe(Effect.andThen(levelCredits?.recheck() ?? Effect.void)),
+                                                        if (applyingPreset)
+                                                            forgetEventCards(context.client, config.serverId)
+                                                    }).pipe(
+                                                        Effect.andThen(levelCredits?.recheck() ?? Effect.void),
+                                                        Effect.andThen(
+                                                            applyingPreset
+                                                                ? (analyticsWorker?.reload() ?? Effect.void)
+                                                                : Effect.void,
+                                                        ),
+                                                        Effect.andThen(
+                                                            applyingPreset && helpDesk
+                                                                ? helpDesk
+                                                                      .reload()
+                                                                      .pipe(Effect.catch(() => Effect.void))
+                                                                : Effect.void,
+                                                        ),
+                                                    ),
                                                 ),
                                             )
                                             return

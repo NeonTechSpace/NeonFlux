@@ -49,7 +49,7 @@ async function settings(ctx: MutationCtx, serverId: string) {
         .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
     if (existing) return existing
-    const id = await ctx.db.insert("responseSettings", { serverId, customEnabled: true, autoEnabled: true })
+    const id = await ctx.db.insert("responseSettings", { serverId, customEnabled: false, autoEnabled: false })
     return (await ctx.db.get(id))!
 }
 
@@ -147,7 +147,7 @@ export const evaluate = serviceMutation({
         const prefix = (await readGeneral(ctx, input.serverId))?.prefix ?? "!"
         // A command can only match the custom definition of its name, and other text only automatic responses
         const parsed = command(input.content, prefix)
-        if (parsed ? !parsed.name || state?.customEnabled === false : state?.autoEnabled === false)
+        if (parsed ? !parsed.name || !state?.customEnabled : !state?.autoEnabled)
             return parsed ? { send: false } : { send: false, autoIdle: true }
         const rows = parsed
             ? await ctx.db
@@ -216,7 +216,7 @@ async function testAutoResponse(
         .unique()
     const prefix = await serverPrefix(ctx, serverId)
     if (command(op.text, prefix)) return { duplicate: false, type: "test", outcome: "prefix" }
-    if (state?.autoEnabled === false) return { duplicate: false, type: "test", outcome: "off" }
+    if (!state?.autoEnabled) return { duplicate: false, type: "test", outcome: "off" }
     const rows = await ctx.db
         .query("responseDefinitions")
         .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId).eq("kind", "auto"))

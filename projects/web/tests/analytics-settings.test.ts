@@ -156,8 +156,11 @@ test("Busiest hours shows hour totals and weekday averages for the range, and a 
         cells.filter((cell) => cell.style.fill !== "var(--surface-3)").map((cell) => cell.style.fill),
         ["rgb(37, 106, 191)", "rgb(24, 79, 149)", "rgb(183, 211, 246)"],
     )
+    assert.equal(weekChart.querySelectorAll("title").length, 0)
     assert.ok(
-        [...weekChart.querySelectorAll("title")].some((title) => title.textContent === "Thu 18:00 UTC: 10 messages"),
+        [...weekChart.querySelectorAll(".chart-hit")].some(
+            (hit) => hit.getAttribute("aria-label") === "Thu 18:00 UTC: 10 messages",
+        ),
     )
     // Over 30 days a weekday occurs four or five times, so its cells are averages
     await act(async () => {
@@ -167,8 +170,8 @@ test("Busiest hours shows hour totals and weekday averages for the range, and a 
     })
     assert.match(region().textContent!, /Busiest hour: 18:00 UTC, 45 messages/)
     assert.ok(
-        [...region().querySelectorAll("title")].some(
-            (title) => title.textContent === "Fri 18:00 UTC: 9 messages on average over 5 days",
+        [...region().querySelectorAll(".chart-hit")].some(
+            (hit) => hit.getAttribute("aria-label") === "Fri 18:00 UTC: 9 messages on average over 5 days",
         ),
     )
     // Categories are not offered. Picking a channel watches that channel's hours
@@ -231,4 +234,30 @@ test("Analytics off says the bot is not counting and the toggle saves with the c
         },
     ])
     assert.ok(ui.getByText("Settings saved"))
+})
+
+test("Chart hover tooltip caches wrap rect on pointerenter and updates via CSS vars without native title overlap", () => {
+    const { ui } = setup()
+    const membersRegion = ui.getByRole("region", { name: "Joins and leaves" })
+    assert.equal(membersRegion.querySelectorAll("title").length, 0)
+    const wrap = membersRegion.querySelector(".chart-wrap") as HTMLDivElement
+    let rectCalls = 0
+    wrap.getBoundingClientRect = () => {
+        rectCalls++
+        return { left: 10, top: 20, width: 600, height: 200, right: 610, bottom: 220, x: 10, y: 20, toJSON: () => {} }
+    }
+    const cols = membersRegion.querySelectorAll("g.chart-col")
+    const targetCol = cols[cols.length - 1]!
+    fireEvent.pointerEnter(targetCol, { clientX: 110, clientY: 80 })
+    const tip = membersRegion.querySelector(".chart-tooltip") as HTMLDivElement
+    assert.ok(tip)
+    assert.equal(rectCalls, 1)
+    assert.equal(tip.style.getPropertyValue("--tip-x"), "100px")
+    assert.equal(tip.style.getPropertyValue("--tip-y"), "60px")
+    fireEvent.pointerMove(targetCol, { clientX: 160, clientY: 95 })
+    assert.equal(rectCalls, 1, "pointermove must reuse cached bounding rect")
+    assert.equal(tip.style.getPropertyValue("--tip-x"), "150px")
+    assert.equal(tip.style.getPropertyValue("--tip-y"), "75px")
+    fireEvent.pointerLeave(targetCol)
+    assert.equal(membersRegion.querySelector(".chart-tooltip"), null)
 })

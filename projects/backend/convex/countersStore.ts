@@ -29,10 +29,10 @@ export const publicCounter = (row: Doc<"counters">): CounterView["counters"][num
     ...(row.countProblem ? { countProblem: row.countProblem } : {}),
     createdAt: row.createdAt,
 })
-/** The feature is on until a server turns it off, so a first counter works at once */
+/** Counter channels start off until a server turns them on */
 export async function counterView(ctx: Read, serverId: string): Promise<CounterView> {
     return {
-        enabled: (await readCounterSettings(ctx, serverId))?.enabled ?? true,
+        enabled: (await readCounterSettings(ctx, serverId))?.enabled ?? false,
         counters: (await readCounters(ctx, serverId)).map(publicCounter),
     }
 }

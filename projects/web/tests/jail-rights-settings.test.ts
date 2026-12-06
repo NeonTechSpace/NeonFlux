@@ -202,4 +202,22 @@ test("A grant needs a role and a right, and a limit outside its range is not sen
     fireEvent.change(count, { target: { value: "2" } })
     await save(ui, "Save limit")
     assert.deepEqual(calls, [{ type: "limit", right: "kick", count: 2, minutes: 10 }])
+    assert.ok(ui.getByRole("heading", { level: 2, name: "Suspended members" }))
+})
+
+test("Rights grant validation reports FormInputError directly and jail role/channel forms reject cleared IDs", async () => {
+    const rights = setup("rights", rightsView())
+    const grantForm = rights.ui.getByRole("region", { name: "Grant rights to a role", hidden: true })
+    fireEvent.click(grantForm.querySelector('input[type="checkbox"]')!)
+    await save(rights.ui, "Grant")
+    assert.equal(rights.calls.length, 0)
+    assert.equal(grantForm.querySelector('[role="alert"]')?.textContent, "Choose a role and at least one right")
+    cleanup()
+
+    const jail = setup("jail", jailView({ settings: { enabled: true, roleId: "60", channelId: "123" } }))
+    const roleForm = jail.ui.getByRole("region", { name: "Jail role", hidden: true })
+    fireEvent.click(roleForm.querySelector('button[aria-label="Remove Jailed"]')!)
+    await save(jail.ui, "Save role")
+    assert.equal(jail.calls.length, 0)
+    assert.match(roleForm.querySelector('[role="alert"]')?.textContent ?? "", /Enter a valid jail role/)
 })

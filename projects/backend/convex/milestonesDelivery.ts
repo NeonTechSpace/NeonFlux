@@ -100,7 +100,7 @@ export const delivery = serviceMutation({
                 if (!progressed) continue
                 const { row } = progressed
                 const status = progressed.status ?? (await availableMilestone(ctx, row, cache, enrollment))
-                // A post that is due but not ready is waiting for the route, the module or publishing to be on
+                // A post that is due but not ready is waiting for the route or the module to be on
                 if ((status === "ready" && held) || (status === "waiting" && now >= row.dueAt))
                     await holdMilestone(ctx, enrollment, row)
                 else if (status === "ready") deliveries.push(publicMilestoneDelivery(row))

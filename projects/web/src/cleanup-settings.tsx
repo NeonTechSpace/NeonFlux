@@ -4,8 +4,33 @@ import { CLEANUP_EXCLUSIONS_PER_LIST, CLEANUP_SERVER_EXCLUSIONS } from "@neonflu
 import { ChoiceField, IdList, NumberField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
+import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+import { DisclosureCollapse } from "./neonflux-art"
+
+const CLEANUP_AGE_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "daily",
+        label: "Daily sweep",
+        summary: "Keep last 1 day",
+        values: { age: "1", ageUnit: "days" },
+    },
+    {
+        id: "weekly",
+        label: "Weekly sweep",
+        summary: "Keep last 7 days",
+        values: { age: "7", ageUnit: "days" },
+    },
+    {
+        id: "monthly",
+        label: "Monthly archive",
+        summary: "Keep last 30 days",
+        values: { age: "30", ageUnit: "days" },
+    },
+]
 
 const ageUnits: Record<string, number> = {
     days: 86400000,
@@ -46,6 +71,12 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
         disabled: boolean,
     ) => (
         <>
+            <FeaturePresetsBar
+                presets={CLEANUP_AGE_PRESETS}
+                values={values}
+                apply={applyPresetToEdit(edit)}
+                disabled={disabled}
+            />
             <NumberField
                 label="Minimum message age"
                 value={String(values.age)}
@@ -203,17 +234,18 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                                             />
                                             Channel cleanup enabled
                                         </label>
-                                        {Boolean(values.enabled) && (
+                                        <DisclosureCollapse open={Boolean(values.enabled)}>
                                             <label>
                                                 <input
                                                     type="checkbox"
+                                                    className="confirm-check"
                                                     checked={Boolean(values.confirm)}
                                                     disabled={disabled}
                                                     onChange={(event) => edit("confirm", event.target.checked)}
                                                 />
                                                 Confirm automatic message deletion
                                             </label>
-                                        )}
+                                        </DisclosureCollapse>
                                     </>
                                 )}
                             />

@@ -8,11 +8,12 @@ import {
     type McpTokenSummary,
 } from "@neonflux/contracts/mcp"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
-import { useMemo, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import type { PickerOption } from "./fuzzy"
 import { useLiveQuery } from "./live-query"
+import { useAnimatedMount } from "./neonflux-art"
 import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
 import { localTime } from "./time"
@@ -83,6 +84,26 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
         null,
     )
     const [copied, setCopied] = useState<"endpoint" | "token" | "snippet" | null>(null)
+
+    const tokenPresence = useAnimatedMount(Boolean(revealedToken), 220)
+    const lastTokenRef = useRef<{ token: string; name: string; scope: McpTokenScope } | null>(null)
+    const prevServerIdRef = useRef(serverId)
+    const serverChanged = prevServerIdRef.current !== serverId
+    if (serverChanged) lastTokenRef.current = null
+    else if (revealedToken) lastTokenRef.current = revealedToken
+    else if (!tokenPresence.mounted) lastTokenRef.current = null
+
+    useEffect(() => {
+        if (prevServerIdRef.current === serverId) return
+        prevServerIdRef.current = serverId
+        lastTokenRef.current = null
+        tokenPresence.closeNow()
+        setRevealedToken(null)
+    }, [serverId, tokenPresence.closeNow])
+
+    const lockNotePresence = useAnimatedMount(readMessages, 260)
+    const filterPresence = useAnimatedMount(readMessages, 260)
+    const shownToken = serverChanged ? null : (revealedToken ?? lastTokenRef.current)
 
     const filterOptions = useMemo(() => channelFilterOptions(catalog), [catalog])
     const endpoint = mcpEndpointUrl()
@@ -187,41 +208,61 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                         MCP endpoint
                         <input readOnly value={endpoint} aria-label="MCP endpoint URL" />
                     </label>
-                    <button type="button" className="secondary" onClick={() => void copyText("endpoint", endpoint)}>
+                    <button
+                        type="button"
+                        className={`secondary copy-button${copied === "endpoint" ? " is-copied" : ""}`}
+                        onClick={() => void copyText("endpoint", endpoint)}
+                    >
                         {copied === "endpoint" ? "Copied" : "Copy URL"}
                     </button>
                 </div>
 
-                {revealedToken && (
-                    <div className="notice" role="status" aria-live="polite">
-                        <p>
-                            <strong>
-                                New {revealedToken.scope} token "{revealedToken.name}" created
-                            </strong>{" "}
-                            Copy it now. It will not be shown again
-                        </p>
-                        <div className="field-row">
-                            <input
-                                readOnly
-                                value={revealedToken.token}
-                                aria-label="New MCP bearer token"
-                                className="mono"
-                            />
-                            <button type="button" onClick={() => void copyText("token", revealedToken.token)}>
-                                {copied === "token" ? "Copied" : "Copy token"}
-                            </button>
-                            <button type="button" className="secondary" onClick={() => setRevealedToken(null)}>
-                                Dismiss
-                            </button>
+                {tokenPresence.mounted && shownToken && (
+                    <div
+                        className="disclosure-collapse"
+                        data-state={tokenPresence.state}
+                        aria-hidden={tokenPresence.isClosing || undefined}
+                        inert={tokenPresence.isClosing ? true : undefined}
+                        onTransitionEnd={tokenPresence.onTransitionEnd}
+                    >
+                        <div className="disclosure-collapse-inner">
+                            <div className="notice" role="status" aria-live="polite">
+                                <p>
+                                    <strong>
+                                        New {shownToken.scope} token "{shownToken.name}" created
+                                    </strong>{" "}
+                                    Copy it now. It will not be shown again
+                                </p>
+                                <div className="field-row">
+                                    <input
+                                        readOnly
+                                        value={shownToken.token}
+                                        aria-label="New MCP bearer token"
+                                        className="mono"
+                                    />
+                                    <button
+                                        type="button"
+                                        className={`copy-button${copied === "token" ? " is-copied" : ""}`}
+                                        onClick={() => void copyText("token", shownToken.token)}
+                                    >
+                                        {copied === "token" ? "Copied" : "Copy token"}
+                                    </button>
+                                    <button type="button" className="secondary" onClick={() => setRevealedToken(null)}>
+                                        Dismiss
+                                    </button>
+                                </div>
+                                <pre className="code-block">{clientConfigSnippet(endpoint, shownToken.token)}</pre>
+                                <button
+                                    type="button"
+                                    className={`secondary copy-button${copied === "snippet" ? " is-copied" : ""}`}
+                                    onClick={() =>
+                                        void copyText("snippet", clientConfigSnippet(endpoint, shownToken.token))
+                                    }
+                                >
+                                    {copied === "snippet" ? "Copied config" : "Copy client JSON"}
+                                </button>
+                            </div>
                         </div>
-                        <pre className="code-block">{clientConfigSnippet(endpoint, revealedToken.token)}</pre>
-                        <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => void copyText("snippet", clientConfigSnippet(endpoint, revealedToken.token))}
-                        >
-                            {copied === "snippet" ? "Copied config" : "Copy client JSON"}
-                        </button>
                     </div>
                 )}
 
@@ -258,10 +299,20 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                             <option value="read">Read only (overview, health checks, settings, audit log)</option>
                             <option value="read-write">Read and edit (can change allowed bot settings)</option>
                         </select>
-                        {readMessages && (
-                            <span className="field-help">
-                                Locked to Read only while message reading is enabled so untrusted chat messages cannot
-                                change bot settings
+                        {lockNotePresence.mounted && (
+                            <span
+                                className="disclosure-collapse"
+                                data-state={lockNotePresence.state}
+                                aria-hidden={lockNotePresence.isClosing || undefined}
+                                inert={lockNotePresence.isClosing ? true : undefined}
+                                onTransitionEnd={lockNotePresence.onTransitionEnd}
+                            >
+                                <span className="disclosure-collapse-inner">
+                                    <span className="field-help">
+                                        Locked to Read only while message reading is enabled so untrusted chat messages
+                                        cannot change bot settings
+                                    </span>
+                                </span>
                             </span>
                         )}
                     </label>
@@ -281,62 +332,71 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                             history on a channel
                         </span>
 
-                        {readMessages && (
-                            <div className="mcp-filter-controls">
-                                <div className="mcp-filter-header">
-                                    <span className="mcp-filter-label" id="mcp-filter-mode-label">
-                                        Channel filter mode
-                                    </span>
-                                    <div
-                                        className="mcp-filter-switch"
-                                        role="radiogroup"
-                                        aria-labelledby="mcp-filter-mode-label"
-                                    >
-                                        <button
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={channelFilterMode === "allowlist"}
+                        {filterPresence.mounted && (
+                            <div
+                                className="disclosure-collapse"
+                                data-state={filterPresence.state}
+                                aria-hidden={filterPresence.isClosing || undefined}
+                                inert={filterPresence.isClosing ? true : undefined}
+                                onTransitionEnd={filterPresence.onTransitionEnd}
+                            >
+                                <div className="disclosure-collapse-inner">
+                                    <div className="mcp-filter-controls">
+                                        <div className="mcp-filter-header">
+                                            <span className="mcp-filter-label" id="mcp-filter-mode-label">
+                                                Channel filter mode
+                                            </span>
+                                            <div
+                                                className="mcp-filter-switch"
+                                                data-active={channelFilterMode}
+                                                role="radiogroup"
+                                                aria-labelledby="mcp-filter-mode-label"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    role="radio"
+                                                    aria-checked={channelFilterMode === "allowlist"}
+                                                    disabled={creating || !connected}
+                                                    className={`mcp-mode-btn is-allow ${
+                                                        channelFilterMode === "allowlist" ? "is-active" : "is-muted"
+                                                    }`}
+                                                    onClick={() => setChannelFilterMode("allowlist")}
+                                                >
+                                                    Whitelist
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    role="radio"
+                                                    aria-checked={channelFilterMode === "denylist"}
+                                                    disabled={creating || !connected}
+                                                    className={`mcp-mode-btn is-deny ${
+                                                        channelFilterMode === "denylist" ? "is-active" : "is-muted"
+                                                    }`}
+                                                    onClick={() => setChannelFilterMode("denylist")}
+                                                >
+                                                    Blacklist
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <SearchPicker
+                                            label={
+                                                channelFilterMode === "allowlist"
+                                                    ? "Whitelisted channels and categories (leave empty for all readable)"
+                                                    : "Blacklisted channels and categories (leave empty for none)"
+                                            }
+                                            options={filterOptions}
+                                            value={channelIds}
+                                            onChange={(next) => setChannelIds(next.slice(0, MCP_MAX_FILTER_CHANNELS))}
+                                            multiple
+                                            catalog
+                                            allowManual
+                                            loading={catalogLoading}
                                             disabled={creating || !connected}
-                                            className={`mcp-mode-btn is-allow ${
-                                                channelFilterMode === "allowlist" ? "is-active" : "is-muted"
-                                            }`}
-                                            onClick={() => setChannelFilterMode("allowlist")}
-                                        >
-                                            <span className="mcp-mode-dot" aria-hidden="true" />
-                                            Whitelist
-                                        </button>
-                                        <button
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={channelFilterMode === "denylist"}
-                                            disabled={creating || !connected}
-                                            className={`mcp-mode-btn is-deny ${
-                                                channelFilterMode === "denylist" ? "is-active" : "is-muted"
-                                            }`}
-                                            onClick={() => setChannelFilterMode("denylist")}
-                                        >
-                                            <span className="mcp-mode-dot" aria-hidden="true" />
-                                            Blacklist
-                                        </button>
+                                        />
+                                        <span className="field-help">{filterHelp}</span>
                                     </div>
                                 </div>
-
-                                <SearchPicker
-                                    label={
-                                        channelFilterMode === "allowlist"
-                                            ? "Whitelisted channels and categories (leave empty for all readable)"
-                                            : "Blacklisted channels and categories (leave empty for none)"
-                                    }
-                                    options={filterOptions}
-                                    value={channelIds}
-                                    onChange={(next) => setChannelIds(next.slice(0, MCP_MAX_FILTER_CHANNELS))}
-                                    multiple
-                                    catalog
-                                    allowManual
-                                    loading={catalogLoading}
-                                    disabled={creating || !connected}
-                                />
-                                <span className="field-help">{filterHelp}</span>
                             </div>
                         )}
                     </div>
@@ -358,6 +418,7 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                     <div className="actions">
                         <button
                             type="submit"
+                            data-saving={creating ? "true" : undefined}
                             disabled={creating || !connected || activeCount >= MCP_MAX_TOKENS_PER_SERVER}
                         >
                             {creating ? "Creating…" : "Create MCP token"}
@@ -367,23 +428,30 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
             </section>
 
             <section className="panel" aria-labelledby="mcp-tokens-title">
-                <h3 id="mcp-tokens-title">Tokens for this server</h3>
+                <h2 id="mcp-tokens-title">Tokens for this server</h2>
                 {!view ? (
-                    <p role="status">Loading MCP tokens…</p>
+                    !error && <p role="status">Loading MCP tokens…</p>
                 ) : tokens.length === 0 ? (
                     <p className="muted">No MCP tokens created for this server yet</p>
                 ) : (
                     <ul className="list">
                         {tokens.map((row) => {
                             const status = tokenStatus(row, now)
+                            const statusClass =
+                                status === "active"
+                                    ? "state-tag on"
+                                    : status === "revoked"
+                                      ? "state-tag danger"
+                                      : "state-tag off"
+                            const statusLabel = status[0]!.toUpperCase() + status.slice(1)
                             const msgBadge = tokenMessageBadge(row)
                             return (
                                 <li key={row.id} className="list-row">
                                     <div>
                                         <strong>{row.name}</strong> <code>{row.tokenPrefix}…</code>{" "}
-                                        <span className="pill">{row.scope}</span>{" "}
-                                        {msgBadge && <span className="pill">{msgBadge}</span>}{" "}
-                                        <span className="pill">{status}</span>
+                                        <span className="meta-tag">{row.scope}</span>{" "}
+                                        {msgBadge && <span className="meta-tag">{msgBadge}</span>}{" "}
+                                        <span className={statusClass}>{statusLabel}</span>
                                         <div className="muted">
                                             Created by {row.createdByUserName} on {localTime(row.createdAt)} · Expires{" "}
                                             {localTime(row.expiresAt)}
@@ -395,7 +463,8 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                                     {status === "active" && (
                                         <button
                                             type="button"
-                                            className="secondary danger"
+                                            className="secondary danger-secondary"
+                                            data-saving={revokingId === row.id ? "true" : undefined}
                                             disabled={!connected || revokingId === row.id}
                                             onClick={() => void handleRevoke(row)}
                                         >
@@ -410,7 +479,7 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
             </section>
 
             <section className="panel" aria-labelledby="mcp-client-title">
-                <h3 id="mcp-client-title">Client setup example</h3>
+                <h2 id="mcp-client-title">Client setup example</h2>
                 <p className="muted">Add this to your MCP client config and replace the placeholder with your token</p>
                 <pre className="code-block">{clientConfigSnippet(endpoint, "<your-mcp-token>")}</pre>
             </section>

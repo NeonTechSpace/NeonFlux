@@ -46,7 +46,6 @@ import { actor } from "./moderationDomain.ts"
 import { config, readSettings } from "./moderationStore.ts"
 import { blockingContentRule } from "./protection.ts"
 import { age, forumPostTitle, publicAttempt, reservePublishing } from "./publishing.ts"
-import { publisherSettings } from "./schedulesStore.ts"
 import {
     renderShowcase,
     SHOWCASE_FAMILY,
@@ -382,8 +381,6 @@ export const start = serviceMutation({
         if (!settings.enabled) return finish("Showcases are turned off in this server")
         if (config(await readSettings(ctx, serverId)).defcon !== 3)
             return finish("The server is in lockdown, so showcases are paused")
-        if ((await publisherSettings(ctx, serverId))?.enabled === false)
-            return finish("Publishing is turned off in this server, so showcases cannot be posted")
         if (!accessAllowed(await readAccess(ctx, serverId, SHOWCASE_FEATURE), member))
             return finish("You cannot post showcases in this server")
         if (member.timeoutUntil !== null && Date.parse(member.timeoutUntil) > now)

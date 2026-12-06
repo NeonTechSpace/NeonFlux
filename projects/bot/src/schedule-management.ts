@@ -232,17 +232,7 @@ export function handleScheduleCommand(
                         ...(result.settings.enabled && result.settings.activatedAt
                             ? [["Turned on", ago(result.settings.activatedAt)] as const]
                             : []),
-                        ...(result.type === "status"
-                            ? ([
-                                  [
-                                      "Publishing",
-                                      result.publishing.enabled
-                                          ? "On"
-                                          : `Off. Schedules post nothing until ${code(`${prefix}publish module on`)}`,
-                                  ],
-                                  ["Schedules", usage(result.definitions, 50)],
-                              ] as const)
-                            : []),
+                        ...(result.type === "status" ? ([["Schedules", usage(result.definitions, 50)]] as const) : []),
                     ],
                 })
             return

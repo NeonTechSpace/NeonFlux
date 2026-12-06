@@ -59,12 +59,14 @@ export function AntiNukeIncidents({
     client,
     sessionToken,
     serverId,
+    connected = true,
     incidents,
     changed,
 }: {
     client: ConvexReactClient
     sessionToken: string
     serverId: string
+    connected?: boolean | undefined
     incidents: readonly AntiNukeIncident[]
     changed: () => void
 }) {
@@ -90,6 +92,7 @@ export function AntiNukeIncidents({
     }, [finished])
     const busy = asking || waiting !== undefined || newest?.state === "queued"
     const queue = (operation: { type: "restore" | "settle"; incidentNo: number }) => {
+        if (!connected) return
         const revision = snapshot.data?.configRevision
         if (revision === undefined) return
         setProblem("")
@@ -142,7 +145,7 @@ export function AntiNukeIncidents({
                                 <button
                                     type="button"
                                     className="secondary"
-                                    disabled={!snapshot.data || busy}
+                                    disabled={!connected || !snapshot.data || busy}
                                     onClick={() => queue({ type: "settle", incidentNo: row.incidentNo })}
                                 >
                                     Read incident {row.incidentNo}
@@ -150,11 +153,13 @@ export function AntiNukeIncidents({
                             </p>
                         )}
                         {antiNukeRestorable(row) && (
-                            <p className="inline-field">
+                            <div className="actions inline-field">
                                 <label>
                                     <input
                                         type="checkbox"
+                                        className="confirm-check"
                                         checked={ticked === row.incidentNo}
+                                        disabled={!connected || busy}
                                         onChange={(event) =>
                                             setTicked(event.target.checked ? row.incidentNo : undefined)
                                         }
@@ -164,12 +169,12 @@ export function AntiNukeIncidents({
                                 <button
                                     type="button"
                                     className="secondary"
-                                    disabled={!snapshot.data || busy || ticked !== row.incidentNo}
+                                    disabled={!connected || !snapshot.data || busy || ticked !== row.incidentNo}
                                     onClick={() => queue({ type: "restore", incidentNo: row.incidentNo })}
                                 >
                                     Give roles back from incident {row.incidentNo}
                                 </button>
-                            </p>
+                            </div>
                         )}
                     </li>
                 ))}

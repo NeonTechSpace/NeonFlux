@@ -76,7 +76,7 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
         <div className="role-section">
             <section className="panel">
                 <h2>Bluesky and X feeds</h2>
-                <p>
+                <p className="muted">
                     Follow up to ten accounts. Their own posts and quote posts go out as they appear, checked every few
                     minutes on Bluesky and less often on X. Reposts, replies and sensitive posts do not, and nothing
                     published before the follow is posted
@@ -101,7 +101,7 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
                         </summary>
                         <div className="role-section">
                             <section className="panel" aria-label={`Status of ${name(row)}`}>
-                                <ul>
+                                <ul className="panel-list">
                                     {row.problem && <li>{problems[row.problem]}</li>}
                                     {row.status.error && (
                                         <li>

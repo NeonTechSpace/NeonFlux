@@ -73,7 +73,7 @@ async function submit(form: ReturnType<typeof within>) {
 test("Saving queues every group setting, offers only voice generators and checks the bounds first", async () => {
     const { ui, calls } = setup()
     const form = within(ui.getByRole("region", { name: "Group settings", hidden: true }))
-    assert.ok(ui.getByText(/Open groups now 2/))
+    assert.ok(ui.getByText(/Open groups now: 2/))
     fireEvent.click(form.getByLabelText("Looking for group is on"))
     choose(form, "Group channel", "groups")
     // Only generators are offered, not the ordinary voice channel

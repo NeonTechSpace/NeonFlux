@@ -24,7 +24,7 @@ import {
     suggestionSettings,
     suggestionVote,
 } from "./suggestionsStore.ts"
-import { defconHoldsAutomation, publisherSettings } from "./schedulesStore.ts"
+import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { decode, fail, integer } from "./validation.ts"
 import type { MutationCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
@@ -82,10 +82,9 @@ export const work = serviceMutation({
                 cursor = c.cursor
                 throughAt = integer(c.throughAt, 0, now)
             }
-            const settings = await suggestionSettings(ctx, serverId),
-                publisher = await publisherSettings(ctx, serverId)
-            // Cards wait while suggestions or publishing are off or DEFCON is below 3, and stay due for when they may update again
-            if (!settings?.enabled || publisher?.enabled === false || (await defconHoldsAutomation(ctx, serverId)))
+            const settings = await suggestionSettings(ctx, serverId)
+            // Cards wait while suggestions are off or DEFCON is below 3, and stay due for when they may update again
+            if (!settings?.enabled || (await defconHoldsAutomation(ctx, serverId)))
                 return { type: "cards", cards: [], hasMore: false }
             const page = await ctx.db
                 .query("suggestions")
@@ -230,9 +229,8 @@ export const work = serviceMutation({
             return { type: "progress", recorded: true }
         }
         const settings = await suggestionSettings(ctx, serverId),
-            publisher = await publisherSettings(ctx, serverId),
             context = suggestionCardContext(op.context)
-        if (!settings?.enabled || publisher?.enabled === false) fail(403, "Suggestion publication disabled")
+        if (!settings?.enabled) fail(403, "Suggestion publication disabled")
         if (now < row.dueAt) fail(409, "Suggestion card coalescing")
         await suggestionAutomation(ctx, serverId, context, suggestionCardChannel(row))
         let attempt = row.attemptId ? await ctx.db.get(row.attemptId) : null

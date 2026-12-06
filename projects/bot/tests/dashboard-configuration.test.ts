@@ -8,8 +8,10 @@ import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
+import { analyticsRuntimes } from "../src/analytics-worker.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
 import { createPrefixReader, forgetPrefix } from "../src/general-settings.ts"
+import { helpDeskRuntimes } from "../src/helpdesk-worker.ts"
 import { handleEventCardReaction, rememberEventCard } from "../src/event-reactions.ts"
 import { processRuntimeReloadPass, reloadServerRuntime } from "../src/runtime-reload.ts"
 import { mockBackend } from "./backend-fake.ts"
@@ -750,8 +752,28 @@ test("Bug 4 & Bug 9: processRuntimeReloadPass invalidates prefix cache immediate
                 assert.equal(reads, 2)
                 forgetPrefix(serverId)
 
-                // Bug 9: reloadServerRuntime("presets") forgets remembered event cards so next RSVP queries card-index
+                // Bug 9: reloadServerRuntime("presets") forgets remembered event cards and reloads analytics and help desk
                 bot.rest.respond("GET /users/@me", { body: bot.fixtures.botUser() })
+                let analyticsReloads = 0,
+                    helpDeskReloads = 0
+                analyticsRuntimes.set(serverId, {
+                    reload: () =>
+                        Effect.sync(() => {
+                            analyticsReloads++
+                        }),
+                } as never)
+                helpDeskRuntimes.set(serverId, {
+                    reload: () =>
+                        Effect.sync(() => {
+                            helpDeskReloads++
+                        }),
+                } as never)
+                yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                        analyticsRuntimes.delete(serverId)
+                        helpDeskRuntimes.delete(serverId)
+                    }),
+                )
                 rememberEventCard(bot.client, serverId, {
                     eventNo: 1,
                     revision: 1,
@@ -759,6 +781,8 @@ test("Bug 4 & Bug 9: processRuntimeReloadPass invalidates prefix cache immediate
                     messageId: "9901",
                 } as never)
                 yield* reloadServerRuntime(bot.client, serverId, "presets")
+                assert.equal(analyticsReloads, 1)
+                assert.equal(helpDeskReloads, 1)
                 let cardIndexCalls = 0
                 yield* handleEventCardReaction(
                     {

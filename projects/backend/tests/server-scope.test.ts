@@ -590,6 +590,7 @@ test("Colliding publishing post numbers cannot claim or finalize a foreign attem
         })
     const grants = []
     for (const serverId of ["10", "20"]) {
+        await manage(serverId, "99", { type: "settings", patch: { enabled: true } })
         const create = await manage(serverId, "100", { type: "draft-create", kind: "draft", name: "same" })
         assert(!create.duplicate && create.type === "draft")
         const update = await manage(serverId, "101", {

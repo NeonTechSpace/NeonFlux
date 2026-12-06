@@ -9,6 +9,8 @@ export const Route = createRootRoute({
             { title: "NeonFlux dashboard" },
         ],
         links: [
+            { rel: "icon", href: "/favicon.ico", sizes: "any" },
+            { rel: "icon", href: "/favicon-48.png", type: "image/png", sizes: "48x48" },
             {
                 rel: "preload",
                 href: "/fonts/bricolage.woff2",

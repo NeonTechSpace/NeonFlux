@@ -75,6 +75,7 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar">) {
                             <label>
                                 <input
                                     type="checkbox"
+                                    className="confirm-check"
                                     checked={Boolean(values.confirm)}
                                     disabled={disabled}
                                     onChange={(event) => edit("confirm", event.target.checked)}

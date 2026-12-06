@@ -13,6 +13,7 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
 import { idsValue } from "./configuration-values"
 import { hasRowDraft, useDraftScope } from "./drafts"
+import { DisclosureCollapse, useAnimatedMount } from "./neonflux-art"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { selectableRoles } from "./catalog-options"
@@ -29,10 +30,37 @@ export function EditorDetails({
 }) {
     const scope = useDraftScope()
     const [open, setOpen] = useState(() => hasRowDraft(scope, row))
+    const presence = useAnimatedMount(open, 260)
     return (
-        <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-            <summary>{summary}</summary>
-            {open && children()}
+        <details
+            open={presence.mounted}
+            onToggle={(event) => {
+                if (presence.isClosing) return
+                setOpen(event.currentTarget.open)
+            }}
+            onTransitionEnd={(event) => {
+                if (
+                    !open &&
+                    event.propertyName === "grid-template-rows" &&
+                    event.target instanceof HTMLElement &&
+                    event.target.classList.contains("disclosure-collapse")
+                )
+                    presence.closeNow()
+            }}
+        >
+            <summary
+                onClick={(event) => {
+                    event.preventDefault()
+                    setOpen((value) => !value)
+                }}
+            >
+                {summary}
+            </summary>
+            {presence.mounted && (
+                <DisclosureCollapse open={open} exitMs={260}>
+                    {children()}
+                </DisclosureCollapse>
+            )}
         </details>
     )
 }
@@ -109,7 +137,7 @@ function ListField({
         <fieldset className="mapping-row">
             <legend>{label}</legend>
             {rows.map((row, index) => (
-                <div className="list-row" key={index}>
+                <div className="list-row list-field-row" key={index}>
                     <label>
                         {label} {index + 1}
                         <input
@@ -425,66 +453,58 @@ export function CalendarFields({
                     )
                 }
             />
-            {recurrence.type !== "none" && (
-                <>
+            <DisclosureCollapse open={recurrence.type !== "none"}>
+                <NumberField
+                    label="Repeat interval"
+                    value={fieldText(recurrence.interval, "1")}
+                    min={1}
+                    max={Number.MAX_SAFE_INTEGER}
+                    disabled={disabled}
+                    onChange={(interval) => patch("recurrence", { ...recurrence, interval })}
+                />
+                <ChoiceField
+                    label="Ends"
+                    value={
+                        recurrence.count !== undefined ? "count" : recurrence.until !== undefined ? "until" : "never"
+                    }
+                    disabled={disabled}
+                    options={[
+                        { value: "never", label: "Never" },
+                        { value: "count", label: "After a number of dates" },
+                        { value: "until", label: "On a date" },
+                    ]}
+                    onChange={(ends) =>
+                        patch("recurrence", {
+                            type: recurrence.type,
+                            interval: recurrence.interval ?? 1,
+                            ...(ends === "count" ? { count: 2 } : {}),
+                            ...(ends === "until" ? { until: fieldText(calendar.localMinute, "").slice(0, 10) } : {}),
+                        })
+                    }
+                />
+                <DisclosureCollapse open={recurrence.count !== undefined}>
                     <NumberField
-                        label="Repeat interval"
-                        value={fieldText(recurrence.interval, "1")}
+                        label="Number of dates"
+                        value={fieldText(recurrence.count, "")}
                         min={1}
                         max={Number.MAX_SAFE_INTEGER}
                         disabled={disabled}
-                        onChange={(interval) => patch("recurrence", { ...recurrence, interval })}
+                        onChange={(count) => patch("recurrence", { ...recurrence, count })}
                     />
-                    <ChoiceField
-                        label="Ends"
-                        value={
-                            recurrence.count !== undefined
-                                ? "count"
-                                : recurrence.until !== undefined
-                                  ? "until"
-                                  : "never"
-                        }
-                        disabled={disabled}
-                        options={[
-                            { value: "never", label: "Never" },
-                            { value: "count", label: "After a number of dates" },
-                            { value: "until", label: "On a date" },
-                        ]}
-                        onChange={(ends) =>
-                            patch("recurrence", {
-                                type: recurrence.type,
-                                interval: recurrence.interval ?? 1,
-                                ...(ends === "count" ? { count: 2 } : {}),
-                                ...(ends === "until"
-                                    ? { until: fieldText(calendar.localMinute, "").slice(0, 10) }
-                                    : {}),
-                            })
-                        }
-                    />
-                    {recurrence.count !== undefined && (
-                        <NumberField
-                            label="Number of dates"
-                            value={fieldText(recurrence.count, "")}
-                            min={1}
-                            max={Number.MAX_SAFE_INTEGER}
+                </DisclosureCollapse>
+                <DisclosureCollapse open={recurrence.until !== undefined}>
+                    <label>
+                        Last date
+                        <input
+                            required
+                            type="date"
+                            value={fieldText(recurrence.until, "")}
                             disabled={disabled}
-                            onChange={(count) => patch("recurrence", { ...recurrence, count })}
+                            onChange={(input) => patch("recurrence", { ...recurrence, until: input.target.value })}
                         />
-                    )}
-                    {recurrence.until !== undefined && (
-                        <label>
-                            Last date
-                            <input
-                                required
-                                type="date"
-                                value={fieldText(recurrence.until, "")}
-                                disabled={disabled}
-                                onChange={(input) => patch("recurrence", { ...recurrence, until: input.target.value })}
-                            />
-                        </label>
-                    )}
-                </>
-            )}
+                    </label>
+                </DisclosureCollapse>
+            </DisclosureCollapse>
             <p className="field-help">
                 Dates stay in the selected timezone. Dates that fall in a daylight-saving gap or overlap are checked
                 before saving

@@ -51,14 +51,14 @@ export function startAnalyticsWorker(store: AnalyticsStore, serverId: string, cl
             outbox: Batch[] = [],
             lock = Semaphore.makeUnsafe(1)
         let sequence = 0
-        // Unknown counts as on, the default. The first flush response confirms it
-        let enabled: boolean | undefined,
-            checkedAt = 0,
+        // Unknown counts as off, the default. Activity checks the setting lazily without buffering or flushing while off
+        let enabled = false,
+            checkedAt: number | undefined,
             recheck = false
         const admit = Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis
-            if (enabled !== false) return now
-            if (!recheck && now - checkedAt >= analyticsRecheckMs) {
+            if (enabled) return now
+            if (!recheck && (checkedAt === undefined || now - checkedAt >= analyticsRecheckMs)) {
                 recheck = true
                 yield* wake
             }

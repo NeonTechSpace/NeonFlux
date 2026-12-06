@@ -159,7 +159,7 @@ export const delivery = serviceMutation({
                     continue
                 }
                 if (row.dueAt > now) continue
-                // Reminders wait while events or publishing are off or DEFCON is below 3, without any request. They stay due until
+                // Reminders wait while events are off or DEFCON is below 3, without any request. They stay due until
                 // they may go out or their window ends, and the work dispatcher lists them only then
                 open ??= await eventRemindersOpen(ctx, serverId)
                 if (!open) continue

@@ -3,7 +3,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
 import { feedPendingHandle, type FeedProvider, type FeedSubscription, type FeedView } from "@neonflux/contracts/feeds"
 import { fail } from "./validation.ts"
-import { defconHoldsAutomation, publisherSettings } from "./schedulesStore.ts"
+import { defconHoldsAutomation } from "./schedulesStore.ts"
 import {
     FEED_DELIVERY_RETENTION_MS,
     FEED_LIMIT,
@@ -157,9 +157,9 @@ export async function unfollowFeedSource(ctx: MutationCtx, provider: FeedProvide
     await countFeedSources(ctx, -1)
 }
 
-/** Posts go out while publishing is on and the server is at DEFCON 3 */
+/** Posts go out while the server is at DEFCON 3 */
 export async function feedAutomation(ctx: Read, serverId: string) {
-    return (await publisherSettings(ctx, serverId))?.enabled !== false && !(await defconHoldsAutomation(ctx, serverId))
+    return !(await defconHoldsAutomation(ctx, serverId))
 }
 
 // A post's tracked post and attempt, once nothing about them is unknown
@@ -198,7 +198,7 @@ export async function syncFeedPublishing(
         outcome === "sent" ? await feedSubscription(ctx, attempt.serverId, consumer.provider, consumer.accountId) : null
     if (subscription) await ctx.db.patch(subscription._id, { lastPostAt: now })
 }
-// The publisher's claim: The post's follow must still be on, with the same destination, while publishing is on at DEFCON 3.
+// The publisher's claim: The post's follow must still be on, with the same destination, at DEFCON 3.
 // Otherwise the unclaimed attempt closes without a send
 export async function feedPublishingFence(ctx: MutationCtx, attempt: Doc<"publishingAttempts">, value: unknown) {
     const consumer = attempt.consumer

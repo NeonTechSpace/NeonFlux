@@ -1,6 +1,6 @@
 import type { ConvexReactClient } from "convex/react"
 import type { ComponentType } from "react"
-import { useEffect, useState } from "react"
+import { memo, useEffect, useState } from "react"
 import type { DashboardCatalog, DashboardMemberFeature } from "@neonflux/backend/dashboard-contracts"
 import { isSectionId, navigation, sectionNames, type SectionId } from "./dashboard-location"
 
@@ -26,7 +26,7 @@ export const sectionIcons: Record<SectionId, string> = {
     greetings: "M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1",
     schedules: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM12 7v5l3 2",
     youtube: "M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM10 9l5 3-5 3z",
-    twitch: "M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM10 9l5 3-5 3z",
+    twitch: "M4 4h16v11l-4 4h-4l-3 3v-3H4V4zm6 4v4m5-4v4",
     counters: "M4 5h16v14H4zM9 9v6M9 9l-2 2M14 9h3v3h-3v3h3",
     boards: "M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z",
     reminders: "M12 3a6 6 0 0 0-6 6c0 6-2 8-2 8h16s-2-2-2-8a6 6 0 0 0-6-6zM10 21h4",
@@ -60,11 +60,13 @@ export const sectionIcons: Record<SectionId, string> = {
     backup: "M4 7h16v13H4zM4 7l2-3h12l2 3M9 12h6",
     mcp: "M12 3v4M12 17v4M4.9 6.5l3.5 2M15.6 15.5l3.5 2M19.1 6.5l-3.5 2M8.4 15.5l-3.5 2M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z",
 }
-export const Icon = ({ path }: { path: string }) => (
-    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d={path} />
-    </svg>
-)
+export const Icon = memo(function Icon({ path }: { path: string }) {
+    return (
+        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d={path} />
+        </svg>
+    )
+})
 
 /** What every section receives. Each section owns its live subscriptions, so only the open section is subscribed */
 export interface SectionProps {
@@ -215,7 +217,7 @@ export const preloadSections = () =>
         import("./configuration-section").then((module) => module.preloadForms()),
     ]).then(() => undefined)
 /** Starts loading a section early, such as when its link gets focus */
-const prefetchSection = (id: SectionId) => {
+export const prefetchSection = (id: SectionId) => {
     if (!sections.loaded.has(id)) void sections.load(id).catch(() => {})
 }
 /** Props for a link to a section. A plain click navigates in place, while modified clicks keep the browser's own behavior */

@@ -9,7 +9,19 @@ const text = Str(200).check(Schema.isMinLength(1))
 
 export const PresetName = Schema.Literals(PRESET_NAMES)
 export type PresetName = typeof PresetName.Type
-export const PresetFamily = Schema.Literals(["moderation", "leveling", "tickets", "events"])
+export const PresetFamily = Schema.Literals([
+    "moderation",
+    "leveling",
+    "tickets",
+    "events",
+    "profile",
+    "giveaways",
+    "reminders",
+    "publishing",
+    "analytics",
+    "lockdown",
+    "helpdesk",
+])
 export type PresetFamily = typeof PresetFamily.Type
 /** One setting a preset changes, with its current and new value as managers see them */
 export const PresetChange = Schema.Struct({ family: PresetFamily, setting: text, from: text, to: text })
@@ -19,7 +31,7 @@ export const PresetPlan = Schema.Struct({
     name: PresetName,
     kind: Schema.Literals(["community", "security"]),
     description: text,
-    changes: List(PresetChange, 30),
+    changes: List(PresetChange, 80),
     token: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}$/)),
 })
 export type PresetPlan = typeof PresetPlan.Type

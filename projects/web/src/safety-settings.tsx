@@ -20,6 +20,176 @@ import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { messageChannels, publicationChannels, selectableRoles } from "./catalog-options"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+import { DisclosureCollapse } from "./neonflux-art"
+
+const WARNING_LIMIT_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "relaxed",
+        label: "Light touch",
+        summary: "5 warnings in 30d · 30m timeout",
+        values: { enabled: true, count: "5", days: "30", seconds: "1800" },
+    },
+    {
+        id: "balanced",
+        label: "Balanced guard",
+        summary: "3 warnings in 30d · 1h timeout",
+        values: { enabled: true, count: "3", days: "30", seconds: "3600" },
+    },
+    {
+        id: "strict",
+        label: "Strict defense",
+        summary: "2 warnings in 30d · 6h timeout",
+        values: { enabled: true, count: "2", days: "30", seconds: "21600" },
+    },
+]
+const AUTOMOD_POLICY_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "light",
+        label: "Light touch",
+        summary: "Dry run · log matches only",
+        values: { enabled: true, mode: "dry-run", bots: false },
+    },
+    {
+        id: "balanced",
+        label: "Balanced guard",
+        summary: "Enforce rules · skip bots",
+        values: { enabled: true, mode: "enforce", bots: false },
+    },
+    {
+        id: "strict",
+        label: "Strict defense",
+        summary: "Enforce rules · check webhooks and bots",
+        values: { enabled: true, mode: "enforce", bots: true },
+    },
+]
+const SECURITY_POLICY_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "light",
+        label: "Light touch",
+        summary: "Security on · join-burst off",
+        values: { enabled: true, mode: "enforce", joinEnabled: false, joinDefcon2: false, joinPauseInvites: false },
+    },
+    {
+        id: "balanced",
+        label: "Balanced guard",
+        summary: "10 joins in 30s · pause invites",
+        values: {
+            enabled: true,
+            mode: "enforce",
+            joinEnabled: true,
+            joinThreshold: "10",
+            joinWindowSeconds: "30",
+            joinDefcon2: false,
+            joinPauseInvites: true,
+        },
+    },
+    {
+        id: "strict",
+        label: "Strict defense",
+        summary: "5 joins in 30s · DEFCON 2 and pause invites",
+        values: {
+            enabled: true,
+            mode: "enforce",
+            joinEnabled: true,
+            joinThreshold: "5",
+            joinWindowSeconds: "30",
+            joinDefcon2: true,
+            joinPauseInvites: true,
+        },
+    },
+]
+const ALT_GUARD_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "light",
+        label: "Light touch",
+        summary: "12h age · log suspicious accounts",
+        values: {
+            altGuardEnabled: true,
+            altMinAccountAgeHours: "12",
+            altRequireAvatar: false,
+            altFlagSpammer: true,
+            altBanEvaderNames: true,
+            altSuspiciousNames: true,
+            altAction: "log",
+        },
+    },
+    {
+        id: "balanced",
+        label: "Balanced guard",
+        summary: "24h age · log suspicious accounts",
+        values: {
+            altGuardEnabled: true,
+            altMinAccountAgeHours: "24",
+            altRequireAvatar: false,
+            altFlagSpammer: true,
+            altBanEvaderNames: true,
+            altSuspiciousNames: true,
+            altAction: "log",
+        },
+    },
+    {
+        id: "strict",
+        label: "Strict defense",
+        summary: "72h age · avatar required · 1h quarantine",
+        values: {
+            altGuardEnabled: true,
+            altMinAccountAgeHours: "72",
+            altRequireAvatar: true,
+            altFlagSpammer: true,
+            altBanEvaderNames: true,
+            altSuspiciousNames: true,
+            altAction: "quarantine",
+            altQuarantineSeconds: "3600",
+        },
+    },
+]
+const PROBATION_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "light",
+        label: "Light touch",
+        summary: "10m · block invites · delete",
+        values: {
+            probationEnabled: true,
+            probationMinutes: "10",
+            probationBlockLinks: false,
+            probationBlockInvites: true,
+            probationBlockAttachments: false,
+            probationBlockForwards: false,
+            probationAction: "delete",
+        },
+    },
+    {
+        id: "balanced",
+        label: "Balanced guard",
+        summary: "15m · block links and invites · delete",
+        values: {
+            probationEnabled: true,
+            probationMinutes: "15",
+            probationBlockLinks: true,
+            probationBlockInvites: true,
+            probationBlockAttachments: false,
+            probationBlockForwards: false,
+            probationAction: "delete",
+        },
+    },
+    {
+        id: "strict",
+        label: "Strict defense",
+        summary: "30m · block all · 10m timeout",
+        values: {
+            probationEnabled: true,
+            probationMinutes: "30",
+            probationBlockLinks: true,
+            probationBlockInvites: true,
+            probationBlockAttachments: true,
+            probationBlockForwards: true,
+            probationAction: "timeout",
+            probationDurationSeconds: "600",
+        },
+    },
+]
 
 const staffScopes: StaffClass[] = ["moderation", "cases", "automod", "security", "appeals"]
 const flags = ["manualModerationEnabled", "appealsEnabled"] as const
@@ -265,34 +435,29 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                 {flagLabels[key]}
                             </label>
                         ))}
-                        <div className="field-help">
+                        <div className="field-help field-help-inline">
                             <span>Moderation log channel: {activeModerationChannel}</span>
                             {props.openSection ? (
-                                <>
-                                    {" "}
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        onClick={() => props.openSection?.("logs")}
-                                    >
-                                        Configure in Logging
-                                    </button>
-                                </>
+                                <button type="button" className="secondary" onClick={() => props.openSection?.("logs")}>
+                                    Configure in Channel logs
+                                </button>
                             ) : null}
                         </div>
                         <span className="field-help">Changing staff roles needs a current Owner or Administrator</span>
-                        {staffScopes.map((scope) => (
-                            <SearchPicker
-                                {...picks}
-                                key={scope}
-                                label={`${scope[0]!.toUpperCase()}${scope.slice(1)} staff roles`}
-                                options={roles}
-                                value={JSON.parse(String(values[`staff:${scope}`])) as string[]}
-                                multiple
-                                disabled={disabled}
-                                onChange={(ids) => edit(`staff:${scope}`, JSON.stringify(ids))}
-                            />
-                        ))}
+                        <div className="staff-roles-grid">
+                            {staffScopes.map((scope) => (
+                                <SearchPicker
+                                    {...picks}
+                                    key={scope}
+                                    label={`${scope[0]!.toUpperCase()}${scope.slice(1)} staff roles`}
+                                    options={roles}
+                                    value={JSON.parse(String(values[`staff:${scope}`])) as string[]}
+                                    multiple
+                                    disabled={disabled}
+                                    onChange={(ids) => edit(`staff:${scope}`, JSON.stringify(ids))}
+                                />
+                            ))}
+                        </div>
                         <ChoiceField
                             label="Keep cases"
                             value={String(values.keepCases)}
@@ -303,7 +468,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                 { value: "days", label: "For a number of days" },
                             ]}
                         />
-                        {values.keepCases === "days" && (
+                        <DisclosureCollapse open={values.keepCases === "days"}>
                             <NumberField
                                 label="Days to keep cases"
                                 value={String(values.caseRetentionDays)}
@@ -312,7 +477,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                 min={1}
                                 max={3650}
                             />
-                        )}
+                        </DisclosureCollapse>
                     </>
                 )}
             />
@@ -349,6 +514,12 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 }
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={WARNING_LIMIT_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"
@@ -442,6 +613,12 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 }
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={AUTOMOD_POLICY_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         <label>
                             <input
                                 type="checkbox"
@@ -514,6 +691,12 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 }
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={SECURITY_POLICY_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         {[
                             ["enabled", "Security enabled"],
                             ["joinEnabled", "Join burst detection enabled"],
@@ -607,6 +790,12 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 }
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={ALT_GUARD_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         {[
                             ["altGuardEnabled", "Alt-account guard enabled"],
                             ["altRequireAvatar", "Flag accounts without a custom avatar"],
@@ -695,6 +884,12 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 }
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetsBar
+                            presets={PROBATION_PRESETS}
+                            values={values}
+                            apply={applyPresetToEdit(edit)}
+                            disabled={disabled}
+                        />
                         {[
                             ["probationEnabled", "New-member probation enabled"],
                             ["probationBlockLinks", "Block links"],

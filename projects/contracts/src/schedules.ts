@@ -269,7 +269,6 @@ export const SchedulesQueryResult = Schema.Union([
         settings: SchedulesSettings,
         definitions: Int(0, 50),
         receipts: Int(0),
-        publishing: Schema.Struct({ enabled: Schema.Boolean }),
         limits: Schema.Struct({ definitions: Schema.Literal(50) }),
     }),
     Schema.Struct({

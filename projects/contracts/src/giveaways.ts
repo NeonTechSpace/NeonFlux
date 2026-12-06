@@ -22,7 +22,7 @@ export const GIVEAWAY_WORK_BATCH = 5
 export const GIVEAWAY_PAGE = 10
 /** Giveaways the dashboard shows, newest first */
 export const GIVEAWAY_VIEW = 25
-export const GIVEAWAY_DEFAULTS = { enabled: true, requiredRoleId: null } as const
+export const GIVEAWAY_DEFAULTS = { enabled: false, requiredRoleId: null } as const
 
 const winnerCount = Int(GIVEAWAY_WINNERS[0], GIVEAWAY_WINNERS[1])
 /** One line of visible text, since a prize appears in the card's title */

@@ -759,15 +759,6 @@ const reminderSwitches = {
     events: (f: ReturnType<typeof fixture>) => async (enabled: boolean) => {
         await read(await f.manage({ type: "settings", expectedRevision: enabled ? 3 : 2, enabled }))
     },
-    publishing: (f: ReturnType<typeof fixture>) => async (enabled: boolean) => {
-        await read(
-            await f.http("/publishing/manage", {
-                ...f.source(),
-                actor: owner,
-                operation: { type: "settings", patch: { enabled } },
-            }),
-        )
-    },
     DEFCON: (f: ReturnType<typeof fixture>) => async (enabled: boolean) => {
         await read(
             await f.http("/moderation/manage", {

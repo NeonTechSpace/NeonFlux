@@ -104,7 +104,7 @@ test("the analytics dashboard query returns zero-filled day series, hours and to
     })
     const week = await t.query(api.analytics.dashboard, { ...args, range: 7 })
     assert.equal(week.serverId, "10")
-    assert.equal(week.enabled, true)
+    assert.equal(week.enabled, false)
     assert.equal(week.revision, 0)
     assert.equal(week.range, 7)
     assert.equal(week.members.length, 30)
@@ -200,21 +200,21 @@ test("the website toggle saves with a revision, rejects stale drafts and recheck
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
         args = { sessionToken: admitted.sessionToken, serverId: "10" }
-    assert.deepEqual(await t.action(api.analytics.save, { ...args, expectedRevision: 0, enabled: false }), {
+    assert.deepEqual(await t.action(api.analytics.save, { ...args, expectedRevision: 0, enabled: true }), {
         saved: true,
         revision: 1,
     })
-    const off = await t.query(api.analytics.dashboard, { ...args, range: 7 })
-    assert.equal(off.enabled, false)
-    assert.equal(off.revision, 1)
-    assert.deepEqual(await t.action(api.analytics.save, { ...args, expectedRevision: 0, enabled: true }), {
+    const on = await t.query(api.analytics.dashboard, { ...args, range: 7 })
+    assert.equal(on.enabled, true)
+    assert.equal(on.revision, 1)
+    assert.deepEqual(await t.action(api.analytics.save, { ...args, expectedRevision: 0, enabled: false }), {
         saved: false,
         conflict: true,
         revision: 1,
         conflicts: [
             {
                 key: "enabled",
-                currentValue: false,
+                currentValue: true,
                 meta: {
                     actorId: "20",
                     actorName: "Test member",
@@ -225,16 +225,16 @@ test("the website toggle saves with a revision, rejects stale drafts and recheck
             },
         ],
     })
-    assert.deepEqual(await t.action(api.analytics.save, { ...args, expectedRevision: 1, enabled: true }), {
+    assert.deepEqual(await t.action(api.analytics.save, { ...args, expectedRevision: 1, enabled: false }), {
         saved: true,
         revision: 2,
     })
     const rows = await t.run((ctx) => ctx.db.query("analyticsSettings").collect())
     assert.deepEqual(
         rows.map((row) => [row.serverId, row.enabled, row.revision, row.updatedBy, row.updatedAt]),
-        [["10", true, 2, "20", now]],
+        [["10", false, 2, "20", now]],
     )
     permission = "0"
-    await assert.rejects(t.action(api.analytics.save, { ...args, expectedRevision: 2, enabled: false }))
-    assert.equal((await t.run((ctx) => ctx.db.query("analyticsSettings").collect()))[0]!.enabled, true)
+    await assert.rejects(t.action(api.analytics.save, { ...args, expectedRevision: 2, enabled: true }))
+    assert.equal((await t.run((ctx) => ctx.db.query("analyticsSettings").collect()))[0]!.enabled, false)
 })

@@ -16,6 +16,30 @@ import { NumberField } from "./configuration-fields"
 import { durationValue, numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
+import type { FormValues } from "./settings-form"
+import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
+
+const GIVEAWAY_PRESETS: readonly FeaturePreset<FormValues>[] = [
+    {
+        id: "flash",
+        label: "Flash drop",
+        summary: "1h · 1 winner",
+        values: { duration: "1h", winners: "1" },
+    },
+    {
+        id: "daily",
+        label: "Daily giveaway",
+        summary: "24h · 1 winner",
+        values: { duration: "24h", winners: "1" },
+    },
+    {
+        id: "weekend",
+        label: "Weekend bundle",
+        summary: "3d · 3 winners",
+        values: { duration: "3d", winners: "3" },
+    },
+]
 
 const problems: Record<GiveawayProblem, string> = {
     channel: "Its channel is gone or cannot hold it, so it ended",
@@ -98,6 +122,7 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
             {running < GIVEAWAY_RUNNING ? (
                 <ConfigForm<"giveaways">
                     {...common}
+                    connected={common.connected && data.settings.enabled}
                     title="Start a giveaway"
                     description="NeonFlux posts a card and members enter by reacting. It needs View channel, Send messages, Add reactions and Read message history there"
                     submitLabel="Start giveaway"
@@ -126,6 +151,15 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                     }}
                     fields={(values, edit, disabled) => (
                         <>
+                            {!data.settings.enabled && (
+                                <p className="field-help">Turn on giveaways above before starting one</p>
+                            )}
+                            <FeaturePresetsBar
+                                presets={GIVEAWAY_PRESETS}
+                                values={values}
+                                apply={applyPresetToEdit(edit)}
+                                disabled={disabled}
+                            />
                             <SearchPicker
                                 {...picks}
                                 label="Channel"

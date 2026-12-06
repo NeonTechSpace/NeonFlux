@@ -717,7 +717,7 @@ test("schedules preserve past and claimed intent while replacing only future unc
     )
 })
 
-for (const scope of ["definition", "module", "publisher"] as const)
+for (const scope of ["definition", "module"] as const)
     test(`schedules ${scope} activation cutoff fences reserved attempts and never catches up`, async (t) => {
         const f = await fixture(t),
             row = await f.open(
@@ -739,7 +739,7 @@ for (const scope of ["definition", "module", "publisher"] as const)
             )
             assert.equal(updated.planRevision, row.planRevision)
             assert.equal(updated.activatedAt, f.now())
-        } else if (scope === "module") {
+        } else {
             const value = await f.query({ type: "settings" })
             assert.equal(value.type, "settings")
             const disabled = await f.manage({
@@ -756,10 +756,6 @@ for (const scope of ["definition", "module", "publisher"] as const)
             })
             assert(!enabled.duplicate && enabled.type === "settings")
             assert.equal(enabled.settings.activatedAt, f.now())
-        } else {
-            await f.publishingManage({ type: "settings", patch: { enabled: false } })
-            f.advance(1)
-            await f.publishingManage({ type: "settings", patch: { enabled: true } })
         }
         assert.equal((await f.dispatch(grant, f.workerContext(first))).claimed, false)
         const attempt = (await f.post(grant.postNo)).attempt
@@ -782,11 +778,11 @@ for (const scope of ["definition", "module", "publisher"] as const)
         const claimed = await f.post(nextGrant.postNo)
         if (scope === "definition")
             await f.manage({ type: "disable", scheduleNo: row.scheduleNo, expectedRevision: updated.revision })
-        else if (scope === "module") {
+        else {
             const value = await f.query({ type: "settings" })
             assert.equal(value.type, "settings")
             await f.manage({ type: "settings", expectedRevision: value.settings.revision, enabled: false })
-        } else await f.publishingManage({ type: "settings", patch: { enabled: false } })
+        }
         f.advance(1)
         assert.deepEqual(await f.outcome(nextGrant, "sent", f.source().messageId), { recorded: true })
         const completed = await f.post(nextGrant.postNo)
@@ -834,6 +830,7 @@ test("schedules recover the same unclaimed attempt, shorten late deadlines and r
     assert.equal(recovered.attemptId, grant.attemptId)
     assert.deepEqual(await f.reserve(recovered), grant)
     assert.deepEqual({ post: await f.post(grant.postNo), status: await f.status() }, before)
+    await f.publishingManage({ type: "settings", patch: { enabled: true } })
     for (const operation of [
         { type: "forget", postNo: grant.postNo, expectedGeneration: grant.generation },
         {

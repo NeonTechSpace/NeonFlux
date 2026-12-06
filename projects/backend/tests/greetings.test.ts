@@ -179,6 +179,7 @@ function fixture(test: TestContext) {
                 }),
             )
         ).panel
+        await read(await pub({ type: "settings", patch: { enabled: true } }))
         await read(await pub({ type: "draft-create", kind: "draft", name: "rulespost" }))
         await read(
             await pub({

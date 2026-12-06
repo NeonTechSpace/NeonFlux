@@ -67,7 +67,7 @@ export const delivery = serviceMutation({
                 held = await defconHoldsAutomation(ctx, serverId)
             for (const row of page.page) {
                 const status = await available(ctx, row, now)
-                // A post that is due but not ready is waiting for the schedule, the module or publishing to be on
+                // A post that is due but not ready is waiting for the schedule or the module to be on
                 if ((status === "ready" && held) || (status === "waiting" && now >= row.dueAt)) {
                     // DEFCON or an off switch holds the post, so the bot reads nothing from Fluxer for it and nothing checks it
                     // every minute. DEFCON 3 wakes it. Turning a switch on cannot make it sendable, since the activation

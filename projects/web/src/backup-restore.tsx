@@ -1,11 +1,12 @@
 import { type BackupChange, type BackupItemState, type BackupPreviewFailure } from "@neonflux/contracts/backup"
 import { overwriteText, permissionList, permissionNames } from "@neonflux/contracts/permission-names"
 import type { DashboardBackupChangedItem } from "@neonflux/backend/dashboard-contracts"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { mentionText, type MentionNames } from "./mentions"
+import { useAnimatedMount } from "./neonflux-art"
 import { dmCommand } from "./dm-command"
 import { localTime } from "./time"
 import { capital, FieldChanges } from "./change-table"
@@ -132,24 +133,42 @@ function Changes({ changes, names }: { changes: BackupChange[]; names?: MentionN
         </>
     )
 }
+const stateBadgeActions: Partial<Record<BackupItemState, "create" | "update" | "delete" | "blocked" | "matched">> = {
+    created: "create",
+    updated: "update",
+    deleted: "delete",
+    skipped: "matched",
+    conflict: "blocked",
+    blocked: "blocked",
+    failed: "blocked",
+}
 function Row({
     item,
+    index,
     names,
     confirmed,
 }: {
     item: DashboardBackupChangedItem
+    index: number
     names?: MentionNames | undefined
     confirmed: boolean
 }) {
     const label = item.disposition === "skip" && item.reason ? "= Left alone" : marks[item.disposition]
+    const action = item.disposition === "skip" ? "matched" : item.disposition
     return (
-        <li className={`restore-row ${item.disposition}`}>
+        <li className={`restore-row ${item.disposition}`} style={{ "--i": index } as CSSProperties}>
             <div className="restore-head">
                 <strong>{target(item, names)}</strong>
-                <span className="restore-badge">{label}</span>
+                <span className="restore-badge" data-action={action}>
+                    {label}
+                </span>
                 {item.gain && <span className="restore-badge strong">More than now</span>}
                 {item.on && <span className="restore-badge strong">Turns on</span>}
-                {confirmed && <span className="restore-badge">{itemStates[item.state]}</span>}
+                {confirmed && (
+                    <span className="restore-badge" data-action={stateBadgeActions[item.state]}>
+                        {itemStates[item.state]}
+                    </span>
+                )}
             </div>
             {item.reason && <p>{mentionText(item.reason, names)}</p>}
             {item.warning && <p>{mentionText(item.warning, names)}</p>}
@@ -172,6 +191,12 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
         [identical, setIdentical] = useState(false),
         [cursors, setCursors] = useState<string[]>([]),
         asked = useRef(false)
+    const waitPresence = useAnimatedMount(wait, 220)
+    const actionFailedPresence = useAnimatedMount(Boolean(actionFailed), 220)
+    const lastActionFailedRef = useRef("")
+    if (actionFailed) lastActionFailedRef.current = actionFailed
+    else if (!actionFailedPresence.mounted) lastActionFailedRef.current = ""
+    const confirmFailedPresence = useAnimatedMount(confirmFailed, 220)
     const plan = data?.plan ?? null,
         planId = plan?.planId
     // The button and the checkbox say when a request is not taken, and opening the page asks quietly
@@ -332,10 +357,20 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                     DM NeonFlux <code>{dm("!backup export config xp structure")}</code> to create an encrypted backup,
                     or <code>{dm("!backup preview")}</code> with the file attached to inspect one
                 </p>
-                {wait && (
-                    <p className="notice" role="status">
-                        A check was made a moment ago. Wait a few seconds, then try again
-                    </p>
+                {waitPresence.mounted && (
+                    <div
+                        className="notice-collapse"
+                        data-state={waitPresence.state}
+                        aria-hidden={waitPresence.isClosing || undefined}
+                        inert={waitPresence.isClosing ? true : undefined}
+                        onTransitionEnd={waitPresence.onTransitionEnd}
+                    >
+                        <div className="notice-collapse-inner">
+                            <p className="notice" role="status">
+                                A check was made a moment ago. Wait a few seconds, then try again
+                            </p>
+                        </div>
+                    </div>
                 )}
                 {(failed || error) && (
                     <p className="notice error" role="alert">
@@ -345,7 +380,9 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                 {data === undefined ? (
                     !error && <p role="status">Loading…</p>
                 ) : data === null ? (
-                    <p role="status">No check yet</p>
+                    <p className="muted" role="status">
+                        No check yet
+                    </p>
                 ) : (
                     <>
                         {data.state === "queued" && (
@@ -418,6 +455,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                         <button
                                             type="button"
                                             className="secondary"
+                                            data-saving={reconcilingAction ? "true" : undefined}
                                             disabled={busy || !connected || reconcilingAction}
                                             onClick={reconcile}
                                         >
@@ -428,6 +466,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                         <button
                                             type="button"
                                             className="secondary"
+                                            data-saving={forgetting ? "true" : undefined}
                                             disabled={busy || !connected || forgetting}
                                             onClick={forget}
                                         >
@@ -435,10 +474,20 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                         </button>
                                     )}
                                 </div>
-                                {actionFailed && (
-                                    <p className="notice error" role="alert">
-                                        {actionFailed}
-                                    </p>
+                                {actionFailedPresence.mounted && (actionFailed || lastActionFailedRef.current) && (
+                                    <div
+                                        className="notice-collapse"
+                                        data-state={actionFailedPresence.state}
+                                        aria-hidden={actionFailedPresence.isClosing || undefined}
+                                        inert={actionFailedPresence.isClosing ? true : undefined}
+                                        onTransitionEnd={actionFailedPresence.onTransitionEnd}
+                                    >
+                                        <div className="notice-collapse-inner">
+                                            <p className="notice error" role="alert">
+                                                {actionFailed || lastActionFailedRef.current}
+                                            </p>
+                                        </div>
+                                    </div>
                                 )}
                             </>
                         )}
@@ -464,9 +513,15 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                     {items === undefined ? (
                         <p role="status">Loading…</p>
                     ) : (
-                        <ol className="restore-list">
-                            {items.map((item) => (
-                                <Row key={item.itemNo} item={item} names={catalog} confirmed={confirmed} />
+                        <ol key={`${planId}:${identical}:${cursors.length}`} className="restore-list">
+                            {items.map((item, index) => (
+                                <Row
+                                    key={item.itemNo}
+                                    item={item}
+                                    index={index}
+                                    names={catalog}
+                                    confirmed={confirmed}
+                                />
                             ))}
                         </ol>
                     )}
@@ -511,6 +566,15 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                 finished
                                 {data?.state === "waiting" && ". Waiting to confirm channel updates"}
                             </p>
+                            {plan.itemCount > 0 && (
+                                <div className="restore-progress-bar" aria-hidden="true">
+                                    <span
+                                        style={{
+                                            width: `${Math.min(100, Math.round((plan.settled / plan.itemCount) * 100))}%`,
+                                        }}
+                                    />
+                                </div>
+                            )}
                             {!busy && (
                                 <p>
                                     {Object.entries(itemStates)
@@ -533,6 +597,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                 <button
                                     type="button"
                                     className={deletes > 0 ? "danger-button" : undefined}
+                                    data-saving={confirming ? "true" : undefined}
                                     disabled={blocker !== null || confirming}
                                     onClick={confirm}
                                 >
@@ -551,10 +616,20 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                             </div>
                         </>
                     )}
-                    {confirmFailed && (
-                        <p className="notice error" role="alert">
-                            The restore did not start. The check may be out of date. Check again
-                        </p>
+                    {confirmFailedPresence.mounted && (
+                        <div
+                            className="notice-collapse"
+                            data-state={confirmFailedPresence.state}
+                            aria-hidden={confirmFailedPresence.isClosing || undefined}
+                            inert={confirmFailedPresence.isClosing ? true : undefined}
+                            onTransitionEnd={confirmFailedPresence.onTransitionEnd}
+                        >
+                            <div className="notice-collapse-inner">
+                                <p className="notice error" role="alert">
+                                    The restore did not start. The check may be out of date. Check again
+                                </p>
+                            </div>
+                        </div>
                     )}
                 </section>
             )}

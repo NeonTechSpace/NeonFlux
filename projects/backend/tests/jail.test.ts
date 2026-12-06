@@ -108,7 +108,10 @@ function fixture() {
                 .unique(),
         )
     const ready = async () => {
-        await moderate({ type: "settings", patch: { staffRoleIds: { moderation: [STAFF_ROLE] } } })
+        await moderate({
+            type: "settings",
+            patch: { manualModerationEnabled: true, staffRoleIds: { moderation: [STAFF_ROLE] } },
+        })
         await manage({ type: "setup", roleId: JAIL_ROLE, channelId: JAIL_CHANNEL })
     }
     const jailed = async (fields: Record<string, unknown> = {}) => {
@@ -295,6 +298,7 @@ test("A failed jail or unjail leaves things as they were", async () => {
 
 test("Jail follows the moderation rules: Staff area, native permission, hierarchy and setup", async () => {
     const { ready, act, manage, moderate } = fixture()
+    await moderate({ type: "settings", patch: { manualModerationEnabled: true } })
     const unset = (await act({ type: "jail" }, owner, 409)) as unknown as { error: string }
     assert.match(unset.error, /!jail setup/)
     await ready()
@@ -664,8 +668,9 @@ test("A jail case survives retention while the jail runs, and member data shows 
 })
 
 test("An appeal of a jail case works in a DM while the member is jailed", async () => {
-    const { ready, jailed, post, source } = fixture()
+    const { ready, moderate, jailed, post, source } = fixture()
     await ready()
+    await moderate({ type: "settings", patch: { appealsEnabled: true } })
     const reserved = await jailed()
     const appeal = await post<{ type: string; appeal: { caseNo: number } }>("/appeals/member", {
         ...source(),

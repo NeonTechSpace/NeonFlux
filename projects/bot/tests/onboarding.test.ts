@@ -15,14 +15,16 @@ import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Deferred, Effect } from "effect"
 import { TestClock } from "effect/testing"
+import type { AnalyticsStore } from "../src/analytics-store.ts"
 import { createBotOptions } from "../src/bot.ts"
 import { audiences, helpCard } from "../src/help.ts"
+import type { HelpDeskStore } from "../src/helpdesk-store.ts"
 import { onboardingCritical, onboardingPublic, parseOnboardingCommand } from "../src/onboarding-command.ts"
 import type { OnboardingStore } from "../src/onboarding-store.ts"
 import { createOnboardingRuntime } from "../src/onboarding.ts"
 import { withRoleMember } from "../src/roles.ts"
 import { parsePresetCommand } from "../src/preset-command.ts"
-import type { PresetStore } from "../src/preset-store.ts"
+import { PresetStoreError, type PresetStore } from "../src/preset-store.ts"
 import { moderationRechecks } from "../src/protections.ts"
 import { responsesRechecks } from "../src/responses.ts"
 import type { ResponseStore } from "../src/responses-store.ts"
@@ -716,4 +718,150 @@ test("Applying a preset in chat invalidates cached protection and autoresponder 
     // Runtime scope finalizers release both maps to prevent multi-server leaks
     assert.equal(moderationRechecks.has(serverId), false)
     assert.equal(responsesRechecks.has(serverId), false)
+})
+
+test("Applying a preset in chat reloads analytics and help desk settings without reloading on preview commands", async () => {
+    const serverId = createFixtures().ids.guild
+    let analyticsSettingsCalls = 0,
+        helpDeskGetCalls = 0,
+        analyticsEnabled = false,
+        nudgeHours = 24
+    const analytics = {
+        settings: () =>
+            Effect.sync(() => {
+                analyticsSettingsCalls++
+                return { enabled: analyticsEnabled, revision: analyticsSettingsCalls }
+            }),
+        record: () => Effect.succeed({ enabled: analyticsEnabled, recorded: true }),
+    } as unknown as AnalyticsStore
+    const helpDesk = {
+        get: () =>
+            Effect.sync(() => {
+                helpDeskGetCalls++
+                return {
+                    settings: {
+                        forumIds: [],
+                        greeting: null,
+                        solvedTag: "Solved",
+                        nudgeHours,
+                        guardChannelId: null,
+                        autoArchive: false,
+                        revision: helpDeskGetCalls,
+                    },
+                }
+            }),
+        work: () => Effect.succeed({ nudges: [], more: false, guard: null }),
+    } as unknown as HelpDeskStore
+    const plan: PresetPlan = {
+        name: "support",
+        kind: "community",
+        description: "Support setup",
+        token: "0a1b2c3d",
+        changes: [
+            { family: "helpdesk", setting: "help desk reply reminder hours", from: "24", to: "12" },
+            { family: "analytics", setting: "analytics", from: "off", to: "on" },
+        ],
+    }
+    const presets: PresetStore = {
+        plans: () => Effect.succeed({ presets: [plan] }),
+        apply: () =>
+            Effect.sync(() => {
+                analyticsEnabled = true
+                nudgeHours = 12
+                return { plan }
+            }),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId }, { presets, analytics, helpDesk }),
+                    ),
+                    f = bot.fixtures
+                platform(bot)
+                yield* bot.ready()
+                // Warm up analytics lazy initial settings read so the worker caches off state
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: "hello" }))
+                yield* bot.idle()
+                const analyticsAfterWarmup = analyticsSettingsCalls,
+                    helpDeskAfterStart = helpDeskGetCalls
+                assert.equal(analyticsAfterWarmup, 1)
+                // Preview commands do not reload analytics or help desk
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: "!preset show support" }))
+                yield* bot.idle()
+                assert.equal(analyticsSettingsCalls, analyticsAfterWarmup)
+                assert.equal(helpDeskGetCalls, helpDeskAfterStart)
+                // Applying a preset reloads both immediately
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: "!preset apply support 0a1b2c3d" }))
+                yield* bot.idle()
+                assert.equal(analyticsSettingsCalls, analyticsAfterWarmup + 1)
+                assert.equal(helpDeskGetCalls, helpDeskAfterStart + 1)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("Preset apply surfaces actionable REFUSED errors instead of looping on !preset show for non-token 409 refusals", async () => {
+    const plan: PresetPlan = {
+        name: "gaming",
+        kind: "community",
+        description: "Leveling with quick XP and events for game nights",
+        token: "0a1b2c3d",
+        changes: [{ family: "events", setting: "events", from: "off", to: "on" }],
+    }
+    const cases: Array<[PresetStoreError, string]> = [
+        [
+            new PresetStoreError({
+                operation: "apply",
+                status: 409,
+                code: "REFUSED",
+                reason: "A custom command named event already exists. Rename or remove it before enabling events",
+            }),
+            "A custom command named event already exists. Rename or remove it before enabling events",
+        ],
+        [
+            new PresetStoreError({
+                operation: "apply",
+                status: 409,
+                code: "REFUSED",
+                reason: "Settings changed since this preview. Review the updated changes and confirm again",
+            }),
+            "Settings changed since this preview, or a change on the website came later. Run `!preset show <name>` again and confirm its new code",
+        ],
+        [
+            new PresetStoreError({ operation: "apply", status: 409 }),
+            "Settings changed since this preview, or a change on the website came later. Run `!preset show <name>` again and confirm its new code",
+        ],
+        [
+            new PresetStoreError({
+                operation: "apply",
+                status: 429,
+                code: "REFUSED",
+                reason: "This server is at its 100 automod rule limit. Remove rules before adding more",
+            }),
+            "This server is at its 100 automod rule limit. Remove rules before adding more",
+        ],
+    ]
+    for (const [failure, expected] of cases) {
+        const presets: PresetStore = {
+            plans: () => Effect.succeed({ presets: [plan] }),
+            apply: () => Effect.fail(failure),
+        }
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot(
+                            createBotOptions({ token, serverId: createFixtures().ids.guild }, { presets }),
+                        ),
+                        f = bot.fixtures,
+                        p = platform(bot)
+                    yield* bot.ready()
+                    yield* bot.emit("MESSAGE_CREATE", f.message({ content: "!preset apply gaming 0a1b2c3d" }))
+                    yield* bot.idle()
+                    const reply = p.replies.requests().at(-1)!.body as { content?: string }
+                    assert.equal(reply.content, expected)
+                }),
+            ).pipe(Effect.provide(TestClock.layer())),
+        )
+    }
 })

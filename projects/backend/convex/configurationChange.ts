@@ -73,6 +73,12 @@ async function auditFocus(
             }
         case "tickets": {
             // A settings change names no category, so it reads none
+            if (op.type === "preset") {
+                const names = Array.isArray(op.categoryNames)
+                    ? op.categoryNames.map(text).filter((item): item is string => item !== undefined)
+                    : []
+                return { ticketCategories: names }
+            }
             const name = text(op.name) ?? text(op.categoryName)
             return { ticketCategories: name === undefined ? [] : [name] }
         }

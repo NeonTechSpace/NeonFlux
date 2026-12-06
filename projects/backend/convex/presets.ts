@@ -1,4 +1,8 @@
 import { v } from "convex/values"
+import { GiveawaySettingsPatch } from "@neonflux/contracts/giveaways"
+import { HelpDeskOperation } from "@neonflux/contracts/helpdesk"
+import { LockdownDashboardOperation } from "@neonflux/contracts/lockdown"
+import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
 import {
     PresetApplyRequest,
     PresetPlansRequest,
@@ -8,6 +12,8 @@ import {
     type PresetPlan,
     type PresetPlansResult,
 } from "@neonflux/contracts/presets"
+import { ProfileOperation } from "@neonflux/contracts/profiles"
+import { ReminderSettingsPatch } from "@neonflux/contracts/reminders"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { emitCoalescedConfigLog } from "./auditLog.ts"
@@ -16,20 +22,33 @@ import { extractChangedFieldKeys } from "./configurationScopeRevisions.ts"
 import { config, readSettings, requireAdministrator } from "./moderationStore.ts"
 import { applyModerationConfiguration } from "./moderation.ts"
 import { readLeveling } from "./levelingStore.ts"
-import { defaultLevelingSettings } from "./levelingDomain.ts"
+import { defaultLevelingSettings, levelingRewardMode } from "./levelingDomain.ts"
 import { applyLevelingConfiguration } from "./leveling.ts"
 import { readTicketSettings } from "./ticketStore.ts"
 import { defaultTickets } from "./ticketDomain.ts"
 import { applyTicketConfiguration } from "./tickets.ts"
 import { eventSettings } from "./eventsStore.ts"
 import { applyEventsManagement } from "./events.ts"
+import { applyProfileConfiguration, readProfileSettings } from "./profiles.ts"
+import { profileOperation } from "./profilesDomain.ts"
+import { applyGiveawaySettings, readGiveawaySettings } from "./giveawaysStore.ts"
+import { applyReminderSettings, readReminderSettings } from "./remindersStore.ts"
+import { applyPublishingConfiguration } from "./publishing.ts"
+import { readAnalyticsSettings, writeAnalyticsEnabled } from "./analytics.ts"
+import { publicLockdownSettings, readLockdownSettings } from "./lockdownStore.ts"
+import { applyLockdownManagement } from "./lockdown.ts"
+import { applyHelpDeskManagement, publicHelpDesk, readHelpDesk } from "./helpDesk.ts"
+import { helpDeskOperation } from "./helpDeskDomain.ts"
 import {
+    levelUpText,
     presetDefinition,
     previewToken,
     PRESETS,
     ruleText,
+    sameLevelUp,
     settingLabel,
     shown,
+    ticketCategoryText,
     type PresetDefinition,
 } from "./presetsDomain.ts"
 import {
@@ -68,7 +87,14 @@ async function presetWork(
         return Object.keys(patch).length ? patch : undefined
     }
     if (preset.moderation) {
-        const patch = differing("moderation", config(await readSettings(ctx, serverId)), preset.moderation)
+        const raw = config(await readSettings(ctx, serverId))
+        const normalized: Record<string, unknown> = {
+            ...raw,
+            ...warningLimit(raw),
+            ...altGuardSettings(raw),
+            ...probationSettings(raw),
+        }
+        const patch = differing("moderation", normalized, preset.moderation)
         if (patch) operation("moderation", { type: "settings", patch })
     }
     for (const spec of preset.rules ?? []) {
@@ -79,16 +105,18 @@ async function presetWork(
         const desired = {
             enabled: true,
             action: spec.action,
-            threshold: spec.threshold,
-            windowSeconds: spec.windowSeconds,
-            durationSeconds: spec.durationSeconds,
+            ...(spec.action === "timeout" ? { durationSeconds: spec.durationSeconds } : {}),
+            ...(spec.type !== "deceptive-links" && spec.type !== "attachments" ? { threshold: spec.threshold } : {}),
+            ...(spec.type !== "deceptive-links" && spec.type !== "attachments" && spec.type !== "mentions"
+                ? { windowSeconds: spec.windowSeconds }
+                : {}),
         }
         if (!row) {
             operation("moderation", {
                 type: "rule-create",
                 rule: {
                     ...spec,
-                    ...desired,
+                    enabled: true,
                     priority: 0,
                     patterns: [],
                     domainMode: "block",
@@ -103,33 +131,119 @@ async function presetWork(
         // A rule of another type under the same name is the manager's own and stays as it is
         if (row.rule.type !== spec.type) continue
         const patch = Object.fromEntries(
-            Object.entries(desired).filter(([key, value]) => row.rule[key as keyof typeof desired] !== value),
+            Object.entries(desired).filter(([key, value]) => row.rule[key as keyof typeof row.rule] !== value),
         )
         if (!Object.keys(patch).length) continue
         operation("moderation", { type: "rule-update", name: spec.name, patch })
         change("moderation", `rule ${spec.name}`, ruleText(row.rule), ruleText({ ...row.rule, ...desired }))
     }
-    if (preset.leveling) {
-        const current = (await readLeveling(ctx, serverId))?.config ?? defaultLevelingSettings(),
-            patch = differing("leveling", current, preset.leveling)
-        if (patch) operation("leveling", { type: "settings", expectedRevision: current.revision, patch })
+    if (preset.lockdown) {
+        const current = publicLockdownSettings(await readLockdownSettings(ctx, serverId))
+        const { endLiveStages, ...toggleFields } = preset.lockdown
+        const togglePatch = differing("lockdown", current, toggleFields)
+        if (togglePatch) operation("lockdown", { type: "toggles", ...togglePatch })
+        if (endLiveStages !== undefined && current.endLiveStages !== endLiveStages) {
+            operation("lockdown", { type: "stages", enabled: endLiveStages })
+            change("lockdown", settingLabel("lockdown", "endLiveStages"), current.endLiveStages, endLiveStages)
+        }
     }
     if (preset.tickets) {
-        const patch = differing(
-            "tickets",
-            (await readTicketSettings(ctx, serverId))?.config ?? defaultTickets(),
-            preset.tickets,
-        )
+        const row = await readTicketSettings(ctx, serverId)
+        const { starterCategory, ...ticketSettings } = preset.tickets
+        const patch = differing("tickets", row?.config ?? defaultTickets(), ticketSettings)
         if (patch) operation("tickets", { type: "settings", ...patch })
+        if (starterCategory) {
+            const existing = await ctx.db
+                .query("ticketCategories")
+                .withIndex("by_name", (q) => q.eq("serverId", serverId).eq("config.name", starterCategory.name))
+                .unique()
+            if (!existing) {
+                operation("tickets", {
+                    type: "category-create",
+                    name: starterCategory.name,
+                    visibility: starterCategory.visibility,
+                    description: starterCategory.description,
+                    parentId: null,
+                    supportRoleIds: [],
+                })
+                if (starterCategory.questions.length) {
+                    operation("tickets", {
+                        type: "category-update",
+                        name: starterCategory.name,
+                        expectedRevision: row?.nextCategoryRevision ?? 1,
+                        patch: { questions: [...starterCategory.questions] },
+                    })
+                }
+                change(
+                    "tickets",
+                    `ticket category ${starterCategory.name}`,
+                    "none",
+                    ticketCategoryText(starterCategory),
+                )
+            }
+        }
+    }
+    if (preset.helpdesk) {
+        const current = publicHelpDesk(await readHelpDesk(ctx, serverId))
+        const patch = differing("helpdesk", current, preset.helpdesk)
+        if (patch) operation("helpdesk", { type: "settings", ...patch })
+    }
+    if (preset.leveling) {
+        const current = (await readLeveling(ctx, serverId))?.config ?? defaultLevelingSettings()
+        const { levelUp, ...scalars } = preset.leveling
+        const normalized: Record<string, unknown> = {
+            ...current,
+            rewardMode: levelingRewardMode(current),
+        }
+        const patch = differing("leveling", normalized, scalars) ?? {}
+        if (levelUp !== undefined && !sameLevelUp(current.levelUp, levelUp)) {
+            patch.levelUp = levelUp
+            change("leveling", settingLabel("leveling", "levelUp"), levelUpText(current.levelUp), levelUpText(levelUp))
+        }
+        if (Object.keys(patch).length)
+            operation("leveling", { type: "settings", expectedRevision: current.revision, patch })
     }
     if (preset.events) {
         const row = await eventSettings(ctx, serverId)
-        if (differing("events", { enabled: row?.enabled ?? false }, preset.events))
-            operation("events", {
-                type: "settings",
-                expectedRevision: row?.revision ?? 1,
-                enabled: preset.events.enabled,
-            })
+        let rev = row?.revision ?? 1
+        const currentEnabled = row?.enabled ?? false
+        const currentThreads = row?.threads ?? false
+        if (currentEnabled !== preset.events.enabled) {
+            operation("events", { type: "settings", expectedRevision: rev++, enabled: preset.events.enabled })
+            change("events", settingLabel("events", "enabled"), currentEnabled, preset.events.enabled)
+        }
+        if (preset.events.threads !== undefined && currentThreads !== preset.events.threads) {
+            operation("events", { type: "threads", expectedRevision: rev++, enabled: preset.events.threads })
+            change("events", settingLabel("events", "threads"), currentThreads, preset.events.threads)
+        }
+    }
+    if (preset.profile) {
+        const current = await readProfileSettings(ctx, serverId)
+        const patch = differing("profile", current, preset.profile)
+        if (patch) operation("profile", { type: "settings", ...patch })
+    }
+    if (preset.giveaways) {
+        const current = await readGiveawaySettings(ctx, serverId)
+        const patch = differing("giveaways", current, preset.giveaways)
+        if (patch) operation("giveaways", { type: "settings", patch })
+    }
+    if (preset.reminders) {
+        const current = await readReminderSettings(ctx, serverId)
+        const patch = differing("reminders", current, preset.reminders)
+        if (patch) operation("reminders", { type: "settings", patch })
+    }
+    if (preset.publishing) {
+        const row = await ctx.db
+            .query("publishingSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        const patch = differing("publishing", { enabled: row?.enabled ?? false }, preset.publishing)
+        if (patch) operation("publishing", { type: "settings", patch })
+    }
+    if (preset.analytics) {
+        const row = await readAnalyticsSettings(ctx, serverId)
+        const patch = differing("analytics", { enabled: row?.enabled ?? false }, preset.analytics)
+        if (patch) operation("analytics", { type: "settings", ...patch })
     }
     return {
         plan: {
@@ -150,7 +264,8 @@ export async function presetPlans(ctx: Read, serverId: string) {
 
 /**
  * Applies a preset whose preview the manager confirmed. Each changed family goes through its own configuration change, so the audit log
- * records every family. A preset only sets the values it names and adds or updates its own automod rules. It deletes nothing
+ * records every family. A preset only sets the values it names, adds a starter ticket category if absent and adds or updates its own
+ * automod rules. It deletes nothing
  */
 export async function applyPreset(
     ctx: MutationCtx,
@@ -162,11 +277,38 @@ export async function applyPreset(
     const preset = presetDefinition(name),
         { plan, work } = await presetWork(ctx, identity.serverId, preset),
         now = Date.now()
-    if (plan.token !== previewCode(code)) fail(409, "Settings changed since this preview")
+    if (plan.token !== previewCode(code))
+        fail(409, "Settings changed since this preview. Review the updated changes and confirm again", "REFUSED")
     const appliedFamilies = Object.keys(work) as PresetFamily[]
     const presetActor = { ...change.actor, source: "preset" as const }
     for (const [family, ops] of Object.entries(work) as Array<[PresetFamily, Array<Record<string, unknown>>]>) {
+        if (family === "analytics") {
+            for (const op of ops)
+                await writeAnalyticsEnabled(
+                    ctx,
+                    identity.serverId,
+                    presetActor,
+                    Boolean(op.enabled),
+                    undefined,
+                    undefined,
+                    undefined,
+                    "preset",
+                    { mirror: false },
+                )
+            continue
+        }
         const fieldKeys = [...new Set(ops.flatMap((op) => extractChangedFieldKeys(family, op)))]
+        const categoryNames =
+            family === "tickets"
+                ? [
+                      ...new Set(
+                          ops
+                              .filter((op) => op.type === "category-create" || op.type === "category-update")
+                              .map((op) => (typeof op.name === "string" ? op.name : ""))
+                              .filter(Boolean),
+                      ),
+                  ]
+                : []
         await changeConfiguration(
             ctx,
             identity.serverId,
@@ -174,7 +316,11 @@ export async function applyPreset(
             {
                 ...change,
                 actor: presetActor,
-                operation: { type: "preset", name: preset.name },
+                operation: {
+                    type: "preset",
+                    name: preset.name,
+                    ...(categoryNames.length ? { categoryNames } : {}),
+                },
                 fieldSource: "preset",
                 fieldKeys,
                 auditOptions: { mirror: false },
@@ -184,7 +330,29 @@ export async function applyPreset(
                     if (family === "moderation") await applyModerationConfiguration(ctx, identity.serverId, op, now)
                     else if (family === "leveling") await applyLevelingConfiguration(ctx, identity.serverId, op, now)
                     else if (family === "tickets") await applyTicketConfiguration(ctx, identity.serverId, op)
-                    else await applyEventsManagement(ctx, identity, undefined, op, now)
+                    else if (family === "events") await applyEventsManagement(ctx, identity, undefined, op, now)
+                    else if (family === "profile")
+                        await applyProfileConfiguration(
+                            ctx,
+                            identity.serverId,
+                            profileOperation(decode(ProfileOperation, op)),
+                        )
+                    else if (family === "giveaways")
+                        await applyGiveawaySettings(ctx, identity.serverId, decode(GiveawaySettingsPatch, op.patch))
+                    else if (family === "reminders")
+                        await applyReminderSettings(ctx, identity.serverId, decode(ReminderSettingsPatch, op.patch))
+                    else if (family === "publishing")
+                        await applyPublishingConfiguration(ctx, identity.serverId, op, now)
+                    else if (family === "lockdown")
+                        await applyLockdownManagement(
+                            ctx,
+                            identity.serverId,
+                            identity.actorId,
+                            decode(LockdownDashboardOperation, op),
+                            change.kind === "dashboard" ? "dashboard" : "command",
+                        )
+                    else if (family === "helpdesk")
+                        await applyHelpDeskManagement(ctx, identity, helpDeskOperation(decode(HelpDeskOperation, op)))
                 }
             },
         )

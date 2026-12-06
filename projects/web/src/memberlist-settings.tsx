@@ -1,7 +1,8 @@
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
+import { canAnimateUi, useFlipOrder } from "./neonflux-art"
 import { FormInputError } from "./settings-form"
 
 type Role = DashboardCatalog["roles"][number]
@@ -13,6 +14,73 @@ export function memberListOrder(catalog?: DashboardCatalog) {
         .sort((a, b) => display(b) - display(a) || b.position - a.position || (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
 }
 const ids = (value: string | boolean | undefined) => JSON.parse(String(value)) as string[]
+
+function MemberOrderList({
+    order,
+    nameOf,
+    disabled,
+    onChange,
+}: {
+    order: string[]
+    nameOf: (id: string) => string
+    disabled: boolean
+    onChange: (next: string[]) => void
+}) {
+    const listRef = useRef<HTMLOListElement | null>(null)
+    const [movedId, setMovedId] = useState<string | null>(null)
+    const movedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useFlipOrder(listRef, order.join(","))
+    useEffect(
+        () => () => {
+            if (movedTimerRef.current !== null) clearTimeout(movedTimerRef.current)
+        },
+        [],
+    )
+    const move = (index: number, step: number) => {
+        const next = [...order]
+        const moved = next[index]!
+        ;[next[index], next[index + step]] = [next[index + step]!, moved]
+        onChange(next)
+        if (canAnimateUi()) {
+            if (movedTimerRef.current !== null) clearTimeout(movedTimerRef.current)
+            setMovedId(moved)
+            movedTimerRef.current = setTimeout(() => {
+                movedTimerRef.current = null
+                setMovedId(null)
+            }, 420)
+        }
+    }
+    return (
+        <ol ref={listRef} className="order-list">
+            {order.map((id, index) => (
+                <li key={id} className="order-row" data-flip-id={id} data-moved={movedId === id ? "true" : undefined}>
+                    <span className="order-rank">{index + 1}</span>
+                    <strong className="order-name">{nameOf(id)}</strong>
+                    <div className="order-actions">
+                        <button
+                            type="button"
+                            className="secondary"
+                            aria-label={`Move ${nameOf(id)} up`}
+                            disabled={disabled || index === 0}
+                            onClick={() => move(index, -1)}
+                        >
+                            Up
+                        </button>
+                        <button
+                            type="button"
+                            className="secondary"
+                            aria-label={`Move ${nameOf(id)} down`}
+                            disabled={disabled || index === order.length - 1}
+                            onClick={() => move(index, 1)}
+                        >
+                            Down
+                        </button>
+                    </div>
+                </li>
+            ))}
+        </ol>
+    )
+}
 
 export function MemberListSettings(
     props: ConfigSectionProps<"memberlist"> & { refreshCatalog?: (() => void) | undefined },
@@ -66,41 +134,14 @@ export function MemberListSettings(
                             throw new FormInputError("The role list changed. Refresh it and try again")
                         return { type: "set", roleIds }
                     }}
-                    fields={(values, edit, disabled) => {
-                        const current = ids(values.order),
-                            move = (index: number, step: number) => {
-                                const next = [...current]
-                                ;[next[index], next[index + step]] = [next[index + step]!, next[index]!]
-                                edit("order", JSON.stringify(next))
-                            }
-                        return (
-                            <ol className="request-list">
-                                {current.map((id, index) => (
-                                    <li key={id}>
-                                        <strong>{nameOf(id)}</strong>{" "}
-                                        <button
-                                            type="button"
-                                            className="secondary"
-                                            aria-label={`Move ${nameOf(id)} up`}
-                                            disabled={disabled || index === 0}
-                                            onClick={() => move(index, -1)}
-                                        >
-                                            Up
-                                        </button>{" "}
-                                        <button
-                                            type="button"
-                                            className="secondary"
-                                            aria-label={`Move ${nameOf(id)} down`}
-                                            disabled={disabled || index === current.length - 1}
-                                            onClick={() => move(index, 1)}
-                                        >
-                                            Down
-                                        </button>
-                                    </li>
-                                ))}
-                            </ol>
-                        )
-                    }}
+                    fields={(values, edit, disabled) => (
+                        <MemberOrderList
+                            order={ids(values.order)}
+                            nameOf={nameOf}
+                            disabled={disabled}
+                            onChange={(next) => edit("order", JSON.stringify(next))}
+                        />
+                    )}
                 />
             )}
             <ConfigForm<"memberlist">
@@ -114,6 +155,7 @@ export function MemberListSettings(
                     <label>
                         <input
                             type="checkbox"
+                            className="confirm-check"
                             checked={Boolean(values.confirm)}
                             disabled={disabled}
                             onChange={(event) => edit("confirm", event.target.checked)}

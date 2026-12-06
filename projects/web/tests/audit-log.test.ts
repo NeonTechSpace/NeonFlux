@@ -15,7 +15,7 @@ import type {
     DashboardTimelinePage,
     DashboardTimelineStream,
 } from "@neonflux/backend/dashboard-contracts"
-import { AuditLogSection } from "../src/audit-log.tsx"
+import { AuditLogSection, auditFeatures } from "../src/audit-log.tsx"
 import type { SectionProps } from "../src/dashboard-sections.tsx"
 import { localTime } from "../src/time.ts"
 
@@ -769,4 +769,14 @@ test("Access refusal clears an open case drawer even after switching to a zero-c
         }
         cleanup()
     }
+})
+
+test("Feature filter groups all features under the six navigation categories", () => {
+    const { ui } = setup()
+    const select = ui.getByRole("combobox", { name: "Feature" })
+    const labels = [...select.querySelectorAll("optgroup")].map((group) => group.getAttribute("label"))
+    assert.deepEqual(labels, ["Basics", "Moderation", "Roles", "Messaging", "Community", "Insights"])
+    const optionValues = [...select.querySelectorAll("optgroup option")].map((option) => option.getAttribute("value"))
+    assert.equal(optionValues.length, Object.keys(auditFeatures).length)
+    assert.equal(new Set(optionValues).size, Object.keys(auditFeatures).length)
 })

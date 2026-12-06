@@ -11,11 +11,12 @@ import type {
 } from "@neonflux/backend/dashboard-contracts"
 import type { ConfigSectionProps, ConfigurationQueue, TemplateOption } from "./configuration-form"
 import { dashboardApi } from "./dashboard-api"
-import { lazyComponents, memberViews, useMemberView } from "./dashboard-sections"
+import { lazyComponents, memberViews, sectionNames, useMemberView } from "./dashboard-sections"
 import type { SectionProps } from "./dashboard-sections"
 import { identitiesOf, PAGE_WINDOW, useConfigurationState } from "./configuration-live"
 import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
 import { JobStatus } from "./job-status"
+import { DisclosureCollapse, useAnimatedMount } from "./neonflux-art"
 import { preserveRemovedDefinitions } from "./configuration-retained"
 import type { SavedMessageSend as SavedMessageSendComponent } from "./saved-message-send"
 
@@ -283,8 +284,15 @@ function LazySavedMessageSend(props: Parameters<typeof SavedMessageSendComponent
             </section>
         )
     return (
-        <section className="panel">
-            <p role="status">Loading saved message sender…</p>
+        <section className="panel loading-panel" aria-busy="true">
+            <p role="status" className="loading-label">
+                Loading saved message sender…
+            </p>
+            <div className="loading-skeleton" aria-hidden="true">
+                <span className="skeleton-bar wide" />
+                <span className="skeleton-bar medium" />
+                <span className="skeleton-bar short" />
+            </div>
         </section>
     )
 }
@@ -293,18 +301,43 @@ function ManagerRolePicker(
     props: Pick<ConfigurationSectionProps, "client" | "sessionToken" | "serverId" | "connected">,
 ) {
     const [open, setOpen] = useState(false)
+    const presence = useAnimatedMount(open, 260)
     return (
-        <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-            <summary>Choose my roles</summary>
-            {open && (
-                <LazyMemberPanel
-                    feature="rolepicker"
-                    client={props.client}
-                    sessionToken={props.sessionToken}
-                    serverId={props.serverId}
-                    connected={props.connected}
-                    title="Choose my roles"
-                />
+        <details
+            open={presence.mounted}
+            onToggle={(event) => {
+                if (presence.isClosing) return
+                setOpen(event.currentTarget.open)
+            }}
+            onTransitionEnd={(event) => {
+                if (
+                    !open &&
+                    event.propertyName === "grid-template-rows" &&
+                    event.target instanceof HTMLElement &&
+                    event.target.classList.contains("disclosure-collapse")
+                )
+                    presence.closeNow()
+            }}
+        >
+            <summary
+                onClick={(event) => {
+                    event.preventDefault()
+                    setOpen((value) => !value)
+                }}
+            >
+                Choose my roles
+            </summary>
+            {presence.mounted && (
+                <DisclosureCollapse open={open} exitMs={260}>
+                    <LazyMemberPanel
+                        feature="rolepicker"
+                        client={props.client}
+                        sessionToken={props.sessionToken}
+                        serverId={props.serverId}
+                        connected={props.connected}
+                        title="Choose my roles"
+                    />
+                </DisclosureCollapse>
             )}
         </details>
     )
@@ -314,17 +347,42 @@ function ManagerVoiceRoom(
     props: Pick<ConfigurationSectionProps, "client" | "sessionToken" | "serverId" | "connected">,
 ) {
     const [open, setOpen] = useState(false)
+    const presence = useAnimatedMount(open, 260)
     return (
-        <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-            <summary>Control my voice room</summary>
-            {open && (
-                <LazyMemberPanel
-                    feature="voice"
-                    client={props.client}
-                    sessionToken={props.sessionToken}
-                    serverId={props.serverId}
-                    connected={props.connected}
-                />
+        <details
+            open={presence.mounted}
+            onToggle={(event) => {
+                if (presence.isClosing) return
+                setOpen(event.currentTarget.open)
+            }}
+            onTransitionEnd={(event) => {
+                if (
+                    !open &&
+                    event.propertyName === "grid-template-rows" &&
+                    event.target instanceof HTMLElement &&
+                    event.target.classList.contains("disclosure-collapse")
+                )
+                    presence.closeNow()
+            }}
+        >
+            <summary
+                onClick={(event) => {
+                    event.preventDefault()
+                    setOpen((value) => !value)
+                }}
+            >
+                Control my voice room
+            </summary>
+            {presence.mounted && (
+                <DisclosureCollapse open={open} exitMs={260}>
+                    <LazyMemberPanel
+                        feature="voice"
+                        client={props.client}
+                        sessionToken={props.sessionToken}
+                        serverId={props.serverId}
+                        connected={props.connected}
+                    />
+                </DisclosureCollapse>
             )}
         </details>
     )
@@ -414,10 +472,11 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                     </p>
                 </section>
             ) : (
-                (!remote || !Form) && (
+                (!remote || !Form) &&
+                !state.error && (
                     <section className="panel loading-panel" aria-busy="true">
                         <p role="status" className="loading-label">
-                            Loading {configurationSections[section].title.toLowerCase()}…
+                            Loading {sectionNames[section]}…
                         </p>
                         <div className="loading-skeleton" aria-hidden="true">
                             <span className="skeleton-bar wide" />
@@ -526,8 +585,8 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                     connected={props.connected}
                 />
             )}
-            {remote && (
-                <section className="panel">
+            {remote && Form && (
+                <section className="panel recent-changes-panel">
                     <h2>Recent changes</h2>
                     {remote.jobs.length ? (
                         <ul className="request-list">

@@ -26,9 +26,11 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                 </p>
             )}
             {!remote ? (
-                <section className="panel">
-                    <p role="status">Loading live settings…</p>
-                </section>
+                !error && (
+                    <section className="panel">
+                        <p role="status">Loading live settings…</p>
+                    </section>
+                )
             ) : (
                 <SettingsForm
                     title="General"
@@ -130,9 +132,11 @@ function NicknameSection({
                 </p>
             )}
             {!remote ? (
-                <section className="panel">
-                    <p role="status">Loading bot nickname…</p>
-                </section>
+                !state.error && (
+                    <section className="panel">
+                        <p role="status">Loading bot nickname…</p>
+                    </section>
+                )
             ) : (
                 <NicknameSettings
                     remote={remote}

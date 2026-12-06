@@ -2281,6 +2281,13 @@ test("Atomic routes-batch configures presets, syncs moderation.logChannelId, and
     assert.equal(manifest.activeCategories.includes("voice"), false)
 
     // Moderation case routes via the Moderation bus (result.log is null, mod-case record admitted with no authorId)
+    await f.read(
+        await f.post("/moderation/manage", {
+            ...f.source(),
+            actor: owner,
+            operation: { type: "settings", patch: { manualModerationEnabled: true } },
+        }),
+    )
     const prepared = await f.read(
         await f.post("/moderation/manage", {
             ...f.source(),
@@ -2322,6 +2329,13 @@ test("Batch delivery reserves, claims, and settles multiple same-channel embeds 
     const r1 = await f.admitted()
     const r2 = await f.admitted()
     // Admit a moderation case routed via the same channel "30"
+    await f.read(
+        await f.post("/moderation/manage", {
+            ...f.source(),
+            actor: owner,
+            operation: { type: "settings", patch: { manualModerationEnabled: true } },
+        }),
+    )
     const prepared = await f.read(
         await f.post("/moderation/manage", {
             ...f.source(),

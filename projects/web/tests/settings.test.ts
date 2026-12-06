@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test"
 import { ConvexError } from "convex/values"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
+import { DraftScopeProvider, clearAllDrafts, readDraft } from "../src/drafts.ts"
 import { SettingsForm } from "../src/settings-form.tsx"
 import type { SettingsFormProps } from "../src/settings-form.tsx"
 
@@ -434,4 +435,124 @@ test("Phase 3: convergent identical edits with fieldMeta clear dirty cleanly wit
     assert.equal(ui.queryByText("Changed elsewhere"), null)
     assert.ok(ui.getByText("Up to date"))
     assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "?")
+})
+
+test("Same-revision context change while dirty raises contextConflict instead of accepting stale confirmation", () => {
+    const confirm = props({
+        snapshot: { revision: 4, values: { confirm: false }, context: "token-a" },
+        fields: (values, edit, disabled) =>
+            createElement(
+                "label",
+                {},
+                "Confirm",
+                createElement("input", {
+                    type: "checkbox",
+                    checked: Boolean(values.confirm),
+                    disabled,
+                    onChange: (event: { target: { checked: boolean } }) => edit("confirm", event.target.checked),
+                }),
+            ),
+    })
+    const ui = render(createElement(SettingsForm, confirm))
+    fireEvent.click(ui.getByLabelText("Confirm"))
+    ui.rerender(
+        createElement(SettingsForm, {
+            ...confirm,
+            snapshot: { revision: 4, values: { confirm: false }, context: "token-b" },
+        }),
+    )
+    assert.ok(ui.getByText("Changed elsewhere"))
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, true)
+})
+
+test("Destructive confirmation keys never persist to sessionStorage, Reset labels style as danger, persistDraft=false opts out, and idle forms stay muted", () => {
+    clearAllDrafts()
+    const scope = { userId: "1", serverId: "99", section: "leveling" }
+    const makeDestructive = () =>
+        props({
+            title: "Reset server XP",
+            submitLabel: "Reset server XP",
+            snapshot: { revision: 1, values: { reason: "", confirm: false, confirmText: "" } },
+            fields: (values, edit, disabled) =>
+                createElement(
+                    "div",
+                    {},
+                    createElement(
+                        "label",
+                        {},
+                        "Reason",
+                        createElement("input", {
+                            value: String(values.reason),
+                            disabled,
+                            onChange: (event: { target: { value: string } }) => edit("reason", event.target.value),
+                        }),
+                    ),
+                    createElement(
+                        "label",
+                        {},
+                        "Confirm box",
+                        createElement("input", {
+                            type: "checkbox",
+                            checked: Boolean(values.confirm),
+                            disabled,
+                            onChange: (event: { target: { checked: boolean } }) =>
+                                edit("confirm", event.target.checked),
+                        }),
+                    ),
+                    createElement(
+                        "label",
+                        {},
+                        "Confirm text",
+                        createElement("input", {
+                            value: String(values.confirmText),
+                            disabled,
+                            onChange: (event: { target: { value: string } }) => edit("confirmText", event.target.value),
+                        }),
+                    ),
+                ),
+        })
+    const ui = render(
+        createElement(DraftScopeProvider, { value: scope }, createElement(SettingsForm, makeDestructive())),
+    )
+    assert.equal(ui.getByRole("button", { name: "Reset server XP" }).classList.contains("danger-button"), true)
+    fireEvent.change(ui.getByLabelText("Reason"), { target: { value: "Season reset" } })
+    fireEvent.click(ui.getByLabelText("Confirm box"))
+    fireEvent.change(ui.getByLabelText("Confirm text"), { target: { value: "RESET" } })
+    const raw = readDraft(scope, "Reset server XP") as { values: Record<string, unknown> } | undefined
+    assert.ok(raw)
+    assert.equal(raw.values.reason, "Season reset")
+    assert.equal("confirm" in raw.values, false)
+    assert.equal("confirmText" in raw.values, false)
+    cleanup()
+
+    // Restoring keeps reason while keeping confirm and confirmText unarmed
+    const restored = render(
+        createElement(DraftScopeProvider, { value: scope }, createElement(SettingsForm, makeDestructive())),
+    )
+    assert.equal((restored.getByLabelText("Reason") as HTMLInputElement).value, "Season reset")
+    assert.equal((restored.getByLabelText("Confirm box") as HTMLInputElement).checked, false)
+    assert.equal((restored.getByLabelText("Confirm text") as HTMLInputElement).value, "")
+    cleanup()
+
+    // persistDraft=false opts out of sessionStorage writes and idle status uses idle tone
+    clearAllDrafts()
+    const noPersist = render(
+        createElement(
+            DraftScopeProvider,
+            { value: scope },
+            createElement(
+                SettingsForm,
+                props({ title: "Invites", submitLabel: "Refresh invite list", persistDraft: false }),
+            ),
+        ),
+    )
+    const statusLabel = noPersist.getByText("Up to date")
+    assert.equal(statusLabel.getAttribute("data-status-tone"), "idle")
+    assert.equal(
+        noPersist.getByRole("button", { name: "Refresh invite list" }).classList.contains("danger-button"),
+        false,
+    )
+    fireEvent.change(noPersist.getByLabelText("Prefix"), { target: { value: "?" } })
+    assert.equal(readDraft(scope, "Invites"), undefined)
+    clearAllDrafts()
 })

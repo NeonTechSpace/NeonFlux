@@ -12,7 +12,15 @@ import type {
     ModerationActionContext,
 } from "@neonflux/contracts/moderation"
 import type { ModerationActor } from "@neonflux/contracts/shared"
-import { BATCH, CORRECTION_BATCH, DAY, KEEP, wordMatches, foldWords } from "../convex/moderationDomain.ts"
+import {
+    BATCH,
+    CORRECTION_BATCH,
+    DAY,
+    KEEP,
+    defaultSettings,
+    wordMatches,
+    foldWords,
+} from "../convex/moderationDomain.ts"
 import { memberDataExport } from "../convex/memberData.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
@@ -127,6 +135,24 @@ function fixture(ctx: TestContext) {
         post("/appeals/staff", { ...source(), actor: owner, privateChannelVerified: true, operation, ...extra })
     const join = (userId = "20", extra = {}) =>
         post("/moderation/join", { serverId: "1", userId, joinedAt: now, targetIsStaff: false, context, ...extra })
+    const enable = (patch: Record<string, unknown> = {}) =>
+        t.run(async (ctx) => {
+            const row = await ctx.db.query("moderationSettings").first()
+            const config = {
+                ...(row ? row.config : defaultSettings()),
+                manualModerationEnabled: true,
+                appealsEnabled: true,
+                ...patch,
+            }
+            if (row) await ctx.db.patch(row._id, { config } as never)
+            else
+                await ctx.db.insert("moderationSettings", {
+                    serverId: "1",
+                    config,
+                    nextCaseNo: 1,
+                    nextAppealNo: 1,
+                } as never)
+        })
     return {
         t,
         post,
@@ -134,6 +160,7 @@ function fixture(ctx: TestContext) {
         manageRequest,
         manage,
         settings,
+        enable,
         query,
         action,
         event,
@@ -205,6 +232,8 @@ test("Configuration defaults are disabled and dry-run and reject unknown or inhe
     const f = fixture(ctx)
     const initial = await read(await f.query({ type: "settings" }))
     assert.equal(initial.settings.defcon, 3)
+    assert.equal(initial.settings.manualModerationEnabled, false)
+    assert.equal(initial.settings.appealsEnabled, false)
     assert.equal(initial.settings.automodEnabled, false)
     assert.equal(initial.settings.securityEnabled, false)
     assert.equal(initial.settings.automodMode, "dry-run")
@@ -287,7 +316,7 @@ test("The watchlist and recovery lists page after their last row shown, to their
 })
 test("Staff role access is operation-scoped and requires native permissions and private case reads", async (ctx) => {
     const f = fixture(ctx)
-    await f.settings({ staffRoleIds: { moderation: ["40"] } })
+    await f.settings({ manualModerationEnabled: true, staffRoleIds: { moderation: ["40"] } })
     const staff = { ...owner, userId: "11", roleIds: ["40"], isOwner: false }
     await status(
         await f.post("/moderation/manage", f.manageRequest({ type: "settings", patch: { defcon: 2 } }, staff)),
@@ -324,6 +353,7 @@ test("Staff of any area read the settings, and the appeals switch can be turned 
 })
 test("Source freshness, immutable management replay, and unsafe action contexts are rejected", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const body = f.manageRequest({
         type: "action",
         action: { type: "warn", targetId: "20", reason: "Reason" },
@@ -375,6 +405,7 @@ test("Source freshness, immutable management replay, and unsafe action contexts 
 })
 test("Action outcome, staff log, and warning notice are independent once-only bound grants", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.settings({ logChannelId: "31" })
     const created = await f.action()
     const result = await read(await f.outcome(created.case))
@@ -411,6 +442,7 @@ test("Action outcome, staff log, and warning notice are independent once-only bo
 })
 test("Case corrections preserve attribution and warning void produces a linked audit generation", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action()
     await f.outcome(created.case)
     const corrected = await f.manage({ type: "case-reason", caseNo: created.case.caseNo, reason: "Corrected" })
@@ -426,6 +458,7 @@ test("Case corrections preserve attribution and warning void produces a linked a
 })
 test("A case takes any number of corrections, pages them oldest first and shows them in the member's data", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action()
     await f.outcome(created.case)
     for (let no = 1; no <= 25; no++) {
@@ -467,6 +500,7 @@ test("A case takes any number of corrections, pages them oldest first and shows 
 })
 test("Erasure and retention delete a case's corrections past one run's batch in the next runs", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     // Scheduled runs wait for the test to start them
     ctx.mock.timers.enable({ apis: ["setTimeout"] })
     const many = async () => {
@@ -518,6 +552,7 @@ test("Erasure and retention delete a case's corrections past one run's batch in 
 })
 test("Only a warning can be voided, and the refusal says so", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action("kick")
     await f.outcome(created.case)
     const refused = await f.post(
@@ -531,6 +566,7 @@ test("Only a warning can be voided, and the refusal says so", async (ctx) => {
 })
 test("Timeout ownership preserves stronger and prior sanctions and superseded generations", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const prior = new Date(f.now() + 300000).toISOString()
     await status(
         await f.post(
@@ -692,6 +728,7 @@ test("A lock owning SendMessages only unlocks it alone and keeps later thread ov
 })
 test("Restart observation consumes pending outcomes, blocks stale dispatch and reconciliation is observational", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action("timeout", { durationSeconds: 900 })
     const dispatch = { serverId: "1", actionId: created.case.actionId, caseNo: created.case.caseNo, dispatch: true }
     assert.deepEqual(await read(await f.post("/moderation/outcome", dispatch)), { recorded: false })
@@ -727,6 +764,7 @@ test("Restart observation consumes pending outcomes, blocks stale dispatch and r
 })
 test("Dispatch confirmation is a one-time claim of the pending grant, and a kick or ban claim reserves the member's notice", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action("kick")
     const dispatch = { serverId: "1", actionId: created.case.actionId, caseNo: created.case.caseNo, dispatch: true }
     assert.deepEqual(await read(await f.post("/moderation/outcome", dispatch)), {
@@ -786,6 +824,7 @@ test("Dispatch confirmation is a one-time claim of the pending grant, and a kick
 
 test("A timeout notice follows its success with the provider deadline, and the staff log carries the duration", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.settings({ logChannelId: "31" })
     // An action without a reason stores empty text
     const reserved = await f.manage({
@@ -817,6 +856,7 @@ test("A timeout notice follows its success with the provider deadline, and the s
 })
 test("Startup sweep continuations keep the startup cutoff and leave current actions pending", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const interrupted = await f.action()
     const cutoff = f.now()
     f.advance(1000)
@@ -1129,6 +1169,7 @@ test("Watchlist joins log locally and watchlist narratives require private reads
 })
 test("Appeal and recovery refusals name the reason", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const refusal = async (response: Response, expected: number, text: RegExp) => {
         const answer = (await response.json()) as { code?: string; error?: string }
         assert.deepEqual([response.status, answer.code], [expected, "REFUSED"])
@@ -1159,6 +1200,7 @@ test("Appeal and recovery refusals name the reason", async (ctx) => {
 })
 test("Appeals are actor-bound private, discover own cases, and decision never reverses sanction", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action("ban")
     await read(await f.outcome(created.case))
     await status(await f.member({ type: "submit", caseNo: created.case.caseNo, text: "Private appeal" }, "21"), 404)
@@ -1191,6 +1233,7 @@ test("Appeals are actor-bound private, discover own cases, and decision never re
 })
 test("Appeal lists page ten at a time before the previous page's last appeal number, for members and staff", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.t.run(async (ctx) => {
         for (let appealNo = 1; appealNo <= 15; appealNo++)
             await ctx.db.insert("moderationAppeals", {
@@ -1305,6 +1348,7 @@ test("A member message's evaluation answers its gate too, and stores nothing whi
 })
 test("Owner erasure redacts all selected narratives without affecting another case or active recovery", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action("timeout", { durationSeconds: 900 })
     await f.outcome(created.case, "succeeded", { timeoutUntil: new Date(f.now() + 900000).toISOString() })
     const other = await f.action()
@@ -1344,6 +1388,7 @@ test("Owner erasure redacts all selected narratives without affecting another ca
 })
 test("Audit expiry protects active recovery and open appeals, and known timeout expiry retires only metadata", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.settings({ caseRetentionDays: 180 })
     const timeoutCase = await f.action("timeout", { durationSeconds: 60 })
     await f.outcome(timeoutCase.case, "succeeded", { timeoutUntil: new Date(f.now() + 60000).toISOString() })
@@ -1517,6 +1562,7 @@ test("Security-only staff may manage and reconcile security recovery without unr
 })
 test("Indexed case cursors provide bounded complete navigation and private own-case summaries", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     for (let i = 0; i < 13; i++) await f.action()
     const first = await read(await f.query({ type: "case-list" }))
     assert.equal(first.cases.length, 10)
@@ -1532,6 +1578,7 @@ test("Indexed case cursors provide bounded complete navigation and private own-c
 })
 test("A member's appealable cases are found past newer automod log cases", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const warned = await f.action()
     await f.manage({ type: "rule-create", rule: rule() })
     await f.settings({ automodEnabled: true })
@@ -1545,6 +1592,7 @@ test("A member's appealable cases are found past newer automod log cases", async
 })
 test("A page of appealable cases ends after 200 newer log cases and the next page finds the older case", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const warned = await f.action()
     await f.t.run(async (ctx) => {
         const { _id, _creationTime, ...row } = (await ctx.db.query("moderationCases").first())!
@@ -1569,6 +1617,7 @@ test("A page of appealable cases ends after 200 newer log cases and the next pag
 })
 test("Closed appeals keep their linked cases until the appeal's own retention ends", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.settings({ caseRetentionDays: 180 })
     const created = await f.action()
     await f.outcome(created.case)
@@ -1586,6 +1635,7 @@ test("Closed appeals keep their linked cases until the appeal's own retention en
 })
 test("Restart marks reserved deliveries uncertain and never resends", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.settings({ logChannelId: "31" })
     const created = await f.action()
     f.advance(59000)
@@ -1603,6 +1653,7 @@ test("Restart marks reserved deliveries uncertain and never resends", async (ctx
 })
 test("Manual module off blocks new sanctions but preserves case reads and explicit reversals", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action("ban")
     await f.outcome(created.case)
     await f.settings({ manualModerationEnabled: false })
@@ -1785,6 +1836,7 @@ test("Webhook and bot messages are checked only while bot message checks are on,
 
 test("Case, watchlist and recovery reads answer for a verified DM or a staff channel the bot checked, and nothing else", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const created = await f.action()
     const lookup = (proof: Record<string, unknown>, operation: unknown) =>
         f.post("/moderation/query", { serverId: "1", actor: owner, ...proof, operation })
@@ -1933,6 +1985,7 @@ test("Automod words rules use whole words, rules hold 1000 patterns and a server
 
 test("Cases are kept until erased by default, a chosen period removes them, and a change moves stored expiries", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     const kept = await f.action()
     await f.outcome(kept.case)
     assert.equal(kept.case.expiresAt, KEEP)
@@ -1979,6 +2032,7 @@ test("Cases are kept until erased by default, a chosen period removes them, and 
 
 test("A restamp past one page of cases goes on from the last case of that page", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     // Scheduled pages run only when this test runs them
     ctx.mock.timers.enable({ apis: ["setTimeout"] })
     const first = await f.action()
@@ -2007,6 +2061,7 @@ test("A restamp past one page of cases goes on from the last case of that page",
 })
 test("A closed appeal takes the server's case retention from its closing, and a restamp pages appeals after cases", async (ctx) => {
     const f = fixture(ctx)
+    await f.enable()
     await f.settings({ caseRetentionDays: 10 })
     const created = await f.action()
     await f.outcome(created.case)
@@ -2023,7 +2078,12 @@ test("A closed appeal takes the server's case retention from its closing, and a 
 })
 
 // The warning limit: A warning's report answers warningPenaltyDue, and the bot's fresh read then opens the penalty case
-const enforcing = { warningPenaltyEnabled: true, automodMode: "enforce" }
+const enforcing = {
+    manualModerationEnabled: true,
+    appealsEnabled: true,
+    warningPenaltyEnabled: true,
+    automodMode: "enforce",
+}
 const warned = async (f: ReturnType<typeof fixture>, result = "succeeded") => {
     const { case: warning } = await f.action("warn")
     return { warning, report: await read(await f.outcome(warning, result)) }
@@ -2050,6 +2110,7 @@ test("The warning limit is off by default, also for settings stored before it ex
     const f = fixture(ctx)
     const initial = await read(await f.query({ type: "settings" }))
     assert.equal(initial.settings.warningPenaltyEnabled, undefined)
+    await f.enable()
     for (let i = 0; i < 3; i++) assert.equal((await warned(f)).report.warningPenaltyDue, undefined)
     const { warning } = await warned(f)
     assert.deepEqual(await read(await penalty(f, warning)), {})
@@ -2238,7 +2299,7 @@ test("A retried outcome report and a retried penalty request produce one penalty
 test("Automod warnings count with manual ones, while its dry run warns nobody", async (ctx) => {
     const f = fixture(ctx)
     await f.manage({ type: "rule-create", rule: rule("words", { action: "warn", patterns: ["blocked"] }) })
-    await f.settings({ warningPenaltyEnabled: true, automodEnabled: true })
+    await f.settings({ manualModerationEnabled: true, warningPenaltyEnabled: true, automodEnabled: true })
     assert.equal((await read(await f.evaluate("blocked"))).case.action, "log")
     await f.settings({ automodMode: "enforce" })
     await warned(f)
@@ -2315,7 +2376,7 @@ test("A longer timeout stays and a shorter one is extended", async (ctx) => {
 
 test("In dry-run mode reaching the limit only logs, with the mode automod enforcement follows", async (ctx) => {
     const f = fixture(ctx)
-    await f.settings({ warningPenaltyEnabled: true, logChannelId: "500" })
+    await f.settings({ manualModerationEnabled: true, warningPenaltyEnabled: true, logChannelId: "500" })
     const { warning, report } = await warnTimes(f, 3)
     assert.equal(report.warningPenaltyDue, true)
     const { case: opened, grant } = await read(await penalty(f, warning))

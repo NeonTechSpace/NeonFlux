@@ -3,8 +3,37 @@ import type { LockdownFeatureToggle, LockdownView } from "@neonflux/contracts/lo
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { confirmValue } from "./configuration-values"
+import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
+import type { FeaturePreset } from "./feature-presets"
 import { SearchPicker } from "./search-picker"
 import { localTime } from "./time"
+
+interface LockdownPresetValues extends Record<string, boolean> {
+    pauseInvites: boolean
+    pauseMemberDms: boolean
+    endLiveStages: boolean
+}
+
+const LOCKDOWN_PRESETS: readonly FeaturePreset<LockdownPresetValues>[] = [
+    {
+        id: "calm",
+        label: "Calm lockdown",
+        summary: "Pause invites · keep member DMs and live stages open",
+        values: { pauseInvites: true, pauseMemberDms: false, endLiveStages: false },
+    },
+    {
+        id: "standard",
+        label: "Standard containment",
+        summary: "Pause invites and member DMs · keep live stages",
+        values: { pauseInvites: true, pauseMemberDms: true, endLiveStages: false },
+    },
+    {
+        id: "full",
+        label: "Full containment",
+        summary: "Pause invites, pause member DMs and end live stages",
+        values: { pauseInvites: true, pauseMemberDms: true, endLiveStages: true },
+    },
+]
 
 const stateText: Record<LockdownView["state"], string> = {
     locking: "On, still locking channels",
@@ -29,6 +58,12 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
     const nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
     const reason = (values: Record<string, string | boolean>) =>
         typeof values.reason === "string" && values.reason.trim() ? { reason: values.reason.trim() } : {}
+    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const presetGroup = useFeaturePresetGroup<LockdownPresetValues>({
+        pauseInvites: Boolean(data.settings.pauseInvites),
+        pauseMemberDms: Boolean(data.settings.pauseMemberDms),
+        endLiveStages: Boolean(data.settings.endLiveStages),
+    })
     return (
         <div className="role-section">
             <section className="panel" aria-label="Lockdown status">
@@ -39,7 +74,7 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     !lockdown in chat to do the same
                 </p>
                 {row && (
-                    <ul>
+                    <ul className="panel-list">
                         <li>
                             Started {localTime(row.startedAt)}
                             {row.origin === "antinuke" ? " by anti-nuke" : ""}
@@ -94,6 +129,7 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                             <label>
                                 <input
                                     type="checkbox"
+                                    className="confirm-check"
                                     checked={Boolean(values.confirm)}
                                     disabled={disabled}
                                     onChange={(event) => edit("confirm", event.target.checked)}
@@ -134,6 +170,15 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     fields={() => null}
                 />
             )}
+            <div className="panel feature-presets-panel">
+                <FeaturePresetsBar
+                    presets={LOCKDOWN_PRESETS}
+                    values={presetGroup.values}
+                    apply={presetGroup.apply}
+                    disabled={awaiting}
+                    hint="Fill starter values into the pause and live-stage forms below without changing exempt channels, then save when ready"
+                />
+            </div>
             <ConfigForm<"lockdown">
                 {...common}
                 draftKey="toggles"
@@ -154,6 +199,14 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                 })}
                 fields={(values, edit, disabled) => (
                     <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
+                            disabled={disabled}
+                            fields={{ pauseInvites: "pauseInvites", pauseMemberDms: "pauseMemberDms" }}
+                            sync={presetGroup.sync}
+                        />
                         <label>
                             <input
                                 type="checkbox"
@@ -184,15 +237,25 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                 snapshot={{ revision, values: { enabled: Boolean(data.settings.endLiveStages) } }}
                 operation={(values) => ({ type: "stages", enabled: Boolean(values.enabled) })}
                 fields={(values, edit, disabled) => (
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(values.enabled)}
+                    <>
+                        <FeaturePresetSync
+                            signal={presetGroup.signal}
+                            values={values}
+                            edit={edit}
                             disabled={disabled}
-                            onChange={(event) => edit("enabled", event.target.checked)}
+                            fields={{ enabled: "endLiveStages" }}
+                            sync={presetGroup.sync}
                         />
-                        End live stages when locking stage channels
-                    </label>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.enabled)}
+                                disabled={disabled}
+                                onChange={(event) => edit("enabled", event.target.checked)}
+                            />
+                            End live stages when locking stage channels
+                        </label>
+                    </>
                 )}
             />
             <ConfigForm<"lockdown">

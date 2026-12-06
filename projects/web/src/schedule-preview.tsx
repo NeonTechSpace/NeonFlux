@@ -2,6 +2,7 @@ import { useState } from "react"
 import type { SchedulesDefinition } from "@neonflux/contracts/schedules"
 import { civilRepeatText } from "@neonflux/contracts/civil"
 import { MessagePreview } from "./message-builder"
+import { DisclosureCollapse, useAnimatedMount } from "./neonflux-art"
 import { localTime } from "./time"
 
 /** A UTC offset in minutes as shown beside a local time, such as UTC+02:00 or UTC-05:30 */
@@ -11,13 +12,36 @@ const offsetName = (minutes: number) =>
  *  source's latest version. It mounts only when opened, so the saved message's images load on request */
 export function SchedulePreview({ schedule }: { schedule: SchedulesDefinition }) {
     const [open, setOpen] = useState(false),
+        presence = useAnimatedMount(open, 260),
         now = Date.now(),
         dates = schedule.upcoming ?? schedule.calendar.dates.filter((date) => date.dueAt > now)
     return (
-        <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-            <summary>What it posts and when</summary>
-            {open && (
-                <>
+        <details
+            open={presence.mounted}
+            onToggle={(event) => {
+                if (presence.isClosing) return
+                setOpen(event.currentTarget.open)
+            }}
+            onTransitionEnd={(event) => {
+                if (
+                    !open &&
+                    event.propertyName === "grid-template-rows" &&
+                    event.target instanceof HTMLElement &&
+                    event.target.classList.contains("disclosure-collapse")
+                )
+                    presence.closeNow()
+            }}
+        >
+            <summary
+                onClick={(event) => {
+                    event.preventDefault()
+                    setOpen((value) => !value)
+                }}
+            >
+                What it posts and when
+            </summary>
+            {presence.mounted && (
+                <DisclosureCollapse open={open} exitMs={260}>
                     <MessagePreview message={schedule.content} heading="Saved message" />
                     <p className="muted">{civilRepeatText(schedule.calendar.recurrence)}</p>
                     {dates.length ? (
@@ -43,7 +67,7 @@ export function SchedulePreview({ schedule }: { schedule: SchedulesDefinition })
                     ) : (
                         <p className="muted">No upcoming dates</p>
                     )}
-                </>
+                </DisclosureCollapse>
             )}
         </details>
     )
