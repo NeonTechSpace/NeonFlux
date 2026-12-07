@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readdir, readFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { docsTargets } from "./docs/versions.js"
 
@@ -205,6 +205,68 @@ async function collectHtmlFiles(root) {
     return out
 }
 
+const htmlAttrPatterns = {
+    rel: /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+    href: /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+    as: /\bas\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+    type: /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+    src: /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+}
+
+function readHtmlAttr(attrs, name) {
+    const match = htmlAttrPatterns[name].exec(attrs)
+    return (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim()
+}
+
+export function extractEarlyHintLinks(html) {
+    const styles = []
+    const fonts = []
+    const modules = []
+    const seen = new Set()
+    const add = (bucket, value) => {
+        if (seen.has(value)) return
+        seen.add(value)
+        bucket.push(value)
+    }
+    for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
+        const attrs = match[1] ?? ""
+        const rel = readHtmlAttr(attrs, "rel").toLowerCase()
+        const href = readHtmlAttr(attrs, "href")
+        if (!href) continue
+        if (rel === "stylesheet" && /^\/_astro\/[^/]+\.css$/.test(href)) {
+            add(styles, `<${href}>; rel=preload; as=style`)
+        } else if (
+            rel === "preload" &&
+            readHtmlAttr(attrs, "as").toLowerCase() === "font" &&
+            /^\/fonts\/[^/]+\.woff2$/.test(href)
+        ) {
+            add(fonts, `<${href}>; rel=preload; as=font; type=font/woff2; crossorigin`)
+        } else if (rel === "modulepreload" && /^\/_astro\/[^/]+\.js$/.test(href)) {
+            add(modules, `<${href}>; rel=modulepreload`)
+        }
+    }
+    for (const match of html.matchAll(/<script\b([^>]*)>/gi)) {
+        const attrs = match[1] ?? ""
+        const type = readHtmlAttr(attrs, "type").toLowerCase()
+        const src = readHtmlAttr(attrs, "src")
+        if (type === "module" && /^\/_astro\/[^/]+\.js$/.test(src)) {
+            add(modules, `<${src}>; rel=modulepreload`)
+        }
+    }
+    return [...styles, ...fonts, ...modules]
+}
+
+export function appendEarlyHintHeaders(headersText, routeHints) {
+    const blocks = []
+    for (const { pattern, links } of routeHints) {
+        if (!pattern || !links?.length) continue
+        blocks.push(`${pattern}\n${links.map((link) => `  Link: ${link}`).join("\n")}`)
+    }
+    const base = headersText.trimEnd()
+    if (!blocks.length) return base ? `${base}\n` : ""
+    return base ? `${base}\n\n${blocks.join("\n\n")}\n` : `${blocks.join("\n\n")}\n`
+}
+
 // Hash every executable inline script (skipping external scripts and JSON-LD data blocks) so Cloudflare Workers Static
 // Assets can serve a strict script-src CSP without 'unsafe-inline'
 function collectInlineScriptTokens(htmlFiles, contents) {
@@ -268,11 +330,35 @@ export default function searchFiles() {
                 const htmlFiles = await collectHtmlFiles(distPath)
                 const contents = await Promise.all(htmlFiles.map((file) => readFile(file, "utf8")))
                 const tokens = collectInlineScriptTokens(htmlFiles, contents)
+                const htmlByRel = new Map(
+                    htmlFiles.map((file, i) => [relative(distPath, file).replaceAll("\\", "/"), contents[i]]),
+                )
+                const homeHtml = htmlByRel.get("index.html") ?? ""
+                const docsHtml = htmlByRel.get("docs/index.html") ?? ""
+                const featureHtmls = [...htmlByRel.entries()]
+                    .filter(([rel]) => /^features\/[^/]+\/index\.html$/.test(rel))
+                    .toSorted(([a], [b]) => compareStrings(a, b))
+                    .map(([, html]) => html)
+                let featureLinks = []
+                if (featureHtmls.length > 0) {
+                    const sets = featureHtmls.slice(1).map((html) => new Set(extractEarlyHintLinks(html)))
+                    featureLinks = extractEarlyHintLinks(featureHtmls[0]).filter((link) =>
+                        sets.every((set) => set.has(link)),
+                    )
+                }
+                const earlyHints = [
+                    { pattern: "/", links: extractEarlyHintLinks(homeHtml) },
+                    { pattern: "/docs/*", links: extractEarlyHintLinks(docsHtml) },
+                    { pattern: "/features/*", links: featureLinks },
+                ]
                 const headersUrl = new URL("_headers", dir)
                 const headers = await readFile(headersUrl, "utf8")
-                const renderedHeaders = appendDocsNoindexHeaders(
-                    headers.replace("__INLINE_SCRIPT_HASHES__", tokens.join(" ")),
-                    nonDefaultPrefixes,
+                const renderedHeaders = appendEarlyHintHeaders(
+                    appendDocsNoindexHeaders(
+                        headers.replace("__INLINE_SCRIPT_HASHES__", tokens.join(" ")),
+                        nonDefaultPrefixes,
+                    ),
+                    earlyHints,
                 )
                 await writeFile(headersUrl, renderedHeaders)
             },

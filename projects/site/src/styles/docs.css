@@ -32,6 +32,14 @@
     font-weight: 100 800;
     font-display: swap;
 }
+@font-face {
+    font-family: "JetBrains Mono Fallback";
+    src: local("Menlo"), local("Liberation Mono"), local("DejaVu Sans Mono"), local("Courier New");
+    ascent-override: 102%;
+    descent-override: 30%;
+    line-gap-override: 0%;
+    size-adjust: 100%;
+}
 :root {
     --ground: #070813;
     --raised: #151834;
@@ -46,7 +54,7 @@
     --purple: #b07fff;
     --display: "Bricolage", "Bricolage Fallback", ui-sans-serif, system-ui, sans-serif;
     --body: "Atkinson", "Atkinson Fallback", ui-sans-serif, system-ui, sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+    --mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, "Cascadia Code", Consolas, monospace;
     --fs: 1;
     --bar: calc(60px * var(--fs));
     --ease: cubic-bezier(0.32, 0.72, 0, 1);
@@ -92,6 +100,7 @@ body {
     z-index: -1;
     overflow: hidden;
     pointer-events: none;
+    contain: strict;
 }
 .ambient::after {
     content: "";
@@ -101,9 +110,10 @@ body {
 }
 .glow {
     position: absolute;
-    width: 90vmax;
-    height: 90vmax;
+    width: 45vmax;
+    height: 45vmax;
     border-radius: 50%;
+    transform: scale(2);
     will-change: transform;
     animation: drift var(--for) ease-in-out calc(-1 * var(--t, 0ms)) infinite alternate;
 }
@@ -111,29 +121,32 @@ body {
     --for: 34s;
     --x: 7vw;
     --y: 5vh;
-    left: -50vmax;
-    top: -36vmax;
+    left: -27.5vmax;
+    top: -13.5vmax;
     background: radial-gradient(closest-side, rgb(64 128 255 / 0.28), rgb(86 92 224 / 0.1) 54%, transparent);
 }
 .glow.b {
     --for: 44s;
     --x: -8vw;
     --y: 7vh;
-    right: -38vmax;
-    top: -54vmax;
+    right: -15.5vmax;
+    top: -31.5vmax;
     background: radial-gradient(closest-side, rgb(142 88 250 / 0.3), rgb(100 72 212 / 0.11) 52%, transparent);
 }
 .glow.c {
     --for: 52s;
     --x: -6vw;
     --y: -6vh;
-    right: -44vmax;
-    bottom: -64vmax;
+    right: -21.5vmax;
+    bottom: -41.5vmax;
     background: radial-gradient(closest-side, rgb(240 100 182 / 0.18), rgb(120 72 204 / 0.08) 56%, transparent);
 }
 @keyframes drift {
+    from {
+        transform: translate3d(0, 0, 0) scale(2);
+    }
     to {
-        transform: translate3d(var(--x), var(--y), 0) scale(1.04);
+        transform: translate3d(var(--x), var(--y), 0) scale(2.08);
     }
 }
 /* Luminous semi-liquid flux streams gently swaying behind the reading room, clock-synced across pages */
@@ -197,23 +210,13 @@ body {
 .motes {
     --mfor: 68s;
     opacity: 0.72;
-    background-image:
-        radial-gradient(circle 1.1px at 62px 118px, #c9d6ffaa, transparent),
-        radial-gradient(circle 1.5px at 214px 402px, #d9c9ff99, transparent),
-        radial-gradient(circle 1px at 388px 66px, #c9d6ff80, transparent),
-        radial-gradient(circle 1.2px at 470px 290px, #ffc4e480, transparent),
-        radial-gradient(circle 1.3px at 566px 544px, #d9c9ff88, transparent),
-        radial-gradient(circle 1px at 132px 590px, #c9d6ff75, transparent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='640' viewBox='0 0 640 640'%3E%3Cdefs%3E%3CradialGradient id='a'%3E%3Cstop offset='0' stop-color='%23c9d6ff'/%3E%3Cstop offset='1' stop-color='%23c9d6ff' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='b'%3E%3Cstop offset='0' stop-color='%23d9c9ff'/%3E%3Cstop offset='1' stop-color='%23d9c9ff' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='c'%3E%3Cstop offset='0' stop-color='%23ffc4e4'/%3E%3Cstop offset='1' stop-color='%23ffc4e4' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='62' cy='118' r='1.1' fill='url(%23a)' opacity='.67'/%3E%3Ccircle cx='214' cy='402' r='1.5' fill='url(%23b)' opacity='.6'/%3E%3Ccircle cx='388' cy='66' r='1' fill='url(%23a)' opacity='.5'/%3E%3Ccircle cx='470' cy='290' r='1.2' fill='url(%23c)' opacity='.5'/%3E%3Ccircle cx='566' cy='544' r='1.3' fill='url(%23b)' opacity='.53'/%3E%3Ccircle cx='132' cy='590' r='1' fill='url(%23a)' opacity='.46'/%3E%3C/svg%3E");
     background-size: 640px 640px;
 }
 .motes-near {
     --mfor: 44s;
     opacity: 0.56;
-    background-image:
-        radial-gradient(circle 2px at 140px 180px, #9ec5ff99, transparent 70%),
-        radial-gradient(circle 2.2px at 490px 120px, #caa8ff88, transparent 70%),
-        radial-gradient(circle 1.8px at 310px 480px, #ff9cd288, transparent 70%),
-        radial-gradient(circle 2px at 590px 360px, #9ec5ff80, transparent 70%);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='640' viewBox='0 0 640 640'%3E%3Cdefs%3E%3CradialGradient id='a'%3E%3Cstop offset='0' stop-color='%239ec5ff'/%3E%3Cstop offset='.7' stop-color='%239ec5ff' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='b'%3E%3Cstop offset='0' stop-color='%23caa8ff'/%3E%3Cstop offset='.7' stop-color='%23caa8ff' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='c'%3E%3Cstop offset='0' stop-color='%23ff9cd2'/%3E%3Cstop offset='.7' stop-color='%23ff9cd2' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='140' cy='180' r='2' fill='url(%23a)' opacity='.6'/%3E%3Ccircle cx='490' cy='120' r='2.2' fill='url(%23b)' opacity='.53'/%3E%3Ccircle cx='310' cy='480' r='1.8' fill='url(%23c)' opacity='.53'/%3E%3Ccircle cx='590' cy='360' r='2' fill='url(%23a)' opacity='.5'/%3E%3C/svg%3E");
     background-size: 640px 640px;
 }
 @keyframes rise {
@@ -224,8 +227,8 @@ body {
 /* Translucent plasma droplets rising cleanly in the outer side margins on wide displays */
 .flux-drops {
     position: absolute;
-    inset: 0;
-    mask-image: linear-gradient(to bottom, transparent var(--bar), #000 calc(var(--bar) + 84px));
+    inset: var(--bar) 0 0;
+    overflow: hidden;
 }
 @media (max-width: 1919px) {
     .flux-drops {
@@ -263,18 +266,30 @@ body {
     52% {
         transform: translate3d(var(--sway), -54vh, 0) scale(1.02) rotate(calc(var(--turn) * 0.5));
     }
-    86% {
+    74% {
         opacity: 0.68;
+    }
+    86% {
+        opacity: 0;
     }
     100% {
         opacity: 0;
         transform: translate3d(calc(var(--sway) * -0.45), -114vh, 0) scale(0.92) rotate(var(--turn));
     }
 }
+body:has(.search[open]) .ambient *,
+body:has(.side-scrim.open) .ambient *,
+body:has(.ver[open]) .ambient * {
+    animation-play-state: paused !important;
+}
 html[data-still] :is(.glow, .flux-stream, .motes, .motes-near, .flux-drop, .bead, .course[data-switched]) {
     animation: none !important;
 }
-html[data-still] .signal::after {
+html[data-still] .bead {
+    box-shadow: 0 0 14px 1px #ff7ac08c;
+}
+html[data-still] .signal::after,
+html[data-still] .bead::after {
     animation: none !important;
     display: none;
 }
@@ -698,17 +713,12 @@ html[data-still] .bar .logo:hover .nf-mark {
     display: grid;
     gap: 2px;
     padding: 6px;
-    background: rgb(21 23 48 / 0.94);
+    background: rgb(21 23 48 / 0.97);
     border-radius: 12px;
     box-shadow:
         inset 0 1px 0 rgb(255 255 255 / 0.14),
         inset 0 0 0 1px rgb(157 188 255 / 0.24),
         0 18px 40px #000000b3;
-}
-@supports (backdrop-filter: blur(8px)) {
-    .ver nav {
-        backdrop-filter: blur(14px);
-    }
 }
 .ver nav a {
     padding: 6px 10px;
@@ -788,17 +798,11 @@ html[data-still] .tog i::after {
     flex-direction: column;
     height: calc(100dvh - var(--bar));
     padding-top: calc(22px * var(--fs));
-    transition:
-        top 260ms var(--ease),
-        height 260ms var(--ease);
+    transition: transform 260ms var(--ease);
 }
-html[data-bar-hidden] .side {
-    top: 0;
-    height: 100dvh;
-}
+html[data-bar-hidden] .side,
 html[data-bar-hidden] .outline {
-    top: 0;
-    max-height: 100dvh;
+    transform: translateY(calc(-1 * var(--bar)));
 }
 /* The two parts of the docs, with a highlight that slides to the chosen one */
 .parts {
@@ -1117,9 +1121,21 @@ html[data-bar-hidden] .outline {
         height: 22px;
         border-radius: 3px;
         background: linear-gradient(to bottom, #ffc4e2, #ff7ac0);
-        box-shadow: 0 0 14px 1px #ff7ac08c;
+        box-shadow: 0 0 12px 1px #ff7ac078;
         pointer-events: none;
+        will-change: transform;
         animation: bead-breathe 3.2s ease-in-out infinite alternate;
+    }
+    .bead::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        box-shadow: 0 0 20px 3px #ff7ac0ad;
+        opacity: 0;
+        pointer-events: none;
+        will-change: opacity;
+        animation: bead-glow 3.2s ease-in-out infinite alternate;
     }
 }
 @keyframes signal-pulse {
@@ -1141,11 +1157,17 @@ html[data-bar-hidden] .outline {
 @keyframes bead-breathe {
     from {
         transform: scaleY(0.95);
-        box-shadow: 0 0 12px 1px #ff7ac078;
     }
     to {
         transform: scaleY(1.06);
-        box-shadow: 0 0 20px 3px #ff7ac0c2;
+    }
+}
+@keyframes bead-glow {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
     }
 }
 .course[data-switched] {
@@ -1194,9 +1216,7 @@ main {
     padding: calc(34px * var(--fs)) 0 24px;
     font-size: calc(16px * var(--fs));
     line-height: 1.4;
-    transition:
-        top 260ms var(--ease),
-        max-height 260ms var(--ease);
+    transition: transform 260ms var(--ease);
 }
 .outline p {
     margin: 0 0 10px;
@@ -1425,6 +1445,7 @@ main {
         inset 0 0 0 1px rgb(157 188 255 / 0.15),
         0 14px 32px -18px rgb(0 0 0 / 0.76);
     color: var(--soft);
+    contain: layout style;
 }
 .prose blockquote > :last-child {
     margin-bottom: 0;
@@ -1441,6 +1462,7 @@ main {
         0 18px 36px -20px rgb(0 0 0 / 0.8);
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
+    contain: layout style;
 }
 .table-wrap:focus-visible {
     outline: 2px solid var(--link);
@@ -1520,6 +1542,7 @@ main {
         inset 0 4px 12px -4px rgb(0 0 0 / 0.7),
         inset 0 -1px 0 rgb(164 196 255 / 0.1),
         0 14px 30px -20px rgb(0 0 0 / 0.76);
+    contain: layout style;
 }
 .entry {
     padding: 13px 0;
@@ -1560,6 +1583,7 @@ main {
         inset 0 -1px 0 rgb(164 196 255 / 0.12),
         inset 0 0 0 1px rgb(157 188 255 / 0.14);
     overflow: hidden;
+    contain: layout style;
 }
 .prose pre {
     margin: 0;
@@ -2100,12 +2124,13 @@ html[data-still] .search::backdrop {
         opacity: 0;
         visibility: hidden;
         pointer-events: none;
+        contain: strict;
         transition:
             opacity 200ms var(--ease),
             visibility 200ms;
     }
     @supports (backdrop-filter: blur(4px)) {
-        .side-scrim {
+        .side-scrim.open {
             backdrop-filter: blur(4px);
         }
     }
@@ -2134,10 +2159,10 @@ html[data-still] .search::backdrop {
             visibility 0s linear 200ms;
     }
     html[data-bar-hidden] .side {
-        top: var(--bar);
-        height: auto;
+        transform: translateX(-18px);
     }
-    .side.open {
+    .side.open,
+    html[data-bar-hidden] .side.open {
         visibility: visible;
         opacity: 1;
         transform: none;
@@ -2145,6 +2170,11 @@ html[data-still] .search::backdrop {
             opacity 200ms var(--ease),
             transform 240ms var(--ease),
             visibility 0s linear 0s;
+    }
+    .side:not(.open) .signal::after,
+    .side:not(.open) .bead,
+    .side:not(.open) .bead::after {
+        animation-play-state: paused;
     }
     html[data-still] .side,
     html[data-still] .side.open {

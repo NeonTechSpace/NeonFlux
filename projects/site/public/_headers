@@ -22,6 +22,9 @@
 /favicon*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/brand-mark.webp
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /icon-*.png
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 

@@ -13,9 +13,27 @@ import {
     homeFaqs,
     homeHero,
 } from "../features.js"
+import { nonDefaultDocsPrefixes } from "../search-files.mjs"
 import "../styles/home.css"
 
 const { title, description, graph, feature = false } = Astro.props
+
+const nonDefaultPrefixes = nonDefaultDocsPrefixes().map((prefix) => `${prefix}*`)
+// The page under the pointer prefetches ahead, excluding nofollow links and non-default docs versions
+const speculation = {
+    prefetch: [
+        {
+            where: {
+                and: [
+                    { href_matches: ["/docs/*", "/features/*"] },
+                    { not: { selector_matches: "[rel~=nofollow]" } },
+                    ...(nonDefaultPrefixes.length ? [{ not: { href_matches: nonDefaultPrefixes } }] : []),
+                ],
+            },
+            eagerness: "moderate",
+        },
+    ],
+}
 
 const liveStyle = (motion) => {
     if (!motion) return undefined
@@ -30,33 +48,24 @@ const liveStyle = (motion) => {
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <Seo {title} {description} {graph} />
         <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
-        {
-            !feature && (
-                <link
-                    rel="preload"
-                    href="/art/atlas.webp"
-                    as="image"
-                    type="image/webp"
-                    media="(prefers-reduced-motion: no-preference)"
-                    fetchpriority="high"
-                />
-            )
-        }
         <script is:inline>
             // Read before the first paint, with the same remembered choice as docs and the 404 page
             ;(() => {
+                const root = document.documentElement
+                if (!window.__inline && self === top) root.classList.add("page")
                 let stored = null
                 try {
                     stored = localStorage.getItem("nf.motion")
                 } catch {}
                 const still = stored ? stored !== "on" : matchMedia("(prefers-reduced-motion: reduce)").matches
-                document.documentElement.toggleAttribute("data-still", still)
-                document.documentElement.classList.toggle("still", still)
+                root.toggleAttribute("data-still", still)
+                root.classList.toggle("still", still)
             })()
         </script>
+        <Seo {title} {description} {graph} />
+        <script is:inline type="speculationrules" set:html={JSON.stringify(speculation)} />
     </head>
     <body style="margin: 0">
         <div class="nf" id="nf">
@@ -504,8 +513,8 @@ const liveStyle = (motion) => {
                                                 ><img
                                                     src="/art/neonflux-bot.webp"
                                                     alt=""
-                                                    width="146"
-                                                    height="160"
+                                                    width="80"
+                                                    height="88"
                                                     loading="lazy"
                                                     decoding="async"
                                             /></i>
@@ -788,7 +797,7 @@ pnpm run check</code></pre>
                             <li>
                                 <h3>Connect it</h3>
                                 <p>
-                                    Make a Fluxer bot account, set up the backend, then fill in
+                                    Make a Fluxer bot account, set up the backend, then fill in{" "}
                                     <code>bot/.env</code> from its example
                                 </p>
                             </li>

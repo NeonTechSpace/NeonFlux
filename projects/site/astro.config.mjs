@@ -12,8 +12,7 @@ export default defineConfig({
     output: "static",
     trailingSlash: "always",
     integrations: [searchFiles()],
-    // Astro's compression drops the line break between a word and an inline tag, which joined words such as "fill inbot/.env"
-    compressHTML: false,
+    compressHTML: true,
     markdown: {
         processor: unified({
             remarkPlugins: [remarkLinks, remarkLongCode, remarkEntries],

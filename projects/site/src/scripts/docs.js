@@ -18,7 +18,13 @@ tog.addEventListener("click", () => {
 
 /* ---------- the top bar leaves while reading down and returns on the way back up ---------- */
 const bar = $("bar")
-const setBar = (hidden) => root.toggleAttribute("data-bar-hidden", hidden)
+let barHidden = root.hasAttribute("data-bar-hidden")
+const setBar = (hidden) => {
+    const next = Boolean(hidden)
+    if (next === barHidden) return
+    barHidden = next
+    root.toggleAttribute("data-bar-hidden", next)
+}
 
 /* ---------- narrow screens: the page list opens from the menu button ---------- */
 const menu = $("menu"),
@@ -72,23 +78,20 @@ document.addEventListener("keydown", (event) => {
     }
 })
 const tableWraps = [...document.querySelectorAll(".prose .table-wrap")]
-const syncTables = () => {
-    for (const wrap of tableWraps) {
-        const scrolls = wrap.scrollWidth > wrap.clientWidth + 1
-        if (scrolls) wrap.tabIndex = 0
-        else wrap.removeAttribute("tabindex")
+const tableScrollable = tableWraps.map((wrap) => wrap.hasAttribute("tabindex"))
+const readTableScrollable = () => tableWraps.map((wrap) => wrap.scrollWidth > wrap.clientWidth + 1)
+const writeTableScrollable = (states) => {
+    for (let i = 0; i < tableWraps.length; i++) {
+        const scrolls = states[i]
+        if (tableScrollable[i] === scrolls) continue
+        tableScrollable[i] = scrolls
+        if (scrolls) tableWraps[i].tabIndex = 0
+        else tableWraps[i].removeAttribute("tabindex")
     }
 }
-if (tableWraps.length > 0) {
-    syncTables()
-    window.addEventListener("resize", syncTables, { passive: true })
-    if (typeof ResizeObserver === "function") {
-        const observer = new ResizeObserver(syncTables)
-        for (const wrap of tableWraps) {
-            observer.observe(wrap)
-            if (wrap.firstElementChild) observer.observe(wrap.firstElementChild)
-        }
-    }
+const syncTables = () => {
+    if (tableWraps.length === 0) return
+    writeTableScrollable(readTableScrollable())
 }
 const scrollBox = $("scroll")
 window.addEventListener("pagehide", () => {
@@ -190,28 +193,10 @@ if (ver) {
     })
 }
 
-let lastY = scrollY,
-    barFrame = 0
-window.addEventListener(
-    "scroll",
-    () => {
-        barFrame ||= requestAnimationFrame(() => {
-            barFrame = 0
-            const y = scrollY
-            if (y < bar.offsetHeight * 2 || y < lastY - 4) setBar(false)
-            else if (
-                y > lastY + 4 &&
-                !side.classList.contains("open") &&
-                !ver?.open &&
-                !bar.contains(document.activeElement)
-            )
-                setBar(true)
-            if (Math.abs(y - lastY) > 4) lastY = y
-        })
-    },
-    { passive: true },
-)
-bar.addEventListener("focusin", () => setBar(false))
+const findKey = $("find-key")
+if (findKey && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)) {
+    findKey.textContent = "Cmd K"
+}
 
 /* ---------- code blocks can be copied, and long ones open on request ---------- */
 for (const pre of document.querySelectorAll(".prose pre")) {
@@ -247,6 +232,122 @@ for (const pre of document.querySelectorAll(".prose pre")) {
     wrap.append(pre, button)
     if (more) wrap.append(more)
 }
+
+/* ---------- scroll: top bar visibility and outline tracking share one rAF with cached layout metrics ---------- */
+const outline = $("outline")
+const outlineLinks = outline
+    ? new Map([...outline.querySelectorAll("a")].map((link) => [decodeURIComponent(link.hash.slice(1)), link]))
+    : new Map()
+const headings = [...outlineLinks.keys()].flatMap((id) => $(id) ?? [])
+let barHeight = 0
+let maxScrollY = 0
+let headingTops = []
+let lastCurrentId = null
+let lastY = scrollY
+let scrollFrame = 0
+let measureFrame = 0
+
+const findActiveHeadingId = (y) => {
+    if (headings.length === 0) return null
+    if (y > 0 && y >= maxScrollY - 2) return headings[headings.length - 1].id
+    const threshold = y + 140
+    for (let i = headingTops.length - 1; i >= 0; i--) {
+        if (headingTops[i] < threshold) return headings[i].id
+    }
+    return headings[0].id
+}
+const writeActiveHeading = (nextId) => {
+    if (nextId === lastCurrentId) return
+    if (lastCurrentId !== null) outlineLinks.get(lastCurrentId)?.removeAttribute("aria-current")
+    if (nextId !== null) outlineLinks.get(nextId)?.setAttribute("aria-current", "true")
+    lastCurrentId = nextId
+}
+const measureScrollMetrics = () => {
+    const y = scrollY
+    barHeight = bar.offsetHeight
+    if (headings.length > 0) {
+        maxScrollY = Math.max(0, root.scrollHeight - innerHeight)
+        headingTops = headings.map((heading) => heading.getBoundingClientRect().top + y)
+        writeActiveHeading(findActiveHeadingId(y))
+    }
+}
+const scheduleMeasure = () => {
+    measureFrame ||= requestAnimationFrame(() => {
+        measureFrame = 0
+        measureScrollMetrics()
+    })
+}
+
+// Batch all startup layout reads after DOM setup (pre wrapping, shortcut label) before writing attributes
+{
+    const tableStates = tableWraps.length > 0 ? readTableScrollable() : null
+    const y = scrollY
+    barHeight = bar.offsetHeight
+    let initialHeadingId = null
+    if (headings.length > 0) {
+        maxScrollY = Math.max(0, root.scrollHeight - innerHeight)
+        headingTops = headings.map((heading) => heading.getBoundingClientRect().top + y)
+        initialHeadingId = findActiveHeadingId(y)
+    }
+    if (tableStates) writeTableScrollable(tableStates)
+    if (initialHeadingId !== null) writeActiveHeading(initialHeadingId)
+}
+
+if (tableWraps.length > 0) {
+    if (typeof ResizeObserver === "function") {
+        const tableObserver = new ResizeObserver(syncTables)
+        for (const wrap of tableWraps) {
+            tableObserver.observe(wrap)
+            if (wrap.firstElementChild) tableObserver.observe(wrap.firstElementChild)
+        }
+    } else {
+        window.addEventListener("resize", syncTables, { passive: true })
+    }
+}
+if (typeof ResizeObserver === "function") {
+    const layoutObserver = new ResizeObserver(measureScrollMetrics)
+    layoutObserver.observe(bar)
+    if (headings.length > 0 && main) layoutObserver.observe(main)
+}
+window.addEventListener("resize", scheduleMeasure, { passive: true })
+document.fonts?.ready.then(scheduleMeasure).catch(() => {})
+
+window.addEventListener(
+    "scroll",
+    () => {
+        scrollFrame ||= requestAnimationFrame(() => {
+            scrollFrame = 0
+            // Read phase
+            const y = scrollY
+            const menuOpen = side.classList.contains("open")
+            const verOpen = Boolean(ver?.open)
+            const barFocused = bar.contains(document.activeElement)
+            let nextBarHidden = barHidden
+            if (y < barHeight * 2 || y < lastY - 4) nextBarHidden = false
+            else if (y > lastY + 4 && !menuOpen && !verOpen && !barFocused) nextBarHidden = true
+            if (Math.abs(y - lastY) > 4) lastY = y
+            const nextHeadingId = headings.length > 0 ? findActiveHeadingId(y) : lastCurrentId
+            // Write phase
+            if (nextBarHidden !== barHidden) setBar(nextBarHidden)
+            if (nextHeadingId !== lastCurrentId) writeActiveHeading(nextHeadingId)
+        })
+    },
+    { passive: true },
+)
+bar.addEventListener("focusin", () => setBar(false))
+
+if (outline) {
+    outline.addEventListener("click", (event) => {
+        const link = event.target instanceof Element ? event.target.closest("a") : null
+        if (!link || still()) return
+        // Set for this one move, so arriving at a heading from another page never scrolls slowly into place
+        root.style.scrollBehavior = "smooth"
+        const settle = () => (root.style.scrollBehavior = "")
+        window.addEventListener("scrollend", settle, { once: true })
+        setTimeout(settle, 1500)
+    })
+}
+
 const setCodeOpen = (frame, open) => {
     const rest = frame.querySelector(".code-rest"),
         more = frame.querySelector(".code-more")
@@ -266,26 +367,32 @@ const slideCode = (frame, more, open) => {
     if (slidingCodes.has(frame)) return
     if (still()) {
         keepInPlace(more, () => setCodeOpen(frame, open))
+        measureScrollMetrics()
         return
     }
     if (open) setCodeOpen(frame, true)
     const rest = frame.querySelector(".code-rest")
     const height = rest.offsetHeight
+    let top = open ? 0 : more.getBoundingClientRect().top
     const motion = rest.animate(
         { height: open ? ["0px", `${height}px`] : [`${height}px`, "0px"], overflow: ["clip", "clip"] },
         { duration: Math.min(700, 280 + height / 5), easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
     )
     slidingCodes.add(frame)
-    if (!open) more.setAttribute("aria-expanded", "false")
-    let top = more.getBoundingClientRect().top
-    const follow = () => {
-        if (open || motion.playState !== "running") return
-        const now = more.getBoundingClientRect().top
-        if (now !== top) window.scrollBy({ top: now - top, behavior: "instant" })
-        top = more.getBoundingClientRect().top
+    if (!open) {
+        more.setAttribute("aria-expanded", "false")
+        const follow = () => {
+            if (motion.playState !== "running") return
+            const now = more.getBoundingClientRect().top
+            if (now !== top) {
+                const beforeY = scrollY
+                window.scrollBy({ top: now - top, behavior: "instant" })
+                top = now - (scrollY - beforeY)
+            }
+            requestAnimationFrame(follow)
+        }
         requestAnimationFrame(follow)
     }
-    requestAnimationFrame(follow)
     motion.finished
         .catch(() => {})
         .then(() => {
@@ -296,6 +403,7 @@ const slideCode = (frame, more, open) => {
                     setCodeOpen(frame, false)
                     motion.cancel()
                 })
+            measureScrollMetrics()
         })
         .catch(() => {})
 }
@@ -306,49 +414,11 @@ document.addEventListener("click", (event) => {
 // The browser's own find opened the hidden part to show a match
 document.addEventListener("beforematch", (event) => {
     const frame = event.target.closest?.(".code")
-    if (frame?.querySelector(".code-more")) setCodeOpen(frame, true)
-})
-
-/* ---------- the outline follows the heading being read, and glides to the one chosen ---------- */
-const outline = $("outline")
-if (outline) {
-    const links = new Map(
-        [...outline.querySelectorAll("a")].map((link) => [decodeURIComponent(link.hash.slice(1)), link]),
-    )
-    const headings = [...links.keys()].flatMap((id) => $(id) ?? [])
-    const mark = () => {
-        const passed = headings.filter((heading) => heading.getBoundingClientRect().top < 140)
-        const atEnd = scrollY > 0 && scrollY + innerHeight >= root.scrollHeight - 2
-        const current = atEnd ? headings.at(-1) : (passed.at(-1) ?? headings[0])
-        for (const [id, link] of links) {
-            if (id === current?.id) link.setAttribute("aria-current", "true")
-            else link.removeAttribute("aria-current")
-        }
+    if (frame?.querySelector(".code-more")) {
+        setCodeOpen(frame, true)
+        scheduleMeasure()
     }
-    let waiting = false
-    window.addEventListener(
-        "scroll",
-        () => {
-            if (waiting) return
-            waiting = true
-            requestAnimationFrame(() => {
-                waiting = false
-                mark()
-            })
-        },
-        { passive: true },
-    )
-    mark()
-    outline.addEventListener("click", (event) => {
-        const link = event.target instanceof Element ? event.target.closest("a") : null
-        if (!link || still()) return
-        // Set for this one move, so arriving at a heading from another page never scrolls slowly into place
-        root.style.scrollBehavior = "smooth"
-        const settle = () => (root.style.scrollBehavior = "")
-        window.addEventListener("scrollend", settle, { once: true })
-        setTimeout(settle, 1500)
-    })
-}
+})
 
 /* ---------- search, within the version being read ---------- */
 const dialog = $("search"),
@@ -361,10 +431,10 @@ let engine,
     activeHit = -1,
     lastPx = NaN,
     lastPy = NaN,
-    keyboardNavUntil = 0
-const hitLinks = () => [...hits.querySelectorAll("a")]
+    keyboardNavUntil = 0,
+    cachedHitLinks = []
 const setActiveHit = (index, scroll = true) => {
-    const list = hitLinks()
+    const list = cachedHitLinks
     input.setAttribute("aria-expanded", String(list.length > 0))
     for (const link of list) {
         delete link.dataset.active
@@ -411,13 +481,9 @@ const openSearch = () => {
     if (fromDrawer) setMenu(false)
     dialog.showModal()
     input.select()
-    const list = hitLinks()
+    const list = cachedHitLinks
     if (list.length > 0 && activeHit < 0) setActiveHit(0, false)
     loadEngine().catch(() => (state.textContent = "Search could not load right now. Reload the page and try again"))
-}
-const findKey = $("find-key")
-if (findKey && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)) {
-    findKey.textContent = "Cmd K"
 }
 $("find").addEventListener("click", openSearch)
 document.addEventListener("keydown", (event) => {
@@ -449,7 +515,7 @@ const handleSearchKey = (event) => {
         dialog.close()
         return
     }
-    const list = hitLinks()
+    const list = cachedHitLinks
     if (event.key === "Enter") {
         if (event.target instanceof Element && event.target.closest("button")) return
         event.preventDefault()
@@ -497,19 +563,23 @@ hits.addEventListener("keydown", handleSearchKey)
 hits.addEventListener("focusin", (event) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null
     if (!link) return
-    const index = hitLinks().indexOf(link)
+    const index = cachedHitLinks.indexOf(link)
     if (index >= 0 && index !== activeHit) setActiveHit(index, false)
 })
-hits.addEventListener("pointermove", (event) => {
-    const moved = event.clientX !== lastPx || event.clientY !== lastPy
-    lastPx = event.clientX
-    lastPy = event.clientY
-    if (!moved || performance.now() < keyboardNavUntil) return
-    const link = event.target instanceof Element ? event.target.closest("a") : null
-    if (!link) return
-    const index = hitLinks().indexOf(link)
-    if (index >= 0 && index !== activeHit) setActiveHit(index, false)
-})
+hits.addEventListener(
+    "pointermove",
+    (event) => {
+        const moved = event.clientX !== lastPx || event.clientY !== lastPy
+        lastPx = event.clientX
+        lastPy = event.clientY
+        if (!moved || performance.now() < keyboardNavUntil) return
+        const link = event.target instanceof Element ? event.target.closest("a") : null
+        if (!link) return
+        const index = cachedHitLinks.indexOf(link)
+        if (index >= 0 && index !== activeHit) setActiveHit(index, false)
+    },
+    { passive: true },
+)
 let latest = 0
 let renderedQuery = ""
 let pendingEnter = false
@@ -520,6 +590,7 @@ const showResults = async (query) => {
         renderedQuery = ""
         pendingEnter = false
         hits.replaceChildren()
+        cachedHitLinks = []
         state.textContent = ""
         setActiveHit(-1, false)
         return
@@ -531,6 +602,7 @@ const showResults = async (query) => {
     if (turn !== latest) return
     renderedQuery = trimmed
     state.textContent = data.length ? "" : `Nothing found for "${trimmed}"`
+    const nextLinks = []
     hits.replaceChildren(
         ...data.map((hit, index) => {
             const item = document.createElement("li")
@@ -546,13 +618,15 @@ const showResults = async (query) => {
             excerpt.innerHTML = hit.excerpt
             link.append(title, excerpt)
             item.append(link)
+            nextLinks.push(link)
             return item
         }),
     )
+    cachedHitLinks = nextLinks
     setActiveHit(data.length > 0 ? 0 : -1, false)
     if (pendingEnter) {
         pendingEnter = false
-        if (dialog.open && data.length > 0) hitLinks()[0]?.click()
+        if (dialog.open && data.length > 0) cachedHitLinks[0]?.click()
     }
 }
 input.addEventListener("input", () => {

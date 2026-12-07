@@ -852,11 +852,14 @@ function createFaceRenderer(slot) {
         return null
     }
 
+    const vao = gl.createVertexArray()
     const buffer = gl.createBuffer()
+    const aPos = gl.getAttribLocation(program, "aPos")
+    gl.bindVertexArray(vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
-
-    const aPos = gl.getAttribLocation(program, "aPos")
+    gl.enableVertexAttribArray(aPos)
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0)
     const loc = {
         time: gl.getUniformLocation(program, "uTime"),
         wake: gl.getUniformLocation(program, "uWake"),
@@ -883,6 +886,8 @@ function createFaceRenderer(slot) {
 
     const textures = []
     let released = false
+    let ready = false
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
 
     const resize = () => {
         if (released) return
@@ -904,11 +909,14 @@ function createFaceRenderer(slot) {
             const images = await Promise.all(FACE_PARTS.map((part) => loadImage(part.src)))
             if (released) return false
             gl.useProgram(program)
+            gl.bindVertexArray(vao)
             gl.disable(gl.BLEND)
             gl.disable(gl.DEPTH_TEST)
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
             gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+            const CHUNK_SIZE = 3
             for (let i = 0; i < images.length; i++) {
+                if (released) return false
                 const tex = gl.createTexture()
                 gl.activeTexture(gl.TEXTURE0 + i)
                 gl.bindTexture(gl.TEXTURE_2D, tex)
@@ -920,18 +928,22 @@ function createFaceRenderer(slot) {
                 gl.generateMipmap(gl.TEXTURE_2D)
                 gl.uniform1i(samplerLocs[i], i)
                 textures.push(tex)
+                if ((i + 1) % CHUNK_SIZE === 0 && i + 1 < images.length) {
+                    await nextFrame()
+                    if (released) return false
+                    gl.useProgram(program)
+                }
             }
+            gl.bindVertexArray(vao)
             slot.append(canvas)
             resize()
+            ready = true
             return true
         },
         render(frame) {
-            if (released || !textures.length) return
+            if (released || !ready) return
             const { time, wake, state, glow, charge, chargeLevel, viewX, viewY } = frame
             gl.useProgram(program)
-            gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-            gl.enableVertexAttribArray(aPos)
-            gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0)
 
             gl.uniform1f(loc.time, time)
             gl.uniform1f(loc.wake, wake)
@@ -991,8 +1003,10 @@ function createFaceRenderer(slot) {
         release() {
             if (released) return
             released = true
+            ready = false
             for (const tex of textures) gl.deleteTexture(tex)
             textures.length = 0
+            gl.deleteVertexArray(vao)
             gl.deleteBuffer(buffer)
             gl.deleteProgram(program)
             gl.getExtension("WEBGL_lose_context")?.loseContext()
@@ -1002,6 +1016,7 @@ function createFaceRenderer(slot) {
 }
 
 function createCapLayer(conductor) {
+    let active = false
     const makeLayer = (el, origin) => {
         Object.assign(el.style, {
             position: "absolute",
@@ -1010,7 +1025,7 @@ function createCapLayer(conductor) {
             height: "100%",
             maxWidth: "none",
             transformOrigin: origin,
-            willChange: "transform",
+            willChange: active ? "transform" : "",
             pointerEvents: "none",
         })
         return el
@@ -1022,6 +1037,9 @@ function createCapLayer(conductor) {
     let fanEl = null
     let foldEl = null
     let released = false
+    let lastBoxTf = ""
+    let lastFanTf = ""
+    let lastFoldTf = ""
 
     const tf = (part) =>
         `scale(${part.scaleX.toFixed(5)}, ${part.scaleY.toFixed(5)}) rotate(${part.turn.toFixed(5)}rad)`
@@ -1044,11 +1062,30 @@ function createCapLayer(conductor) {
             conductor.append(box)
             return true
         },
+        setActive(on) {
+            active = on
+            const wc = on ? "transform" : ""
+            box.style.willChange = wc
+            if (fanEl) fanEl.style.willChange = wc
+            if (foldEl) foldEl.style.willChange = wc
+        },
         render({ whole, fan, fold }) {
             if (released || !fanEl || !foldEl) return
-            box.style.transform = tf(whole)
-            fanEl.style.transform = tf(fan)
-            foldEl.style.transform = tf(fold)
+            const nextBox = tf(whole)
+            if (nextBox !== lastBoxTf) {
+                lastBoxTf = nextBox
+                box.style.transform = nextBox
+            }
+            const nextFan = tf(fan)
+            if (nextFan !== lastFanTf) {
+                lastFanTf = nextFan
+                fanEl.style.transform = nextFan
+            }
+            const nextFold = tf(fold)
+            if (nextFold !== lastFoldTf) {
+                lastFoldTf = nextFold
+                foldEl.style.transform = nextFold
+            }
         },
         release() {
             released = true
@@ -1071,6 +1108,8 @@ function createBowLayer(conductor, mascot) {
     })
     let bowEl = null
     let released = false
+    let active = false
+    let lastTransform = ""
 
     return {
         async load() {
@@ -1105,7 +1144,7 @@ function createBowLayer(conductor, mascot) {
                 height: "100%",
                 maxWidth: "none",
                 transformOrigin: "49.23% 94.51%",
-                willChange: "transform",
+                willChange: active ? "transform" : "",
                 pointerEvents: "none",
             })
             bowEl = bowImg
@@ -1116,9 +1155,17 @@ function createBowLayer(conductor, mascot) {
             mascot.style.visibility = "hidden"
             return true
         },
+        setActive(on) {
+            active = on
+            if (bowEl) bowEl.style.willChange = on ? "transform" : ""
+        },
         render(part) {
             if (released || !bowEl) return
-            bowEl.style.transform = `scale(${part.scaleX.toFixed(5)}, ${part.scaleY.toFixed(5)}) rotate(${part.turn.toFixed(5)}rad)`
+            const next = `scale(${part.scaleX.toFixed(5)}, ${part.scaleY.toFixed(5)}) rotate(${part.turn.toFixed(5)}rad)`
+            if (next !== lastTransform) {
+                lastTransform = next
+                bowEl.style.transform = next
+            }
         },
         release() {
             released = true
@@ -1145,8 +1192,13 @@ export function mountFluxerlyMascot(section) {
 
     let disposed = false
     let running = false
-    let inView = true
+    let inView = false
     let rafId = 0
+    let ptrRaf = 0
+    let ptrX = 0
+    let ptrY = 0
+    let condRect = null
+    let secRect = null
     let clockStart = -1
     let lastTime = -1
     let sceneTime = 0
@@ -1164,8 +1216,6 @@ export function mountFluxerlyMascot(section) {
     let targetViewY = 0
     const gazeTarget = { x: 0, y: 0 }
 
-    conductor.style.willChange = "transform"
-
     const faceMood = { time: 0, wake: 0, gaze: null, attention: 0, joy: 0, breath: 0, charge: 0 }
     const faceFrame = {
         time: 0,
@@ -1178,31 +1228,54 @@ export function mountFluxerlyMascot(section) {
         viewY: 0,
     }
 
-    const updatePointer = (event) => {
-        const rect = conductor.getBoundingClientRect()
+    const invalidateRects = () => {
+        condRect = null
+        secRect = null
+    }
+    window.addEventListener("scroll", invalidateRects, { passive: true, signal })
+    window.addEventListener("resize", invalidateRects, { passive: true, signal })
+
+    const applyPointer = () => {
+        ptrRaf = 0
+        if (disposed) return
+        if (!condRect) condRect = conductor.getBoundingClientRect()
+        if (!secRect) secRect = section.getBoundingClientRect()
+        const rect = condRect
         if (!rect.width || !rect.height) return
         const eyeX = rect.left + rect.width * 0.4837
         const eyeY = rect.top + rect.height * 0.5791
-        const dx = (event.clientX - eyeX) / (rect.width * 1.35)
-        const dy = (event.clientY - eyeY) / (rect.height * 0.95)
+        const dx = (ptrX - eyeX) / (rect.width * 1.35)
+        const dy = (ptrY - eyeY) / (rect.height * 0.95)
         gazeTarget.x = Math.max(-1, Math.min(1, dx))
         gazeTarget.y = Math.max(-1, Math.min(1, dy))
 
-        const cardRect = section.getBoundingClientRect()
-        targetViewX = Math.max(-1, Math.min(1, ((event.clientX - cardRect.left) / Math.max(1, cardRect.width)) * 2 - 1))
-        targetViewY = Math.max(-1, Math.min(1, ((event.clientY - cardRect.top) / Math.max(1, cardRect.height)) * 2 - 1))
+        const cardRect = secRect
+        targetViewX = Math.max(-1, Math.min(1, ((ptrX - cardRect.left) / Math.max(1, cardRect.width)) * 2 - 1))
+        targetViewY = Math.max(-1, Math.min(1, ((ptrY - cardRect.top) / Math.max(1, cardRect.height)) * 2 - 1))
 
-        const relX = (event.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.44)
-        const relY = (event.clientY - (rect.top + rect.height * 0.5)) / (rect.height * 0.48)
+        const relX = (ptrX - (rect.left + rect.width * 0.5)) / (rect.width * 0.44)
+        const relY = (ptrY - (rect.top + rect.height * 0.5)) / (rect.height * 0.48)
         headHovered = relX * relX + relY * relY <= 1
         pointerInside = true
         pointerMoved = sceneTime
+    }
+
+    const updatePointer = (event) => {
+        ptrX = event.clientX
+        ptrY = event.clientY
+        if (ptrRaf) return
+        ptrRaf = requestAnimationFrame(applyPointer)
     }
 
     section.addEventListener("pointermove", updatePointer, { passive: true, signal })
     section.addEventListener(
         "pointerleave",
         () => {
+            if (ptrRaf) {
+                cancelAnimationFrame(ptrRaf)
+                ptrRaf = 0
+            }
+            invalidateRects()
             pointerInside = false
             headHovered = false
             targetViewX = 0
@@ -1236,7 +1309,7 @@ export function mountFluxerlyMascot(section) {
     const tick = (nowMs) => {
         rafId = 0
         if (disposed || !running || document.hidden || !inView) {
-            running = false
+            stop()
             return
         }
         const now = nowMs / 1000
@@ -1304,6 +1377,9 @@ export function mountFluxerlyMascot(section) {
         if (running || disposed || document.hidden || !inView) return
         running = true
         lastTime = -1
+        conductor.style.willChange = "transform"
+        cap.setActive(true)
+        bow.setActive(true)
         rafId = requestAnimationFrame(tick)
     }
 
@@ -1313,6 +1389,9 @@ export function mountFluxerlyMascot(section) {
             cancelAnimationFrame(rafId)
             rafId = 0
         }
+        conductor.style.willChange = ""
+        cap.setActive(false)
+        bow.setActive(false)
     }
 
     const viewObserver = new IntersectionObserver((entries) => {
@@ -1323,6 +1402,7 @@ export function mountFluxerlyMascot(section) {
     viewObserver.observe(section)
 
     const resizeObserver = new ResizeObserver(() => {
+        invalidateRects()
         face?.resize()
     })
     resizeObserver.observe(faceSlot)
@@ -1336,7 +1416,6 @@ export function mountFluxerlyMascot(section) {
         { signal },
     )
 
-    start()
     void Promise.all([
         face ? face.load().catch(() => false) : Promise.resolve(false),
         cap.load().catch(() => false),
@@ -1352,6 +1431,10 @@ export function mountFluxerlyMascot(section) {
         dispose() {
             if (disposed) return
             disposed = true
+            if (ptrRaf) {
+                cancelAnimationFrame(ptrRaf)
+                ptrRaf = 0
+            }
             stop()
             listening.abort()
             viewObserver.disconnect()

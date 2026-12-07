@@ -57,13 +57,10 @@ test("Every tile links a docs page that exists", () => {
     }
 })
 
-test("The homepage avoids eager hidden art fetches, gates atlas preload, preloads fonts, and uses canonical feature links", () => {
+test("The homepage avoids eager hidden art fetches, avoids eager atlas preload, preloads fonts, and uses canonical feature links", () => {
     assert.doesNotMatch(page, /id="art"/)
     assert.doesNotMatch(page, /rel="alternate"[^>]*href="\/llms\.txt"/)
-    assert.match(
-        page,
-        /<link rel="preload" href="\/art\/atlas\.webp" as="image" type="image\/webp" media="\(prefers-reduced-motion: no-preference\)" fetchpriority="high"/,
-    )
+    assert.doesNotMatch(page, /<link\b[^>]*rel="preload"[^>]*href="\/art\/atlas\.webp"/)
     assert.match(page, /localStorage\.getItem\("nf\.motion"\)/)
     const docsPage = readFileSync(join(dist, "docs/index.html"), "utf8")
     const lostPage = readFileSync(join(dist, "404.html"), "utf8")

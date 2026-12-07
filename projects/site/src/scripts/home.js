@@ -1,14 +1,14 @@
 import { dashboardUrl } from "../dashboard-url.js"
 import {
-    BOX,
-    FE,
-    FEATURE_ART,
-    FEATURE_ART_SIZE,
+    BOX_META as BOX,
+    FE_META as FE,
     FEATURE_LIVE_ART,
     FEATURE_MENU_HINT,
-    FEATURE_TINT,
-    LIVE_ART,
+    FEATURE_TINT as TINT,
     PROOF_CARDS,
+    art,
+    artSize,
+    esc,
     featureDescription,
     featureDocs,
     featureExtraLinks,
@@ -17,15 +17,11 @@ import {
     homeDescription,
     homeHero,
     homeTitle,
-} from "../features.js"
+    lv,
+} from "./features-meta.js"
 
 ;(() => {
     const $ = (i) => document.getElementById(i),
-        art = (k) => FEATURE_ART[k],
-        artSize = (k) => {
-            const [w, h] = FEATURE_ART_SIZE[k]
-            return `width="${w}" height="${h}"`
-        },
         root = document.documentElement,
         nf = $("nf")
     try {
@@ -51,12 +47,33 @@ import {
                     localStorage.setItem("nf.motion", v)
                 } catch {}
             },
+        },
+        idle = (fn, timeout = 2000) => {
+            if (typeof requestIdleCallback === "function") requestIdleCallback(() => fn(), { timeout })
+            else setTimeout(() => fn(), Math.min(400, timeout))
         }
     let motion = store.get() ? store.get() === "on" : !matchMedia("(prefers-reduced-motion: reduce)").matches
-    const desktop = () =>
-        matchMedia(
-            framed ? "(hover:hover) and (pointer:fine)" : "(hover:hover) and (pointer:fine) and (min-width:1024px)",
-        ).matches
+    const desktopMql = matchMedia(
+        framed ? "(hover:hover) and (pointer:fine)" : "(hover:hover) and (pointer:fine) and (min-width:1024px)",
+    )
+    let isDesktop = desktopMql.matches
+    const onDesktopChange = (e) => {
+        isDesktop = e.matches
+        if (isDesktop && B && !heroCovers()) {
+            bgDirty = true
+            startFrame()
+        }
+    }
+    if (desktopMql.addEventListener) desktopMql.addEventListener("change", onDesktopChange)
+    else if (desktopMql.addListener) desktopMql.addListener(onDesktopChange)
+    const hoverMql = matchMedia("(hover:hover)")
+    let hasHover = hoverMql.matches
+    const onHoverChange = (e) => {
+        hasHover = e.matches
+    }
+    if (hoverMql.addEventListener) hoverMql.addEventListener("change", onHoverChange)
+    else if (hoverMql.addListener) hoverMql.addListener(onHoverChange)
+
     const byK = Object.fromEntries(FE.map((f) => [f.k, f]))
     // The feature a page's address names, or null on the homepage
     const pageFeature = () => {
@@ -71,6 +88,93 @@ import {
         else if (location.hash === "#home") history.replaceState(null, "", "/")
     }
     adoptOldLink()
+
+    /* ---------- pre-allocated 3D math scratch & hoisted box bounds ---------- */
+    const setRx = (out, t) => {
+            const c = Math.cos(t),
+                s = Math.sin(t)
+            out[0] = 1
+            out[1] = 0
+            out[2] = 0
+            out[3] = 0
+            out[4] = c
+            out[5] = s
+            out[6] = 0
+            out[7] = -s
+            out[8] = c
+            return out
+        },
+        setRy = (out, t) => {
+            const c = Math.cos(t),
+                s = Math.sin(t)
+            out[0] = c
+            out[1] = 0
+            out[2] = -s
+            out[3] = 0
+            out[4] = 1
+            out[5] = 0
+            out[6] = s
+            out[7] = 0
+            out[8] = c
+            return out
+        },
+        setRz = (out, t) => {
+            const c = Math.cos(t),
+                s = Math.sin(t)
+            out[0] = c
+            out[1] = s
+            out[2] = 0
+            out[3] = -s
+            out[4] = c
+            out[5] = 0
+            out[6] = 0
+            out[7] = 0
+            out[8] = 1
+            return out
+        },
+        mulTo = (out, a, b) => {
+            for (let c = 0; c < 3; c++) {
+                const b0 = b[c * 3],
+                    b1 = b[c * 3 + 1],
+                    b2 = b[c * 3 + 2]
+                out[c * 3] = a[0] * b0 + a[3] * b1 + a[6] * b2
+                out[c * 3 + 1] = a[1] * b0 + a[4] * b1 + a[7] * b2
+                out[c * 3 + 2] = a[2] * b0 + a[5] * b1 + a[8] * b2
+            }
+            return out
+        },
+        tvTo = (out, m, x, y, z) => {
+            out[0] = m[0] * x + m[3] * y + m[6] * z
+            out[1] = m[1] * x + m[4] * y + m[7] * z
+            out[2] = m[2] * x + m[5] * y + m[8] * z
+            return out
+        }
+    const mQ = new Float32Array(9),
+        mQL = new Float32Array(9),
+        mTmp1 = new Float32Array(9),
+        mTmp2 = new Float32Array(9),
+        mTmp3 = new Float32Array(9),
+        vBc = new Float32Array(3),
+        vLc0 = new Float32Array(3),
+        vTmp = new Float32Array(3)
+    const [BOX_MX, BOX_MY] = (() => {
+        let mx = 0,
+            my = 0
+        for (let a = 0; a < 6.3; a += 0.2)
+            for (const b0 of [0.18, 0.46, 0.74]) {
+                mulTo(mQ, setRy(mTmp1, a), setRx(mTmp2, b0))
+                for (const X of [-1, 1])
+                    for (const Y of [-1, 1])
+                        for (const Z of [-1, 1]) {
+                            tvTo(vTmp, mQ, X, Y, Z)
+                            const k = 5 / (5 - vTmp[2])
+                            mx = Math.max(mx, Math.abs(vTmp[0]) * k)
+                            my = Math.max(my, Math.abs(vTmp[1]) * k)
+                        }
+            }
+        return [mx, my]
+    })()
+
     /* ---------- shared GLSL: multi-planar semi-liquid flux energy field ---------- */
     const NOISE = `float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
 float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
@@ -83,14 +187,14 @@ return c+(hash(vec3(fc,1.))-.5)/170.;}`
     const VS = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
     const HERO = `#version 300 es
-precision highp float;uniform vec2 RS,M;uniform vec3 V,BC,LC,RP;uniform float T,WT,seal,scan,PA,bgT,smoke,chk,L,FL,OP,BS;uniform mat3 Q,QL;uniform float SHD;uniform vec4 TX,WB;uniform vec4 P[12];uniform float PI[12];uniform sampler2D W,A,E,C;out vec4 o;const float D=5.,B=2.4;
+precision highp float;uniform vec2 RS,M;uniform vec3 V,BC,LC,RP;uniform float T,WT,seal,scan,PA,bgT,smoke,chk,L,FL,OP,BS;uniform mat3 Q,QL;uniform float SHD;uniform vec4 TX,WB,WR;uniform vec4 P[12];uniform float PI[12];uniform sampler2D W,A,E,C;out vec4 o;const float D=5.,B=2.4;
 const vec2 AA8[8]=vec2[8](vec2(.0625,-.1875),vec2(-.0625,.1875),vec2(.3125,.0625),vec2(-.1875,-.3125),vec2(-.3125,.3125),vec2(-.4375,-.0625),vec2(.1875,.4375),vec2(.4375,-.4375));
 ${NOISE}
 bool box(vec3 ro,vec3 rd,mat3 q,vec3 c,vec3 h,out float a,out float b,out vec3 na,out vec3 nb){vec3 O=(ro-c)*q,d=rd*q;d+=vec3(equal(d,vec3(0)))*1e-5;vec3 m=1./d,n=m*O,k=abs(m)*h,t1=-n-k,t2=-n+k;a=max(max(t1.x,t1.y),t1.z);b=min(min(t2.x,t2.y),t2.z);if(a>b||b<0.)return false;na=q*(-sign(d)*step(t1.yzx,t1.xyz)*step(t1.zxy,t1.xyz));nb=q*(sign(d)*step(t2.xyz,t2.yzx)*step(t2.xyz,t2.zxy));return true;}
 bool boxTest(vec3 ro,vec3 rd,mat3 q,vec3 c,vec3 h){vec3 O=(ro-c)*q,d=rd*q;d+=vec3(equal(d,vec3(0)))*1e-5;vec3 m=1./d,n=m*O,k=abs(m)*h,t1=-n-k,t2=-n+k;float a=max(max(t1.x,t1.y),t1.z),b=min(min(t2.x,t2.y),t2.z);return a<=b&&b>=0.;}
 float edge(vec3 p,vec3 c,mat3 q,vec3 h){vec3 d=h-abs((p-c)*q);float a=min(d.x,min(d.y,d.z)),b=max(d.x,max(d.y,d.z));return d.x+d.y+d.z-a-b;}
 vec3 env(vec3 d){return mix(vec3(.025,.032,.12),vec3(.18,.11,.38),.5+.5*d.y)+vec3(.24,.30,.64)*pow(max(d.y,0.),5.);}
-vec3 compWord(vec3 bg,vec2 uv,vec2 fcPos,float animT){vec2 bPad=vec2(max(96.,(WB.z-WB.x)*.28),44.);if(fcPos.x<WB.x-bPad.x||fcPos.x>WB.z+bPad.x||fcPos.y<WB.y-bPad.y||fcPos.y>WB.w+bPad.y)return bg;vec4 wd=textureLod(W,uv,0.);vec4 wBlur=textureLod(W,uv,3.5);float aSh=textureLod(W,uv+vec2(-1.6/RS.x,5.2/RS.y),0.).a;vec2 wUV=clamp((fcPos-WB.xy)/max(WB.zw-WB.xy,vec2(1.)),0.,1.);bg*=1.-aSh*(1.-wd.a)*.56;float fluxBloom=clamp(wBlur.g-wBlur.r,0.,1.);vec3 auraCol=mix(vec3(.30,.58,1.),vec3(.88,.40,.98),.5+.5*sin(wUV.x*3.6-animT*.55));bg+=auraCol*fluxBloom*(1.-wd.a)*.44;vec2 wbMid=vec2((WB.x+WB.z)*.5,WB.y-4.),wbRad=max((WB.zw-WB.xy)*vec2(.58,.22),vec2(24.,8.));vec2 dp=(fcPos-wbMid)/wbRad;float d2=dot(dp,dp);float pool=exp(-d2*1.7)*(1.-smoothstep(.55,1.35,d2));bg+=mix(vec3(.18,.30,.72),vec3(.56,.26,.82),smoothstep(.36,.82,wUV.x))*pool*(1.-wd.a)*.20;if(wd.a<=.002)return bg;float aUp=textureLod(W,uv+vec2(0.,2.2/RS.y),0.).a;float aLt=textureLod(W,uv-vec2(2.0/RS.x,0.),0.).a;float isFlux=clamp((wd.g-wd.r)/max(wd.a,1e-4),0.,1.);float topRim=clamp(1.-aUp,0.,1.),leftRim=clamp(1.-aLt,0.,1.);float yShade=smoothstep(0.,.86,wUV.y);vec3 neonCol=mix(vec3(.56,.62,.80),vec3(.98,.99,1.),yShade);neonCol+=vec3(.14,.20,.44)*(1.-smoothstep(0.,.45,wUV.y));float sweep=pow(clamp(1.-abs(sin(wUV.x*2.4-wUV.y*.85-animT*.42)),0.,1.),12.);neonCol+=vec3(.88,.94,1.)*sweep*.42;neonCol+=vec3(1.)*(topRim*.44+leftRim*.18);vec3 wordCol=neonCol;if(isFlux>.01){vec2 fp=vec2(wUV.x*3.2-animT*.16,wUV.y*1.55);float fh=fluxH(fp,animT*1.1,vec2(9.),vec3(0.,0.,9.)),fhx=fluxH(fp+vec2(.065,0.),animT*1.1,vec2(9.),vec3(0.,0.,9.)),fhy=fluxH(fp+vec2(0.,.065),animT*1.1,vec2(9.),vec3(0.,0.,9.));vec3 fN=normalize(vec3((fh-fhx)*3.5,(fh-fhy)*3.5,1.));float fSpec=pow(max(dot(reflect(vec3(0,0,-1),fN),normalize(vec3(-.38,.72,.58))),0.),14.);float fFil=pow(clamp(1.-abs(sin(fh*2.15)),0.,1.),2.6);float cMix=clamp((wUV.x-.42)*1.85+.18*sin(fh*1.4+animT*.5),0.,1.);vec3 fBase=mix(vec3(.24,.54,1.),vec3(.68,.36,1.),smoothstep(0.,.65,cMix));fBase=mix(fBase,vec3(1.,.42,.78),smoothstep(.45,1.,cMix));vec3 fluxCol=fBase*mix(.76,1.10,yShade)+mix(vec3(.52,.82,1.),vec3(1.,.58,.88),cMix)*fFil*.56+vec3(.98,.96,1.)*fSpec*.72;fluxCol+=vec3(.90,.95,1.)*(topRim*.58+leftRim*.26);wordCol=mix(neonCol,fluxCol,isFlux);}return mix(bg,wordCol,wd.a);}
+vec3 compWord(vec3 bg,vec2 fcPos,float animT){vec2 bPad=vec2(max(96.,(WB.z-WB.x)*.28),44.);if(fcPos.x<WB.x-bPad.x||fcPos.x>WB.z+bPad.x||fcPos.y<WB.y-bPad.y||fcPos.y>WB.w+bPad.y)return bg;vec2 wrS=max(WR.zw,vec2(1.)),tuv=(fcPos-WR.xy)/wrS;bool inW=tuv.x>=0.&&tuv.x<=1.&&tuv.y>=0.&&tuv.y<=1.;vec4 wd=inW?textureLod(W,tuv,0.):vec4(0.);vec4 wBlur=inW?textureLod(W,tuv,3.5):vec4(0.);float aSh=inW?textureLod(W,tuv+vec2(-1.6,5.2)/wrS,0.).a:0.;vec2 wUV=clamp((fcPos-WB.xy)/max(WB.zw-WB.xy,vec2(1.)),0.,1.);bg*=1.-aSh*(1.-wd.a)*.56;float fluxBloom=clamp(wBlur.g-wBlur.r,0.,1.);vec3 auraCol=mix(vec3(.30,.58,1.),vec3(.88,.40,.98),.5+.5*sin(wUV.x*3.6-animT*.55));bg+=auraCol*fluxBloom*(1.-wd.a)*.44;vec2 wbMid=vec2((WB.x+WB.z)*.5,WB.y-4.),wbRad=max((WB.zw-WB.xy)*vec2(.58,.22),vec2(24.,8.));vec2 dp=(fcPos-wbMid)/wbRad;float d2=dot(dp,dp);float pool=exp(-d2*1.7)*(1.-smoothstep(.55,1.35,d2));bg+=mix(vec3(.18,.30,.72),vec3(.56,.26,.82),smoothstep(.36,.82,wUV.x))*pool*(1.-wd.a)*.20;if(wd.a<=.002)return bg;float aUp=textureLod(W,tuv+vec2(0.,2.2)/wrS,0.).a;float aLt=textureLod(W,tuv-vec2(2.0,0.)/wrS,0.).a;float isFlux=clamp((wd.g-wd.r)/max(wd.a,1e-4),0.,1.);float topRim=clamp(1.-aUp,0.,1.),leftRim=clamp(1.-aLt,0.,1.);float yShade=smoothstep(0.,.86,wUV.y);vec3 neonCol=mix(vec3(.56,.62,.80),vec3(.98,.99,1.),yShade);neonCol+=vec3(.14,.20,.44)*(1.-smoothstep(0.,.45,wUV.y));float sweep=pow(clamp(1.-abs(sin(wUV.x*2.4-wUV.y*.85-animT*.42)),0.,1.),12.);neonCol+=vec3(.88,.94,1.)*sweep*.42;neonCol+=vec3(1.)*(topRim*.44+leftRim*.18);vec3 wordCol=neonCol;if(isFlux>.01){vec2 fp=vec2(wUV.x*3.2-animT*.16,wUV.y*1.55);float fh=fluxH(fp,animT*1.1,vec2(9.),vec3(0.,0.,9.)),fhx=fluxH(fp+vec2(.065,0.),animT*1.1,vec2(9.),vec3(0.,0.,9.)),fhy=fluxH(fp+vec2(0.,.065),animT*1.1,vec2(9.),vec3(0.,0.,9.));vec3 fN=normalize(vec3((fh-fhx)*3.5,(fh-fhy)*3.5,1.));float fSpec=pow(max(dot(reflect(vec3(0,0,-1),fN),normalize(vec3(-.38,.72,.58))),0.),14.);float fFil=pow(clamp(1.-abs(sin(fh*2.15)),0.,1.),2.6);float cMix=clamp((wUV.x-.42)*1.85+.18*sin(fh*1.4+animT*.5),0.,1.);vec3 fBase=mix(vec3(.24,.54,1.),vec3(.68,.36,1.),smoothstep(0.,.65,cMix));fBase=mix(fBase,vec3(1.,.42,.78),smoothstep(.45,1.,cMix));vec3 fluxCol=fBase*mix(.76,1.10,yShade)+mix(vec3(.52,.82,1.),vec3(1.,.58,.88),cMix)*fFil*.56+vec3(.98,.96,1.)*fSpec*.72;fluxCol+=vec3(.90,.95,1.)*(topRim*.58+leftRim*.26);wordCol=mix(neonCol,fluxCol,isFlux);}return mix(bg,wordCol,wd.a);}
 vec3 drawP(vec3 col,vec3 ro,vec3 rd,float tLo,float tHi,bool hit,float a,float opq){for(int i=0;i<12;i++){if(P[i].w<=0.)continue;float t=(P[i].z-ro.z)/rd.z;if(t<tLo||t>=tHi)continue;vec3 w=ro+rd*t;vec2 u=(w.xy-P[i].xy)/P[i].w*.5+.5;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.)continue;float id=PI[i];vec2 cell=vec2(mod(id,4.),2.-floor(id/4.));float gp=D/max(D-P[i].z,.5);vec4 s=textureLod(A,(u*.9375+.03125+cell)/vec2(4,3),max(0.,log2(240./max(1.,2.*P[i].w*V.z*gp))-.7))*PA;float outT=smoothstep(.55,1.2,P[i].z);float zDepth=smoothstep(-.65,.38,P[i].z);float dep=mix(mix(.64,1.03,zDepth)*(P[i].z>1.?mix(.82,1.,smoothstep(1.5,1.88,P[i].z)):1.),1.,outT);s.rgb*=dep;s.rgb=mix(s.rgb,vec3(.16,.20,.48)*s.a,(1.-zDepth)*.20*(1.-outT));float lowBounce=(1.-smoothstep(-.85,.15,P[i].y))*(1.-outT);s.rgb+=vec3(.30,.46,.92)*lowBounce*s.a*.12;if(chk>.001&&(!hit||t>=a)){float scg=exp(-abs(P[i].y-scan)*12.)*chk;s.rgb+=vec3(.32,.52,.98)*scg*s.a*.45;}if(hit&&t>=a)s*=1.-opq;col=col*(1.-s.a)+s.rgb;}return col;}
 vec3 shadeLid(vec3 col,vec3 ro,vec3 rd,vec3 Lv,float a2,vec3 na2,vec3 LH,float ch2){vec3 PL=ro+rd*a2;float lw2=2.0/V.z/max(-dot(rd,na2),.16);float ndv2=max(-dot(rd,na2),0.),F2=.05+.75*pow(1.-ndv2,4.);vec3 rf2=reflect(rd,na2),ec2=mix(vec3(.52,.72,1.),vec3(.78,.56,1.),clamp(PL.y*.5+.5,0.,1.))*(1.-.22*OP);float eL=edge(PL,LC,QL,LH);vec3 lidCol=mix(col,env(rf2),F2*.72);lidCol+=vec3(.82,.88,1.)*pow(max(dot(rf2,Lv),0.),72.)*.9;lidCol+=ec2*((1.-smoothstep(0.,lw2,eL))*1.15+.2*exp(-eL*26.));return mix(col,lidCol,ch2);}
 vec3 shadeSample(vec2 fcS,vec3 col,vec3 sk,vec3 UH,vec3 BH,vec3 LH,vec3 c,vec3 hs,float cy,bool closed,float fadeBox,float fadeLid,vec3 Lv){
@@ -124,7 +228,7 @@ if(h){
   vec3 rBg=openTop?rd:normalize(mix(rd,refract(rd,na,1./1.06),.45));
   vec3 sh=X+rBg*((-B-X.z)/min(rBg.z,-.05));
   vec2 px=V.xy+V.z*sh.xy*D/(D+B);
-  vec3 bgThru=compWord(sk,px/RS,px,WT);
+  vec3 bgThru=compWord(sk,px,WT);
   vec3 roomTint=mix(vec3(.022,.026,.078),vec3(.062,.054,.155),clamp(cx.y*.5+.5,0.,1.));
   vec3 wallCol=mix(bgThru*.68,roomTint,.56);
   if(nbl.y<-.5){
@@ -244,7 +348,7 @@ if(h){
 }
 return col;
 }
-void main(){vec2 fc=gl_FragCoord.xy,p0=(fc-.5*RS)/min(RS.x,RS.y),sp=(fc-V.xy)/V.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));vec2 sq=max(TX.xy-fc,fc-TX.zw);float tq=smoothstep(0.,.3*RS.y,length(max(sq,vec2(0.))));vec3 sk=sky(p0,bgT,M,RP,fc,.09*tq,.2*tq);vec3 col=compWord(sk,fc/RS,fc,WT);
+void main(){vec2 fc=gl_FragCoord.xy,p0=(fc-.5*RS)/min(RS.x,RS.y),sp=(fc-V.xy)/V.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));vec2 sq=max(TX.xy-fc,fc-TX.zw);float tq=smoothstep(0.,.3*RS.y,length(max(sq,vec2(0.))));vec3 sk=sky(p0,bgT,M,RP,fc,.09*tq,.2*tq);vec3 col=compWord(sk,fc,WT);
 vec3 UH=vec3(1.,1.,1.)*BS,BH=vec3(1.,.725,1.)*BS,LH=vec3(1.,.275,1.)*BS;
 bool closed=OP<.005;
 vec3 c=closed?vec3(0):BC,hs=closed?UH:BH;float cy=closed?0.:-.275*BS;
@@ -255,7 +359,18 @@ vec3 Lv=normalize(vec3(-.52,.82,.58));
 float pxW=1.6*D/max(V.z,1.);
 bool nearBox=boxTest(ro,rd,Q,c,hs+vec3(pxW));
 bool nearLid=!closed&&OP<.985&&boxTest(ro,rd,QL,LC,LH+vec3(pxW));
-bool needAA=nearLid;
+bool needAA=false;
+if(nearLid){
+  if(!boxTest(ro,rd,QL,LC,max(LH-vec3(pxW),vec3(0.)))){needAA=true;}
+  else{
+    float la0=0.,lb0=0.;vec3 lna0=vec3(0),lnb0=vec3(0);
+    if(box(ro,rd,QL,LC,LH,la0,lb0,lna0,lnb0)){
+      vec3 PL0=ro+rd*la0;
+      float lwL=2.0/V.z/max(-dot(rd,lna0),.16);
+      if(edge(PL0,LC,QL,LH)<lwL*3.2)needAA=true;
+    }
+  }
+}
 if(nearBox&&!needAA){
   if(!boxTest(ro,rd,Q,c,max(hs-vec3(pxW),vec3(0.)))){needAA=true;}
   else{
@@ -305,6 +420,18 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         return u
     }
+    const EMPTY_PX = new Uint8Array(4)
+    function texPlaceholder(gl, unit) {
+        const t = gl.createTexture()
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.bindTexture(gl.TEXTURE_2D, t)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, EMPTY_PX)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        return t
+    }
     function tex(gl, unit, src, mip) {
         const t = gl.createTexture()
         gl.activeTexture(gl.TEXTURE0 + unit)
@@ -319,6 +446,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (mip) gl.generateMipmap(gl.TEXTURE_2D)
         return t
     }
+
     /* ---------- hero ---------- */
     const CL = [
         [homeHero.claim, homeHero.sub],
@@ -353,20 +481,24 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         claim = $("claim"),
         sub = $("sub"),
         ticks = $("ticks") ? [...$("ticks").children] : [],
-        hits = $("hits")
+        hits = $("hits"),
+        hintEl = $("hint"),
+        sayEl = hasHome ? document.querySelector(".h-say") : null
     let pinTop = 0,
         restTop = 0,
-        pinStep = 0
+        pinStep = 0,
+        viewH = innerHeight,
+        lastScrollY = scrollY
     const stickMetrics = { left: 0, width: 0, height: 0 },
-        bgMetrics = { left: 0, topDoc: 0, width: 0, height: 0 },
-        endMetrics = { left: 0, topDoc: 0, width: 0, height: 0 }
+        bgMetrics = { left: 0, topDoc: 0, width: 0, height: 0 }
     function measureLayout() {
         const y = scrollY
+        lastScrollY = y
+        viewH = innerHeight
         if (hasHome) {
             const pinRect = $("pin").getBoundingClientRect(),
                 restRect = $("rest").getBoundingClientRect(),
-                stRect = stick.getBoundingClientRect(),
-                endRect = $("end").getBoundingClientRect()
+                stRect = stick.getBoundingClientRect()
             pinTop = pinRect.top + y
             restTop = restRect.top + y
             stickMetrics.left = stRect.left
@@ -374,16 +506,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             stickMetrics.height = stRect.height
             const travel = restTop - pinTop - stickMetrics.height
             pinStep = travel > 0 ? travel / 3 : stickMetrics.height
-            endMetrics.left = endRect.left
-            endMetrics.topDoc = endRect.top + y
-            endMetrics.width = endRect.width
-            endMetrics.height = endRect.height
         }
         if (root.classList.contains("page")) {
             bgMetrics.left = 0
             bgMetrics.topDoc = 0
             bgMetrics.width = innerWidth
-            bgMetrics.height = innerHeight
+            bgMetrics.height = viewH
         } else {
             const bgRect = $("bg").getBoundingClientRect()
             bgMetrics.left = bgRect.left
@@ -392,20 +520,30 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             bgMetrics.height = bgRect.height
         }
     }
-    const stickViewTop = (y = scrollY) =>
+    const stickViewTop = (y = lastScrollY) =>
         root.classList.contains("page")
             ? Math.min(restTop - stickMetrics.height - y, Math.max(0, pinTop - y))
             : pinTop - y
-    let act = -1
+    let act = -1,
+        sayCheckRaf = 0
+    // Preserve SSR step-0 <p class="on"> nodes in #claim and #sub so LCP is never wiped or reset
     if (hasHome) {
-        claim.innerHTML = CL.map(
-            (c, i) =>
-                `<p class="${i === 4 ? "na4" : ""}">${c[0]
-                    .split(" ")
-                    .map((w, k) => `<span class="w"><i style="--k:${k}">${w}</i></span>`)
-                    .join(" ")}</p>`,
-        ).join("")
-        sub.innerHTML = CL.map((c, i) => `<p class="${i === 4 ? "na4" : ""}">${c[1]}</p>`).join("")
+        const claimRest = CL.slice(1)
+            .map(
+                (c, i) =>
+                    `<p class="${i + 1 === 4 ? "na4" : ""}">${c[0]
+                        .split(" ")
+                        .map((w, k) => `<span class="w"><i style="--k:${k}">${w}</i></span>`)
+                        .join(" ")}</p>`,
+            )
+            .join("")
+        const subRest = CL.slice(1)
+            .map((c, i) => `<p class="${i + 1 === 4 ? "na4" : ""}">${c[1]}</p>`)
+            .join("")
+        if (claim.children.length === 1) claim.insertAdjacentHTML("beforeend", claimRest)
+        else claim.innerHTML = `<p class="on">${CL[0][0]}</p>` + claimRest
+        if (sub.children.length === 1) sub.insertAdjacentHTML("beforeend", subRest)
+        else sub.innerHTML = `<p class="on">${CL[0][1]}</p>` + subRest
     }
     const HINT = [
         "Scroll to unbox it",
@@ -423,10 +561,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (i === n) b.setAttribute("aria-current", "step")
             else b.removeAttribute("aria-current")
         })
-        if (n < 4) $("hint").textContent = HINT[n]
-        if (G && G.r && G.r.width < 1024) {
-            const sb = document.querySelector(".h-say")?.getBoundingClientRect().bottom
-            if (sb != null && Math.abs(sb - (G.sayB ?? sb)) > 2) size()
+        if (n < 4 && hintEl && hintEl.textContent !== HINT[n]) hintEl.textContent = HINT[n]
+        if (G && G.r && G.r.width < 1024 && !sayCheckRaf) {
+            sayCheckRaf = requestAnimationFrame(() => {
+                sayCheckRaf = 0
+                if (!G || !G.r || G.r.width >= 1024) return
+                const sb = sayEl?.getBoundingClientRect().bottom
+                if (sb != null && Math.abs(sb - (G.sayB ?? sb)) > 2) size()
+            })
         }
     }
     const STOP = [0.05, 0.33, 0.56, 1]
@@ -441,21 +583,38 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         pmT = [0, 0],
         rp = [0, 0, 9],
         T = 0
-    let hitArtRequested = false
-    const hitImgs = []
-    const hitReady = BOX.map(() => false)
+    let hitArtRequested = false,
+        hitsUnboxing = false,
+        glReady = false
+    const hitImgs = [],
+        hitLbls = [],
+        hitReady = BOX.map(() => false)
     if (hasHome) {
+        const hitFrag = document.createDocumentFragment()
         BOX.forEach((f, i) => {
             const b = document.createElement("button")
             b.className = "hit"
+            b.style.transformOrigin = "50% 0"
             b.innerHTML = `<img class="hit-art" alt="" ${artSize(f.k)} decoding="async" aria-hidden="true"><span>${f.n}</span>`
             b.dataset.i = i
+            b.tabIndex = -1
+            b._on = false
+            b._vis = "0"
+            b._aop = "0"
+            b._lop = "0.00"
             b.addEventListener("click", () => go(featurePath(f)))
-            hits.append(b)
+            hitFrag.append(b)
             hitImgs.push([b.querySelector(".hit-art"), art(f.k)])
+            hitLbls.push(b.lastElementChild)
         })
+        hits.append(hitFrag)
     }
     const hb = hits ? [...hits.children] : []
+    function syncHitsUnboxing(active) {
+        if (!hits || active === hitsUnboxing) return
+        hitsUnboxing = active
+        hits.classList.toggle("unboxing", active)
+    }
     const ensureHitArt = () => {
         if (hitArtRequested) return
         hitArtRequested = true
@@ -488,6 +647,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         heroTargetUntil = performance.now() + (motion ? 900 : 120)
         if (!motion) p = tp
         setAct(NA ? 4 : idx)
+        startFrame()
         if (root.classList.contains("page"))
             window.scrollTo({
                 top: pinTop + clamped * (pinStep || stickMetrics.height || stick.offsetHeight),
@@ -509,34 +669,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         '14:08  Role "Artist" picked by @Leo',
         "14:11  Personal data export sent to @Sam",
     ]
-    function initGL() {
-        if (!canvas) return
-        const gl = canvas.getContext("webgl2", {
-            antialias: false,
-            alpha: false,
-            powerPreference: "high-performance",
-        })
-        if (!gl) throw Error("no webgl2")
-        const u = prog(gl, HERO)
-        G = {
-            gl,
-            u,
-            scale: 1,
-            wc: document.createElement("canvas"),
-            ec: document.createElement("canvas"),
-            pBuf: new Float32Array(48),
-            piBuf: new Float32Array(12),
-        }
-        const ec = G.ec
-        ec.width = 1024
-        ec.height = 1024
-        const x = ec.getContext("2d")
-        x.font = "800 200px Bricolage, sans-serif"
-        x.textAlign = "center"
-        x.textBaseline = "middle"
-        x.fillStyle = "#fff"
-        x.fillText("trust me", 512, 512)
-        tex(gl, 2, ec, true)
+    function uploadWallTex(targetG = G) {
+        if (!targetG || G !== targetG || targetG.wallReady) return
+        targetG.wallReady = true
+        const { gl } = targetG
         const cc = document.createElement("canvas")
         cc.width = 1024
         cc.height = 1024
@@ -564,177 +700,289 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         cx.font = "600 24px 'JetBrains Mono', monospace"
         cx.fillText("Open source · Every line readable on GitHub", 76, 870)
         cx.globalAlpha = 1
-        tex(gl, 3, cc, true)
-        gl.uniform1i(u.C, 3)
+        if (targetG.ct) gl.deleteTexture(targetG.ct)
+        targetG.ct = tex(gl, 3, cc, true)
+    }
+    function ensureAtlasTex(targetG = G) {
+        if (!targetG || G !== targetG || targetG.atlasRequested) return
+        targetG.atlasRequested = true
+        const at = new Image()
+        at.decoding = "async"
+        try {
+            at.fetchPriority = "low"
+        } catch {}
+        const up = () => {
+            if (!G || G !== targetG || targetG.atlasUploaded) return
+            targetG.atlasUploaded = true
+            if (targetG.atTex) targetG.gl.deleteTexture(targetG.atTex)
+            targetG.atTex = tex(targetG.gl, 1, at, true)
+            if (motion && visible && homeOn()) drawHero()
+        }
+        at.addEventListener("load", up, { once: true })
+        at.src = "/art/atlas.webp"
+        if (at.complete && at.naturalWidth) up()
+    }
+    let postHeroWarmed = false
+    function schedulePostHeroWork(targetG) {
+        if (postHeroWarmed) return
+        postHeroWarmed = true
+        void (document.fonts?.ready ?? Promise.resolve()).then(() => {
+            idle(() => uploadWallTex(targetG), 2500)
+        })
+        idle(() => {
+            if (!B && window.WebGL2RenderingContext) ensureBG()
+        }, 2000)
+        idle(() => {
+            if (hasHome) ensureBelowFold()
+        }, 2500)
+    }
+    function initGL() {
+        if (!canvas) return
+        const gl = canvas.getContext("webgl2", {
+            antialias: false,
+            alpha: false,
+            powerPreference: "high-performance",
+        })
+        if (!gl) throw Error("no webgl2")
+        const u = prog(gl, HERO)
+        G = {
+            gl,
+            u,
+            scale: 1,
+            maxScale: 1,
+            prevScale: 1,
+            warmup: 30,
+            justUpscaled: 0,
+            w: 0,
+            h: 0,
+            cssW: 0,
+            cssH: 0,
+            wordKey: "",
+            layoutKey: "",
+            wbCss: null,
+            wrCss: null,
+            txCss: null,
+            hitBase: new Float32Array(BOX.length),
+            wc: document.createElement("canvas"),
+            ec: document.createElement("canvas"),
+            pBuf: new Float32Array(48),
+            piBuf: new Float32Array(12),
+            wallReady: false,
+            atlasRequested: false,
+            atlasUploaded: false,
+            atTex: null,
+            ct: null,
+            wt: null,
+        }
+        const ec = G.ec
+        ec.width = 1024
+        ec.height = 1024
+        const x = ec.getContext("2d")
+        x.font = "800 200px Bricolage, sans-serif"
+        x.textAlign = "center"
+        x.textBaseline = "middle"
+        x.fillStyle = "#fff"
+        x.fillText("trust me", 512, 512)
+        tex(gl, 2, ec, true)
+        G.atTex = texPlaceholder(gl, 1)
+        G.ct = texPlaceholder(gl, 3)
         gl.uniform1i(u.W, 0)
         gl.uniform1i(u.A, 1)
         gl.uniform1i(u.E, 2)
-        const at = new Image()
-        at.decoding = "async"
-        let atlasUploaded = false
-        const up = () => {
-            if (atlasUploaded) return
-            atlasUploaded = true
-            tex(gl, 1, at, true)
-        }
-        at.addEventListener("load", up)
-        at.src = "/art/atlas.webp"
-        if (at.complete && at.naturalWidth) up()
+        gl.uniform1i(u.C, 3)
         size()
     }
-    function size() {
-        if (!G) return
-        const r = stick.getBoundingClientRect()
-        if (!r.width) return
+    function rescaleGL() {
+        if (!G || !G.cssW || !G.wbCss || !G.wrCss || !G.txCss) return
+        const { gl, u } = G
         const dpr = Math.min(devicePixelRatio || 1, 1.5) * G.scale,
-            w = Math.round(r.width * dpr),
-            h = Math.round(r.height * dpr),
-            { gl, u } = G
+            w = Math.round(G.cssW * dpr),
+            h = Math.round(G.cssH * dpr)
+        if (w === G.w && h === G.h) return
+        G.dpr = dpr
+        G.w = w
+        G.h = h
         canvas.width = w
         canvas.height = h
         gl.viewport(0, 0, w, h)
         gl.uniform2f(u.RS, w, h)
+        gl.uniform4f(u.WB, G.wbCss[0] * dpr, h - G.wbCss[1] * dpr, G.wbCss[2] * dpr, h - G.wbCss[3] * dpr)
+        gl.uniform4f(u.WR, G.wrCss[0] * dpr, h - G.wrCss[1] * dpr, G.wrCss[2] * dpr, G.wrCss[3] * dpr)
+        gl.uniform3f(u.V, G.cx * dpr, h - G.cy * dpr, G.s * dpr)
+        gl.uniform4f(u.TX, G.txCss[0] * dpr, h - G.txCss[1] * dpr, G.txCss[2] * dpr, h - G.txCss[3] * dpr)
+    }
+    function size(force = false) {
+        if (!G) return
+        const r = stick.getBoundingClientRect()
+        if (!r.width || !r.height) return
+        const dpr = Math.min(devicePixelRatio || 1, 1.5) * G.scale,
+            w = Math.round(r.width * dpr),
+            h = Math.round(r.height * dpr),
+            { gl, u } = G
         const hw = $("hword"),
             hr = hw.getBoundingClientRect(),
             cs = getComputedStyle(hw),
-            wc = G.wc
-        wc.width = w
-        wc.height = h
-        const x = wc.getContext("2d")
-        x.scale(dpr, dpr)
-        x.font = `760 ${cs.fontSize} Bricolage, sans-serif`
-        x.textBaseline = "alphabetic"
-        try {
-            x.letterSpacing = cs.letterSpacing
-        } catch {}
-        const a = NA ? "Priv" : "Neon",
-            bw = NA ? "ate" : "Flux",
-            tw = x.measureText(a + bw).width,
-            fs = parseFloat(cs.fontSize),
-            ta = cs.textAlign
-        let lx = hr.left - r.left
-        if (ta === "center") lx = (hr.width - tw) / 2 + (hr.left - r.left)
-        const by = hr.top - r.top + hr.height * 0.5 + fs * 0.34
-        // Encode material masks in W: white = sculpted Neon chrome, #00ff80 = live semi-liquid Flux
-        x.fillStyle = "#ffffff"
-        x.fillText(a, lx, by)
-        const wa = x.measureText(a).width
-        x.fillStyle = "#00ff80"
-        x.fillText(bw, lx + wa, by)
-        if (G.wt) gl.deleteTexture(G.wt)
-        G.wt = tex(gl, 0, wc, true)
-        gl.uniform4f(u.WB, lx * dpr, h - (by + fs * 0.14) * dpr, (lx + tw) * dpr, h - (by - fs * 0.78) * dpr)
-        const an = $("anchor").getBoundingClientRect(),
-            say = document.querySelector(".h-say").getBoundingClientRect()
-        let Lx = an.left,
-            Rx = an.right,
-            Ty = Math.max(an.top, r.top + 62),
-            By = an.bottom
-        if (say.right > Lx + 4 && say.bottom > Ty) Ty = say.bottom + 8
-        if (r.width < 1024 && hr.right > Lx + 4 && hr.left < Rx && hr.top < By) By = hr.top - 8
-        const RW = Math.max(60, Rx - Lx),
-            RH = Math.max(60, By - Ty)
-        let mx = 0,
-            my = 0
-        for (let a = 0; a < 6.3; a += 0.2)
-            for (const b0 of [0.18, 0.46, 0.74]) {
-                const q = mul(ry(a), rx(b0))
-                for (const X of [-1, 1])
-                    for (const Y of [-1, 1])
-                        for (const Z of [-1, 1]) {
-                            const c = tv(q, [X, Y, Z]),
-                                k = 5 / (5 - c[2])
-                            mx = Math.max(mx, Math.abs(c[0]) * k)
-                            my = Math.max(my, Math.abs(c[1]) * k)
-                        }
-            }
-        G.s = Math.min(RW / 2 / mx, RH / 2 / my)
-        G.cx = Lx - r.left + RW / 2
-        G.cy = Ty - r.top + RH / 2
+            an = $("anchor").getBoundingClientRect(),
+            say = sayEl.getBoundingClientRect()
+        const wordKey = `${w}|${h}|${dpr.toFixed(4)}|${NA ? 1 : 0}|${cs.fontSize}|${cs.letterSpacing}|${cs.textAlign}|${Math.round(hr.left - r.left)}|${Math.round(hr.top - r.top)}|${Math.round(hr.width)}|${Math.round(hr.height)}`
+        const layoutKey = `${Math.round(r.width)}|${Math.round(r.height)}|${Math.round(an.left - r.left)}|${Math.round(an.right - r.left)}|${Math.round(an.top - r.top)}|${Math.round(an.bottom - r.top)}|${Math.round(say.left - r.left)}|${Math.round(say.top - r.top)}|${Math.round(say.right - r.left)}|${Math.round(say.bottom - r.top)}|${Math.round(hr.top - r.top)}|${Math.round(hr.left - r.left)}|${Math.round(hr.right - r.left)}`
+        const sizeChanged = w !== G.w || h !== G.h
+        if (!force && !sizeChanged && wordKey === G.wordKey && layoutKey === G.layoutKey) return
+
+        if (sizeChanged) {
+            G.w = w
+            G.h = h
+            canvas.width = w
+            canvas.height = h
+            gl.viewport(0, 0, w, h)
+            gl.uniform2f(u.RS, w, h)
+        }
+        G.cssW = r.width
+        G.cssH = r.height
         G.dpr = dpr
         G.r = r
-        gl.uniform3f(u.V, G.cx * dpr, h - G.cy * dpr, G.s * dpr)
-        gl.uniform4f(
-            u.TX,
-            (say.left - r.left) * dpr,
-            h - (say.bottom - r.top) * dpr,
-            (say.right - r.left) * dpr,
-            h - (say.top - r.top) * dpr,
-        )
-        const kb = $("knock").style,
-            ks = G.s * 1.5
-        kb.left = G.cx - ks + "px"
-        kb.top = G.cy - ks + "px"
-        kb.width = kb.height = ks * 2 + "px"
-        const sp = { left: Lx, top: Ty, width: RW, height: RH },
-            compact = r.width < 1024 && sp.height < 420,
-            gridH = sp.height * (compact ? 0.72 : 0.6),
-            cols = compact
-                ? 4
-                : [3, 4, 6].reduce((b, c) => {
-                      const f = (q) =>
-                          sp.width / q < 84 ? 0 : Math.min((sp.width / q) * 0.62, (gridH / Math.ceil(12 / q)) * 0.56)
-                      return f(c) > f(b) ? c : b
-                  }, 3),
-            rows = Math.ceil(12 / cols),
-            cw = sp.width / cols,
-            chh = gridH / rows,
-            tight = compact && cw < 76,
-            lblH = compact ? (tight ? 20 : 22) : 40,
-            stagger = compact ? 0 : 0.045,
-            maxIconPx = compact
-                ? Math.max(14, Math.min(cw * 0.46, chh - lblH - 10))
-                : Math.min(cw * 0.6, chh * (r.width < 1024 ? 0.5 : 0.54)),
-            rowPadTop = compact ? Math.max(1, (chh - (maxIconPx + lblH + 2)) * 0.5) : 0
-        const hitsEl = $("hits")
-        hitsEl.classList.toggle("compact", compact)
-        hitsEl.classList.toggle("tight", tight)
-        G.cols = cols
-        G.compact = compact
-        G.by = By - r.top
-        G.sayB = say.bottom
-        G.grid = BOX.map((f, i) => {
-            const col = i % cols,
-                row = Math.floor(i / cols),
-                px = sp.left - r.left + cw * (col + 0.5),
-                py = compact
-                    ? sp.top - r.top + row * chh + rowPadTop + maxIconPx * 0.5
-                    : sp.top - r.top + sp.height * 0.015 + chh * (row + 0.42 + (col % 2 ? stagger : -stagger * 0.5))
-            return [(px - G.cx) / G.s, -(py - G.cy) / G.s, px, py]
-        })
-        G.gridBottomPx = compact
-            ? sp.top - r.top + gridH + 2
-            : Math.max(...G.grid.map((g) => g[3])) + maxIconPx * 0.5 + lblH + 4
-        G.cell = maxIconPx / G.s / 2
-        G.cw = cw
+
+        if (force || wordKey !== G.wordKey) {
+            G.wordKey = wordKey
+            const wc = G.wc,
+                x = wc.getContext("2d")
+            x.setTransform(1, 0, 0, 1, 0, 0)
+            x.font = `760 ${cs.fontSize} Bricolage, sans-serif`
+            x.textBaseline = "alphabetic"
+            try {
+                x.letterSpacing = cs.letterSpacing
+            } catch {}
+            const a = NA ? "Priv" : "Neon",
+                bw = NA ? "ate" : "Flux",
+                mFull = x.measureText(a + bw),
+                tw = mFull.width,
+                wa = x.measureText(a).width,
+                fs = parseFloat(cs.fontSize),
+                ta = cs.textAlign
+            let lx = hr.left - r.left
+            if (ta === "center") lx = (hr.width - tw) / 2 + (hr.left - r.left)
+            const by = hr.top - r.top + hr.height * 0.5 + fs * 0.34
+            const asc = Math.max(fs * 0.92, (mFull.actualBoundingBoxAscent || 0) + 4),
+                desc = Math.max(fs * 0.28, (mFull.actualBoundingBoxDescent || 0) + 4),
+                padPx = Math.ceil(Math.max(48, 36 * dpr)),
+                xMin = Math.floor(lx * dpr) - padPx,
+                yMin = Math.floor((by - asc) * dpr) - padPx,
+                rawW = Math.ceil((lx + tw) * dpr) + padPx - xMin,
+                rawH = Math.ceil((by + desc) * dpr) + padPx - yMin,
+                wtW = Math.max(16, Math.ceil(rawW / 16) * 16),
+                wtH = Math.max(16, Math.ceil(rawH / 16) * 16),
+                yMax = yMin + wtH
+            wc.width = wtW
+            wc.height = wtH
+            x.setTransform(dpr, 0, 0, dpr, -xMin, -yMin)
+            x.font = `760 ${cs.fontSize} Bricolage, sans-serif`
+            x.textBaseline = "alphabetic"
+            try {
+                x.letterSpacing = cs.letterSpacing
+            } catch {}
+            // Encode material masks in W: white = sculpted Neon chrome, #00ff80 = live semi-liquid Flux
+            x.fillStyle = "#ffffff"
+            x.fillText(a, lx, by)
+            x.fillStyle = "#00ff80"
+            x.fillText(bw, lx + wa, by)
+            if (G.wt) gl.deleteTexture(G.wt)
+            G.wt = tex(gl, 0, wc, true)
+            G.wbCss = [lx, by + fs * 0.14, lx + tw, by - fs * 0.78]
+            G.wrCss = [xMin / dpr, yMax / dpr, wtW / dpr, wtH / dpr]
+            gl.uniform4f(u.WB, lx * dpr, h - (by + fs * 0.14) * dpr, (lx + tw) * dpr, h - (by - fs * 0.78) * dpr)
+            gl.uniform4f(u.WR, xMin, h - yMax, wtW, wtH)
+        }
+
+        if (force || sizeChanged || layoutKey !== G.layoutKey) {
+            G.layoutKey = layoutKey
+            let Lx = an.left,
+                Rx = an.right,
+                Ty = Math.max(an.top, r.top + 62),
+                By = an.bottom
+            if (say.right > Lx + 4 && say.bottom > Ty) Ty = say.bottom + 8
+            if (r.width < 1024 && hr.right > Lx + 4 && hr.left < Rx && hr.top < By) By = hr.top - 8
+            const RW = Math.max(60, Rx - Lx),
+                RH = Math.max(60, By - Ty)
+            G.s = Math.min(RW / 2 / BOX_MX, RH / 2 / BOX_MY)
+            G.cx = Lx - r.left + RW / 2
+            G.cy = Ty - r.top + RH / 2
+            G.txCss = [say.left - r.left, say.bottom - r.top, say.right - r.left, say.top - r.top]
+            gl.uniform3f(u.V, G.cx * dpr, h - G.cy * dpr, G.s * dpr)
+            gl.uniform4f(u.TX, G.txCss[0] * dpr, h - G.txCss[1] * dpr, G.txCss[2] * dpr, h - G.txCss[3] * dpr)
+            const kb = $("knock").style,
+                ks = G.s * 1.5
+            kb.left = G.cx - ks + "px"
+            kb.top = G.cy - ks + "px"
+            kb.width = kb.height = ks * 2 + "px"
+            const sp = { left: Lx, top: Ty, width: RW, height: RH },
+                compact = r.width < 1024 && sp.height < 420,
+                gridH = sp.height * (compact ? 0.72 : 0.6),
+                cols = compact
+                    ? 4
+                    : [3, 4, 6].reduce((b, c) => {
+                          const f = (q) =>
+                              sp.width / q < 84
+                                  ? 0
+                                  : Math.min((sp.width / q) * 0.62, (gridH / Math.ceil(12 / q)) * 0.56)
+                          return f(c) > f(b) ? c : b
+                      }, 3),
+                rows = Math.ceil(12 / cols),
+                cw = sp.width / cols,
+                chh = gridH / rows,
+                tight = compact && cw < 76,
+                lblH = compact ? (tight ? 20 : 22) : 40,
+                stagger = compact ? 0 : 0.045,
+                maxIconPx = compact
+                    ? Math.max(14, Math.min(cw * 0.46, chh - lblH - 10))
+                    : Math.min(cw * 0.6, chh * (r.width < 1024 ? 0.5 : 0.54)),
+                rowPadTop = compact ? Math.max(1, (chh - (maxIconPx + lblH + 2)) * 0.5) : 0
+            hits.classList.toggle("compact", compact)
+            hits.classList.toggle("tight", tight)
+            G.cols = cols
+            G.compact = compact
+            G.by = By - r.top
+            G.sayB = say.bottom
+            G.grid = BOX.map((f, i) => {
+                const col = i % cols,
+                    row = Math.floor(i / cols),
+                    px = sp.left - r.left + cw * (col + 0.5),
+                    py = compact
+                        ? sp.top - r.top + row * chh + rowPadTop + maxIconPx * 0.5
+                        : sp.top - r.top + sp.height * 0.015 + chh * (row + 0.42 + (col % 2 ? stagger : -stagger * 0.5))
+                return [(px - G.cx) / G.s, -(py - G.cy) / G.s, px, py]
+            })
+            G.gridBottomPx = compact
+                ? sp.top - r.top + gridH + 2
+                : Math.max(...G.grid.map((g) => g[3])) + maxIconPx * 0.5 + lblH + 4
+            G.cell = maxIconPx / G.s / 2
+            G.cw = cw
+            const maxW = Math.max(48, Math.floor((cw || 116) - 2))
+            for (let i = 0; i < hb.length; i++) {
+                const b = hb[i],
+                    HFinal = G.cell * (compact ? 1 : 0.94 + (i % 3) * 0.04) * G.s,
+                    artSizeFinal = HFinal * 2,
+                    wFinal = Math.min(maxW, Math.max(compact ? maxW : 112, Math.ceil(artSizeFinal))),
+                    hsFinal = artSizeFinal.toFixed(2) + "px"
+                G.hitBase[i] = HFinal
+                if (b._w !== wFinal) {
+                    b.style.width = wFinal + "px"
+                    b.style.marginLeft = -wFinal / 2 + "px"
+                    b._w = wFinal
+                }
+                if (b._hs !== hsFinal) {
+                    b.style.setProperty("--hs", hsFinal)
+                    b._hs = hsFinal
+                }
+                b._tx = null
+                b._ty = null
+                b._sc = null
+            }
+        }
     }
-    const mul = (a, b) => {
-            const r = Array.from({ length: 9 })
-            for (let c = 0; c < 3; c++)
-                for (let i = 0; i < 3; i++)
-                    r[c * 3 + i] = a[i] * b[c * 3] + a[3 + i] * b[c * 3 + 1] + a[6 + i] * b[c * 3 + 2]
-            return r
-        },
-        rx = (t) => {
-            const c = Math.cos(t),
-                s = Math.sin(t)
-            return [1, 0, 0, 0, c, s, 0, -s, c]
-        },
-        ry = (t) => {
-            const c = Math.cos(t),
-                s = Math.sin(t)
-            return [c, 0, -s, 0, 1, 0, s, 0, c]
-        },
-        rz = (t) => {
-            const c = Math.cos(t),
-                s = Math.sin(t)
-            return [c, s, 0, -s, c, 0, 0, 0, 1]
-        },
-        tv = (m, v) => [
-            m[0] * v[0] + m[3] * v[1] + m[6] * v[2],
-            m[1] * v[0] + m[4] * v[1] + m[7] * v[2],
-            m[2] * v[0] + m[5] * v[1] + m[8] * v[2],
-        ]
+
+    const heroItems = BOX.map((_, i) => ({ x: 0, y: 0, z: 0, sc: 0, i, useDom: false }))
+    const heroSorted = heroItems.slice()
+
     function drawHero() {
         if (!G) return
         const { gl, u } = G
@@ -754,6 +1002,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const smoke = NA ? 0 : 1 - ss(0.42, 0.5, p),
             chk = NA ? 0 : ss(0.44, 0.54, p) * (1 - ss(0.68, 0.76, p))
         const settle = NA ? 1 : ss(0.14, 0.3, p)
+        if (!G.wallReady && p > 0.25) uploadWallTex(G)
         G.spin = (G.spin ?? 0) + (motion ? (T - (G.lastT ?? T)) * 0.16 * (1 - open * 0.55) * (1 - chk) : 0)
         G.lastT = T
         const baseYaw = -0.42 + G.spin
@@ -762,14 +1011,16 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const sh = knock * knock * Math.sin(knock * 38) * 0.16,
             yaw = baseYaw + ((G.chkSnap ?? baseYaw) - baseYaw) * chk * 0.92 + pm[0] * 0.5 + sh,
             pit = 0.46 - settle * 0.26 - pm[1] * 0.28 + open * 0.22 + sh * 0.5
-        const Q = mul(ry(yaw), rx(pit))
+        mulTo(mQ, setRy(mTmp1, yaw), setRx(mTmp2, pit))
         const off = (G.r ? G.r.height / G.s : 6) * 0.72 + 2.4,
-            lift = [0, open * open * off, open * -0.3],
-            QL = mul(Q, mul(rz(open * -0.5), rx(open * 0.7)))
-        const bc = tv(Q, [0, -0.275, 0]),
-            lc0 = tv(Q, [0, 0.725 * (1 - open * 0.3), 0])
-        gl.uniformMatrix3fv(u.Q, false, Q)
-        gl.uniformMatrix3fv(u.QL, false, QL)
+            liftY = open * open * off,
+            liftZ = open * -0.3
+        mulTo(mTmp3, setRz(mTmp1, open * -0.5), setRx(mTmp2, open * 0.7))
+        mulTo(mQL, mQ, mTmp3)
+        tvTo(vBc, mQ, 0, -0.275, 0)
+        tvTo(vLc0, mQ, 0, 0.725 * (1 - open * 0.3), 0)
+        gl.uniformMatrix3fv(u.Q, false, mQ)
+        gl.uniformMatrix3fv(u.QL, false, mQL)
         if (p > 0.15) ensureHitArt()
         let openBoxS = 0.44,
             boxS = 1 - open * (1 - openBoxS),
@@ -786,46 +1037,41 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 bandH = Math.max(24, floorLimitPx - bandTopPx),
                 boxBudgetPx = Math.max(20, bandH - 8)
             // Measure open crystal height at default open scale (0.44) and shrink proportionally if the band below Step 4 icons is tighter
-            const cornerYAt = (s, drop) => {
-                let topY = Infinity,
-                    botY = -Infinity
-                const bY = bc[1] * s - drop,
-                    bZ = bc[2] * s - 0.32
-                for (const sx of [-1, 1])
-                    for (const sy of [-1, 1])
-                        for (const sz of [-1, 1]) {
-                            const c = tv(Q, [sx * s, sy * 0.725 * s, sz * s])
-                            const k = 5 / Math.max(1.2, 5 - (bZ + c[2]))
-                            const syPx = G.cy - G.s * k * (bY + c[1])
-                            if (syPx < topY) topY = syPx
-                            if (syPx > botY) botY = syPx
-                        }
-                return botY - topY
-            }
-            const span44 = cornerYAt(0.44, 0)
+            let topY = Infinity,
+                botY = -Infinity
+            const bY44 = vBc[1] * 0.44,
+                bZ44 = vBc[2] * 0.44 - 0.32
+            for (let sx = -1; sx <= 1; sx += 2)
+                for (let sy = -1; sy <= 1; sy += 2)
+                    for (let sz = -1; sz <= 1; sz += 2) {
+                        tvTo(vTmp, mQ, sx * 0.44, sy * 0.725 * 0.44, sz * 0.44)
+                        const k = 5 / Math.max(1.2, 5 - (bZ44 + vTmp[2]))
+                        const syPx = G.cy - G.s * k * (bY44 + vTmp[1])
+                        if (syPx < topY) topY = syPx
+                        if (syPx > botY) botY = syPx
+                    }
+            const span44 = botY - topY
             if (span44 > boxBudgetPx) openBoxS = 0.44 * Math.max(0.14, boxBudgetPx / span44)
             boxS = 1 - open * (1 - openBoxS)
             const bhX = openBoxS,
                 bhY = 0.725 * openBoxS,
                 bhZ = openBoxS,
-                baseY = bc[1] * openBoxS,
-                baseZ = bc[2] * openBoxS - 0.32
+                baseY = vBc[1] * openBoxS,
+                baseZ = vBc[2] * openBoxS - 0.32
             let maxDropFloor = Infinity,
                 minDropGrid = -Infinity
-            for (const sx of [-1, 1]) {
-                for (const sy of [-1, 1]) {
-                    for (const sz of [-1, 1]) {
-                        const corner = tv(Q, [sx * bhX, sy * bhY, sz * bhZ])
-                        const wy = baseY + corner[1]
-                        const wz = baseZ + corner[2]
-                        const k = 5 / Math.max(1.2, 5 - wz)
-                        const allowFloor = wy + (floorLimitPx - G.cy) / (G.s * k)
-                        const needGrid = wy + (bandTopPx - G.cy) / (G.s * k)
+            for (let sx = -1; sx <= 1; sx += 2)
+                for (let sy = -1; sy <= 1; sy += 2)
+                    for (let sz = -1; sz <= 1; sz += 2) {
+                        tvTo(vTmp, mQ, sx * bhX, sy * bhY, sz * bhZ)
+                        const wy = baseY + vTmp[1],
+                            wz = baseZ + vTmp[2],
+                            k = 5 / Math.max(1.2, 5 - wz),
+                            allowFloor = wy + (floorLimitPx - G.cy) / (G.s * k),
+                            needGrid = wy + (bandTopPx - G.cy) / (G.s * k)
                         if (allowFloor < maxDropFloor) maxDropFloor = allowFloor
                         if (needGrid > minDropGrid) minDropGrid = needGrid
                     }
-                }
-            }
             const targetDrop =
                 minDropGrid <= maxDropFloor
                     ? openBoxS < 0.43
@@ -836,11 +1082,11 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         const shdScale = open > 0.001 ? 1 - open * (1 - Math.min(1, openBoxS / 0.44)) : 1
         gl.uniform1f(u.BS, boxS)
-        gl.uniform3f(u.BC, bc[0] * boxS, bc[1] * boxS - dropY, bc[2] * boxS + pushZ)
-        gl.uniform3f(u.LC, lc0[0] + lift[0], lc0[1] + lift[1], lc0[2] + lift[2])
+        gl.uniform3f(u.BC, vBc[0] * boxS, vBc[1] * boxS - dropY, vBc[2] * boxS + pushZ)
+        gl.uniform3f(u.LC, vLc0[0], vLc0[1] + liftY, vLc0[2] + liftZ)
         gl.uniform1f(u.T, T)
         gl.uniform1f(u.WT, motion ? T : 7)
-        gl.uniform1f(u.bgT, desktop() && motion ? T : 7)
+        gl.uniform1f(u.bgT, isDesktop && motion ? T : 7)
         gl.uniform1f(u.seal, seal)
         gl.uniform1f(u.scan, scan)
         gl.uniform1f(u.OP, open)
@@ -852,28 +1098,38 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         gl.uniform1f(u.FL, NA ? 0 : ss(0.68, 0.84, p) * (1 - ss(0.84, 0.98, p)))
         gl.uniform2f(u.M, G.mx ?? 9, G.my ?? 9)
         gl.uniform3f(u.RP, rp[0], rp[1], rp[2])
-        const list = BOX.map((f, i) => {
+        const count = heroItems.length
+        for (let i = 0; i < count; i++) {
             const fl = motion ? Math.sin(T * 0.9 + i * 1.3) * 0.022 : 0,
                 row = Math.floor(i / 4),
                 ang = ((i % 4) * Math.PI) / 2 + (row * Math.PI) / 3 + 0.4,
-                rad = 0.56 + chk * 0.3,
-                l = tv(Q, [Math.cos(ang) * rad, 0.34 - row * 0.44 + fl, Math.sin(ang) * rad])
-            const st = ss(0.02 * i, 0.5 + 0.02 * i, (open - 0.0) * 1.0),
+                rad = 0.56 + chk * 0.3
+            tvTo(vTmp, mQ, Math.cos(ang) * rad, 0.34 - row * 0.44 + fl, Math.sin(ang) * rad)
+            const st = ss(0.02 * i, 0.5 + 0.02 * i, open),
                 g = G.grid[i],
-                bob = motion ? Math.sin(T * 1.1 + i) * (G.compact ? 0.008 : 0.02) : 0
-            const gz = 1.55 + (i % 3) * 0.18,
+                bob = motion ? Math.sin(T * 1.1 + i) * (G.compact ? 0.008 : 0.02) : 0,
+                gz = 1.55 + (i % 3) * 0.18,
                 gp = 5 / (5 - gz),
-                x = l[0] + (g[0] / gp - l[0]) * st,
-                yy = l[1] + ((g[1] + bob) / gp - l[1]) * st,
-                z = l[2] + (gz - l[2]) * st,
                 sc0 = 0.17 * (1 - chk * 0.18),
-                sc = sc0 + ((G.cell * (G.compact ? 1 : 0.94 + (i % 3) * 0.04)) / gp - sc0) * st,
-                useDom = st >= 0.88 && open >= 0.65 && hitReady[i]
-            return { x, y: yy, z, sc, i, st, g, useDom }
-        })
-        const sorted = list.slice().sort((a, b) => a.z - b.z)
-        for (let k = 0; k < sorted.length; k++) {
-            const s = sorted[k]
+                item = heroItems[i]
+            item.x = vTmp[0] + (g[0] / gp - vTmp[0]) * st
+            item.y = vTmp[1] + ((g[1] + bob) / gp - vTmp[1]) * st
+            item.z = vTmp[2] + (gz - vTmp[2]) * st
+            item.sc = sc0 + ((G.cell * (G.compact ? 1 : 0.94 + (i % 3) * 0.04)) / gp - sc0) * st
+            item.useDom = st >= 0.88 && open >= 0.65 && hitReady[i]
+            heroSorted[i] = item
+        }
+        for (let i = 1; i < count; i++) {
+            const cur = heroSorted[i]
+            let j = i - 1
+            while (j >= 0 && heroSorted[j].z > cur.z) {
+                heroSorted[j + 1] = heroSorted[j]
+                j--
+            }
+            heroSorted[j + 1] = cur
+        }
+        for (let k = 0; k < count; k++) {
+            const s = heroSorted[k]
             G.pBuf[k * 4] = s.x
             G.pBuf[k * 4 + 1] = s.y
             G.pBuf[k * 4 + 2] = s.z
@@ -882,51 +1138,65 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         gl.uniform4fv(u.P, G.pBuf)
         gl.uniform1fv(u.PI, G.piBuf)
+        syncHitsUnboxing(visible && open > 0.001)
         const lblOp = ss(0.76, 0.96, open).toFixed(2),
-            btnVis = open > 0.55 ? "1" : "0"
-        list.forEach((s) => {
-            const b = hb[s.i],
-                on = open > 0.82,
+            btnVis = open > 0.55 ? "1" : "0",
+            on = open > 0.82
+        for (let i = 0; i < count; i++) {
+            const s = heroItems[i],
+                b = hb[i],
                 artOp = s.useDom ? "1" : "0"
-            if (open > 0.001 || b._on !== on || b._vis !== btnVis || b._aop !== artOp) {
+            if (b._on !== on) {
                 b.classList.toggle("on", on)
-                if (b._vis !== btnVis) b.style.opacity = b._vis = btnVis
-                const img = hitImgs[s.i][0],
-                    lbl = b.lastElementChild
-                if (b._aop !== artOp) img.style.opacity = b._aop = artOp
-                if (b._lop !== lblOp) lbl.style.opacity = b._lop = lblOp
+                b.tabIndex = on ? 0 : -1
+                b._on = on
+            }
+            if (b._vis !== btnVis) {
+                b.style.opacity = btnVis
+                b._vis = btnVis
+            }
+            if (b._aop !== artOp) {
+                hitImgs[i][0].style.opacity = artOp
+                b._aop = artOp
+            }
+            if (b._lop !== lblOp) {
+                hitLbls[i].style.opacity = lblOp
+                b._lop = lblOp
+            }
+            if (open > 0.55) {
                 const ps = 5 / (5 - s.z),
                     px = G.cx + s.x * G.s * ps,
                     py = G.cy - s.y * G.s * ps,
                     H = s.sc * G.s * ps,
-                    artSize = H * 2,
-                    hs = artSize.toFixed(2) + "px",
-                    maxW = Math.max(48, Math.floor((G.cw || 116) - 2)),
-                    w = Math.min(maxW, Math.max(G.compact ? maxW : 112, Math.ceil(artSize)))
-                if (b._w !== w) {
-                    b.style.width = w + "px"
-                    b.style.marginLeft = -w / 2 + "px"
-                    b._w = w
-                }
-                if (b._hs !== hs) {
-                    b.style.setProperty("--hs", hs)
-                    b._hs = hs
-                }
-                const tx = px.toFixed(2),
-                    ty = (py - H).toFixed(2)
-                if (b._tx !== tx || b._ty !== ty) {
-                    b.style.transform = `translate3d(${tx}px,${ty}px,0)`
+                    baseH = G.hitBase[i] || H || 1,
+                    scRatio = H / baseH,
+                    tx = px.toFixed(2),
+                    ty = (py - H).toFixed(2),
+                    scStr = Math.abs(scRatio - 1) < 0.002 ? "" : scRatio.toFixed(4)
+                if (b._tx !== tx || b._ty !== ty || b._sc !== scStr) {
+                    b.style.transform = scStr
+                        ? `translate3d(${tx}px,${ty}px,0) scale(${scStr})`
+                        : `translate3d(${tx}px,${ty}px,0)`
                     b._tx = tx
                     b._ty = ty
+                    b._sc = scStr
                 }
-                b._on = on
-                b.tabIndex = on ? 0 : -1
             }
-        })
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 3)
-        stick?.classList.add("gl-ready")
+        if (!glReady) {
+            glReady = true
+            stick?.classList.add("gl-ready")
+        }
+        if (!G.atlasRequested) {
+            const targetG = G
+            if (NA || p > 0.15) ensureAtlasTex(targetG)
+            else requestAnimationFrame(() => setTimeout(() => ensureAtlasTex(targetG), 0))
+            schedulePostHeroWork(targetG)
+        }
     }
-    /* ---------- page background, initialized lazily when needed ---------- */
+
+    /* ---------- page background, initialized lazily or pre-warmed during idle ---------- */
     let B = null,
         bgScheduled = false,
         restObserver = null
@@ -935,13 +1205,16 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         canvas.addEventListener("webglcontextlost", (e) => {
             e.preventDefault()
             G = null
+            glReady = false
             stick?.classList.remove("gl-ready")
+            syncHitsUnboxing(false)
         })
         canvas.addEventListener("webglcontextrestored", () => {
             if (!motion || !homeOn()) return
             try {
                 initGL()
                 drawHero()
+                startFrame()
             } catch {
                 noGL()
             }
@@ -961,7 +1234,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const c = bgCanvas,
             gl = c?.getContext("webgl2", { antialias: false, alpha: false })
         if (!gl) return
-        B = { gl, c, u: prog(gl, BGF) }
+        B = { gl, c, u: prog(gl, BGF), cw: 0, ch: 0 }
         sizeBG()
     }
     function ensureBG() {
@@ -1004,33 +1277,40 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         restObserver.observe(restEl)
     }
     function sizeBG() {
-        bgDirty = true
         if (!B) return
         const page = root.classList.contains("page"),
             w = page ? innerWidth : nf.clientWidth,
             h = page ? innerHeight : nf.scrollHeight,
-            sc = Math.min(1, Math.sqrt(1100000 / (w * h)))
-        B.c.width = w * sc
-        B.c.height = h * sc
-        B.w = w
-        B.h = h
+            sc = Math.min(1, Math.sqrt(1100000 / Math.max(1, w * h))),
+            cw = Math.max(1, Math.round(w * sc)),
+            ch = Math.max(1, Math.round(h * sc))
         if (page) {
             bgMetrics.left = 0
             bgMetrics.topDoc = 0
             bgMetrics.width = w
             bgMetrics.height = h
         }
-        B.gl.viewport(0, 0, B.c.width, B.c.height)
-        B.gl.uniform2f(B.u.RS, B.c.width, B.c.height)
+        if (B.cw === cw && B.ch === ch) return
+        bgDirty = true
+        B.cw = cw
+        B.ch = ch
+        B.c.width = cw
+        B.c.height = ch
+        B.w = w
+        B.h = h
+        B.gl.viewport(0, 0, cw, ch)
+        B.gl.uniform2f(B.u.RS, cw, ch)
         if (!motion) {
             drawBG()
             bgDirty = false
+        } else {
+            startFrame()
         }
     }
     function drawBG() {
         if (!B || !nf.classList.contains("bgon")) return
         const { gl, u } = B
-        gl.uniform1f(u.T, motion && desktop() ? T : 7)
+        gl.uniform1f(u.T, motion && isDesktop ? T : 7)
         gl.uniform1f(u.L, 0)
         gl.uniform2f(u.M, B.mx ?? 9, B.my ?? 9)
         gl.uniform3f(u.RP, rp[0], rp[1], rp[2])
@@ -1046,333 +1326,48 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             height = stickMetrics.height
         } else if (bgMetrics.width && bgMetrics.height) {
             left = bgMetrics.left
-            top = root.classList.contains("page") ? 0 : bgMetrics.topDoc - scrollY
+            top = root.classList.contains("page") ? 0 : bgMetrics.topDoc - lastScrollY
             width = bgMetrics.width
             height = bgMetrics.height
         } else return
         const m = Math.min(width, height)
         rp = [(cx - left - width / 2) / m, -(cy - top - height / 2) / m, 0]
+        startFrame()
     }
     let ptrRaf = 0,
         ptrX = 0,
         ptrY = 0
-    nf.addEventListener("pointermove", (e) => {
-        if (e.pointerType === "touch" || !motion) return
-        ptrX = e.clientX
-        ptrY = e.clientY
-        if (ptrRaf) return
-        ptrRaf = requestAnimationFrame(() => {
-            ptrRaf = 0
-            if (G && G.r && stickMetrics.width && stickMetrics.height) {
-                const top = stickViewTop(),
-                    m = Math.min(stickMetrics.width, stickMetrics.height)
-                G.mx = (ptrX - stickMetrics.left - stickMetrics.width / 2) / m
-                G.my = -(ptrY - top - stickMetrics.height / 2) / m
-                pmT = [(ptrX - stickMetrics.left) / stickMetrics.width - 0.5, (ptrY - top) / stickMetrics.height - 0.5]
-            }
-            if (B && bgMetrics.width && bgMetrics.height) {
-                const top = root.classList.contains("page") ? 0 : bgMetrics.topDoc - scrollY,
-                    m = Math.min(bgMetrics.width, bgMetrics.height)
-                B.mx = (ptrX - bgMetrics.left - bgMetrics.width / 2) / m
-                B.my = -(ptrY - top - bgMetrics.height / 2) / m
-            }
-        })
-    })
-    /* ---------- the week ---------- */
-    const DAY = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    const SC = [
-        [
-            3.2,
-            "auto",
-            [
-                ["bad", "xX_deals", "free nitro here spam.example"],
-                ["bad", "xX_deals", "free nitro here spam.example"],
-                ["bad", "xX_deals", "free nitro here spam.example"],
-                ["r", "NeonFlux", "Removed them and logged it"],
-            ],
-        ],
-        [
-            18.67,
-            "wel",
-            [
-                ["n", "", "Riley joined the server"],
-                ["r", "NeonFlux", "Welcome Riley! Here's where to start"],
-                ["c", "", ["Read the rules", "Pick your roles", "Say hello"]],
-            ],
-        ],
-        [
-            38.08,
-            "ver",
-            [
-                ["n", "", "A new account arrives"],
-                ["n", "", "Verification: Waiting for the check"],
-                ["r", "NeonFlux", "Passed. They can talk now"],
-            ],
-        ],
-        [
-            45.5,
-            "roles",
-            [
-                ["m", "Ana", "Can someone give me the artist role?"],
-                ["m", "Mod", "You can pick it yourself on the website"],
-                ["n", "", "Ana claimed Artist"],
-            ],
-        ],
-        [
-            59.25,
-            "tic",
-            [
-                ["m", "Ben", "!ticket open"],
-                ["r", "NeonFlux", "Ticket opened. Only you and staff can see this"],
-                ["n", "", "Support replied two minutes later"],
-            ],
-        ],
-        [
-            71.83,
-            "mod",
-            [
-                ["m", "Mod", "!mod warn @Sam don't post invite links"],
-                [
-                    "r",
-                    "NeonFlux",
-                    "Case #41: Warning of @Sam succeeded. Member notified by DM. Warning limit reached, see case #42",
-                ],
-            ],
-        ],
-        [
-            81,
-            "msg",
-            [
-                ["n", "", "Written last Tuesday"],
-                ["r", "NeonFlux", "Season 3 starts Saturday. Bring friends"],
-                ["n", "", "Published at 09:00"],
-            ],
-        ],
-        [
-            91.33,
-            "help",
-            [
-                ["m", "Lea", "How do I link my account?"],
-                ["m", "Mod", "!answer link-account"],
-                ["r", "NeonFlux", "Saved answer posted"],
-                ["m", "Lea", "!solved"],
-            ],
-        ],
-        [
-            113.5,
-            "eve",
-            [
-                ["n", "", "Game night: 14 going"],
-                ["r", "NeonFlux", "Game night starts in 30 minutes"],
-            ],
-        ],
-        [
-            117.17,
-            "voi",
-            [
-                ["n", "", "Sam joined Join to create"],
-                ["r", "NeonFlux", "Moved Sam into Sam's room"],
-            ],
-        ],
-        [135.5, "msg", [["r", "NeonFlux", "Neonsy is live on Twitch"]]],
-        [156, "lev", [["r", "NeonFlux", "Ana reached level 20 and earned the Regular role"]]],
-        [164.25, "pro", [["n", "", "Ben shared a new build on the showcase"]]],
-    ]
-    const SAY = [
-        "Someone floods a channel with links at 3 in the morning. Automod removes them before you wake up",
-        "Someone new joins and gets a greeting and a short checklist",
-        "A new account has to pass a check before it can talk",
-        "Someone wants a role. They claim it on the website instead of asking a mod",
-        "A member opens a ticket and talks to staff in private",
-        "A member gets one warning too many and is timed out automatically",
-        "Your announcement goes out when you scheduled it",
-        "Staff post a saved answer with one command",
-        "A reminder goes out before game night",
-        "People join one voice channel and each gets a room of their own",
-        "You go live on Twitch and the server gets an alert",
-        "An active member levels up and earns a reward role automatically",
-        "A member shares what they made on their own page",
-    ]
-    let wVis0 = 0
-    const rail = $("rail"),
-        feed = $("feed"),
-        fea = $("fea")
-    let wt = 0,
-        wi = -1,
-        wHold = 0,
-        wPlay = true,
-        wVis = false,
-        lineT = []
-    if (hasHome) {
-        SC.forEach((s) => {
-            const d = document.createElement("div")
-            d.className = "dt"
-            d.style.left = (s[0] / 168) * 100 + "%"
-            rail.append(d)
-            s.el = d
-        })
-        DAY.forEach((d, i) => {
-            const e = document.createElement("div")
-            e.className = "dy"
-            e.style.left = (i / 7) * 100 + "%"
-            e.textContent = d.slice(0, 3)
-            rail.append(e)
-        })
-    }
-    const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-    function wClock() {
-        const h = wt % 24,
-            d = Math.floor(wt / 24) % 7
-        $("cday").textContent = DAY[d]
-        $("ctime").textContent =
-            String(Math.floor(h)).padStart(2, "0") + ":" + String(Math.floor((h % 1) * 60)).padStart(2, "0")
-        rail.style.setProperty("--w", wt / 168)
-        rail.setAttribute("aria-valuenow", Math.round(wt))
-        const sun = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI))
-        $("wk").style.setProperty("--sun", sun.toFixed(2))
-    }
-    const CHAN = [
-        "automod-log",
-        "welcome",
-        "verify",
-        "general",
-        "ticket-ben",
-        "mod-log",
-        "announcements",
-        "help-forum",
-        "events",
-        "voice-lobby",
-        "live-alerts",
-        "general",
-        "showcase",
-    ]
-    function scene(i, box, instant) {
-        lineT.forEach(clearTimeout)
-        lineT = []
-        const s = SC[i]
-        box.innerHTML = `<div class="feed-head"><span class="feed-ch"><b>#</b>${CHAN[i] ?? "general"}</span><small>Example</small></div>`
-        let at = 120
-        s[2].forEach((l) => {
-            const add = () => {
-                const e = document.createElement("div")
-                if (l[0] === "c") {
-                    e.className = "ln r"
-                    e.innerHTML = l[2].map((t) => `<span class="chk"><i></i>${esc(t)}</span>`).join("")
-                    box.append(e)
-                    ;[...e.children].forEach((c, k) =>
-                        instant
-                            ? c.classList.add("on")
-                            : lineT.push(setTimeout(() => c.classList.add("on"), 500 + k * 520)),
-                    )
-                    return
+    nf.addEventListener(
+        "pointermove",
+        (e) => {
+            if (e.pointerType === "touch" || !motion) return
+            ptrX = e.clientX
+            ptrY = e.clientY
+            if (ptrRaf) return
+            ptrRaf = requestAnimationFrame(() => {
+                ptrRaf = 0
+                if (G && G.r && stickMetrics.width && stickMetrics.height) {
+                    const top = stickViewTop(),
+                        m = Math.min(stickMetrics.width, stickMetrics.height)
+                    G.mx = (ptrX - stickMetrics.left - stickMetrics.width / 2) / m
+                    G.my = -(ptrY - top - stickMetrics.height / 2) / m
+                    pmT = [
+                        (ptrX - stickMetrics.left) / stickMetrics.width - 0.5,
+                        (ptrY - top) / stickMetrics.height - 0.5,
+                    ]
                 }
-                e.className = "ln " + (l[0] === "m" ? "" : l[0])
-                e.innerHTML = (l[1] ? `<b>${esc(l[1])}</b>` : "") + esc(l[2])
-                box.append(e)
-                if (l[0] === "bad" && instant) e.classList.add("hit2")
-                if (l[0] === "bad" && !instant) {
-                    lineT.push(setTimeout(() => e.classList.add("hit2"), 1250))
-                    lineT.push(setTimeout(() => e.classList.add("gone"), 1850))
+                if (B && bgMetrics.width && bgMetrics.height) {
+                    const top = root.classList.contains("page") ? 0 : bgMetrics.topDoc - lastScrollY,
+                        m = Math.min(bgMetrics.width, bgMetrics.height)
+                    B.mx = (ptrX - bgMetrics.left - bgMetrics.width / 2) / m
+                    B.my = -(ptrY - top - bgMetrics.height / 2) / m
                 }
-            }
-            if (instant) add()
-            else lineT.push(setTimeout(add, at))
-            at += l[0] === "bad" ? 230 : 640
-        })
-    }
-    function wShow(i, instant) {
-        wi = i
-        const s = SC[i],
-            f = byK[s[1]]
-        SC.forEach((x, k) => {
-            x.el.classList.toggle("done", x[0] <= s[0])
-            x.el.classList.toggle("now", k === i)
-        })
-        fea.innerHTML = `<img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"><div><a href="${featurePath(f)}">${s[1] === "msg" && i === 10 ? "Live alerts" : f.n}</a><p>${SAY[i]}</p></div>`
-        scene(i, feed, instant || !motion)
-    }
-    function wStep(dt) {
-        if (!hasHome || !wPlay || !wVis || !motion) return
-        if (wHold > 0) {
-            wHold -= dt
-            return
-        }
-        const next = SC[(wi + 1) % SC.length]
-        let rate = 3.2
-        wt += rate * dt
-        if (wi === SC.length - 1 && wt >= 168) {
-            wt = 0
-            wi = -1
-            SC.forEach((x) => x.el.classList.remove("done", "now"))
-            return
-        }
-        if (wi < SC.length - 1 && wt >= next[0]) {
-            wt = next[0]
-            wShow(wi + 1)
-            wHold = Math.max(3.1, next[2].length * 0.95 + 0.8)
-        }
-        wClock()
-    }
-    let railRect = null
-    function wSeek(e, rect) {
-        const r = rect ?? rail.getBoundingClientRect(),
-            h = Math.max(0, Math.min(168, ((e.clientX - r.left) / r.width) * 168))
-        let best = 0,
-            bd = 1e9
-        SC.forEach((s, i) => {
-            const d = Math.abs(s[0] - h)
-            if (d < bd) {
-                bd = d
-                best = i
-            }
-        })
-        wt = SC[best][0]
-        wShow(best)
-        wHold = 3.4
-        wClock()
-    }
-    let drag = false
-    if (hasHome) {
-        rail.addEventListener("pointerdown", (e) => {
-            drag = true
-            railRect = rail.getBoundingClientRect()
-            rail.setPointerCapture(e.pointerId)
-            wSeek(e, railRect)
-        })
-        rail.addEventListener("pointermove", (e) => {
-            if (drag && railRect) {
-                const h = ((e.clientX - railRect.left) / railRect.width) * 168
-                const c = SC.findIndex((s) => Math.abs(s[0] - h) < 2.5)
-                if (c >= 0 && c !== wi) wSeek(e, railRect)
-            }
-        })
-        rail.addEventListener("pointerup", () => {
-            drag = false
-            railRect = null
-        })
-        rail.addEventListener("keydown", (e) => {
-            if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                e.preventDefault()
-                const n = (wi + (e.key === "ArrowRight" ? 1 : -1) + SC.length) % SC.length
-                wt = SC[n][0]
-                wShow(n)
-                wHold = 3.4
-                wClock()
-            }
-        })
-        $("wkp").addEventListener("click", () => {
-            wPlay = !wPlay
-            const wkp = $("wkp")
-            wkp.textContent = wPlay ? "Pause" : "Play"
-            wkp.dataset.paused = String(!wPlay)
-        })
-        wt = SC[0][0]
-        wShow(0, true)
-        wClock()
-        wi = 0
-        wHold = 2
-    }
-    /* ---------- parts and proof ---------- */
+            })
+        },
+        { passive: true },
+    )
+
+    /* ---------- nav, features menu, proof and calm grid ---------- */
     if (!$("fml").children.length) {
         $("fml").innerHTML = FE.map(
             (f) =>
@@ -1380,7 +1375,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         ).join("")
     }
     const topBar = document.querySelector(".top")
-    const syncTop = (y = scrollY) => {
+    const syncTop = (y = lastScrollY) => {
         topBar.toggleAttribute("data-over-content", fmOpen() || !!pageFeature() || (!heroCovers(y) && y > 10))
     }
     const fm = $("fm"),
@@ -1415,7 +1410,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (focusBack) fmb.focus()
     }
     fm.addEventListener("pointerenter", (e) => {
-        if (e.pointerType === "touch" || !matchMedia("(hover:hover)").matches) return
+        if (e.pointerType === "touch" || !hasHover) return
         clearTimeout(fmOut)
         if (fmOpen()) return
         fmIn = setTimeout(() => {
@@ -1452,752 +1447,297 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!fm.contains(e.relatedTarget)) fmSet(false)
     })
     fm.addEventListener("keydown", (e) => {
-        const items = [...fmp.querySelectorAll("a")],
-            i = items.indexOf(document.activeElement),
-            cols = getComputedStyle($("fml")).gridTemplateColumns.split(" ").length
         if (e.key === "Escape" && fmOpen()) {
             e.preventDefault()
             fmSet(false, true)
-        } else if (e.target === fmb && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            return
+        }
+        if (e.target === fmb && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault()
             fmSet(true)
-            items[e.key === "ArrowDown" ? 0 : items.length - 1].focus()
-        } else if (i >= 0) {
-            const to = {
-                ArrowDown: i + cols,
-                ArrowUp: i - cols,
-                ArrowRight: i + 1,
-                ArrowLeft: i - 1,
-                Home: 0,
-                End: items.length - 1,
-            }[e.key]
-            if (to === undefined) return
-            e.preventDefault()
-            items[(to + items.length) % items.length].focus()
+            const items = fmp.querySelectorAll("a")
+            items[e.key === "ArrowDown" ? 0 : items.length - 1]?.focus()
+            return
         }
+        if (
+            e.key !== "ArrowDown" &&
+            e.key !== "ArrowUp" &&
+            e.key !== "ArrowRight" &&
+            e.key !== "ArrowLeft" &&
+            e.key !== "Home" &&
+            e.key !== "End"
+        )
+            return
+        const items = [...fmp.querySelectorAll("a")],
+            i = items.indexOf(document.activeElement)
+        if (i < 0) return
+        const cols =
+            e.key === "ArrowDown" || e.key === "ArrowUp"
+                ? getComputedStyle($("fml")).gridTemplateColumns.split(" ").length
+                : 1
+        const to = {
+            ArrowDown: i + cols,
+            ArrowUp: i - cols,
+            ArrowRight: i + 1,
+            ArrowLeft: i - 1,
+            Home: 0,
+            End: items.length - 1,
+        }[e.key]
+        if (to === undefined) return
+        e.preventDefault()
+        items[(to + items.length) % items.length].focus()
     })
-    const lv = (n, cls, eager = false) => {
-        const attrs = eager
-            ? 'width="420" height="420" decoding="async"'
-            : 'width="420" height="420" loading="lazy" decoding="async"'
-        return `<div class="lv ${cls || ""}" aria-hidden="true">${LIVE_ART[n]
-            .map(([name, m]) => {
-                if (!m) return `<img src="/art/parts/${n}/${name}.webp" alt="" ${attrs}>`
-                if (m.kind === "pulse")
-                    return `<img data-m="pulse" style="--sec:${m.seconds}s" src="/art/parts/${n}/${name}.webp" alt="" ${attrs}>`
-                const a = m.around || [1024, 1024]
-                return `<img data-m="sway" style="--sec:${m.seconds}s;--ox:${a[0] / 20.48}%;--oy:${a[1] / 20.48}%;--dx:${(m.x || 0) / 20.48}%;--dy:${(m.y || 0) / 20.48}%;--turn:${m.turn || 0}deg" src="/art/parts/${n}/${name}.webp" alt="" ${attrs}>`
-            })
-            .join("")}</div>`
-    }
-    if (hasHome) {
-        if (!$("pf").children.length) {
-            $("pf").innerHTML = PROOF_CARDS.map(
-                (card, i) =>
-                    `<div class="pfi rv" style="transition-delay:${i * 0.09}s">${lv(card.art)}<h3>${card.title}</h3><p>${card.body}</p><a href="${card.href}">${card.label}</a></div>`,
-            ).join("")
-        }
-        $("cg").innerHTML = FE.map(
+
+    function ensureCalmGrid() {
+        const cg = $("cg")
+        if (!cg || cg.children.length) return
+        cg.innerHTML = FE.map(
             (f) =>
                 `<a class="cp" href="${featurePath(f)}"><img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"><span>${f.n}</span></a>`,
         ).join("")
     }
+    if (hasHome && !$("pf").children.length) {
+        $("pf").innerHTML = PROOF_CARDS.map(
+            (card, i) =>
+                `<div class="pfi rv" style="transition-delay:${i * 0.09}s">${lv(card.art)}<h3>${card.title}</h3><p>${card.body}</p><a href="${card.href}">${card.label}</a></div>`,
+        ).join("")
+    }
+
     const io = new IntersectionObserver(
         (es) =>
             es.forEach((e) => {
                 if (e.isIntersecting) {
                     e.target.classList.add("in")
                     if (e.target._run) e.target._run()
+                    else io.unobserve(e.target)
                 }
             }),
         { threshold: 0, rootMargin: "0px 0px 220px 0px" },
     )
-    const revealVisible = () => {
-        const limit = innerHeight + 220
-        document.querySelectorAll(".rv:not(.in)").forEach((el) => {
-            if (el.getBoundingClientRect().top <= limit) el.classList.add("in")
-        })
+    const revealVisible = (scope = document) => {
+        const limit = viewH + 220
+        const els = [...scope.querySelectorAll(".rv:not(.in)")]
+        if (!els.length) return
+        const hitsRv = []
+        for (let i = 0; i < els.length; i++) {
+            if (els[i].getBoundingClientRect().top <= limit) hitsRv.push(els[i])
+        }
+        for (let i = 0; i < hitsRv.length; i++) {
+            hitsRv[i].classList.add("in")
+            if (!hitsRv[i]._run) io.unobserve(hitsRv[i])
+        }
     }
-    const watch = () => {
-        document.querySelectorAll(".rv,.auto").forEach((e) => io.observe(e))
-        revealVisible()
+    const watch = (scope = document, checkSync = true) => {
+        scope.querySelectorAll(".rv:not(.in),.auto").forEach((e) => io.observe(e))
+        if (checkSync) revealVisible(scope)
     }
-    watch()
+    // Let IntersectionObserver reveal initially visible elements asynchronously on first paint without forcing startup layout
+    watch(document, false)
+
+    function setHeroVisible(next) {
+        if (next === visible) return
+        visible = next
+        canvas.style.visibility = visible ? "" : "hidden"
+        stick.classList.toggle("offscreen", !visible)
+        if (!visible) syncHitsUnboxing(false)
+        else startFrame()
+    }
     if (hasHome) {
-        new IntersectionObserver((es) => {
-            wVis = es[0].isIntersecting
-            if (wVis && !wVis0 && motion) {
-                wVis0 = 1
-                wShow(0)
-                wHold = 3.6
-            }
-        }).observe($("wk"))
         new IntersectionObserver(
             (es) => {
-                visible = es[0].isIntersecting
-                canvas.style.visibility = visible ? "" : "hidden"
+                setHeroVisible(es[es.length - 1].isIntersecting)
             },
             { rootMargin: "-2px 0px -2px 0px" },
         ).observe(stick)
     }
-    /* ---------- feature pages ---------- */
-    function demoBlock() {
-        return `<section class="sec"><p class="exm">Example</p><div class="dm" id="dm"></div></section>`
-    }
-    const HUES = {
-        You: 250,
-        Riley: 200,
-        Mia: 280,
-        Ben: 220,
-        Lea: 300,
-        Mod: 265,
-        Support: 265,
-        Sam: 230,
-        xX_deals: 340,
-        Alex: 190,
-    }
-    const M = (b, who, t, c) => {
-        const e = document.createElement("div"),
-            bot = who === "NeonFlux"
-        e.className = "m " + (c || "")
-        e.innerHTML =
-            (who
-                ? `<i class="av${bot ? " bot" : ""}" style="--h:${HUES[who] ?? 240}">${bot ? '<img src="/art/neonflux-bot.webp" alt="" width="146" height="160" loading="lazy" decoding="async">' : esc(who[0])}</i>`
-                : "") + `<div>${who ? `<b>${esc(who)}${bot ? "<em>Bot</em>" : ""}</b>` : ""}<span>${t}</span></div>`
-        b.append(e)
-        b.scrollTop = b.scrollHeight
-        return e
-    }
-    const later = (fn, ms) => (motion ? setTimeout(() => fn(), ms) : fn())
-    function room(d, k, task, ctrl, head, body) {
-        d.className = "dm dm2"
-        d.innerHTML = `<div class="dc"><p class="dtask">${task}</p>${ctrl}<button class="again" id="dag">Start again</button></div><div class="cw"><div class="cwh">${head}</div><div class="cwb" id="dlg">${body || ""}</div></div>`
-        enhance(d)
-        $("dag").onclick = () => DEMO[k](d)
-        return $("dlg")
-    }
-    function steps(d, k, task, head, seed, list) {
-        const lg = room(
-            d,
-            k,
-            task,
-            `<ol class="dsteps">${list.map((x) => `<li data-n="${list.indexOf(x) + 1}">${x[0]}</li>`).join("")}</ol><button class="main" id="dgo"></button>`,
-            head,
-        )
-        seed.forEach((x) => M(lg, x[0], x[1], x[2]))
-        let i = 0
-        const go = $("dgo"),
-            items = [...d.querySelectorAll(".dsteps li")],
-            paint = () => {
-                items.forEach((el, n) => {
-                    el.classList.toggle("done", n < i)
-                    el.classList.toggle("now", n === i)
-                })
-                go.textContent = i < list.length ? list[i][1] : "Done"
-                go.disabled = i >= list.length
-            }
-        paint()
-        go.onclick = () => {
-            const cur = list[i]
-            i++
-            paint()
-            if (cur[3]) {
-                d.querySelector(".cwh").innerHTML = cur[3]
-                lg.innerHTML = ""
-            }
-            cur[2].forEach((x, n) => later(() => $("dlg") === lg && M(lg, x[0], x[1], x[2]), n * 420))
-        }
-    }
-    const DEMO = {
-        auto(d) {
-            const lg = room(
-                d,
-                "auto",
-                "Someone posts a blocked link. Choose what Automod does, then post it",
-                '<p class="drule">Rule: Block links to <code>spam.example</code></p><div class="row seg" role="group" aria-label="Automod mode"><button id="mE" aria-pressed="true">Enforce</button><button id="mD" aria-pressed="false">Dry run</button></div><button class="main" id="dgo">Post the link</button>',
-                "<span>#</span> general",
-            )
-            M(lg, "Mia", "Anyone up for a match tonight?")
-            M(lg, "Ben", "I'm in after dinner")
-            M(lg, "Lea", "Same here, save me a spot")
-            let dry = false
-            const set = (v) => {
-                dry = v
-                $("mE").setAttribute("aria-pressed", String(!v))
-                $("mD").setAttribute("aria-pressed", String(v))
-            }
-            $("mE").onclick = () => set(false)
-            $("mD").onclick = () => set(true)
-            $("dgo").onclick = () => {
-                const e = M(lg, "xX_deals", "free nitro here spam.example")
-                later(() => {
-                    if (dry)
-                        M(lg, "NeonFlux", "Dry run: This would be removed. Nothing was touched, and it's in the log")
-                    else {
-                        e.classList.add("struck")
-                        M(lg, "NeonFlux", "Removed the message from xX_deals and logged it")
-                    }
-                }, 500)
-            }
-        },
-        guard(d) {
-            const lg = room(
-                d,
-                "guard",
-                "An account starts deleting channels. Choose how anti-nuke is set and whose account it is, then run it",
-                '<div class="row seg" role="group" aria-label="Anti-nuke mode"><button id="mD" aria-pressed="true">Dry run</button><button id="mE" aria-pressed="false">Enforce</button></div><div class="row seg" role="group" aria-label="Whose account"><button id="wS" aria-pressed="true">A moderator</button><button id="wO" aria-pressed="false">The owner</button></div><button class="main" id="dgo">Run it</button>',
-                "<span>#</span> staff-log",
-            )
-            let enforce = false,
-                owner = false,
-                running = false
-            const pick = (on, off, value) => {
-                on.setAttribute("aria-pressed", "true")
-                off.setAttribute("aria-pressed", "false")
-                return value
-            }
-            $("mD").onclick = () => (enforce = pick($("mD"), $("mE"), false))
-            $("mE").onclick = () => (enforce = pick($("mE"), $("mD"), true))
-            $("wS").onclick = () => (owner = pick($("wS"), $("wO"), false))
-            $("wO").onclick = () => (owner = pick($("wO"), $("wS"), true))
-            $("dgo").onclick = () => {
-                if (running) return
-                running = true
-                const who = owner ? "Riley, the owner," : "Sam"
-                M(lg, "", `${who} deleted #general`, "sys")
-                later(() => M(lg, "", `${who} deleted #help`, "sys"), 350)
-                later(() => M(lg, "", `${who} deleted #memes`, "sys"), 700)
-                later(() => {
-                    running = false
-                    if (owner)
-                        M(lg, "NeonFlux", "Alert only: I can't act on the server owner, so staff need to step in")
-                    else if (enforce)
-                        M(
-                            lg,
-                            "NeonFlux",
-                            "Took Sam's roles with dangerous permissions. !antinuke restore gives those back",
-                        )
-                    else M(lg, "NeonFlux", "Dry run: Recorded and staff told. Nothing was touched")
-                }, 1100)
-            }
-        },
-        ver(d) {
-            const lg = room(
-                d,
-                "ver",
-                "Drag the spark into the ring. The real check is harder and moves",
-                '<div class="spk" id="spk"><b style="left:82%;top:50%"></b><i id="spark" tabindex="0" role="application" aria-label="Spark. Drag it, or use the arrow keys, to reach the ring" style="left:12%;top:50%"></i></div><button class="alt" id="dhelp">I can\'t use motion</button>',
-                "<span>#</span> verify",
-            )
-            M(lg, "", "Riley joined the server", "sys")
-            M(lg, "NeonFlux", "Welcome, Riley. Pass the check to see the rest of the server")
-            M(lg, "", "Riley can only see this channel for now", "sys")
-            const a = $("spk"),
-                s = $("spark")
-            let x = 0.12,
-                y = 0.5,
-                done = false,
-                dr = false,
-                spkRect = null
-            const put = (rect) => {
-                s.style.left = x * 100 + "%"
-                s.style.top = y * 100 + "%"
-                const r = rect ?? a.getBoundingClientRect()
-                if (!done && Math.hypot((x - 0.82) * r.width, (y - 0.5) * r.height) < 26) {
-                    done = true
-                    a.classList.add("done")
-                    M(lg, "NeonFlux", "Verified, Riley. You now have the Member role")
-                }
-            }
-            s.addEventListener("pointerdown", (e) => {
-                dr = true
-                spkRect = a.getBoundingClientRect()
-                s.setPointerCapture(e.pointerId)
-            })
-            s.addEventListener("pointermove", (e) => {
-                if (!dr || !spkRect) return
-                x = Math.max(0.03, Math.min(0.97, (e.clientX - spkRect.left) / spkRect.width))
-                y = Math.max(0.1, Math.min(0.9, (e.clientY - spkRect.top) / spkRect.height))
-                put(spkRect)
-            })
-            s.addEventListener("pointerup", () => {
-                dr = false
-                spkRect = null
-            })
-            s.addEventListener("keydown", (e) => {
-                const k = {
-                    ArrowLeft: [-0.03, 0],
-                    ArrowRight: [0.03, 0],
-                    ArrowUp: [0, -0.06],
-                    ArrowDown: [0, 0.06],
-                }[e.key]
-                if (k) {
-                    e.preventDefault()
-                    x = Math.max(0.03, Math.min(0.97, x + k[0]))
-                    y = Math.max(0.1, Math.min(0.9, y + k[1]))
-                    put()
-                }
-            })
-            $("dhelp").onclick = () => M(lg, "NeonFlux", "No problem. Ask staff here and they can let you in")
-        },
-        wel(d) {
-            const it = [
-                ["Read the rules", ["", "Riley read the rules", "sys"]],
-                ["Pick your roles", ["", "Riley picked Game nights", "sys"]],
-                ["Say hello", ["Riley", "Hello everyone!"]],
-            ]
-            const lg = room(
-                d,
-                "wel",
-                "You're Riley, and you just joined. Tick off the list",
-                `<div class="chk2">${it.map((t) => `<button aria-pressed="false"><i></i>${String(t[0])}</button>`).join("")}</div><div class="bar2"><i id="wb"></i></div>`,
-                "<span>#</span> welcome",
-            )
-            M(lg, "", "Riley joined the server", "sys")
-            M(lg, "Mia", "Hi Riley, good to have you")
-            M(lg, "NeonFlux", "Welcome, Riley! Here's where to start: Read the rules, pick your roles and say hello")
-            const bs = [...d.querySelectorAll(".chk2 button")]
-            let said = false
-            bs.forEach((b, i) => {
-                b.onclick = () => {
-                    if (b.getAttribute("aria-pressed") === "true") return
-                    b.setAttribute("aria-pressed", "true")
-                    M(lg, it[i][1][0], it[i][1][1], it[i][1][2])
-                    const n = bs.filter((x) => x.getAttribute("aria-pressed") === "true").length
-                    $("wb").style.setProperty("--v", (n / 3) * 100 + "%")
-                    if (n === 3 && !said) {
-                        said = true
-                        later(() => M(lg, "NeonFlux", "That's everything, Riley. You're all set"), 400)
-                    }
-                }
-            })
-        },
-        tic(d) {
-            steps(
-                d,
-                "tic",
-                "Riley needs help from staff",
-                "<span>#</span> general",
-                [
-                    ["Mia", "Anyone seen the new event?"],
-                    ["Riley", "My role disappeared, who can help?"],
-                    ["Mod", "Open a ticket so we can look at it privately"],
-                ],
-                [
-                    [
-                        "Ask for a ticket",
-                        "Send !ticket open",
-                        [
-                            ["Riley", "<code>!ticket open</code>"],
-                            ["NeonFlux", "The questions are in your DMs, Riley"],
-                        ],
-                    ],
-                    [
-                        "Answer in your DMs",
-                        "Answer the question",
-                        [
-                            ["NeonFlux", "What do you need help with?"],
-                            ["Riley", "My Member role is gone"],
-                            [
-                                "NeonFlux",
-                                "That's every question. Send <code>!ticket submit 1 private</code> to open it",
-                            ],
-                        ],
-                        "Direct message with NeonFlux",
-                    ],
-                    [
-                        "Open it privately",
-                        "Send it to staff",
-                        [
-                            ["Riley", "<code>!ticket submit 1 private</code>"],
-                            ["NeonFlux", "Ticket opened. Only you and support can see it"],
-                        ],
-                    ],
-                    [
-                        "Staff reply",
-                        "Let staff reply",
-                        [
-                            ["Support", "Fixed it. Can you check?"],
-                            ["Riley", "It's back, thanks!"],
-                        ],
-                        "<span>#</span> ticket-riley",
-                    ],
-                    [
-                        "Close it",
-                        "Send !ticket close",
-                        [
-                            ["Riley", "<code>!ticket close</code>"],
-                            ["NeonFlux", "Ticket closed, and the transcript is saved"],
-                        ],
-                    ],
-                ],
-            )
-        },
-        help(d) {
-            steps(
-                d,
-                "help",
-                "Lea asks something staff have answered before. Post the saved answer",
-                "<span>#</span> help-forum",
-                [
-                    ["Lea", "How do I link my account?"],
-                    ["NeonFlux", "Thanks for posting, Lea. Someone will be with you soon"],
-                    ["Ben", "I was going to ask the same thing"],
-                ],
-                [
-                    [
-                        "Staff post a saved answer",
-                        "Send !answer link-account",
-                        [
-                            ["Mod", "<code>!answer link-account</code>"],
-                            ["NeonFlux", "Open Settings, then Accounts, then press Link"],
-                        ],
-                    ],
-                    [
-                        "Lea closes the post",
-                        "Send !solved",
-                        [
-                            ["Lea", "<code>!solved</code>"],
-                            ["NeonFlux", "Marked as solved and closed"],
-                        ],
-                    ],
-                ],
-            )
-        },
-        lev(d) {
-            let xp = 1570
-            const lg = room(
-                d,
-                "lev",
-                "You're nearly at level 4, which earns a role. Send a message",
-                '<div class="rank"><b id="lv">Level 3</b><span id="lx"></span><div class="bar2"><i id="lb"></i></div></div><button class="main" id="dgo">Send a message</button>',
-                "<span>#</span> general",
-            )
-            M(lg, "Mia", "Good game last night")
-            M(lg, "Ben", "That last round was close")
-            M(lg, "You", "Same time this week?")
-            const say = ["I'll bring the snacks", "Who's hosting?", "See you all then", "Count me in"]
-            let n = 0
-            const up = () => {
-                const l = Math.floor(Math.sqrt(xp / 100)),
-                    a = 100 * l * l,
-                    b = 100 * (l + 1) * (l + 1)
-                $("lv").textContent = "Level " + l
-                $("lx").textContent = `${xp - a} of ${b - a} XP to level ${l + 1}`
-                $("lb").style.setProperty("--v", ((xp - a) / (b - a)) * 100 + "%")
-            }
-            up()
-            $("dgo").onclick = () => {
-                const was = Math.floor(Math.sqrt(xp / 100))
-                xp += 15
-                M(lg, "You", say[n++ % say.length])
-                up()
-                const l = Math.floor(Math.sqrt(xp / 100))
-                if (l > was) later(() => M(lg, "NeonFlux", `You reached level ${l} and earned the Regular role`), 300)
-            }
-        },
-        eve(d) {
-            const lg = room(
-                d,
-                "eve",
-                "Say whether you're coming, then jump ahead to the reminder",
-                '<div class="evc"><b>Game night</b><span>Saturday, 20:00 Berlin time</span><span>Bring your own snacks</span></div><div class="row seg" role="group" aria-label="Your answer"><button data-v="going" aria-pressed="false">Going</button><button data-v="maybe" aria-pressed="false">Maybe</button><button data-v="not-going" aria-pressed="false">Not going</button></div><div class="who" id="who"></div><button class="alt" id="dgo">Jump to the reminder</button>',
-                "<span>#</span> events",
-            )
-            M(
-                lg,
-                "NeonFlux",
-                "New event: Game night, Saturday at 20:00. React ✅, ❔ or ❌, or send <code>!event rsvp gamenight going</code>",
-            )
-            M(lg, "Mia", "<code>!event rsvp gamenight going</code>")
-            M(lg, "Ben", "<code>!event rsvp gamenight going</code>")
-            let me = null
-            const base = ["Mia", "Ben", "Lea"],
-                up = () => {
-                    const g = me === "going" ? ["You", ...base] : base
-                    $("who").innerHTML =
-                        g.map((w) => `<i class="av" style="--h:${HUES[w]}" title="${w}">${w[0]}</i>`).join("") +
-                        `<span>${g.length} going${me === "maybe" ? ", you might" : ""}</span>`
-                }
-            up()
-            d.querySelectorAll(".seg button").forEach((b) => {
-                b.onclick = () => {
-                    me = b.dataset.v
-                    d.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
-                    up()
-                    M(lg, "You", `<code>!event rsvp gamenight ${me}</code>`)
-                }
-            })
-            $("dgo").onclick = () => {
-                M(lg, "", "Saturday, 19:30", "sys")
-                M(lg, "NeonFlux", "Reminder: Game night starts in 30 minutes")
-            }
-        },
-        pro(d) {
-            const lg = room(
-                d,
-                "pro",
-                "Change Ana's page and watch",
-                '<label class="sl">Bio<input type="text" id="pa" value="I build tiny robots" maxlength="120"></label><label class="sl">Link<input type="text" id="pl" value="ana.example" maxlength="60"></label><div class="row seg" role="group" aria-label="Accent color"><button data-c="#6ea0ff" aria-pressed="true">Blue</button><button data-c="#b07fff" aria-pressed="false">Purple</button><button data-c="#ff7ac0" aria-pressed="false">Pink</button></div>',
-                "Ana's page",
-                '<div class="pfc" id="pfc"><i class="av big" style="--h:230">A</i><b>Ana</b><span id="pA"></span><a id="pL"></a><div class="pfm"><em>Showcase</em><div class="pfg"><i style="background-image:url(/art/neonflux-bot.webp)">Tiny robot</i><i style="background-image:url(/art/b-18-api-book.webp)">Code notebook</i><i style="background-image:url(/art/b-13-events-bell.webp)">Brass bell</i></div></div></div>',
-            )
-            const up = () => {
-                $("pA").textContent = $("pa").value
-                $("pL").textContent = $("pl").value
-            }
-            $("pa").oninput = up
-            $("pl").oninput = up
-            up()
-            d.querySelectorAll(".seg button").forEach((b) => {
-                b.onclick = () => {
-                    d.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
-                    lg.style.setProperty("--pc", b.dataset.c)
-                }
-            })
-        },
-        msg(d) {
-            const lg = room(
-                d,
-                "msg",
-                "Write an announcement now and let it go out later",
-                '<label class="sl">Message<input type="text" id="mt" value="Season 3 starts Saturday. Bring friends" maxlength="80"></label><p class="drule">Goes to <code>#announcements</code>, Saturday at 09:00</p><button class="main" id="dgo">Schedule it</button>',
-                "<span>#</span> announcements",
-            )
-            M(lg, "NeonFlux", "The server is moving to new rules on Monday")
-            M(lg, "NeonFlux", "Patch notes are up in #updates")
-            M(lg, "NeonFlux", "Season 2 ends this week. Thanks for playing")
-            const go = $("dgo")
-            go.onclick = () => {
-                if (!go.dataset.s) {
-                    go.dataset.s = "1"
-                    go.dataset.t = $("mt").value
-                    $("mt").disabled = true
-                    go.textContent = "Jump to Saturday"
-                    M(lg, "", "Announcement scheduled", "sys")
-                } else {
-                    go.disabled = true
-                    go.textContent = "Published"
-                    M(lg, "", "Saturday, 09:00", "sys")
-                    M(lg, "NeonFlux", esc(go.dataset.t))
-                }
-            }
-        },
-        voi(d) {
-            const owners = ["Mia", "Sam", "Ben"]
-            let rooms = ["Mia", "Sam"]
-            const lg = room(
-                d,
-                "voi",
-                "People join one channel, and each gets a room of their own",
-                `<button class="main" id="dgo">Ben joins</button><button class="alt" id="dex">Everyone leaves</button>`,
-                "Voice channels",
-            )
-            lg.classList.add("vt")
-            const draw = () => {
-                lg.innerHTML =
-                    '<div class="vc gen">Join to create</div>' +
-                    rooms
-                        .map(
-                            (r) =>
-                                `<div class="vc"><span>${esc(r + "'s room")}</span><i class="av" style="--h:${HUES[r] ?? 240}">${r[0]}</i></div>`,
-                        )
-                        .join("") +
-                    (rooms.length ? "" : '<p class="vn">No rooms right now</p>')
-            }
-            draw()
-            $("dgo").onclick = () => {
-                if (rooms.length < 3) rooms.push(owners[rooms.length])
-                $("dgo").textContent = rooms.length < 3 ? `${owners[rooms.length]} joins` : "All three have rooms"
-                $("dgo").disabled = rooms.length >= 3
-                draw()
-            }
-            $("dex").onclick = () => {
-                rooms = []
-                $("dgo").textContent = "Mia joins"
-                $("dgo").disabled = false
-                draw()
-            }
-        },
-    }
-    function modBlock() {
-        return `<section class="sec pad"><p class="exm">Example</p><h2>Warn Sam and see what the limit does</h2><p class="lead">Move the numbers and press Warn Sam</p>
-<div class="sim sim3"><div class="ring" id="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="#6ea0ff"/><stop offset="1" stop-color="#b07fff"/></linearGradient></defs><g id="segs"></g></svg><div class="ava"><b id="sam">Sam</b><span id="samst">No warnings</span></div></div>
-<div class="ctrl"><div class="slr"><label class="sl">Warnings<output id="oW">3</output><input id="iW" type="range" min="2" max="20" value="3"></label><label class="sl">In days<output id="oD">30</output><input id="iD" type="range" min="1" max="365" value="30"></label><label class="sl">Timeout<output id="oT">1 hour</output><input id="iT" type="range" min="0" max="5" value="2"></label></div><p class="say2" id="say2"></p><p class="cmd" id="cmd"></p><div class="acts"><button class="main" id="warn">Warn Sam</button><button class="again" id="reset">Start again</button></div></div><div class="cw"><div class="cwh"><span>#</span> staff-log</div><div class="cwb" id="mfeed"></div></div></div>
-<div class="steps" id="steps"><div class="st">Your permission is checked first</div><div class="st">The case is saved with your reason</div><div class="st">Sam gets a DM saying why</div><div class="st">It goes to the staff log</div></div></section>`
-    }
-    function modInit() {
-        const T_ = [
-            ["10m", "10 minutes"],
-            ["30m", "30 minutes"],
-            ["1h", "1 hour"],
-            ["2h", "2 hours"],
-            ["1d", "1 day"],
-            ["7d", "7 days"],
-        ]
-        let n = 0,
-            cs = 41,
-            out = false,
-            busy = false,
-            modGen = 0
-        const iW = $("iW"),
-            iD = $("iD"),
-            iT = $("iT"),
-            ring = $("ring")
-        const draw = () => {
-            const N = +iW.value,
-                C = 2 * Math.PI * 44,
-                gap = N > 10 ? 1.2 : 2.4,
-                len = C / N - gap
-            $("segs").innerHTML = Array.from(
-                { length: N },
-                (_, i) =>
-                    `<circle cx="50" cy="50" r="44" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-i * (C / N)}" class="${i < n ? "on" : ""}"/>`,
-            ).join("")
-            $("oW").textContent = N
-            $("oD").textContent = iD.value
-            $("oT").textContent = T_[+iT.value][1]
-            $("say2").textContent =
-                `A timeout of ${T_[+iT.value][1]} after ${N} warnings in ${iD.value} day${iD.value == 1 ? "" : "s"}`
-            $("cmd").textContent = `!mod warn-limit ${N} ${iD.value} ${T_[+iT.value][0]}`
-            $("samst").textContent = out ? `Timed out, ${out}` : n ? `${n} of ${N} warnings` : "No warnings"
-        }
-        const steps = [...$("steps").children]
-        const say = (who, t) => M($("mfeed"), who, t)
-        const seedLog = () => {
-            say("NeonFlux", "Case #39: Timeout of @Alex for 10 minutes. Reason: Arguing in #general")
-            say("NeonFlux", "Case #40: Warning of @Alex. Reason: Spam in #general")
-            say("Mod", "Alex has been told. Keeping an eye on it")
-        }
-        seedLog()
-        const warn = () => {
-            if (busy || out) return
-            const turn = modGen
-            busy = true
-            steps.forEach((s) => s.classList.remove("on"))
-            const d = motion ? 260 : 0
-            steps.forEach((s, i) =>
-                setTimeout(() => {
-                    if (turn !== modGen) return
-                    s.classList.add("on")
-                }, i * d),
-            )
-            setTimeout(() => {
-                if (turn !== modGen) return
-                busy = false
-                if (!$("mfeed")) return
-                n++
-                const hit = n >= +iW.value
-                say(
-                    "NeonFlux",
-                    `Case #${cs}: Warning of @Sam. Reason: Spam in #general. Sam got a DM saying why${hit ? `. Warning limit reached, see case #${cs + 1}` : ""}`,
-                )
-                cs++
-                if (hit) {
-                    out = T_[+iT.value][1]
-                    ring.classList.add("out")
-                    say(
-                        "NeonFlux",
-                        `Case #${cs}: Timeout of @Sam for ${T_[+iT.value][1]}. Reason: Automatic: ${iW.value} warnings in ${iD.value} day${iD.value == 1 ? "" : "s"}`,
-                    )
-                    cs++
-                }
-                if (motion) {
-                    ring.classList.remove("boom")
-                    ring.getBoundingClientRect()
-                    ring.classList.add("boom")
-                    const r = ring.getBoundingClientRect()
-                    ripple(r.left + r.width / 2, r.top + r.height / 2)
-                }
-                draw()
-                $("warn").disabled = Boolean(out)
-            }, d * 2)
-        }
-        ;[iW, iD, iT].forEach((x) =>
-            x.addEventListener("input", () => {
-                if (+iW.value <= n && !out) n = Math.max(0, +iW.value - 1)
-                draw()
-            }),
-        )
-        $("warn").addEventListener("click", warn)
-        $("reset").addEventListener("click", () => {
-            modGen++
-            busy = false
-            n = 0
-            out = false
-            ring.classList.remove("out", "boom")
-            $("mfeed").innerHTML = ""
-            seedLog()
-            steps.forEach((s) => s.classList.remove("on"))
-            $("warn").disabled = false
-            draw()
+
+    /* ---------- pill indicator and link helpers ---------- */
+    function unbindPills(scope) {
+        if (!scope) return
+        scope.querySelectorAll(".dock,.bwt,.seg:not(.multi)").forEach((row) => {
+            row._pillCleanup?.()
+            row._pillCleanup = null
+            row._pill = null
         })
-        draw()
     }
-    function rolesBlock() {
-        const m = [
-            ["Region", "pick one", ["Europe", "Americas", "Asia"], 1],
-            ["Games", "as many as you like", ["Valheim", "Factorio", "Rocket League"], 0],
-        ]
-        return `<section class="sec pad"><p class="exm">Example</p><h2>Claim a role</h2><p class="lead">This is the member's page on the website. Your card changes as you claim</p>
-<div class="mc"><div class="me" id="me"><b>You</b><span class="mej">Member</span><div id="chips"></div></div><div class="mn">${m.map((x, i) => `<div data-s="${String(x[3])}"><h3>${String(x[0])}<small>${String(x[1])}</small></h3>${x[2].map((r) => `<div class="rl"><span>${r}</span><button data-r="${r}" data-m="${i}">Claim</button></div>`).join("")}</div>`).join("")}</div></div>
-<button class="again" id="rag">Start again</button><p class="alt2">Prefer chat? Members can react to a message to get the role instead</p></section>`
-    }
-    function rolesInit() {
-        const tc = { Europe: "#6ea0ff", Americas: "#b07fff", Asia: "#ff7ac0" }
-        const chips = $("chips")
-        let gen = 0
-        const sync = () => {
-            const on = [...document.querySelectorAll(".rl button.on")]
-            chips.innerHTML = on.map((b) => `<em>${esc(b.dataset.r)}</em>`).join("")
-            const reg = on.find((b) => tc[b.dataset.r])
-            $("me").style.setProperty("--tc", reg ? tc[reg.dataset.r] : "#5a57e8")
-        }
-        $("rag").onclick = () => {
-            gen++
-            document.querySelectorAll(".rl button").forEach((b) => {
-                b.disabled = false
-                b.classList.remove("on", "wait")
-                b.textContent = "Claim"
+    function bindPills(scope = nf) {
+        const rows = [...scope.querySelectorAll(".dock,.bwt,.seg:not(.multi)")].filter((r) => !r._pill)
+        if (!rows.length) return
+        // Batch all layout reads before mutating DOM
+        const measured = rows.map((row) => {
+            const on = row.querySelector('button[aria-pressed="true"]')
+            const w = on ? on.offsetWidth : 0
+            return {
+                row,
+                on,
+                w,
+                h: w ? on.offsetHeight : 0,
+                l: w ? on.offsetLeft : 0,
+                t: w ? on.offsetTop : 0,
+            }
+        })
+        for (let i = 0; i < measured.length; i++) {
+            const { row, on, w, h, l, t } = measured[i]
+            const pill = document.createElement("i")
+            pill.className = "pill"
+            pill.setAttribute("aria-hidden", "true")
+            if (w) {
+                pill.style.width = w + "px"
+                pill.style.height = h + "px"
+                pill.style.transform = `translate3d(${l}px,${t}px,0)`
+            }
+            row.prepend(pill)
+            row.classList.toggle("haspill", !!on)
+            row._pill = pill
+            const place = () => {
+                const cur = row.querySelector('button[aria-pressed="true"]')
+                if (!cur) {
+                    row.classList.remove("haspill")
+                    return
+                }
+                const cw = cur.offsetWidth
+                if (!cw) {
+                    row.classList.add("haspill")
+                    return
+                }
+                const ch = cur.offsetHeight,
+                    cl = cur.offsetLeft,
+                    ct = cur.offsetTop
+                row.classList.add("haspill")
+                pill.style.width = cw + "px"
+                pill.style.height = ch + "px"
+                pill.style.transform = `translate3d(${cl}px,${ct}px,0)`
+            }
+            let goRaf = requestAnimationFrame(() => {
+                goRaf = 0
+                if (pill.isConnected) pill.classList.add("go")
             })
-            sync()
+            const mo = new MutationObserver(place)
+            mo.observe(row, {
+                subtree: true,
+                attributes: true,
+                attributeFilter: ["aria-pressed"],
+            })
+            const ro = new ResizeObserver(place)
+            ro.observe(row)
+            row._pillCleanup = () => {
+                if (goRaf) cancelAnimationFrame(goRaf)
+                mo.disconnect()
+                ro.disconnect()
+            }
         }
-        document.querySelectorAll(".rl button").forEach((b) =>
-            b.addEventListener("click", () => {
-                if (b.disabled || b.classList.contains("wait")) return
-                const turn = gen
-                const wrap = b.closest("[data-s]"),
-                    single = wrap.dataset.s === "1",
-                    was = b.classList.contains("on")
-                b.disabled = true
-                b.classList.add("wait")
-                b.textContent = "Waiting"
-                setTimeout(
-                    () => {
-                        if (turn !== gen || !b.isConnected) return
-                        b.disabled = false
-                        b.classList.remove("wait")
-                        if (single && !was)
-                            wrap.querySelectorAll("button.on").forEach((x) => {
-                                x.classList.remove("on")
-                                x.textContent = "Claim"
-                            })
-                        b.classList.toggle("on", !was)
-                        b.textContent = was ? "Claim" : "Drop"
-                        sync()
-                    },
-                    motion ? 520 : 0,
-                )
-            }),
-        )
     }
-    function feature(k) {
-        const f = byK[k]
+    function markLinks(scope = nf) {
+        scope.querySelectorAll('a[href^="http"]:not([target])').forEach((l) => {
+            l.target = "_blank"
+            l.rel = "noopener"
+        })
+    }
+    function enhance(scope = nf) {
+        markLinks(scope)
+        bindPills(scope)
+    }
+
+    /* ---------- lazy chunk loaders: interactive demos, below-fold sections, feature essays ---------- */
+    let demosPromise = null,
+        demosMod = null
+    const loadDemos = () => {
+        if (demosMod) return Promise.resolve(demosMod)
+        if (!demosPromise) {
+            demosPromise = import("./home-demos.js").then((m) => {
+                demosMod = m
+                return m
+            })
+        }
+        return demosPromise
+    }
+
+    let fullByK = null,
+        fullPromise = null
+    const loadFullFeatures = () => {
+        if (fullByK) return Promise.resolve(fullByK)
+        if (!fullPromise) {
+            fullPromise = import("../features.js").then((m) => {
+                fullByK = Object.fromEntries(m.FE.map((f) => [f.k, f]))
+                return fullByK
+            })
+        }
+        return fullPromise
+    }
+
+    let deckK = "mod",
+        belowCtrl = null,
+        belowPromise = null,
+        belowObserver = null
+    const demoCtx = {
+        getMotion: () => motion,
+        enhance,
+        unbindPills,
+        ripple,
+        watch,
+        startFrame,
+        homeOn,
+        loadDemos,
+        getDeckK: () => deckK,
+        setDeckK: (k) => {
+            deckK = k
+        },
+    }
+    function ensureBelowFold() {
+        if (!hasHome || belowCtrl || belowPromise) return belowPromise ?? Promise.resolve(belowCtrl)
+        if (belowObserver) {
+            belowObserver.disconnect()
+            belowObserver = null
+        }
+        belowPromise = import("./home-below.js")
+            .then((m) => {
+                belowCtrl = m.initBelowFold(demoCtx)
+                return belowCtrl
+            })
+            .catch(() => {
+                belowPromise = null
+                return null
+            })
+        return belowPromise
+    }
+    if (hasHome) {
+        const restEl = $("rest")
+        if (restEl && "IntersectionObserver" in window) {
+            belowObserver = new IntersectionObserver(
+                (entries) => {
+                    if (entries.some((entry) => entry.isIntersecting)) ensureBelowFold()
+                },
+                { rootMargin: "900px 0px" },
+            )
+            belowObserver.observe(restEl)
+        }
+    }
+
+    /* ---------- feature pages ---------- */
+    let featureDemoGen = 0
+    function mountFeatureDemo(k, mount, defer = false) {
+        const gen = ++featureDemoGen
+        const runMount = () => {
+            loadDemos().then((demos) => {
+                if (gen !== featureDemoGen || !mount.isConnected || pageFeature() !== k) return
+                unbindPills(mount)
+                mount.innerHTML = `<div class="scnd" style="--tc:${TINT[k]}">${demos.demoMarkup(k)}</div>`
+                demos.initDemo(k, demoCtx)
+                watch(mount)
+                enhance(mount)
+            })
+        }
+        if (demosMod || !defer) runMount()
+        else requestAnimationFrame(runMount)
+    }
+    function feature(k, instant = false) {
+        const f = fullByK?.[k] ?? byK[k]
         if (!f) return
         const v = $("v-f")
         const alreadyRendered = !!v.querySelector(`.fh[data-feature="${k}"]`) && !!$("f-demo")
         if (!alreadyRendered) {
-            const i = FE.indexOf(f),
+            unbindPills(v)
+            const i = FE.findIndex((item) => item.k === k),
                 nx = FE[(i + 1) % FE.length],
                 pv = FE[(i - 1 + FE.length) % FE.length],
                 liveArt = FEATURE_LIVE_ART[k]
@@ -2215,25 +1755,26 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" data-feature="${k}" style="--len:${f.n.length};--tc:${TINT[k]}"><nav class="fcrumb" aria-label="Breadcrumb"><a class="fback" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Home</a><span class="fsep" aria-hidden="true">/</span><span class="fcur" aria-current="page">${esc(f.n)}</span></nav><h1><span class="sr-only">${esc(f.n)}</span><span aria-hidden="true">${letters}</span></h1><p>${esc(f.l)}</p>${liveArt ? lv(liveArt, "ic", true) : `<img class="ic" src="${art(k)}" alt="" ${artSize(k)} decoding="async">`}</div><section class="sec pad fov"><h2>How ${esc(f.n.toLowerCase())} works</h2><div class="fov-lead">${f.overview.map((paragraph) => `<p>${esc(paragraph)}</p>`).join("")}</div><div class="fgrid">${f.pillars.map(([heading, body]) => `<article class="fcard"><h3>${esc(heading)}</h3><p>${esc(body)}</p></article>`).join("")}</div></section><section class="sec pad fcv"><h2>What it covers</h2><div class="two"><div><ul class="facts">${f.f.map((x, idx) => `<li style="--fi:${idx}">${esc(x)}</li>`).join("")}</ul><div class="src">${links}</div><div class="acts"><a class="main" href="${dashboardUrl}">Open dashboard</a></div></div></div></section><section class="pad fdm"><div id="f-demo" class="fdm-mount" data-demo-k="${k}"></div></section><nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" ${artSize(pv.k)} loading="lazy" decoding="async"><span><small>Previous</small><b>${esc(pv.n)}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${esc(nx.n)}</b></span><img src="${art(nx.k)}" alt="" ${artSize(nx.k)} loading="lazy" decoding="async"></a></nav><footer class="foot pad"><nav class="foot-feats" aria-label="Features"><span class="foot-eyebrow">Features</span><ul class="foot-feat-list">${footFeats}</ul></nav><div class="foot-meta"><strong class="foot-brand"><span class="nf-mark" aria-hidden="true" style="--mark-size:20px"><img src="/favicon-48.png" alt="" width="20" height="20" decoding="async"></span><span>NeonFlux, open source under Apache 2.0</span></strong><a href="${dashboardUrl}">Dashboard</a><a href="/docs/">Docs</a><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a></div><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
         }
         const mount = $("f-demo")
-        if (mount) {
-            mount.innerHTML = `<div class="scnd" style="--tc:${TINT[k]}">${k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()}</div>`
-            if (k === "mod") modInit()
-            else if (k === "roles") rolesInit()
-            else DEMO[k]($("dm"))
+        if (mount) mountFeatureDemo(k, mount, instant && alreadyRendered)
+        if (!alreadyRendered) {
+            watch(v)
+            enhance(v)
+        } else {
+            markLinks(v)
         }
-        watch()
-        enhance(v)
         if (f.cls === "slam" && motion)
             setTimeout(() => {
                 const r = v.querySelector(".ic")?.getBoundingClientRect()
                 if (r) ripple(r.left + r.width / 2, r.top + r.height * 0.8)
             }, 800)
     }
+
     const canonical = document.querySelector('link[rel="canonical"]')
     let navLink = false,
         lastPlace = location.pathname + location.hash,
         activeFeature = pageFeature(),
-        activeNa = location.hash === "#no-access"
+        activeNa = location.hash === "#no-access",
+        routeGen = 0
     // Moving inside the page keeps the animation running, while the address stays a real one that can be shared and indexed
     const go = (place) => {
         history.pushState(null, "", place)
@@ -2275,6 +1816,18 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             location.assign(location.pathname + location.hash)
             return
         }
+        const gen = ++routeGen
+        const v = $("v-f")
+        const needEssays = !!k && !fullByK && !(v.querySelector(`.fh[data-feature="${k}"]`) && $("f-demo"))
+        if (needEssays) {
+            loadFullFeatures().then(() => {
+                if (gen === routeGen) commitRoute(instant, h, k, na, link)
+            })
+            return
+        }
+        commitRoute(instant, h, k, na, link)
+    }
+    function commitRoute(instant, h, k, na, link) {
         lastPlace = location.pathname + location.hash
         activeFeature = k
         activeNa = na
@@ -2283,12 +1836,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         document.querySelector('meta[name="description"]').content = shown ? featureDescription(shown) : homeDescription
         canonical.href = new URL(location.pathname, canonical.href).href
         const run = () => {
-            const away = NA || $("v-f").classList.contains("on")
+            const vf = $("v-f"),
+                away = NA || vf.classList.contains("on")
             snapState = [!k, !na]
             root.classList.toggle("snap", motion && !k && !na)
             topBar.classList.remove("hide")
             fmb.toggleAttribute("data-active", !!k)
-            syncTop()
             if (na !== NA && hasHome) {
                 NA = na
                 nf.classList.toggle("na", na)
@@ -2308,31 +1861,42 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 syncHeroHeading()
             }
             vHome?.classList.toggle("on", !k)
-            $("v-f").classList.toggle("on", !!k)
+            vf.classList.toggle("on", !!k)
             if (k) {
-                if ($("stage")) $("stage").innerHTML = ""
-                feature(k)
-                window.scrollTo(0, 0)
+                const st = $("stage")
+                if (st) {
+                    unbindPills(st)
+                    st.innerHTML = ""
+                }
+                feature(k, instant)
+                if (!instant) window.scrollTo(0, 0)
                 if (!instant) $("main")?.focus({ preventScroll: true })
                 measureLayout()
                 if (ready) ensureBG()
                 else scheduleBG()
             } else {
-                $("v-f").innerHTML = ""
-                if (!$("stage").firstChild) deckShow(deckK)
+                if (vf.firstChild) {
+                    unbindPills(vf)
+                    vf.innerHTML = ""
+                }
+                const targetHash = h && h !== "home" && h !== "main" && !na && $(h)
+                if (targetHash) ensureBelowFold()
+                if (belowCtrl && !$("stage")?.firstChild) belowCtrl.deckShow(deckK)
                 if (na) window.scrollTo(0, 0)
                 else if (h && h !== "home" && h !== "main" && away && !link) window.scrollTo(0, homeY)
-                else if (h && h !== "home" && $(h)) $(h).scrollIntoView()
-                else if (!h || h === "home") window.scrollTo(0, homeY)
+                else if (targetHash) targetHash.scrollIntoView()
+                else if (!instant && (!h || h === "home")) window.scrollTo(0, homeY)
                 if (!instant && (away || na)) $("main")?.focus({ preventScroll: true })
+                let glJustInit = false
                 if (motion && ready && !G && window.WebGL2RenderingContext) {
                     try {
                         initGL()
+                        glJustInit = true
                     } catch {
                         noGL()
                     }
                 }
-                size()
+                if (!glJustInit) size()
                 measureLayout()
                 scrollP()
                 if (B) sizeBG()
@@ -2341,7 +1905,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     else scheduleBG()
                 } else watchBG()
             }
+            syncTop()
             snapSync()
+            syncHeroWheel()
+            startFrame()
         }
         if (!instant && document.startViewTransition && motion) {
             // A quick second move skips the first one's animation, which is fine
@@ -2358,6 +1925,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             e.clientX || stickMetrics.left + stickMetrics.width / 2,
             e.clientY || stickViewTop() + stickMetrics.height / 2,
         )
+        startFrame()
     })
     document.addEventListener("click", (e) => {
         const skip = e.target.closest(".skip-link")
@@ -2389,249 +1957,17 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
         }
     })
-    /* ---------- motion switch ---------- */
-    /* ---------- try it ---------- */
-    let deckK = "mod"
-    const TINT = FEATURE_TINT
-    function deckShow(k) {
-        if (!hasHome) return
-        deckK = k
-        const pick = $("rail2").querySelector(`button[data-k="${k}"]`)
-        $("rail2").scrollLeft = pick.offsetLeft - ($("rail2").clientWidth - pick.offsetWidth) / 2
-        const f = byK[k],
-            st = $("stage")
-        $("rail2")
-            .querySelectorAll("button")
-            .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === k)))
-        const mv = FEATURE_LIVE_ART[k]
-        st.innerHTML = `<div class="scn" style="--tc:${TINT[k]}"><div class="scnd"><div class="scna">${mv ? lv(mv, "ic") : `<img src="${art(k)}" alt="" ${artSize(k)} loading="lazy" decoding="async">`}</div><div class="scnh"><div><h3>${f.n}</h3><p>${f.l}</p></div><a class="more" href="${featurePath(f)}">More about ${f.n}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>${
-            k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()
-        }</div></div>`
-        if (k === "mod") modInit()
-        else if (k === "roles") rolesInit()
-        else DEMO[k]($("dm"))
-        watch()
-        enhance(st)
-    }
-    if (hasHome) {
-        $("rail2").innerHTML = [
-            ["Safety", ["mod", "auto", "guard", "ver"]],
-            ["Members", ["wel", "roles", "pro"]],
-            ["Support", ["tic", "help"]],
-            ["Activity", ["lev", "eve", "msg", "voi"]],
-        ]
-            .map(
-                ([t, ks]) =>
-                    `<div class="dg" style="--n:${ks.length}"><small>${String(t)}</small><div>${ks
-                        .map(
-                            (k) =>
-                                `<button data-k="${k}" aria-pressed="false"><img src="${art(k)}" alt="" ${artSize(k)} loading="lazy" decoding="async"><span>${byK[k].n}</span></button>`,
-                        )
-                        .join("")}</div></div>`,
-            )
-            .join("")
-        $("rail2").addEventListener("click", (e) => {
-            const b = e.target.closest("button")
-            if (b) deckShow(b.dataset.k)
-        })
-        /* ---------- the dashboard, as an example ---------- */
-        const BW = [
-            ["Tickets", true],
-            ["Levels", false],
-            ["Welcome messages", true],
-            ["Automod", true],
-        ]
-        let bwSaved = BW.map((r) => r[1]),
-            bwNow = bwSaved.slice()
-        function bwDraw() {
-            const dirty2 = bwNow.some((v, i) => v !== bwSaved[i])
-            const bwl = $("bwl")
-            if (!bwl.firstElementChild) {
-                bwl.innerHTML =
-                    BW.map(
-                        (r, i) =>
-                            `<div class="bwrow"><span>${r[0]}</span><button class="tog" type="button" role="switch" aria-label="${r[0]}" aria-checked="${bwNow[i]}" data-i="${i}"><i></i></button></div>`,
-                    ).join("") + `<button class="main" id="bws" type="button" aria-disabled="${!dirty2}">Save</button>`
-            }
-            const rows = bwl.querySelectorAll(".bwrow")
-            BW.forEach((_, i) => {
-                const row = rows[i]
-                if (!row) return
-                const dirtyRow = bwNow[i] !== bwSaved[i]
-                const label = row.querySelector("span")
-                if (label) {
-                    let note = label.querySelector("em")
-                    if (dirtyRow && !note) {
-                        note = document.createElement("em")
-                        note.textContent = "Not saved yet"
-                        label.append(note)
-                    } else if (!dirtyRow && note) {
-                        note.remove()
-                    }
-                }
-                row.querySelector(".tog")?.setAttribute("aria-checked", String(bwNow[i]))
-            })
-            $("bws")?.setAttribute("aria-disabled", String(!dirty2))
-        }
-        $("bwl").addEventListener("click", (e) => {
-            const t = e.target.closest(".tog")
-            if (t) {
-                bwNow[+t.dataset.i] = !bwNow[+t.dataset.i]
-                bwDraw()
-            } else if (e.target.closest("#bws")) {
-                if (!bwNow.some((v, i) => v !== bwSaved[i])) return
-                bwNow.forEach((v, i) => {
-                    if (v !== bwSaved[i]) {
-                        const a = document.createElement("div")
-                        a.className = "bwe"
-                        a.innerHTML = `<span class="bwe-msg"><b>You</b> changed ${BW[i][0]}</span><span class="bw-diff ${v ? "on" : "off"}">${bwSaved[i] ? "On" : "Off"} &rarr; ${v ? "On" : "Off"}</span>`
-                        $("bwa").prepend(a)
-                        while ($("bwa").children.length > 4) $("bwa").lastChild.remove()
-                    }
-                })
-                bwSaved = bwNow.slice()
-                bwDraw()
-            }
-        })
-        $("bwa").innerHTML =
-            `<div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Warning limit</span><span class="bw-diff on">5 &rarr; 3</span></div><div class="bwe"><span class="bwe-msg"><b>Mia</b> changed Welcome messages</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Tickets</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Sam</b> changed Automod</span><span class="bw-diff on">Off &rarr; On</span></div>`
-        bwDraw()
-        $("bwr").innerHTML = ["Europe", "Game nights", "Announcements"]
-            .map((r) => `<button class="alt" aria-pressed="false">${r}</button>`)
-            .join("")
-        $("bwr").addEventListener("click", (e) => {
-            const b = e.target.closest("button")
-            if (b) b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"))
-        })
-        document.querySelector(".bwt").addEventListener("click", (e) => {
-            const b = e.target.closest("button")
-            if (!b) return
-            document.querySelectorAll(".bwt button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
-            document.querySelectorAll(".bwv").forEach((v) => (v.hidden = v.dataset.v !== b.dataset.v))
-        })
-        $("vote").addEventListener("click", (e) => {
-            const btn = e.currentTarget
-            const on = btn.getAttribute("aria-pressed") !== "true"
-            btn.setAttribute("aria-pressed", String(on))
-            btn.querySelector("b").textContent = on ? "15" : "14"
-        })
-        document.querySelectorAll("#stp pre").forEach((pre) => {
-            const codeEl = pre.querySelector("code")
-            const rawCode = codeEl.textContent ?? ""
-            codeEl.innerHTML = rawCode
-                .split("\n")
-                .map((line) =>
-                    line
-                        .split(" ")
-                        .map((w, i) =>
-                            i === 0
-                                ? `<span class="hc">${w}</span>`
-                                : w.startsWith("--")
-                                  ? `<span class="hf">${w}</span>`
-                                  : /^https?:|\//.test(w)
-                                    ? `<span class="hu">${w}</span>`
-                                    : `<span class="hs">${w}</span>`,
-                        )
-                        .join(" "),
-                )
-                .join("\n")
-            const b = document.createElement("button")
-            b.type = "button"
-            b.className = "cpy"
-            b.textContent = "Copy"
-            let copyTimer = 0
-            b.addEventListener("click", () => {
-                clearTimeout(copyTimer)
-                navigator.clipboard
-                    .writeText(rawCode)
-                    .then(() => {
-                        b.textContent = "Copied"
-                        b.dataset.copied = "true"
-                        delete b.dataset.error
-                    })
-                    .catch(() => {
-                        b.textContent = "Select it"
-                        b.dataset.error = "true"
-                        delete b.dataset.copied
-                    })
-                    .finally(() => {
-                        copyTimer = setTimeout(() => {
-                            b.textContent = "Copy"
-                            delete b.dataset.copied
-                            delete b.dataset.error
-                        }, 1500)
-                    })
-            })
-            pre.append(b)
-        })
-        $("orb").innerHTML = FE.map((f, i) => {
-            const t = (i / FE.length) * Math.PI * 2 + 0.26
-            return `<a href="${featurePath(f)}" aria-label="${f.n}" title="${f.n}" style="left:${(50 + 45 * Math.cos(t)).toFixed(1)}%;top:${(50 + 41 * Math.sin(t)).toFixed(1)}%;--d:${(0.5 + (i % 3) * 0.5).toFixed(1)};--o:${i}"><img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"></a>`
-        }).join("")
-        let endMoveRaf = 0,
-            endX = 0,
-            endY = 0
-        $("end").addEventListener("pointermove", (e) => {
-            if (!motion || e.pointerType === "touch") return
-            endX = e.clientX
-            endY = e.clientY
-            if (endMoveRaf) return
-            endMoveRaf = requestAnimationFrame(() => {
-                endMoveRaf = 0
-                if (!endMetrics.width || !endMetrics.height) return
-                const top = endMetrics.topDoc - scrollY
-                $("orb").style.setProperty("--px", ((endX - endMetrics.left) / endMetrics.width - 0.5).toFixed(3))
-                $("orb").style.setProperty("--py", ((endY - top) / endMetrics.height - 0.5).toFixed(3))
-            })
-        })
-    }
-    function bindPill(row) {
-        if (row._pill) return
-        const pill = document.createElement("i")
-        pill.className = "pill"
-        pill.setAttribute("aria-hidden", "true")
-        row.prepend(pill)
-        row._pill = pill
-        const place = () => {
-            const on = row.querySelector('button[aria-pressed="true"]')
-            row.classList.toggle("haspill", !!on)
-            if (!on || !on.offsetWidth) return
-            pill.style.width = on.offsetWidth + "px"
-            pill.style.height = on.offsetHeight + "px"
-            pill.style.transform = `translate(${on.offsetLeft}px,${on.offsetTop}px)`
-        }
-        place()
-        pill.getBoundingClientRect()
-        pill.classList.add("go")
-        new MutationObserver(place).observe(row, {
-            subtree: true,
-            attributes: true,
-            attributeFilter: ["aria-pressed"],
-        })
-        new ResizeObserver(place).observe(row)
-    }
-    function markLinks(scope = nf) {
-        scope.querySelectorAll('a[href^="http"]:not([target])').forEach((l) => {
-            l.target = "_blank"
-            l.rel = "noopener"
-        })
-    }
-    function bindPills(scope = nf) {
-        scope.querySelectorAll(".dock,.bwt,.seg:not(.multi)").forEach(bindPill)
-    }
-    function enhance(scope = nf) {
-        markLinks(scope)
-        bindPills(scope)
-    }
-    if ($("tbk")) $("tbk").innerHTML = lv("12-data-database")
+
+    /* ---------- demo action flourish without synchronous reflow ---------- */
+    const activeFlushes = new WeakMap()
     document.addEventListener("click", (e) => {
         if (!motion) return
         const b = e.target.closest(".scnd .main,.scnd .chk2 button,.scnd .rl button")
         const pn = b && b.closest(".scnd")
         if (!pn) return
+        const prev = activeFlushes.get(pn)
+        if (prev) cancelAnimationFrame(prev)
         pn.classList.remove("sw")
-        pn.getBoundingClientRect()
-        pn.classList.add("sw")
         const key = pageFeature() ?? deckK,
             obj = pn.querySelector(".scna > *") || document.querySelector("#v-f .fh .ic"),
             kind =
@@ -2645,53 +1981,29 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     lev: "swing",
                     tic: "spin",
                 }[key] || "lift"
-        if (obj) {
-            obj.classList.remove("act-strike", "act-swing", "act-spin", "act-lift")
-            obj.getBoundingClientRect()
-            obj.classList.add("act-" + kind)
-        }
+        if (obj) obj.classList.remove("act-strike", "act-swing", "act-spin", "act-lift")
+        const id1 = requestAnimationFrame(() => {
+            const id2 = requestAnimationFrame(() => {
+                activeFlushes.delete(pn)
+                if (pn.isConnected) pn.classList.add("sw")
+                if (obj?.isConnected) obj.classList.add("act-" + kind)
+            })
+            activeFlushes.set(pn, id2)
+        })
+        activeFlushes.set(pn, id1)
     })
-    {
-        const items = [...document.querySelectorAll("#faq details")]
-        const shut = (d, instant) => {
-            if (!d.open) return
-            const p = d.querySelector("p")
-            d.classList.remove("on")
-            if (instant || !motion) return void (d.open = false)
-            const a = p.animate(
-                [
-                    { height: p.offsetHeight + "px", opacity: 1 },
-                    { height: 0, opacity: 0, paddingTop: 0, paddingBottom: 0 },
-                ],
-                { duration: 220, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
-            )
-            a.onfinish = () => {
-                if (!d.classList.contains("on")) d.open = false
-            }
-        }
-        items.forEach((d) =>
-            d.querySelector("summary").addEventListener("click", (e) => {
-                e.preventDefault()
-                if (d.classList.contains("on")) return shut(d)
-                items.filter((o) => o !== d).forEach((o) => shut(o))
-                d.open = true
-                d.classList.add("on")
-                if (!motion) return
-                const p = d.querySelector("p")
-                p.animate(
-                    [
-                        { height: 0, opacity: 0, paddingTop: 0, paddingBottom: 0 },
-                        { height: p.offsetHeight + "px", opacity: 1 },
-                    ],
-                    { duration: 280, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
-                )
-            }),
-        )
-    }
-    enhance(nf)
+
+    markLinks(nf)
+
+    /* ---------- card tilt spotlight (rAF coalesced, cached rect, GPU --gx-px/--gy-px) ---------- */
     const tog = $("tog")
     const fxSection = $("fluxerly")
-    let tiltCard = null
+    let tiltCard = null,
+        tiltRect = null,
+        tiltRaf = 0,
+        tiltX = 0,
+        tiltY = 0,
+        tiltPendingCard = null
     function clearTiltCard(card = tiltCard) {
         if (!card) return
         delete card.dataset.tilting
@@ -2699,43 +2011,75 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         card.style.removeProperty("--ry")
         card.style.removeProperty("--tx")
         card.style.removeProperty("--ty")
+        card.style.removeProperty("--gx-px")
+        card.style.removeProperty("--gy-px")
         card.style.removeProperty("--gx")
         card.style.removeProperty("--gy")
-        if (card === tiltCard) tiltCard = null
+        if (card === tiltCard) {
+            tiltCard = null
+            tiltRect = null
+        }
     }
     if (window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) {
         nf.addEventListener(
             "pointermove",
             (e) => {
                 if (!motion || e.pointerType === "touch") return
-                const card = e.target.closest?.(".fx-card, #more .tile, .pfi .lv")
-                if (card !== tiltCard) clearTiltCard()
-                if (!card) return
-                tiltCard = card
-                const rect = card.getBoundingClientRect()
-                if (!rect.width || !rect.height) return
-                const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-                const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
-                const nx = px * 2 - 1
-                const ny = py * 2 - 1
-                const maxTilt = Math.min(2.6, Math.max(1.2, 620 / Math.max(rect.width, rect.height)))
-                card.dataset.tilting = "on"
-                card.style.setProperty("--rx", `${(-ny * maxTilt).toFixed(2)}deg`)
-                card.style.setProperty("--ry", `${(nx * maxTilt).toFixed(2)}deg`)
-                card.style.setProperty("--tx", `${(nx * 8).toFixed(2)}px`)
-                card.style.setProperty("--ty", `${(ny * 6).toFixed(2)}px`)
-                card.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`)
-                card.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`)
+                tiltPendingCard = e.target.closest?.(".fx-card, #more .tile, .pfi .lv") ?? null
+                tiltX = e.clientX
+                tiltY = e.clientY
+                if (tiltRaf) return
+                tiltRaf = requestAnimationFrame(() => {
+                    tiltRaf = 0
+                    const card = tiltPendingCard
+                    if (card !== tiltCard) {
+                        clearTiltCard()
+                        tiltCard = card
+                        tiltRect = card ? card.getBoundingClientRect() : null
+                    } else if (card && !tiltRect) {
+                        tiltRect = card.getBoundingClientRect()
+                    }
+                    if (!card || !tiltRect || !tiltRect.width || !tiltRect.height) return
+                    const relX = Math.max(0, Math.min(tiltRect.width, tiltX - tiltRect.left)),
+                        relY = Math.max(0, Math.min(tiltRect.height, tiltY - tiltRect.top)),
+                        px = relX / tiltRect.width,
+                        py = relY / tiltRect.height,
+                        nx = px * 2 - 1,
+                        ny = py * 2 - 1,
+                        maxTilt = Math.min(2.6, Math.max(1.2, 620 / Math.max(tiltRect.width, tiltRect.height)))
+                    if (card.dataset.tilting !== "on") card.dataset.tilting = "on"
+                    card.style.setProperty("--rx", `${(-ny * maxTilt).toFixed(2)}deg`)
+                    card.style.setProperty("--ry", `${(nx * maxTilt).toFixed(2)}deg`)
+                    card.style.setProperty("--tx", `${(nx * 8).toFixed(2)}px`)
+                    card.style.setProperty("--ty", `${(ny * 6).toFixed(2)}px`)
+                    if (!card.classList.contains("lv")) {
+                        card.style.setProperty("--gx-px", `${relX.toFixed(1)}px`)
+                        card.style.setProperty("--gy-px", `${relY.toFixed(1)}px`)
+                    }
+                })
             },
             { passive: true },
         )
-        nf.addEventListener("pointerleave", () => clearTiltCard(), { passive: true })
+        nf.addEventListener(
+            "pointerleave",
+            () => {
+                if (tiltRaf) {
+                    cancelAnimationFrame(tiltRaf)
+                    tiltRaf = 0
+                }
+                tiltPendingCard = null
+                clearTiltCard()
+            },
+            { passive: true },
+        )
     }
-    let fxMascot = null
-    let fxNear = false
-    let fxInteracted = false
-    let fxLoading = false
-    let fxMod = null
+
+    /* ---------- Fluxerly.js mascot lazy mount ---------- */
+    let fxMascot = null,
+        fxNear = false,
+        fxInteracted = false,
+        fxLoading = false,
+        fxMod = null
     function syncFluxerlyMascot() {
         if (!fxSection) return
         if (!motion) {
@@ -2780,12 +2124,13 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             { rootMargin: "240px 0px" },
         ).observe(fxSection)
     }
-    function applyMotion() {
+
+    function applyMotion(initial = false) {
         const home = homeOn(),
-            restEl = $("rest"),
+            restEl = home && ready ? $("rest") : null,
             rb = restEl ? restEl.getBoundingClientRect().top : 1,
             anc =
-                home && restEl && restEl.offsetHeight && rb <= 0
+                restEl && restEl.offsetHeight && rb <= 0
                     ? (() => {
                           const c =
                               [...restEl.children].find(
@@ -2798,8 +2143,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         root.toggleAttribute("data-still", !motion)
         root.classList.toggle("still", !motion)
         nf.classList.toggle("still", !motion)
+        if (!motion && hasHome) ensureCalmGrid()
         syncHeroHeading()
         syncFluxerlyMascot()
+        belowCtrl?.syncMotion()
         bgDirty = true
         if (!motion) {
             autoT = null
@@ -2807,19 +2154,23 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (G) G.mx = G.my = null
             if (B) B.mx = B.my = null
             rp = [0, 0, 9]
+            syncHitsUnboxing(false)
             clearTiltCard()
         }
         snapSync()
+        syncHeroWheel()
         if (motion && ready && home) {
+            let glJustInit = false
             if (!G && document.fonts) {
                 try {
                     initGL()
+                    glJustInit = true
                 } catch {
                     noGL()
                     return
                 }
             }
-            size()
+            if (!glJustInit) size()
         }
         startFrame()
         if (home && ready) {
@@ -2829,12 +2180,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             } else window.scrollTo(0, 0)
             measureLayout()
             snapSync()
-            lastY = scrollY
-            document.querySelector(".top").classList.remove("hide")
-        } else {
+            syncHeroWheel()
+            lastY = lastScrollY
+            topBar.classList.remove("hide")
+        } else if (!initial) {
             measureLayout()
+            syncHeroWheel()
         }
-        if (!B) {
+        if (!initial && !B) {
             if (!motion || !heroCovers()) {
                 if (ready) ensureBG()
                 else scheduleBG()
@@ -2848,14 +2201,17 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         store.set(motion ? "on" : "off")
         applyMotion()
     })
-    /* ---------- main loop ---------- */
+
+    /* ---------- main loop & scrolling ---------- */
     function noGL() {
         motion = false
+        glReady = false
         stick?.classList.remove("gl-ready")
+        syncHitsUnboxing(false)
         $("tog").style.display = "none"
         applyMotion()
     }
-    function scrollP(y = scrollY) {
+    function scrollP(y = lastScrollY) {
         if (!root.classList.contains("page") || NA) return
         const step = pinStep || stickMetrics.height
         if (!step) return
@@ -2900,21 +2256,27 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     addEventListener(
         "scroll",
         () => {
+            tiltRect = null
             if (scrollRaf) return
             scrollRaf = requestAnimationFrame(() => {
                 scrollRaf = 0
                 const y = scrollY
+                lastScrollY = y
                 if (homeOn() && !NA) homeY = y
                 snapSync(y)
+                syncHeroWheel(y)
                 scrollP(y)
+                if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
+                    setHeroVisible(y < restTop - 2 && y + viewH > pinTop + 2)
+                }
                 if (!motion) p = tp
-                const top = topBar
                 syncTop(y)
                 if (Math.abs(y - lastY) > 6) {
-                    top.classList.toggle("hide", y > lastY && y > hideFrom() && !fmOpen())
+                    topBar.classList.toggle("hide", y > lastY && y > hideFrom() && !fmOpen())
                     lastY = y
                 }
                 if (!B && !heroCovers(y)) ensureBG()
+                startFrame()
             })
         },
         { passive: true },
@@ -2937,8 +2299,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (NA) return Infinity
         return restTop + 1
     }
-    const heroCovers = (y = scrollY) => !NA && homeOn() && motion && y <= restTop - innerHeight + 2
-    function snapSync(y = scrollY) {
+    const heroCovers = (y = lastScrollY) => !NA && homeOn() && motion && y <= restTop - viewH + 2
+    function snapSync(y = lastScrollY) {
         root.classList.toggle("snap", motion && snapState[0] && snapState[1] && y < restTop - 1)
     }
     function stepHero(dir) {
@@ -2957,6 +2319,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 heroTarget = 4
                 heroTargetUntil = now + (motion ? 900 : 120)
                 window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
+                startFrame()
                 return true
             }
             heroReentering = true
@@ -2983,148 +2346,200 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (!motion) p = tp
             setAct(NA ? 4 : 3)
             window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
+            startFrame()
         } else jump(n)
         return true
     }
+
+    // Passive wheel listener handles closing the Features menu without blocking compositor scrolling
     addEventListener(
         "wheel",
         (e) => {
-            if (fmOpen()) {
-                if (e.target.closest?.(".fmp")) return
-                fmSet(false)
-            }
-            if (!inHero() || e.ctrlKey || !e.deltaY) return
-            const y = scrollY,
-                ry = restY(),
-                endY = heroEndY(),
-                now = performance.now(),
-                dyPx = e.deltaMode === 1 ? e.deltaY * 36 : e.deltaMode === 2 ? e.deltaY * innerHeight : e.deltaY
-            // Below #rest: allow normal scrolling, except catch an upward scroll crossing into the hero
-            // so scrolling up mirrors scrolling down and snaps cleanly back to Step 3
-            if (y > ry + 2) {
-                if (e.deltaY < 0 && y + dyPx < ry + 2) {
-                    e.preventDefault()
-                    wheelAcc = 0
-                    wheelGestureLocked = true
-                    wheelDir = -1
-                    wlast = now
-                    wprev = e.deltaY
-                    heroReentering = true
-                    heroReenterUntil = now + 750
-                    wlock = now + 750
-                    jump(3)
-                }
-                return
-            }
-            if ((y >= ry - 2 && e.deltaY > 0) || (heroTarget >= 4 && now < heroTargetUntil && e.deltaY > 0)) return
-            e.preventDefault()
-            // While snapping up from #rest back into Step 3, absorb extra upward ticks and trackpad inertia
-            // until the hero is fully in view and settled so Step 3 never stutters or skips early to Step 2
-            if (e.deltaY < 0 && (y > endY + 6 || heroReentering || now < heroReenterUntil)) {
-                const alreadySnapping = heroTarget === 3 && (heroReentering || now < heroTargetUntil)
-                const continuingGesture = now - wlast <= 160
+            if (fmOpen() && !e.target.closest?.(".fmp")) fmSet(false)
+        },
+        { passive: true },
+    )
+
+    function onHeroWheel(e) {
+        if (fmOpen() && e.target.closest?.(".fmp")) return
+        if (!inHero() || e.ctrlKey || !e.deltaY) return
+        const y = scrollY,
+            ry = restY(),
+            endY = heroEndY(),
+            now = performance.now(),
+            dyPx = e.deltaMode === 1 ? e.deltaY * 36 : e.deltaMode === 2 ? e.deltaY * viewH : e.deltaY
+        // Below #rest: allow normal scrolling, except catch an upward scroll crossing into the hero
+        // so scrolling up mirrors scrolling down and snaps cleanly back to Step 3
+        if (y > ry + 2) {
+            if (e.deltaY < 0 && y + dyPx < ry + 2) {
+                e.preventDefault()
                 wheelAcc = 0
                 wheelGestureLocked = true
                 wheelDir = -1
                 wlast = now
                 wprev = e.deltaY
-                if (!alreadySnapping && y > endY + 6) {
-                    heroReentering = true
-                    heroReenterUntil = now + 750
-                    wlock = now + 750
-                    jump(3)
-                } else if (continuingGesture) {
-                    heroReenterUntil = Math.max(heroReenterUntil, now + 260)
-                    wlock = Math.max(wlock, now + 260)
-                }
-                return
+                heroReentering = true
+                heroReenterUntil = now + 750
+                wlock = now + 750
+                jump(3)
             }
-            if (e.deltaY > 0 && (heroReentering || now < heroReenterUntil)) {
-                heroReentering = false
-                heroReenterUntil = 0
-                wlock = 0
-                wheelGestureLocked = false
-                stepHero(1)
-                return
+            return
+        }
+        if ((y >= ry - 2 && e.deltaY > 0) || (heroTarget >= 4 && now < heroTargetUntil && e.deltaY > 0)) return
+        e.preventDefault()
+        // While snapping up from #rest back into Step 3, absorb extra upward ticks and trackpad inertia
+        // until the hero is fully in view and settled so Step 3 never stutters or skips early to Step 2
+        if (e.deltaY < 0 && (y > endY + 6 || heroReentering || now < heroReenterUntil)) {
+            const alreadySnapping = heroTarget === 3 && (heroReentering || now < heroTargetUntil)
+            const continuingGesture = now - wlast <= 160
+            wheelAcc = 0
+            wheelGestureLocked = true
+            wheelDir = -1
+            wlast = now
+            wprev = e.deltaY
+            if (!alreadySnapping && y > endY + 6) {
+                heroReentering = true
+                heroReenterUntil = now + 750
+                wlock = now + 750
+                jump(3)
+            } else if (continuingGesture) {
+                heroReenterUntil = Math.max(heroReenterUntil, now + 260)
+                wlock = Math.max(wlock, now + 260)
             }
-            const dir = Math.sign(e.deltaY),
-                abs = Math.abs(e.deltaY),
-                gap = now - wlast,
-                sameDelta = Math.abs(abs - Math.abs(wprev)) < 1.5,
-                inInertia = wheelGestureLocked && dir === wheelDir && gap <= 160,
-                wheelNotch =
-                    e.deltaMode !== 0 ||
-                    (!inInertia &&
-                        abs >= 80 &&
-                        Number.isInteger(e.deltaY) &&
-                        (abs % 100 === 0 || abs % 120 === 0 || (sameDelta && gap > 45)))
-            if (wheelNotch) {
-                wheelAcc = 0
-                wheelGestureLocked = false
-                if (now < wlock && dir === wheelDir) {
-                    wlast = now
-                    wprev = e.deltaY
-                    return
-                }
-                wlock = now + 260
-                wheelDir = dir
+            return
+        }
+        if (e.deltaY > 0 && (heroReentering || now < heroReenterUntil)) {
+            heroReentering = false
+            heroReenterUntil = 0
+            wlock = 0
+            wheelGestureLocked = false
+            stepHero(1)
+            return
+        }
+        const dir = Math.sign(e.deltaY),
+            abs = Math.abs(e.deltaY),
+            gap = now - wlast,
+            sameDelta = Math.abs(abs - Math.abs(wprev)) < 1.5,
+            inInertia = wheelGestureLocked && dir === wheelDir && gap <= 160,
+            wheelNotch =
+                e.deltaMode !== 0 ||
+                (!inInertia &&
+                    abs >= 80 &&
+                    Number.isInteger(e.deltaY) &&
+                    (abs % 100 === 0 || abs % 120 === 0 || (sameDelta && gap > 45)))
+        if (wheelNotch) {
+            wheelAcc = 0
+            wheelGestureLocked = false
+            if (now < wlock && dir === wheelDir) {
                 wlast = now
                 wprev = e.deltaY
-                stepHero(dir)
                 return
             }
-            // Smooth trackpad gesture: one swipe advances one step, and inertia tail does not trigger extra steps
-            if (dir !== wheelDir || gap > 160) {
-                wheelAcc = 0
-                wheelGestureLocked = false
-                if (dir !== wheelDir) wlock = 0
-            } else if (wheelGestureLocked && now >= wlock && abs > Math.abs(wprev) * 2.2 + 12) {
-                wheelAcc = 0
-                wheelGestureLocked = false
-            }
+            wlock = now + 260
             wheelDir = dir
             wlast = now
             wprev = e.deltaY
-            if (wheelGestureLocked || now < wlock) return
-            wheelAcc += e.deltaY
-            if (Math.abs(wheelAcc) < 32) return
-            wheelAcc = 0
-            wheelGestureLocked = true
-            wlock = now + 420
             stepHero(dir)
-        },
-        { passive: false },
-    )
+            return
+        }
+        // Smooth trackpad gesture: one swipe advances one step, and inertia tail does not trigger extra steps
+        if (dir !== wheelDir || gap > 160) {
+            wheelAcc = 0
+            wheelGestureLocked = false
+            if (dir !== wheelDir) wlock = 0
+        } else if (wheelGestureLocked && now >= wlock && abs > Math.abs(wprev) * 2.2 + 12) {
+            wheelAcc = 0
+            wheelGestureLocked = false
+        }
+        wheelDir = dir
+        wlast = now
+        wprev = e.deltaY
+        if (wheelGestureLocked || now < wlock) return
+        wheelAcc += e.deltaY
+        if (Math.abs(wheelAcc) < 32) return
+        wheelAcc = 0
+        wheelGestureLocked = true
+        wlock = now + 420
+        stepHero(dir)
+    }
+
+    let heroWheelBound = false
+    function syncHeroWheel(y = lastScrollY) {
+        const want = inHero() && y <= restTop + viewH
+        if (want === heroWheelBound) return
+        heroWheelBound = want
+        if (want) addEventListener("wheel", onHeroWheel, { passive: false })
+        else removeEventListener("wheel", onHeroWheel)
+    }
+
     addEventListener("keydown", (e) => {
         if (!inHero() || e.target.closest?.("input,textarea,select,[role=application],.fm")) return
         const d = { ArrowDown: 1, PageDown: 1, " ": 1, ArrowUp: -1, PageUp: -1 }[e.key]
         if (!d || (e.key === " " && e.target.closest?.("button,a"))) return
         if (stepHero(e.shiftKey && e.key === " " ? -1 : d)) e.preventDefault()
     })
-    document.querySelector(".top").addEventListener("focusin", (e) => e.currentTarget.classList.remove("hide"))
-    let resizeRaf = 0
+    topBar.addEventListener("focusin", (e) => e.currentTarget.classList.remove("hide"))
+
+    let resizeRaf = 0,
+        lastNfW = 0,
+        lastNfH = 0
     const onResize = () => {
         if (resizeRaf) return
         resizeRaf = requestAnimationFrame(() => {
             resizeRaf = 0
-            size()
+            tiltRect = null
+            if (homeOn()) size()
             measureLayout()
             sizeBG()
-            snapSync()
-            scrollP()
-            if (motion && homeOn() && G) drawHero()
-            if (motion && desktop() && B) drawBG()
+            snapSync(lastScrollY)
+            syncHeroWheel(lastScrollY)
+            scrollP(lastScrollY)
+            if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
+                setHeroVisible(lastScrollY < restTop - 2 && lastScrollY + viewH > pinTop + 2)
+            }
+            if (motion && visible && homeOn() && G) drawHero()
+            if (motion && isDesktop && B && !heroCovers(lastScrollY)) drawBG()
         })
     }
-    new ResizeObserver(onResize).observe(nf)
+    // Only react to horizontal container resizes on full pages; vertical height changes (FAQ, week feed, tabs) never rebuild WebGL
+    new ResizeObserver((entries) => {
+        const rect = entries[entries.length - 1]?.contentRect
+        const w = rect ? Math.round(rect.width) : nf.clientWidth
+        const page = root.classList.contains("page")
+        if (lastNfW === 0) {
+            lastNfW = w
+            if (!page) lastNfH = Math.round(rect ? rect.height : nf.scrollHeight)
+            return
+        }
+        if (w === lastNfW) {
+            if (page) return
+            const h = Math.round(rect ? rect.height : nf.scrollHeight)
+            if (h === lastNfH) return
+            lastNfH = h
+        } else {
+            lastNfW = w
+            if (!page) lastNfH = Math.round(rect ? rect.height : nf.scrollHeight)
+        }
+        onResize()
+    }).observe(nf)
     addEventListener("resize", onResize, { passive: true })
+
     const BG_FRAME_MS = 33
     let last = performance.now(),
         lastBgDraw = 0,
         slow = 0,
         okf = 0
+    function needsFrame() {
+        if (!motion || document.hidden) return false
+        if (visible && homeOn() && G) return true
+        if (isDesktop && !heroCovers()) return true
+        if (belowCtrl?.isActive()) return true
+        if (B && bgDirty) return true
+        if (knock > 0 || autoT !== null) return true
+        return false
+    }
     function startFrame() {
-        if (!motion || document.hidden || running) return
+        if (running || !needsFrame()) return
         running = true
         last = performance.now()
         requestAnimationFrame(frame)
@@ -3149,28 +2564,38 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         pm[0] += (pmT[0] - pm[0]) * 0.06
         pm[1] += (pmT[1] - pm[1]) * 0.06
         if (rp[2] < 8) rp[2] += dt
-        if (visible && homeOn()) {
+        if (visible && homeOn() && G) {
             drawHero()
-            if (dt > 0.04) slow++
-            else okf++
-            if (slow > 35 && G && G.scale > 0.6) {
-                G.scale = Math.max(0.6, G.scale - 0.15)
-                slow = 0
-                okf = 0
-                size()
-                measureLayout()
-            }
-            if (okf > 200) {
-                if (G && G.scale < 1 && dt < 0.022) {
-                    G.scale = Math.min(1, G.scale + 0.1)
-                    size()
-                    measureLayout()
+            if (G.warmup > 0) {
+                G.warmup--
+            } else {
+                if (G.justUpscaled > 0) G.justUpscaled--
+                if (dt > 0.04) slow++
+                else okf++
+                if (slow > 35 && G.scale > 0.6) {
+                    const nextScale =
+                        G.justUpscaled > 0 && G.prevScale != null
+                            ? G.prevScale
+                            : Math.max(0.6, +(G.scale - 0.15).toFixed(2))
+                    if (G.justUpscaled > 0) G.maxScale = Math.min(G.maxScale, nextScale)
+                    G.scale = nextScale
+                    G.justUpscaled = 0
+                    slow = 0
+                    okf = 0
+                    rescaleGL()
+                } else if (okf > 200) {
+                    if (G.scale < G.maxScale && dt < 0.022) {
+                        G.prevScale = G.scale
+                        G.scale = Math.min(G.maxScale, +(G.scale + 0.1).toFixed(2))
+                        G.justUpscaled = 90
+                        rescaleGL()
+                    }
+                    slow = 0
+                    okf = 0
                 }
-                slow = 0
-                okf = 0
             }
         }
-        if (desktop() && !heroCovers()) {
+        if (isDesktop && !heroCovers()) {
             if (!B) ensureBG()
             if (bgDirty || now - lastBgDraw >= BG_FRAME_MS) {
                 drawBG()
@@ -3178,31 +2603,48 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 lastBgDraw = now
             }
         }
-        wStep(dt)
-        setAct(NA ? 4 : idx)
-        if (B && bgDirty && !(motion && desktop())) {
+        if (belowCtrl) belowCtrl.step(dt)
+        if (homeOn()) setAct(NA ? 4 : idx)
+        if (B && bgDirty && !(motion && isDesktop)) {
             drawBG()
             bgDirty = false
         }
-        if (motion && !document.hidden) requestAnimationFrame(frame)
+        if (needsFrame()) requestAnimationFrame(frame)
         else running = false
     }
-    if (!window.WebGL2RenderingContext) noGL()
-    else {
-        applyMotion()
-        ;(document.fonts?.ready ?? Promise.resolve())
-            .then(() => {
-                ready = true
-                if (motion && !G && homeOn()) initGL()
-                size()
-                measureLayout()
-                sizeBG()
+
+    const bricolageReady = document.fonts?.load
+        ? Promise.all([document.fonts.load("760 1em Bricolage"), document.fonts.load("800 1em Bricolage")]).catch(
+              () => {},
+          )
+        : Promise.resolve()
+
+    if (!window.WebGL2RenderingContext) {
+        noGL()
+        if (hasHome) idle(() => ensureBelowFold(), 2500)
+    } else {
+        applyMotion(true)
+        if (!motion && hasHome) idle(() => ensureBelowFold(), 2500)
+        void bricolageReady.then(() => {
+            ready = true
+            if (!motion || G || !homeOn()) return
+            // Yield two animation frames so SSR h1#hword paints and commits FCP/LCP before WebGL shader compilation
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    setTimeout(() => {
+                        if (!motion || G || !homeOn()) return
+                        try {
+                            initGL()
+                            drawHero()
+                            startFrame()
+                        } catch {
+                            noGL()
+                        }
+                    }, 0)
+                })
             })
-            .catch(noGL)
+        })
     }
     setAct(0)
     route(true)
-    measureLayout()
-    scrollP()
-    startFrame()
 })()

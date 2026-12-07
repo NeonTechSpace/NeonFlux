@@ -82,12 +82,21 @@ const liveStyle = (motion) => {
                             alt=""
                             width="420"
                             height="420"
+                            fetchpriority="high"
                             decoding="async"
                         />
                     ))}
                 </div>
             ) : (
-                <img class="ic" src={FEATURE_ART[feature.k]} alt="" width={artW} height={artH} decoding="async" />
+                <img
+                    class="ic"
+                    src={FEATURE_ART[feature.k]}
+                    alt=""
+                    width={artW}
+                    height={artH}
+                    fetchpriority="high"
+                    decoding="async"
+                />
             )
         }
     </div>

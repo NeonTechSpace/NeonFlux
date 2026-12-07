@@ -111,19 +111,9 @@ const speculation = {
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <Seo
-            title={seoTitle}
-            {description}
-            canonical={pageHref(target, slug)}
-            noindex={!target.isDefault}
-            type={onHome ? "website" : "article"}
-            publishedTime={datePublished}
-            modifiedTime={dateModified}
-            {graph}
-        />
         <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
-        <script is:inline type="speculationrules" set:html={JSON.stringify(speculation)} />
+        <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin />
         <script is:inline>
             // Read before the first paint. The switch's choice is shared with the homepage, and with no choice the system's
             // setting decides. --t ties the drifting light to the clock, so it carries on from one page to the next
@@ -143,6 +133,17 @@ const speculation = {
                 addEventListener("pagereveal", skip)
             })()
         </script>
+        <Seo
+            title={seoTitle}
+            {description}
+            canonical={pageHref(target, slug)}
+            noindex={!target.isDefault}
+            type={onHome ? "website" : "article"}
+            publishedTime={datePublished}
+            modifiedTime={dateModified}
+            {graph}
+        />
+        <script is:inline type="speculationrules" set:html={JSON.stringify(speculation)} />
     </head>
     <body data-version={target.folder}>
         <div class="ambient" aria-hidden="true">
