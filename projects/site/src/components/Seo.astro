@@ -1,15 +1,25 @@
 ---
 // What search engines and link previews read about a page: Title, description, its one true address, preview text and
 // picture, the site's icons and structured data
-import { shareImage, siteName } from "../seo.js"
+import { normalizeGraph, shareImage, siteName } from "../seo.js"
 
-const { title, description, canonical = Astro.url.pathname, noindex = false, type = "website", graph = [] } = Astro.props
+const {
+    title,
+    description,
+    canonical = Astro.url.pathname,
+    noindex = false,
+    type = "website",
+    publishedTime,
+    modifiedTime,
+    graph = [],
+} = Astro.props
 
 const address = new URL(canonical, Astro.site).href
 const picture = new URL(shareImage.path, Astro.site).href
+const normalizedGraph = normalizeGraph(graph)
 // Kept from closing the script element early, whatever text the graph holds
-const structured = graph.length
-    ? JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c")
+const structured = normalizedGraph.length
+    ? JSON.stringify({ "@context": "https://schema.org", "@graph": normalizedGraph }).replace(/</g, "\\u003c")
     : ""
 ---
 
@@ -22,6 +32,8 @@ const structured = graph.length
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
 {!noindex && <meta property="og:url" content={address} />}
+{type === "article" && publishedTime && <meta property="article:published_time" content={publishedTime} />}
+{type === "article" && modifiedTime && <meta property="article:modified_time" content={modifiedTime} />}
 <meta property="og:image" content={picture} />
 <meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content={String(shareImage.width)} />

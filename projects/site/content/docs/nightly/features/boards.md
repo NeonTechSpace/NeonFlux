@@ -1,6 +1,6 @@
 ---
 title: Boards
-description: Repost a message once enough members react with an emoji, such as a starboard or a clownboard
+description: Repost Fluxer messages to a starboard, clownboard or custom board channel once reactions pass a chosen threshold, with channel and visibility rules
 ---
 
 A board reposts a message once enough members react to it with the board's emoji. A starboard for ⭐ and a clownboard for 🤡 are the same feature with different emoji, and a server can have several

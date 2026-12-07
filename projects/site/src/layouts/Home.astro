@@ -2,10 +2,27 @@
 import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardUrl } from "../dashboard-url.js"
-import { FE, FEATURE_ART, FEATURE_MENU_HINT, featurePath, homeFaqs, homeHero } from "../features.js"
+import {
+    FE,
+    FEATURE_ART,
+    FEATURE_ART_SIZE,
+    FEATURE_MENU_HINT,
+    LIVE_ART,
+    PROOF_CARDS,
+    featurePath,
+    homeFaqs,
+    homeHero,
+} from "../features.js"
 import "../styles/home.css"
 
 const { title, description, graph, feature = false } = Astro.props
+
+const liveStyle = (motion) => {
+    if (!motion) return undefined
+    if (motion.kind === "pulse") return `--sec:${motion.seconds}s`
+    const a = motion.around || [1024, 1024]
+    return `--sec:${motion.seconds}s;--ox:${a[0] / 20.48}%;--oy:${a[1] / 20.48}%;--dx:${(motion.x || 0) / 20.48}%;--dy:${(motion.y || 0) / 20.48}%;--turn:${motion.turn || 0}deg`
+}
 ---
 
 <!doctype html>
@@ -14,10 +31,20 @@ const { title, description, graph, feature = false } = Astro.props
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <Seo {title} {description} {graph} />
-        <link rel="alternate" type="text/plain" href="/llms.txt" title="NeonFlux for LLMs" />
         <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
-        {!feature && <link rel="preload" href="/art/atlas.webp" as="image" type="image/webp" fetchpriority="high" />}
+        {
+            !feature && (
+                <link
+                    rel="preload"
+                    href="/art/atlas.webp"
+                    as="image"
+                    type="image/webp"
+                    media="(prefers-reduced-motion: no-preference)"
+                    fetchpriority="high"
+                />
+            )
+        }
         <script is:inline>
             // Read before the first paint, with the same remembered choice as docs and the 404 page
             ;(() => {
@@ -69,7 +96,14 @@ const { title, description, graph, feature = false } = Astro.props
                                     <li>
                                         <a href={featurePath(f)} data-k={f.k}>
                                             <span class="fmi" aria-hidden="true">
-                                                <img src={FEATURE_ART[f.k]} alt="" loading="lazy" />
+                                                <img
+                                                    src={FEATURE_ART[f.k]}
+                                                    alt=""
+                                                    width={FEATURE_ART_SIZE[f.k][0]}
+                                                    height={FEATURE_ART_SIZE[f.k][1]}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                />
                                             </span>
                                             <span class="fmt">
                                                 <b>{f.n}<i class="fmh" aria-hidden="true"></i></b>
@@ -99,7 +133,7 @@ const { title, description, graph, feature = false } = Astro.props
             <div class="view on" id="v-home">
                 <section class="calm pad">
                     <div>
-                        <h2 class="calm-h">Neon<span class="g">Flux</span></h2>
+                        <p class="calm-h">Neon<span class="g">Flux</span></p>
                         <p class="tag big">One free, open Fluxer bot. No locked lids, no paywalls, no "trust me"</p>
                         <ul>
                             <li>
@@ -125,8 +159,15 @@ const { title, description, graph, feature = false } = Astro.props
                     <div class="cg" id="cg"></div>
                 </section>
                 <section class="calmna pad">
-                    <img src="/art/b-36-permission-lock.webp" alt="" loading="lazy" />
-                    <h2 class="calmna-h">You can look, but this one's private</h2>
+                    <img
+                        src="/art/b-36-permission-lock.webp"
+                        alt=""
+                        width="261"
+                        height="360"
+                        loading="lazy"
+                        decoding="async"
+                    />
+                    <p class="calmna-h">You can look, but this one's private</p>
                     <p>It runs for one community. Join its server, or ask for permission to manage it</p>
                     <div class="acts"><a class="main" href="/">Back to the homepage</a></div>
                 </section>
@@ -136,7 +177,7 @@ const { title, description, graph, feature = false } = Astro.props
                     ><i class="mark" style="top: calc(var(--pin-step) * 3)"></i>
                     <div class="stick" id="stick">
                         <canvas id="gl" aria-hidden="true"></canvas>
-                        {feature ? <h2 class="h-word" id="hword">NeonFlux</h2> : <h1 class="h-word" id="hword">NeonFlux</h1>}
+                        <h1 class="h-word" id="hword">NeonFlux</h1>
                         <div class="anchor" id="anchor"></div>
                         <div id="hits"></div>
                         <div class="h-say">
@@ -247,7 +288,14 @@ const { title, description, graph, feature = false } = Astro.props
                             </div>
                             <div class="bwv" data-v="out" hidden>
                                 <div class="bwo">
-                                    <img src="/art/b-36-permission-lock.webp" alt="" loading="lazy" />
+                                    <img
+                                        src="/art/b-36-permission-lock.webp"
+                                        alt=""
+                                        width="261"
+                                        height="360"
+                                        loading="lazy"
+                                        decoding="async"
+                                    />
                                     <h3>You can look, but this one's private</h3>
                                     <p>You need to be on the server to see anything here</p>
                                     <a href="#no-access">See the full page</a>
@@ -452,7 +500,15 @@ const { title, description, graph, feature = false } = Astro.props
                                             <span class="ui-bday-priv">No year stored</span>
                                         </div>
                                         <div class="ui-bday-card">
-                                            <i class="av bot"><img src="/art/neonflux-bot.webp" alt="" loading="lazy" /></i>
+                                            <i class="av bot"
+                                                ><img
+                                                    src="/art/neonflux-bot.webp"
+                                                    alt=""
+                                                    width="146"
+                                                    height="160"
+                                                    loading="lazy"
+                                                    decoding="async"
+                                            /></i>
                                             <div><b>Happy birthday, @Sam</b><span>Opted in by DM</span></div>
                                         </div>
                                     </div>
@@ -665,7 +721,37 @@ const { title, description, graph, feature = false } = Astro.props
 
                     <section class="proof pad" aria-labelledby="pfh">
                         <h2 class="rv" id="pfh">Check it yourself</h2>
-                        <div class="pf" id="pf"></div>
+                        <div class="pf" id="pf">
+                            {
+                                PROOF_CARDS.map((card, i) => (
+                                    <div class="pfi rv" style={`transition-delay:${i * 0.09}s`}>
+                                        <div class="lv" aria-hidden="true">
+                                            {LIVE_ART[card.art].map(([name, m]) => (
+                                                <img
+                                                    data-m={m ? (m.kind === "pulse" ? "pulse" : "sway") : undefined}
+                                                    style={liveStyle(m)}
+                                                    src={`/art/parts/${card.art}/${name}.webp`}
+                                                    alt=""
+                                                    width="420"
+                                                    height="420"
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                />
+                                            ))}
+                                        </div>
+                                        <h3>{card.title}</h3>
+                                        <p>{card.body}</p>
+                                        <a
+                                            href={card.href}
+                                            target={card.href.startsWith("http") ? "_blank" : undefined}
+                                            rel={card.href.startsWith("http") ? "noopener" : undefined}
+                                        >
+                                            {card.label}
+                                        </a>
+                                    </div>
+                                ))
+                            }
+                        </div>
                     </section>
                     <section class="sec pad" id="run">
                         <div class="run-head">
@@ -804,7 +890,15 @@ pnpm run start</code></pre>
                     <div class="end pad" id="end">
                         <div class="orb" id="orb"></div>
                         <span class="end-stage">
-                            <img class="endbot" src="/art/neonflux-bot-big.webp" alt="" loading="lazy" />
+                            <img
+                                class="endbot"
+                                src="/art/neonflux-bot-big.webp"
+                                alt=""
+                                width="584"
+                                height="640"
+                                loading="lazy"
+                                decoding="async"
+                            />
                         </span>
                         <h2 class="rv">If a bot is truly good, it can <span class="g">prove it</span></h2>
                         <div class="acts rv">
@@ -815,12 +909,27 @@ pnpm run start</code></pre>
                         </div>
                     </div>
                     <footer class="foot pad">
-                        <strong class="foot-brand"><BrandMark size={20} /><span>NeonFlux, open source under Apache 2.0</span></strong
-                        ><a href={dashboardUrl}>Dashboard</a
-                        ><a href="/docs/">Docs</a
-                        ><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a
-                        ><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
-                        ><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a>
+                        <nav class="foot-feats" aria-label="Features">
+                            <span class="foot-eyebrow">Features</span>
+                            <ul class="foot-feat-list">
+                                {
+                                    FE.map((f) => (
+                                        <li>
+                                            <a href={featurePath(f)}>{f.n}</a>
+                                        </li>
+                                    ))
+                                }
+                            </ul>
+                        </nav>
+                        <div class="foot-meta">
+                            <strong class="foot-brand"
+                                ><BrandMark size={20} /><span>NeonFlux, open source under Apache 2.0</span></strong
+                            ><a href={dashboardUrl}>Dashboard</a
+                            ><a href="/docs/">Docs</a
+                            ><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a
+                            ><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
+                            ><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a>
+                        </div>
                         <p class="lgl">
                             NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by
                             Fluxer

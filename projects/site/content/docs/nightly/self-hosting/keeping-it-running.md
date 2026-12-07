@@ -1,6 +1,6 @@
 ---
 title: Keeping it running
-description: Update safely, watch the right logs, protect keys and secrets and know what a restart does
+description: Update the Convex backend before the bot, monitor key operational logs, protect tokens and encryption keys, and manage restarts or GHCR containers
 ---
 
 These steps cover both container deployments using the GHCR images (`ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard`) and source-checkout deployments

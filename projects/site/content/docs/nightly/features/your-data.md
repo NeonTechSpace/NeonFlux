@@ -1,6 +1,6 @@
 ---
 title: Your data
-description: Every member can see, export and delete what the bot stores about them
+description: Inspect, export and delete personal data stored by NeonFlux across every Fluxer server in a direct message, with a preview before confirmed erasure
 ---
 
 Any member can see what NeonFlux stores about them, download it, and delete it. These commands work only in a direct message with the bot, and they cover every server at once

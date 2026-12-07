@@ -1,6 +1,6 @@
 ---
 title: Backup
-description: Save a server's NeonFlux settings to an encrypted file, restore them, or export readable data
+description: Save a Fluxer server's NeonFlux configuration to an encrypted backup file, preview and restore it later, or export readable settings data as owner
 ---
 
 Backup saves chosen parts of NeonFlux's setup, so the owner can restore it later or on another server. A separate export gives the same data as a readable file other bots can load. Both are for the current server Owner only

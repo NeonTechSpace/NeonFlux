@@ -1,6 +1,6 @@
 ---
 title: Optional services
-description: Turn on web verification, stream alerts, X feeds, backup archives and a monthly budget
+description: Enable optional Cloudflare Turnstile verification, YouTube and Twitch webhook alerts, X feeds, encrypted backup keys and a monthly bill guard budget
 ---
 
 The bot runs without any of these. Each one stays off until its settings exist, and the rest of NeonFlux keeps working

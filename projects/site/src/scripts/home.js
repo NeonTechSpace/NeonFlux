@@ -3,7 +3,12 @@ import {
     BOX,
     FE,
     FEATURE_ART,
+    FEATURE_ART_SIZE,
+    FEATURE_LIVE_ART,
     FEATURE_MENU_HINT,
+    FEATURE_TINT,
+    LIVE_ART,
+    PROOF_CARDS,
     featureDescription,
     featureDocs,
     featureExtraLinks,
@@ -17,7 +22,10 @@ import {
 ;(() => {
     const $ = (i) => document.getElementById(i),
         art = (k) => FEATURE_ART[k],
-        R = "https://github.com/NeonTechSpace/NeonFlux",
+        artSize = (k) => {
+            const [w, h] = FEATURE_ART_SIZE[k]
+            return `width="${w}" height="${h}"`
+        },
         root = document.documentElement,
         nf = $("nf")
     try {
@@ -440,7 +448,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         BOX.forEach((f, i) => {
             const b = document.createElement("button")
             b.className = "hit"
-            b.innerHTML = `<img class="hit-art" alt="" decoding="async" aria-hidden="true"><span>${f.n}</span>`
+            b.innerHTML = `<img class="hit-art" alt="" ${artSize(f.k)} decoding="async" aria-hidden="true"><span>${f.n}</span>`
             b.dataset.i = i
             b.addEventListener("click", () => go(featurePath(f)))
             hits.append(b)
@@ -916,6 +924,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
         })
         gl.drawArrays(gl.TRIANGLES, 0, 3)
+        stick?.classList.add("gl-ready")
     }
     /* ---------- page background, initialized lazily when needed ---------- */
     let B = null,
@@ -926,6 +935,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         canvas.addEventListener("webglcontextlost", (e) => {
             e.preventDefault()
             G = null
+            stick?.classList.remove("gl-ready")
         })
         canvas.addEventListener("webglcontextrestored", () => {
             if (!motion || !homeOn()) return
@@ -1278,7 +1288,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             x.el.classList.toggle("done", x[0] <= s[0])
             x.el.classList.toggle("now", k === i)
         })
-        fea.innerHTML = `<img src="${art(f.k)}" alt="" loading="lazy" decoding="async"><div><a href="${featurePath(f)}">${s[1] === "msg" && i === 10 ? "Live alerts" : f.n}</a><p>${SAY[i]}</p></div>`
+        fea.innerHTML = `<img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"><div><a href="${featurePath(f)}">${s[1] === "msg" && i === 10 ? "Live alerts" : f.n}</a><p>${SAY[i]}</p></div>`
         scene(i, feed, instant || !motion)
     }
     function wStep(dt) {
@@ -1366,7 +1376,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     if (!$("fml").children.length) {
         $("fml").innerHTML = FE.map(
             (f) =>
-                `<li><a href="${featurePath(f)}" data-k="${f.k}"><span class="fmi" aria-hidden="true"><img src="${art(f.k)}" alt="" loading="lazy"></span><span class="fmt"><b>${f.n}<i class="fmh" aria-hidden="true"></i></b><small>${FEATURE_MENU_HINT[f.k]}</small></span></a></li>`,
+                `<li><a href="${featurePath(f)}" data-k="${f.k}"><span class="fmi" aria-hidden="true"><img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"></span><span class="fmt"><b>${f.n}<i class="fmh" aria-hidden="true"></i></b><small>${FEATURE_MENU_HINT[f.k]}</small></span></a></li>`,
         ).join("")
     }
     const topBar = document.querySelector(".top")
@@ -1466,59 +1476,11 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             items[(to + items.length) % items.length].focus()
         }
     })
-    const LIVE = {
-        "09-logs-scroll": [
-            ["outline", null],
-            ["bracket", null],
-            ["paper", { y: 6, turn: 1.2, seconds: 5.9, around: [1100, 500] }],
-            ["top-roll", null],
-        ],
-        "10-testing-flask": [
-            ["outline", null],
-            ["flask", null],
-            ["water", { x: 8, turn: 1, seconds: 4.4, around: [1030, 1650] }],
-            ["check", { y: -16, turn: 2.5, seconds: 5.3, around: [1025, 1220] }],
-            ["glass", null],
-            ["stopper", { y: -5, turn: 2, seconds: 6.1, around: [1024, 420] }],
-        ],
-        "04-toolbox": [
-            ["outline", null],
-            ["lid", { turn: -1.6, seconds: 7.3, around: [1200, 1000] }],
-            ["box", null],
-            ["wrench", { y: -8, turn: 5, seconds: 4.7, around: [950, 1120] }],
-            ["vial", { y: -14, turn: -3.5, seconds: 5.9, around: [1300, 1200] }],
-            ["front", null],
-        ],
-        "12-data-database": [
-            ["outline", null],
-            ["base", null],
-            ["bottom", { y: 6, seconds: 6.3 }],
-            ["third", { y: -7, seconds: 5.1 }],
-            ["second", { y: 8, seconds: 7.2 }],
-            ["top", { y: -9, seconds: 4.7 }],
-            ["stars", { kind: "pulse", seconds: 3.1 }],
-        ],
-        "39-support-lifebuoy": [
-            ["outline", null],
-            ["ring", null],
-            ["knot", { turn: 6, seconds: 4.9, around: [1034, 1650] }],
-        ],
-        "13-events-bell": [
-            ["outline", null],
-            ["bell", null],
-            ["clapper", { turn: 9, seconds: 2.7, around: [966, 1344] }],
-            ["rim", null],
-            ["bolt", { y: -8, turn: 4, seconds: 3.9, around: [1487, 868] }],
-        ],
-        "32-announce-megaphone": [
-            ["outline", null],
-            ["waves", { kind: "pulse", seconds: 1.9 }],
-            ["horn", null],
-        ],
-    }
     const lv = (n, cls, eager = false) => {
-        const attrs = eager ? 'decoding="async"' : 'loading="lazy" decoding="async"'
-        return `<div class="lv ${cls || ""}" aria-hidden="true">${LIVE[n]
+        const attrs = eager
+            ? 'width="420" height="420" decoding="async"'
+            : 'width="420" height="420" loading="lazy" decoding="async"'
+        return `<div class="lv ${cls || ""}" aria-hidden="true">${LIVE_ART[n]
             .map(([name, m]) => {
                 if (!m) return `<img src="/art/parts/${n}/${name}.webp" alt="" ${attrs}>`
                 if (m.kind === "pulse")
@@ -1529,44 +1491,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             .join("")}</div>`
     }
     if (hasHome) {
-        $("pf").innerHTML = [
-            [
-                "09-logs-scroll",
-                "The code",
-                "You can read every line on GitHub",
-                "Open the code",
-                R + "/tree/main/projects/bot/src",
-            ],
-            [
-                "10-testing-flask",
-                "The tests",
-                "Anyone can run the same checks the project runs",
-                "How to run them",
-                R + "/blob/main/docs/CONTRIBUTING.md",
-            ],
-            [
-                "04-toolbox",
-                "The license",
-                "Apache 2.0, so you can change any part and keep your changes to yourself",
-                "Read Apache 2.0",
-                R + "/blob/main/LICENSE",
-            ],
-            [
-                "12-data-database",
-                "The export",
-                "Export your server's data as a file other bots can load",
-                "See export format",
-                "/docs/features/backup/",
-            ],
-        ]
-            .map(
-                (p, i) =>
-                    `<div class="pfi rv" style="transition-delay:${i * 0.09}s">${lv(p[0])}<h3>${p[1]}</h3><p>${p[2]}</p><a href="${p[4]}">${p[3]}</a></div>`,
-            )
-            .join("")
+        if (!$("pf").children.length) {
+            $("pf").innerHTML = PROOF_CARDS.map(
+                (card, i) =>
+                    `<div class="pfi rv" style="transition-delay:${i * 0.09}s">${lv(card.art)}<h3>${card.title}</h3><p>${card.body}</p><a href="${card.href}">${card.label}</a></div>`,
+            ).join("")
+        }
         $("cg").innerHTML = FE.map(
             (f) =>
-                `<a class="cp" href="${featurePath(f)}"><img src="${art(f.k)}" alt="" loading="lazy" decoding="async"><span>${f.n}</span></a>`,
+                `<a class="cp" href="${featurePath(f)}"><img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"><span>${f.n}</span></a>`,
         ).join("")
     }
     const io = new IntersectionObserver(
@@ -1629,7 +1562,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         e.className = "m " + (c || "")
         e.innerHTML =
             (who
-                ? `<i class="av${bot ? " bot" : ""}" style="--h:${HUES[who] ?? 240}">${bot ? '<img src="/art/neonflux-bot.webp" alt="" loading="lazy" decoding="async">' : esc(who[0])}</i>`
+                ? `<i class="av${bot ? " bot" : ""}" style="--h:${HUES[who] ?? 240}">${bot ? '<img src="/art/neonflux-bot.webp" alt="" width="146" height="160" loading="lazy" decoding="async">' : esc(who[0])}</i>`
                 : "") + `<div>${who ? `<b>${esc(who)}${bot ? "<em>Bot</em>" : ""}</b>` : ""}<span>${t}</span></div>`
         b.append(e)
         b.scrollTop = b.scrollHeight
@@ -2261,23 +2194,33 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function feature(k) {
         const f = byK[k]
         if (!f) return
-        const i = FE.indexOf(f),
-            nx = FE[(i + 1) % FE.length],
-            pv = FE[(i - 1 + FE.length) % FE.length],
-            v = $("v-f")
-        const letters = f.n
-            .split("")
-            .map((c, j) => `<span style="--k:${j}">${c === " " ? "&nbsp;" : c}</span>`)
-            .join("")
-        const links = [...featureDocs(f), ...featureExtraLinks(f)]
-            .map(([href, label]) => `<a href="${href}">${label}</a>`)
-            .join("")
-        v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" style="--len:${f.n.length};--tc:${TINT[k]}"><nav class="fcrumb" aria-label="Breadcrumb"><a class="fback" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Home</a><span class="fsep" aria-hidden="true">/</span><span class="fcur" aria-current="page">${f.n}</span></nav><h1><span class="sr-only">${esc(f.n)}</span><span aria-hidden="true">${letters}</span></h1><p>${f.l}</p>${{ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k] ? lv({ tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k], "ic", true) : `<img class="ic" src="${art(k)}" alt="" decoding="async">`}</div><section class="pad fdm"><div class="scnd" style="--tc:${TINT[k]}">${k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()}</div></section>
-<section class="sec pad fcv"><h2>What it covers</h2><div class="two"><div><ul class="facts">${f.f.map((x, idx) => `<li style="--fi:${idx}">${esc(x)}</li>`).join("")}</ul><div class="src">${links}</div><div class="acts"><a class="main" href="${dashboardUrl}">Open dashboard</a></div></div></div></section>
-<nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" loading="lazy" decoding="async"><span><small>Previous</small><b>${pv.n}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${nx.n}</b></span><img src="${art(nx.k)}" alt="" loading="lazy" decoding="async"></a></nav><footer class="foot pad"><strong class="foot-brand"><span class="nf-mark" aria-hidden="true" style="--mark-size:20px"><img src="/favicon-48.png" alt="" width="20" height="20" decoding="async"></span><span>NeonFlux, open source under Apache 2.0</span></strong><a href="${dashboardUrl}">Dashboard</a><a href="/docs/">Docs</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
-        if (k === "mod") modInit()
-        else if (k === "roles") rolesInit()
-        else DEMO[k]($("dm"))
+        const v = $("v-f")
+        const alreadyRendered = !!v.querySelector(`.fh[data-feature="${k}"]`) && !!$("f-demo")
+        if (!alreadyRendered) {
+            const i = FE.indexOf(f),
+                nx = FE[(i + 1) % FE.length],
+                pv = FE[(i - 1 + FE.length) % FE.length],
+                liveArt = FEATURE_LIVE_ART[k]
+            const letters = f.n
+                .split("")
+                .map((c, j) => `<span style="--k:${j}">${c === " " ? "&nbsp;" : c}</span>`)
+                .join("")
+            const links = [...featureDocs(f), ...featureExtraLinks(f)]
+                .map(([href, label]) => `<a href="${href}">${esc(label)}</a>`)
+                .join("")
+            const footFeats = FE.map(
+                (item) =>
+                    `<li><a href="${featurePath(item)}"${item.k === k ? ' aria-current="page"' : ""}>${esc(item.n)}</a></li>`,
+            ).join("")
+            v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" data-feature="${k}" style="--len:${f.n.length};--tc:${TINT[k]}"><nav class="fcrumb" aria-label="Breadcrumb"><a class="fback" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Home</a><span class="fsep" aria-hidden="true">/</span><span class="fcur" aria-current="page">${esc(f.n)}</span></nav><h1><span class="sr-only">${esc(f.n)}</span><span aria-hidden="true">${letters}</span></h1><p>${esc(f.l)}</p>${liveArt ? lv(liveArt, "ic", true) : `<img class="ic" src="${art(k)}" alt="" ${artSize(k)} decoding="async">`}</div><section class="sec pad fov"><h2>How ${esc(f.n.toLowerCase())} works</h2><div class="fov-lead">${f.overview.map((paragraph) => `<p>${esc(paragraph)}</p>`).join("")}</div><div class="fgrid">${f.pillars.map(([heading, body]) => `<article class="fcard"><h3>${esc(heading)}</h3><p>${esc(body)}</p></article>`).join("")}</div></section><section class="sec pad fcv"><h2>What it covers</h2><div class="two"><div><ul class="facts">${f.f.map((x, idx) => `<li style="--fi:${idx}">${esc(x)}</li>`).join("")}</ul><div class="src">${links}</div><div class="acts"><a class="main" href="${dashboardUrl}">Open dashboard</a></div></div></div></section><section class="pad fdm"><div id="f-demo" class="fdm-mount" data-demo-k="${k}"></div></section><nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" ${artSize(pv.k)} loading="lazy" decoding="async"><span><small>Previous</small><b>${esc(pv.n)}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${esc(nx.n)}</b></span><img src="${art(nx.k)}" alt="" ${artSize(nx.k)} loading="lazy" decoding="async"></a></nav><footer class="foot pad"><nav class="foot-feats" aria-label="Features"><span class="foot-eyebrow">Features</span><ul class="foot-feat-list">${footFeats}</ul></nav><div class="foot-meta"><strong class="foot-brand"><span class="nf-mark" aria-hidden="true" style="--mark-size:20px"><img src="/favicon-48.png" alt="" width="20" height="20" decoding="async"></span><span>NeonFlux, open source under Apache 2.0</span></strong><a href="${dashboardUrl}">Dashboard</a><a href="/docs/">Docs</a><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a></div><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
+        }
+        const mount = $("f-demo")
+        if (mount) {
+            mount.innerHTML = `<div class="scnd" style="--tc:${TINT[k]}">${k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()}</div>`
+            if (k === "mod") modInit()
+            else if (k === "roles") rolesInit()
+            else DEMO[k]($("dm"))
+        }
         watch()
         enhance(v)
         if (f.cls === "slam" && motion)
@@ -2317,9 +2260,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function syncHeroHeading() {
         if (!hasHome) return
         const still = !motion
-        setHeadingTag(document.querySelector(".calm-h"), still && !NA ? "h1" : "h2")
-        setHeadingTag(document.querySelector(".calmna-h"), still && NA ? "h1" : "h2")
-        setHeadingTag($("hword"), still ? "h2" : "h1")
+        setHeadingTag(document.querySelector(".calm-h"), still && !NA ? "h1" : "p")
+        setHeadingTag(document.querySelector(".calmna-h"), still && NA ? "h1" : "p")
+        setHeadingTag($("hword"), still ? "p" : "h1")
     }
     function route(instant = false) {
         fmSet(false)
@@ -2449,21 +2392,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     /* ---------- motion switch ---------- */
     /* ---------- try it ---------- */
     let deckK = "mod"
-    const TINT = {
-        mod: "#8b6cff",
-        auto: "#4f8bff",
-        guard: "#6c7cff",
-        roles: "#b07fff",
-        ver: "#3fb6ff",
-        wel: "#9a7cff",
-        tic: "#7c8cff",
-        help: "#4f8bff",
-        lev: "#b07fff",
-        eve: "#6ea0ff",
-        pro: "#4fc3e8",
-        msg: "#7c6cff",
-        voi: "#a06cff",
-    }
+    const TINT = FEATURE_TINT
     function deckShow(k) {
         if (!hasHome) return
         deckK = k
@@ -2474,8 +2403,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         $("rail2")
             .querySelectorAll("button")
             .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === k)))
-        const mv = { tic: "39-support-lifebuoy", eve: "13-events-bell", msg: "32-announce-megaphone" }[k]
-        st.innerHTML = `<div class="scn" style="--tc:${TINT[k]}"><div class="scnd"><div class="scna">${mv ? lv(mv, "ic") : `<img src="${art(k)}" alt="" loading="lazy" decoding="async">`}</div><div class="scnh"><div><h3>${f.n}</h3><p>${f.l}</p></div><a class="more" href="${featurePath(f)}">More about ${f.n}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>${
+        const mv = FEATURE_LIVE_ART[k]
+        st.innerHTML = `<div class="scn" style="--tc:${TINT[k]}"><div class="scnd"><div class="scna">${mv ? lv(mv, "ic") : `<img src="${art(k)}" alt="" ${artSize(k)} loading="lazy" decoding="async">`}</div><div class="scnh"><div><h3>${f.n}</h3><p>${f.l}</p></div><a class="more" href="${featurePath(f)}">More about ${f.n}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>${
             k === "mod" ? modBlock() : k === "roles" ? rolesBlock() : demoBlock()
         }</div></div>`
         if (k === "mod") modInit()
@@ -2496,7 +2425,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     `<div class="dg" style="--n:${ks.length}"><small>${String(t)}</small><div>${ks
                         .map(
                             (k) =>
-                                `<button data-k="${k}" aria-pressed="false"><img src="${art(k)}" alt="" loading="lazy"><span>${byK[k].n}</span></button>`,
+                                `<button data-k="${k}" aria-pressed="false"><img src="${art(k)}" alt="" ${artSize(k)} loading="lazy" decoding="async"><span>${byK[k].n}</span></button>`,
                         )
                         .join("")}</div></div>`,
             )
@@ -2637,7 +2566,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         })
         $("orb").innerHTML = FE.map((f, i) => {
             const t = (i / FE.length) * Math.PI * 2 + 0.26
-            return `<a href="${featurePath(f)}" aria-label="${f.n}" title="${f.n}" style="left:${(50 + 45 * Math.cos(t)).toFixed(1)}%;top:${(50 + 41 * Math.sin(t)).toFixed(1)}%;--d:${(0.5 + (i % 3) * 0.5).toFixed(1)};--o:${i}"><img src="${art(f.k)}" alt="" loading="lazy"></a>`
+            return `<a href="${featurePath(f)}" aria-label="${f.n}" title="${f.n}" style="left:${(50 + 45 * Math.cos(t)).toFixed(1)}%;top:${(50 + 41 * Math.sin(t)).toFixed(1)}%;--d:${(0.5 + (i % 3) * 0.5).toFixed(1)};--o:${i}"><img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"></a>`
         }).join("")
         let endMoveRaf = 0,
             endX = 0,
@@ -2804,6 +2733,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     let fxMascot = null
     let fxNear = false
+    let fxInteracted = false
     let fxLoading = false
     let fxMod = null
     function syncFluxerlyMascot() {
@@ -2815,7 +2745,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
             return
         }
-        if (fxMascot || fxLoading || !fxNear) return
+        if (fxMascot || fxLoading || !fxNear || !fxInteracted) return
         fxLoading = true
         ;(fxMod ? Promise.resolve(fxMod) : import("./fluxerly-mascot.js"))
             .then((mod) => {
@@ -2829,6 +2759,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             })
     }
     if (fxSection && "IntersectionObserver" in window) {
+        const fxEvents = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"]
+        const onFxScroll = () => {
+            if (scrollY > 4) unlockFx()
+        }
+        const unlockFx = () => {
+            if (fxInteracted) return
+            fxInteracted = true
+            fxEvents.forEach((ev) => removeEventListener(ev, unlockFx))
+            removeEventListener("scroll", onFxScroll)
+            syncFluxerlyMascot()
+        }
+        fxEvents.forEach((ev) => addEventListener(ev, unlockFx, { passive: true, once: true }))
+        addEventListener("scroll", onFxScroll, { passive: true })
         new IntersectionObserver(
             (entries) => {
                 fxNear = entries.some((entry) => entry.isIntersecting)
@@ -2908,6 +2851,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     /* ---------- main loop ---------- */
     function noGL() {
         motion = false
+        stick?.classList.remove("gl-ready")
         $("tog").style.display = "none"
         applyMotion()
     }

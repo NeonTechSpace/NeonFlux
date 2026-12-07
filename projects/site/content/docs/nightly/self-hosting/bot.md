@@ -1,6 +1,6 @@
 ---
 title: Bot
-description: Create the Fluxer application, configure the bot, start it and read what its startup says
+description: Create a Fluxer bot application, invite it with required permissions, configure bot environment variables, start the process and read startup logs
 ---
 
 The bot is the process that stays connected to Fluxer. Set up [the backend](./backend.md) first, because the bot asks it for its settings at startup

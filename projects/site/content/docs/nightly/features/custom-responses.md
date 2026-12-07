@@ -1,6 +1,6 @@
 ---
 title: Custom responses
-description: Custom commands and automatic replies, plus the prefix, reply style, nickname and AFK basics
+description: Set up custom commands with arguments and keyword autoresponders, plus the server command prefix, reply style, bot nickname, ping and AFK notices
 ---
 
 Custom commands answer a command the server invents, such as `!rules`. Autoresponders answer when a message matches a word or phrase. This page also covers the basic settings that shape how the bot talks: Prefix, reply style, nickname, AFK and ping

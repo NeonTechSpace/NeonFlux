@@ -1,6 +1,6 @@
 ---
 title: Server modes
-description: Choose between serving one server and running a public bot for many
+description: Configure NeonFlux in single mode for one dedicated Fluxer community or multi mode for a public bot serving many servers from one Convex backend
 ---
 
 A deployment runs in single mode or multi mode. The Convex deployment owns this choice, and the bot adopts it at startup

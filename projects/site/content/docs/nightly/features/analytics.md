@@ -1,6 +1,6 @@
 ---
 title: Analytics
-description: See how active the server is, with counts only and never who did what
+description: Track daily joins, leaves, newcomer checklist completions and hourly channel message counts on a Fluxer server without storing who sent each message
 ---
 
 Analytics counts joins, leaves and messages so staff can see how active the server is. It keeps numbers only, never which member did what. It starts on

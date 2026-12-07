@@ -12,7 +12,9 @@ const homeSourceFiles = [
     "projects/site/src/pages/index.astro",
     "projects/site/src/layouts/Home.astro",
     "projects/site/src/features.js",
+    "projects/site/src/seo.js",
     "projects/site/src/scripts/home.js",
+    "projects/site/src/scripts/fluxerly-mascot.js",
     "projects/site/src/styles/home.css",
 ]
 const featureSourceFiles = ["projects/site/src/pages/features/[feature].astro", "projects/site/src/features.js"]
@@ -36,14 +38,34 @@ export function nonDefaultDocsPrefixes(targets = docsTargets()) {
     return [...prefixes].toSorted(compareStrings)
 }
 
-export function buildRobotsTxt(site, disallows = ["/pagefind/", ...nonDefaultDocsPrefixes()]) {
+export const defaultRobotsDisallows = [
+    "/cdn-cgi/",
+    "/pagefind/",
+    "/404",
+    "/404.html",
+    "/llms.txt",
+    "/llms-full.txt",
+    "/*.md$",
+]
+
+export function buildRobotsTxt(site, disallows = [...defaultRobotsDisallows, ...nonDefaultDocsPrefixes()]) {
     const rules = [...new Set(disallows.filter(Boolean))].map((prefix) => `Disallow: ${prefix}`)
     const lines = ["User-agent: *", ...rules]
     return `${lines.join("\n")}\n\nSitemap: ${new URL("sitemap.xml", site).href}\n`
 }
 
-export function buildRedirects() {
-    return "/docs/latest /docs/ 302\n/docs/latest/* /docs/:splat 302\n"
+export function buildRedirects(targets = docsTargets()) {
+    const lines = ["/docs/latest /docs/ 302", "/docs/latest/* /docs/:splat 302"]
+    const seen = new Set(["/docs/latest"])
+    for (const target of targets) {
+        if (!target.alias || !target.base) continue
+        const source = target.alias.replace(/\/$/, "")
+        if (!source || seen.has(source)) continue
+        seen.add(source)
+        const destination = target.base.endsWith("/") ? target.base : `${target.base}/`
+        lines.push(`${source} ${destination} 302`, `${source}/* ${destination}:splat 302`)
+    }
+    return `${lines.join("\n")}\n`
 }
 
 function newestDate(fileDates, files) {
@@ -114,10 +136,13 @@ export function appendDocsNoindexHeaders(headersText, prefixes = nonDefaultDocsP
     const added = new Set()
     for (const prefix of prefixes) {
         if (!prefix) continue
-        const pattern = `${prefix}*`
-        if (added.has(pattern) || hasNoindexRule(headersText, pattern)) continue
-        added.add(pattern)
-        blocks.push(`${pattern}\n  X-Robots-Tag: noindex`)
+        const bare = prefix.replace(/\/$/, "")
+        const wildcard = `${prefix.endsWith("/") ? prefix : `${prefix}/`}*`
+        for (const pattern of [bare, wildcard]) {
+            if (!pattern || added.has(pattern) || hasNoindexRule(headersText, pattern)) continue
+            added.add(pattern)
+            blocks.push(`${pattern}\n  X-Robots-Tag: noindex`)
+        }
     }
     const base = headersText.trimEnd()
     if (!blocks.length) return base ? `${base}\n` : ""
@@ -180,8 +205,8 @@ async function collectHtmlFiles(root) {
     return out
 }
 
-// Hash every executable inline script (skipping external scripts and JSON-LD data blocks) so Cloudflare Pages can serve
-// a strict script-src CSP without 'unsafe-inline'
+// Hash every executable inline script (skipping external scripts and JSON-LD data blocks) so Cloudflare Workers Static
+// Assets can serve a strict script-src CSP without 'unsafe-inline'
 function collectInlineScriptTokens(htmlFiles, contents) {
     const hashes = new Set()
     let hasSpeculationRules = false
@@ -233,8 +258,11 @@ export default function searchFiles() {
                 const resolveLastmod = routeLastmodResolver(fileDates, defaultDocsFolder, fallback)
 
                 await writeFile(new URL("sitemap.xml", dir), buildSitemap(site, listedPathnames, resolveLastmod))
-                await writeFile(new URL("robots.txt", dir), buildRobotsTxt(site, ["/pagefind/", ...nonDefaultPrefixes]))
-                await writeFile(new URL("_redirects", dir), buildRedirects())
+                await writeFile(
+                    new URL("robots.txt", dir),
+                    buildRobotsTxt(site, [...defaultRobotsDisallows, ...nonDefaultPrefixes]),
+                )
+                await writeFile(new URL("_redirects", dir), buildRedirects(targets))
 
                 const distPath = fileURLToPath(dir)
                 const htmlFiles = await collectHtmlFiles(distPath)

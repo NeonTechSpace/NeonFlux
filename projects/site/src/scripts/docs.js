@@ -103,6 +103,30 @@ window.addEventListener("pagehide", () => {
 /* ---------- the two parts of the docs. Arrow keys move between the tabs ---------- */
 const partsBar = side.querySelector(".parts")
 const tabs = [...partsBar.querySelectorAll("[role=tab]")]
+requestAnimationFrame(() => {
+    // Docs home belongs to both parts, so it keeps the one the reader came from
+    let savedPart = null
+    try {
+        savedPart = sessionStorage.getItem("nf.part")
+    } catch {}
+    const part = savedPart !== null ? tabs[Number(savedPart)] : null
+    if (part && side.querySelector(".course .home-row[aria-current]")) {
+        for (const other of tabs) {
+            const selected = other === part
+            other.setAttribute("aria-selected", String(selected))
+            other.tabIndex = selected ? 0 : -1
+            $(other.getAttribute("aria-controls")).hidden = !selected
+        }
+        partsBar.dataset.at = String(tabs.indexOf(part))
+    }
+    try {
+        scrollBox.scrollTop = Number(sessionStorage.getItem("nf.side")) || 0
+    } catch {}
+    const here = scrollBox.querySelector(".course:not([hidden]) [aria-current=page]")
+    if (!here) return
+    const top = here.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top
+    if (top < 40 || top > scrollBox.clientHeight - 60) scrollBox.scrollTop += top - scrollBox.clientHeight / 2
+})
 const choosePart = (tab) => {
     for (const other of tabs) {
         const selected = other === tab

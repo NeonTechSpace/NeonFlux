@@ -1,6 +1,6 @@
 ---
 title: Overview
-description: What running NeonFlux takes, how the parts fit together and the order to set them up
+description: Overview of self-hosting NeonFlux on Fluxer, covering the Convex backend, bot process, optional dashboard website, prerequisites and setup order
 ---
 
 NeonFlux is a bot for Fluxer, a chat platform. Running it means running three parts and connecting them with a few shared settings

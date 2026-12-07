@@ -1,6 +1,6 @@
 ---
 title: Server-wide lockdown
-description: Stop posting across the whole server at once, then give every channel back what it had
+description: Halt posting across Fluxer text, announcement, forum and voice channels in one command during a raid, then restore each channel's prior permissions
 ---
 
 `!lockdown on` stops members posting across the server. `!lockdown off` gives each channel back the permissions the lockdown changed. Nothing is locked until staff run it

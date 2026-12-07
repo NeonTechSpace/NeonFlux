@@ -1,6 +1,6 @@
 ---
 title: Verification
-description: Members accept the server rules to get an access role, with an optional browser challenge
+description: Gate new Fluxer members behind a rules reaction or command before granting an access role, with an optional browser challenge and staff assistance
 ---
 
 Rules verification gives new members an access role once they accept the rules. A member reacts to a rules message or sends `!verify`. With advanced verification on, the member also passes a short challenge in the browser

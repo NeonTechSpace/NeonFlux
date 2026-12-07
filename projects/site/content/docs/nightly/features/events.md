@@ -1,6 +1,6 @@
 ---
 title: Events
-description: Staff post events with dates and reminders, and members RSVP by reaction or in chat
+description: Schedule Fluxer server events with drafts, repeating dates, seat limits, waitlists and reminders while members RSVP by card reaction or chat command
 ---
 
 Events let staff post a card for a gathering, with a date, an optional repeat, reminders and seats. Members reply Going, Maybe or Not going by reacting on the event card or with a command. Events start off

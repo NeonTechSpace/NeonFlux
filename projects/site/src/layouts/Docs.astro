@@ -1,40 +1,109 @@
 ---
+import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import { dirname, resolve } from "node:path"
 import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardUrl } from "../dashboard-url.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
-import { docsIndexGraph, organization, pageGraph, techArticleGraph } from "../seo.js"
+import { FE, featurePath } from "../features.js"
+import { nonDefaultDocsPrefixes } from "../search-files.mjs"
+import { docsIndexGraph, pageGraph, techArticleGraph } from "../seo.js"
 import "../styles/docs.css"
+
+const isoDate = /^\d{4}-\d{2}-\d{2}$/
+const docDateCache = (globalThis[Symbol.for("neonflux.docDates")] ??= new Map())
+
+function readDocDates(folder, pageSlug) {
+    const key = `${folder}/${pageSlug}`
+    const cached = docDateCache.get(key)
+    if (cached) return cached
+    const rel = `content/docs/${folder}/${pageSlug === "index" ? "index" : pageSlug}.md`
+    const filePath = [
+        resolve(process.cwd(), rel),
+        resolve(process.cwd(), "site", rel),
+        resolve(process.cwd(), "projects/site", rel),
+    ].find((candidate) => existsSync(candidate))
+    let result = { datePublished: undefined, dateModified: undefined }
+    if (filePath) {
+        try {
+            const raw = execFileSync("git", ["log", "--format=%cs", "--", filePath], {
+                cwd: dirname(filePath),
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+            })
+            const dates = raw
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter((line) => isoDate.test(line))
+            if (dates.length > 0) {
+                result = { datePublished: dates.at(-1), dateModified: dates[0] }
+            }
+        } catch {
+            // Git is unavailable or not a repository, so omit article dates cleanly
+        }
+    }
+    docDateCache.set(key, result)
+    return result
+}
 
 const { title, description, headings, target, targets, slug, nav, slugsByFolder } = Astro.props
 
+const onHome = slug === "index"
 const homeTitle = "Docs home"
-const seoTitle = slug === "index" ? "NeonFlux docs | Setup, commands and self-hosting" : `${title} | NeonFlux docs`
+const seoTitle = onHome ? "NeonFlux docs | Setup, commands and self-hosting" : `${title} | NeonFlux docs`
 const flat = [{ slug: "index", title: homeTitle }, ...nav.flatMap((section) => section.groups.flatMap((group) => group.pages))]
 const index = flat.findIndex((page) => page.slug === slug)
 const previous = index > 0 ? flat[index - 1] : undefined
 const next = index >= 0 ? flat[index + 1] : undefined
-const outline = headings.filter((heading) => heading.depth === 2)
+const outline = [
+    ...headings.filter((heading) => heading.depth === 2),
+    ...(onHome ? [{ depth: 2, slug: "feature-overviews", text: "Feature overviews" }] : []),
+]
 const links = versionLinks(targets, slugsByFolder, target, slug)
-const trail = pageGraph([
-    { name: "NeonFlux", path: "/" },
+const crumbs = [
+    { name: "Home", path: "/" },
     { name: "Docs", path: target.base },
-    ...(slug === "index" ? [] : [{ name: title, path: pageHref(target, slug) }]),
-])
-const graph =
-    slug === "index"
-        ? [...docsIndexGraph({ title: seoTitle, description, path: pageHref(target, slug) }), ...trail]
-        : [techArticleGraph({ title, description, path: pageHref(target, slug) }), ...trail, organization]
+    ...(onHome ? [] : [{ name: title, path: pageHref(target, slug) }]),
+]
+const trail = pageGraph(crumbs)
+const { datePublished, dateModified } = onHome ? {} : readDocDates(target.folder, slug)
+const graph = onHome
+    ? [...docsIndexGraph({ title: seoTitle, description, path: pageHref(target, slug) }), ...trail]
+    : [
+          ...techArticleGraph({
+              title,
+              description,
+              path: pageHref(target, slug),
+              datePublished,
+              dateModified,
+          }),
+          ...trail,
+      ]
 const holds = (group) => group.pages.some((page) => page.slug === slug)
 const shownPart = Math.max(nav.findIndex((section) => section.groups.some((group) => holds(group))), 0)
-const onHome = slug === "index"
-const activeSection = onHome ? undefined : nav.find((section) => section.groups.some((group) => holds(group)))
-const activeGroup = activeSection?.groups.find((group) => holds(group))
-const crumbParts = onHome
-    ? ["Documentation"]
-    : [activeSection?.title, activeGroup?.title].filter(Boolean)
-// The page under the pointer renders ahead, so moving between docs pages feels immediate
-const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagerness: "moderate" }] }
+const docFeatureSlug = slug.startsWith("features/") ? slug.slice("features/".length) : undefined
+const matchingFeature = docFeatureSlug
+    ? FE.find((feature) =>
+          feature.docs ? feature.docs.some(([docSlug]) => docSlug === docFeatureSlug) : feature.d === docFeatureSlug,
+      )
+    : undefined
+const nonDefaultPrefixes = nonDefaultDocsPrefixes(targets).map((prefix) => `${prefix}*`)
+// The page under the pointer prefetches ahead, excluding nofollow links and non-default docs versions
+const speculation = {
+    prefetch: [
+        {
+            where: {
+                and: [
+                    { href_matches: "/docs/*" },
+                    { not: { selector_matches: "[rel~=nofollow]" } },
+                    ...(nonDefaultPrefixes.length ? [{ not: { href_matches: nonDefaultPrefixes } }] : []),
+                ],
+            },
+            eagerness: "moderate",
+        },
+    ],
+}
 ---
 
 <!doctype html>
@@ -47,10 +116,11 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
             {description}
             canonical={pageHref(target, slug)}
             noindex={!target.isDefault}
-            type={slug === "index" ? "website" : "article"}
+            type={onHome ? "website" : "article"}
+            publishedTime={datePublished}
+            modifiedTime={dateModified}
             {graph}
         />
-        <link rel="alternate" type="text/plain" href="/llms.txt" title="NeonFlux for LLMs" />
         <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
         <script is:inline type="speculationrules" set:html={JSON.stringify(speculation)} />
@@ -275,34 +345,6 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
                     <a href={dashboardUrl}>Dashboard</a>
                 </div>
             </aside>
-            <script is:inline>
-                // Before the first paint: The list stays where it was, and moves only when the current page is out of sight
-                ;(() => {
-                    const scroll = document.getElementById("scroll")
-                    // Docs home belongs to both parts, so it keeps the one the reader came from
-                    const tabs = [...document.querySelectorAll(".parts [role=tab]")]
-                    let part = null
-                    try {
-                        part = tabs[Number(sessionStorage.getItem("nf.part"))]
-                    } catch {}
-                    if (part && document.querySelector(".course .home-row[aria-current]")) {
-                        for (const tab of tabs) {
-                            const selected = tab === part
-                            tab.setAttribute("aria-selected", String(selected))
-                            tab.tabIndex = selected ? 0 : -1
-                            document.getElementById(tab.getAttribute("aria-controls")).hidden = !selected
-                        }
-                        document.querySelector(".parts").dataset.at = String(tabs.indexOf(part))
-                    }
-                    try {
-                        scroll.scrollTop = Number(sessionStorage.getItem("nf.side")) || 0
-                    } catch {}
-                    const here = scroll.querySelector("[aria-current=page]")
-                    if (!here) return
-                    const top = here.getBoundingClientRect().top - scroll.getBoundingClientRect().top
-                    if (top < 40 || top > scroll.clientHeight - 60) scroll.scrollTop += top - scroll.clientHeight / 2
-                })()
-            </script>
             <main id="content" data-pagefind-body data-pagefind-filter={`version:${target.folder}`}>
                 {
                     !target.isDefault && (
@@ -314,24 +356,56 @@ const speculation = { prerender: [{ where: { href_matches: "/docs/*" }, eagernes
                         </p>
                     )
                 }
-                <article class="prose">
+                <article class="prose" data-hub={onHome ? "" : undefined}>
                     <div class="prose-head">
+                        <nav class="prose-crumbs" aria-label="Breadcrumb" data-pagefind-ignore>
+                            <ol>
+                                {
+                                    crumbs.map((crumb, i) => {
+                                        const isLast = i === crumbs.length - 1
+                                        return (
+                                            <li>
+                                                {i > 0 && <span class="crumb-sep" aria-hidden="true">/</span>}
+                                                {isLast ? (
+                                                    <span aria-current="page">{crumb.name}</span>
+                                                ) : (
+                                                    <a href={crumb.path}>{crumb.name}</a>
+                                                )}
+                                            </li>
+                                        )
+                                    })
+                                }
+                            </ol>
+                        </nav>
+                        <h1>{title}</h1>
+                        <p class="lede">{description}</p>
                         {
-                            crumbParts.length > 0 && (
-                                <p class="prose-eyebrow" data-pagefind-ignore>
-                                    {crumbParts.map((part, i) => (
-                                        <>
-                                            {i > 0 && <span class="eyebrow-sep" aria-hidden="true">/</span>}
-                                            <span>{part}</span>
-                                        </>
-                                    ))}
+                            matchingFeature && (
+                                <p class="prose-overview" data-pagefind-ignore>
+                                    <a href={featurePath(matchingFeature)}>
+                                        {matchingFeature.n} overview
+                                        <span aria-hidden="true"> &rarr;</span>
+                                    </a>
                                 </p>
                             )
                         }
-                        <h1>{title}</h1>
-                        <p class="lede">{description}</p>
                     </div>
                     <slot />
+                    {
+                        onHome && (
+                            <section class="prose-overviews" aria-labelledby="feature-overviews">
+                                <h2 id="feature-overviews">Feature overviews</h2>
+                                <p>Visual overviews with examples and source links live on the main feature pages:</p>
+                                <ul class="hub-overviews">
+                                    {FE.map((feature) => (
+                                        <li>
+                                            <a href={featurePath(feature)}>{feature.n}</a>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </section>
+                        )
+                    }
                 </article>
                 {
                     (previous || next) && (

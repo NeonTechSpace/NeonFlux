@@ -1,6 +1,6 @@
 ---
 title: Jail
-description: Take a member's roles and leave them one channel, then give the same roles back on release
+description: Isolate a Fluxer member into a single jail channel by storing and replacing their roles, then restore those exact roles on timed or manual release
 ---
 
 A jail takes a member's roles and leaves them only the jail role, which is denied every channel except the jail channel. A release gives back the roles they had. Jail is off until a server sets it up

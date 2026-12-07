@@ -1,6 +1,6 @@
 ---
 title: Dashboard
-description: Run the website that lets managers change settings in a browser and sign in with Fluxer
+description: Configure Fluxer OAuth, Convex website variables, Cloudflare Workers or container hosting and optional Turnstile for the NeonFlux web dashboard
 ---
 
 The dashboard runs next to an existing bot and backend. It needs its own address and runs at the root of it, such as `https://dashboard.example.com`
@@ -64,7 +64,7 @@ The dashboard deploys separately from the static homepage and docs (`projects/si
 
 2. Set the Worker secrets and variables: `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` (matching the dashboard HTTPS origin) and optionally `TURNSTILE_SITE_KEY`
 3. Deploy the generated output from `projects/web/` with `npx wrangler deploy` (or `pnpm dlx wrangler deploy`), or configure Cloudflare Workers Git integration with `projects/` as the root directory, build command `pnpm --filter @neonflux/web run build:cloudflare` and deploy command `pnpm --dir web dlx wrangler deploy` (the generated config sets `keep_vars: true` so redeploys keep dashboard variables)
-4. Keep the static homepage and docs (`projects/site`) deployed separately on Cloudflare Pages, with `PUBLIC_DASHBOARD_URL` pointing to the dashboard subdomain
+4. Keep the static homepage and docs (`projects/site`) deployed separately on Cloudflare Workers Static Assets, with `PUBLIC_DASHBOARD_URL` pointing to the dashboard subdomain
 
 In-memory rate limiting and concurrent token-refresh deduplication run per Worker isolate. Add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*` to share rate limits across isolates within each Cloudflare edge location
 

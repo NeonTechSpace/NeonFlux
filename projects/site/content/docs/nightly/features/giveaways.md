@@ -1,6 +1,6 @@
 ---
 title: Giveaways
-description: Post a giveaway card, let members enter by reacting and draw winners when the time ends
+description: Run Fluxer giveaways from a reaction card with optional role requirements, cryptographic random winner draws and rerolls when the timer finishes
 ---
 
 A giveaway is one card in a text or announcement channel. Members enter by reacting with 🎉, and NeonFlux draws winners when its time ends

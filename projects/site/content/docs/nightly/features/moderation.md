@@ -1,6 +1,6 @@
 ---
 title: Moderation
-description: Warnings, timeouts, bans and numbered cases for staff, with appeals and a server lockdown level
+description: Issue warnings, timeouts, kicks and bans on Fluxer with numbered cases, DM notices, member appeals, DEFCON command limits and configurable retention
 ---
 
 Every moderation action becomes a numbered case that staff can list, read and correct. Members get a DM about warnings, timeouts, kicks and bans, and can appeal in a DM with the bot. [Automod](./automod.md) uses the same cases for its own actions

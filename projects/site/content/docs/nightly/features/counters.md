@@ -1,6 +1,6 @@
 ---
 title: Counter channels
-description: Keep a channel named with a live count, such as your member count
+description: Rename an existing Fluxer channel or category automatically with a live server member count or role member count checked every ten minutes
 ---
 
 NeonFlux can keep a channel named with a live count, such as `Members: 120`. A counter renames an existing voice, text or announcement channel or category. It creates no channels

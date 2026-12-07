@@ -21,51 +21,29 @@ export async function getStaticPaths() {
         const meta = metas[`../../../content/docs/${target.folder}/meta.json`]
         const pages = new Map(list.map((entry) => [slugOf(entry), entry.data]))
         const nav = buildNav(meta.default, pages, target.folder)
-        return list.flatMap((entry) => {
+        return list.map((entry) => {
             const slug = slugOf(entry)
-            const page = {
+            return {
                 params: { slug: param(target.base, slug) },
                 props: { entry, slug, target, targets, nav, slugsByFolder },
             }
-            // The version's own address keeps working while it also holds /docs/, so links to it never break
-            const alias = target.alias && {
-                params: { slug: param(target.alias, slug) },
-                props: { moved: pageHref(target, slug) },
-            }
-            return alias ? [page, alias] : [page]
         })
     })
 }
 
-const { entry, slug, target, targets, nav, slugsByFolder, moved } = Astro.props
-const rendered = entry ? await render(entry) : undefined
+const { entry, slug, target, targets, nav, slugsByFolder } = Astro.props
+const rendered = await render(entry)
 ---
 
-{
-    moved ? (
-        <html lang="en">
-            <head>
-                <meta charset="utf-8" />
-                <title>Moved</title>
-                <meta name="robots" content="noindex" />
-                <meta http-equiv="refresh" content={`0; url=${moved}`} />
-            </head>
-            <body>
-                <a href={moved}>This page moved</a>
-            </body>
-        </html>
-    ) : (
-        <Docs
-            title={entry.data.title}
-            description={entry.data.description}
-            headings={rendered.headings}
-            {target}
-            {targets}
-            {slug}
-            {nav}
-            {slugsByFolder}
-        >
-            <rendered.Content />
-        </Docs>
-    )
-}
+<Docs
+    title={entry.data.title}
+    description={entry.data.description}
+    headings={rendered.headings}
+    {target}
+    {targets}
+    {slug}
+    {nav}
+    {slugsByFolder}
+>
+    <rendered.Content />
+</Docs>

@@ -2,11 +2,17 @@ import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { BOX } from "../src/features.js"
+import { BOX, FE, PROOF_CARDS, featurePath } from "../src/features.js"
 
 // These read the build, so run them after `pnpm run build`
 const dist = new URL("../dist/", import.meta.url).pathname
-const assets = readdirSync(join(dist, "_astro")).map((name) => readFileSync(join(dist, "_astro", name), "utf8"))
+const astroDir = join(dist, "_astro")
+const assetFiles = readdirSync(astroDir)
+const assets = assetFiles.map((name) => readFileSync(join(astroDir, name), "utf8"))
+const cssAssets = assetFiles
+    .filter((name) => name.endsWith(".css"))
+    .map((name) => readFileSync(join(astroDir, name), "utf8"))
+    .join("\n")
 const page = readFileSync(join(dist, "index.html"), "utf8")
 const built = [page, ...assets].join("\n")
 
@@ -51,11 +57,12 @@ test("Every tile links a docs page that exists", () => {
     }
 })
 
-test("The homepage avoids eager hidden art fetches, preloads the atlas and fonts, and uses canonical feature links", () => {
+test("The homepage avoids eager hidden art fetches, gates atlas preload, preloads fonts, and uses canonical feature links", () => {
     assert.doesNotMatch(page, /id="art"/)
+    assert.doesNotMatch(page, /rel="alternate"[^>]*href="\/llms\.txt"/)
     assert.match(
         page,
-        /<link rel="preload" href="\/art\/atlas\.webp" as="image" type="image\/webp" fetchpriority="high"/,
+        /<link rel="preload" href="\/art\/atlas\.webp" as="image" type="image\/webp" media="\(prefers-reduced-motion: no-preference\)" fetchpriority="high"/,
     )
     assert.match(page, /localStorage\.getItem\("nf\.motion"\)/)
     const docsPage = readFileSync(join(dist, "docs/index.html"), "utf8")
@@ -67,4 +74,108 @@ test("The homepage avoids eager hidden art fetches, preloads the atlas and fonts
     assert.doesNotMatch(built, /href=\\?["']#f-/)
     assert.doesNotMatch(built, /\.toDataURL\(/)
     assert.doesNotMatch(built, /CURRENT_PROGRAM/)
+})
+
+test("Homepage renders h1 first, keeps it visible before WebGL, visibly links all 13 features, and pre-renders proof cards", () => {
+    const firstHeading = /<h([1-6])\b[^>]*>/.exec(page)
+    assert.equal(firstHeading?.[1], "1", `Expected first heading to be h1, got h${firstHeading?.[1]}`)
+    assert.match(page, /<p class="calm-h">/)
+    assert.match(page, /<p class="calmna-h">/)
+    assert.match(cssAssets, /\.gl-ready \.h-word\{[^}]*color:transparent/)
+    assert.doesNotMatch(cssAssets, /@keyframes lt\{[^}]*opacity:0/)
+    assert.doesNotMatch(cssAssets, /@keyframes factIn\{[^}]*opacity:0/)
+
+    const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(page)?.[0]
+    assert.ok(footer, "Homepage footer is missing")
+    for (const feature of FE) {
+        assert.ok(
+            footer.includes(`href="${featurePath(feature)}"`),
+            `Homepage footer is missing visible link to ${featurePath(feature)}`,
+        )
+    }
+
+    const proof = /<div class="pf" id="pf">([\s\S]*?)<\/div>\s*<\/section>/.exec(page)?.[1]
+    assert.ok(proof, "Homepage #pf container is missing")
+    for (const card of PROOF_CARDS) {
+        assert.ok(proof.includes(`<h3>${card.title}</h3>`), `Homepage #pf misses SSR card ${card.title}`)
+    }
+})
+
+test("All 13 feature pages render enriched SSR content, unique descriptions, below-overview demo mounts, Prev/Next and full footers", () => {
+    const descriptions = new Set()
+    for (const [index, feature] of FE.entries()) {
+        const html = readFileSync(join(dist, featurePath(feature), "index.html"), "utf8")
+        assert.doesNotMatch(html, /rel="alternate"[^>]*href="\/llms\.txt"/)
+        const firstHeading = /<h([1-6])\b[^>]*>/.exec(html)
+        assert.equal(firstHeading?.[1], "1", `${feature.d} first heading is h${firstHeading?.[1]}`)
+
+        const description = /<meta name="description" content="([^"]*)"/.exec(html)?.[1]
+        assert.ok(
+            description && description.length >= 115 && description.length <= 155,
+            `${feature.d} description length is ${description?.length}`,
+        )
+        assert.ok(!descriptions.has(description), `${feature.d} duplicates a meta description`)
+        descriptions.add(description)
+        assert.doesNotMatch(description, /Part of NeonFlux, an open-source Fluxer bot|[\u2014;]|\.$/)
+
+        assert.doesNotMatch(html, />All the commands for this</)
+        assert.doesNotMatch(html, />Read the code</)
+
+        const overviewPos = html.indexOf('class="sec pad fov"')
+        const coversPos = html.indexOf('class="sec pad fcv"')
+        const demoPos = html.indexOf('id="f-demo"')
+        assert.ok(overviewPos > 0 && coversPos > overviewPos && demoPos > coversPos, `${feature.d} demo mount order`)
+
+        const prev = FE[(index - 1 + FE.length) % FE.length]
+        const next = FE[(index + 1) % FE.length]
+        const prevNext = /<nav class="nxs pad"[\s\S]*?<\/nav>/.exec(html)?.[0]
+        assert.ok(prevNext, `${feature.d} misses SSR Prev/Next nav`)
+        assert.ok(prevNext.includes(`href="${featurePath(prev)}"`), `${feature.d} misses previous link`)
+        assert.ok(prevNext.includes(`href="${featurePath(next)}"`), `${feature.d} misses next link`)
+
+        const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(html)?.[0]
+        assert.ok(footer, `${feature.d} misses SSR footer`)
+        assert.ok(footer.includes('href="/docs/"'), `${feature.d} footer misses Docs`)
+        assert.ok(
+            footer.includes('href="https://github.com/NeonTechSpace/NeonFlux"'),
+            `${feature.d} footer misses GitHub`,
+        )
+        assert.ok(
+            footer.includes('href="https://fluxerly.neontechspace.com/"'),
+            `${feature.d} footer misses Fluxerly.js`,
+        )
+        for (const item of FE) {
+            assert.ok(footer.includes(`href="${featurePath(item)}"`), `${feature.d} footer misses ${item.d}`)
+        }
+
+        const mainHtml = /<main id="main"[\s\S]*?<\/main>/.exec(html)?.[0] ?? ""
+        const bodyOnly = mainHtml
+            .replace(/<nav\b[\s\S]*?<\/nav>/g, " ")
+            .replace(/<footer\b[\s\S]*?<\/footer>/g, " ")
+            .replace(/<section class="pad fdm">[\s\S]*?<\/section>/g, " ")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/&[a-z#0-9]+;/gi, " ")
+            .trim()
+        const words = bodyOnly.split(/\s+/).filter(Boolean).length
+        assert.ok(words >= 240, `${feature.d} SSR body has only ${words} words`)
+    }
+})
+
+test("Every image across the homepage, feature pages and 404 page declares explicit width and height", () => {
+    const pages = [
+        ["/", page],
+        ["/404.html", readFileSync(join(dist, "404.html"), "utf8")],
+        ...FE.map((feature) => [
+            featurePath(feature),
+            readFileSync(join(dist, featurePath(feature), "index.html"), "utf8"),
+        ]),
+    ]
+    for (const [route, html] of pages) {
+        const imgs = [...html.matchAll(/<img\b[^>]*>/g)].map((m) => m[0])
+        assert.ok(imgs.length > 0, `${route} rendered no images`)
+        for (const tag of imgs) {
+            assert.match(tag, /\bwidth="\d+"/, `${route} image missing width: ${tag}`)
+            assert.match(tag, /\bheight="\d+"/, `${route} image missing height: ${tag}`)
+        }
+    }
 })

@@ -1,6 +1,6 @@
 ---
 title: Cleanup
-description: Delete messages older than a chosen age in selected channels
+description: Automatically delete unpinned member messages older than a configured age in selected Fluxer channels using per-channel cleanup policies and limits
 ---
 
 Cleanup deletes old messages in channels where they should not pile up, such as an announcement feed or a chat for passing questions. Staff pick the channels and an age for each. Everything starts off

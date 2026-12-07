@@ -1,6 +1,6 @@
 ---
 title: Leveling
-description: Members earn XP for chatting, level up, and can receive roles at set levels
+description: Award Fluxer members XP for chat messages with cooldowns, rank cards, a server leaderboard and automatic reward roles stacked or replaced by level
 ---
 
 Leveling gives every member XP for ordinary messages. XP adds up to a level, and members can check their rank or the server leaderboard. A server can also hand out a role when a member reaches a level

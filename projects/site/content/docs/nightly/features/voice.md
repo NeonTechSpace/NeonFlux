@@ -1,6 +1,6 @@
 ---
 title: Voice
-description: Members get a private-by-choice voice room by joining a generator channel
+description: Create temporary voice rooms when Fluxer members join a generator channel, with rename, lock, hide, limit and region controls and automatic cleanup
 ---
 
 A member who joins a generator voice channel gets a room of their own, and the bot moves them into it. The owner can rename the room, set a limit, lock or hide it, change its region and decide who can join, from chat, a reaction card or a web page. An empty room deletes itself

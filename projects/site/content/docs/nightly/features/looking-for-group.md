@@ -1,6 +1,6 @@
 ---
 title: Looking for group
-description: Members post a group for a game or activity, and a full group gets its own voice room
+description: Post activity and game groups on a Fluxer server that members join by reaction or command, opening a private voice room once the group fills up
 ---
 
 Members post a group for an activity, and others join it with `!lfg join` or by reacting with ✅ on the group card. When the group is full, the bot creates a voice room that only the group can see. Each group has one card in the group channel that the bot keeps up to date

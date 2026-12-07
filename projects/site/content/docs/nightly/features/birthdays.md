@@ -1,7 +1,7 @@
 ---
 title: Birthdays and anniversaries
 navTitle: Birthdays
-description: Members opt in to a public birthday or membership anniversary post in a celebrations channel
+description: Let Fluxer server members opt in by DM for public birthday or join anniversary posts in a celebrations channel on a chosen schedule and time zone
 ---
 
 Members choose to have a public post on their birthday or on the day they joined the server. Birthdays use only the month and day, with no year and no age. Anniversaries use the member's real join time, never a date they supply

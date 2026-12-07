@@ -1,6 +1,6 @@
 ---
 title: Bot-only staff rights
-description: Let a staff role moderate only through NeonFlux, with a limit on how much each member can do
+description: Grant staff roles bot-only moderation rights without native Fluxer permissions, enforcing per-member and server rate limits with full case logging
 ---
 
 Staff roles normally need the real Fluxer permission for each action, so a hacked staff account can act in Fluxer directly. With bot-only rights, a staff role holds no real permission and can act only through NeonFlux, which limits how much it can do and records every action as a case

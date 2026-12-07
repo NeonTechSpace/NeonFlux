@@ -5,19 +5,24 @@ import { join } from "node:path"
 import { test } from "node:test"
 import {
     buildIndexNowPayload,
+    changedUrlsFromFiles,
     indexNowEndpoint,
     indexNowKey,
+    parseIndexNowArgs,
     parseSitemapUrls,
+    readIndexNowKey,
     submitIndexNow,
 } from "../scripts/indexnow.mjs"
 import { docsTargets, versionLinks } from "../src/docs/versions.js"
-import { FE, featureDocs, featurePath, homeFaqs, homeHero } from "../src/features.js"
+import { FE, featureDocs, featurePath, homeHero } from "../src/features.js"
 import {
     appendDocsNoindexHeaders,
+    buildRedirects,
     buildSitemap,
     nonDefaultDocsPrefixes,
     routeLastmodResolver,
 } from "../src/search-files.mjs"
+import { normalizeGraph, organization, techArticleGraph } from "../src/seo.js"
 
 // These read the build, so run them after `pnpm run build`
 const dist = new URL("../dist/", import.meta.url).pathname
@@ -31,6 +36,28 @@ const jsonLdGraph = (html) => {
     assert.ok(raw, "Missing application/ld+json script")
     return JSON.parse(raw)["@graph"]
 }
+const findDanglingIdRefs = (graph) => {
+    const defined = new Set()
+    const refs = new Set()
+    const walk = (value) => {
+        if (Array.isArray(value)) {
+            for (const item of value) walk(item)
+            return
+        }
+        if (!value || typeof value !== "object") return
+        const keys = Object.keys(value)
+        if (keys.length === 1 && keys[0] === "@id" && typeof value["@id"] === "string") {
+            refs.add(value["@id"])
+            return
+        }
+        if (typeof value["@id"] === "string" && "@type" in value) defined.add(value["@id"])
+        for (const nested of Object.values(value)) walk(nested)
+    }
+    walk(graph)
+    return [...refs].filter((id) => !defined.has(id))
+}
+const headerBlock = (headers, route) =>
+    headers.split(/\r?\n\r?\n/).find((block) => block.startsWith(`${route}\n`) || block.startsWith(`${route}\r\n`))
 
 test("The sitemap lists the homepage, every feature page and the docs, with lastmod dates and nothing kept out of search", () => {
     for (const path of ["/", "/docs/", "/docs/self-hosting/bot/", ...FE.map(featurePath)]) {
@@ -45,16 +72,29 @@ test("The sitemap lists the homepage, every feature page and the docs, with last
     assert.doesNotMatch(sitemap, /<changefreq>|<priority>/)
 
     const robots = readFileSync(join(dist, "robots.txt"), "utf8")
-    assert.match(robots, /Disallow: \/pagefind\//)
-    assert.match(robots, /Disallow: \/docs\/nightly\//)
+    for (const rule of [
+        "Disallow: /cdn-cgi/",
+        "Disallow: /pagefind/",
+        "Disallow: /404",
+        "Disallow: /404.html",
+        "Disallow: /llms.txt",
+        "Disallow: /llms-full.txt",
+        "Disallow: /*.md$",
+        "Disallow: /docs/nightly/",
+    ]) {
+        assert.ok(robots.split(/\r?\n/).includes(rule), `robots.txt is missing "${rule}"`)
+    }
+    assert.ok(!robots.includes(`/${indexNowKey}.txt`), "robots.txt must not block the IndexNow verification key file")
     assert.match(robots, new RegExp(`Sitemap: ${site}/sitemap.xml`))
 
     const redirects = readFileSync(join(dist, "_redirects"), "utf8")
     assert.match(redirects, /^\/docs\/latest \/docs\/ 302$/m)
     assert.match(redirects, /^\/docs\/latest\/\* \/docs\/:splat 302$/m)
+    assert.match(redirects, /^\/docs\/nightly \/docs\/ 302$/m)
+    assert.match(redirects, /^\/docs\/nightly\/\* \/docs\/:splat 302$/m)
 })
 
-test("Per-route lastmod resolution and version disallow prefixes stay accurate across releases", () => {
+test("Per-route lastmod resolution, redirects, noindex headers and version disallow prefixes stay accurate across releases", () => {
     const dates = new Map([
         ["projects/site/src/pages/index.astro", "2026-11-10"],
         ["projects/site/src/layouts/Home.astro", "2026-11-28"],
@@ -84,12 +124,39 @@ test("Per-route lastmod resolution and version disallow prefixes stay accurate a
     )
     assert.equal([...xml.matchAll(/<loc>https:\/\/neonflux\.neontechspace\.com\/<\/loc>/g)].length, 1)
 
+    for (const extraHomeFile of ["projects/site/src/seo.js", "projects/site/src/scripts/fluxerly-mascot.js"]) {
+        const updatedDates = new Map(dates)
+        updatedDates.set(extraHomeFile, "2026-12-02")
+        assert.equal(routeLastmodResolver(updatedDates, "nightly", "2026-11-30")("/"), "2026-12-02")
+    }
+
     const multiTargets = docsTargets([
         { folder: "nightly", channel: "nightly" },
         { folder: "1000.0.0", channel: "stable" },
         { folder: "1000.1.0", channel: "stable" },
     ])
-    assert.deepEqual(nonDefaultDocsPrefixes(multiTargets), ["/docs/1000.0.0/", "/docs/1000.1.0/", "/docs/nightly/"])
+    const prefixes = nonDefaultDocsPrefixes(multiTargets)
+    assert.deepEqual(prefixes, ["/docs/1000.0.0/", "/docs/1000.1.0/", "/docs/nightly/"])
+
+    const multiRedirects = buildRedirects(multiTargets)
+    assert.match(multiRedirects, /^\/docs\/latest \/docs\/ 302$/m)
+    assert.match(multiRedirects, /^\/docs\/1000\.1\.0 \/docs\/ 302$/m)
+    assert.match(multiRedirects, /^\/docs\/1000\.1\.0\/\* \/docs\/:splat 302$/m)
+    assert.doesNotMatch(multiRedirects, /^\/docs\/nightly /m)
+    assert.doesNotMatch(multiRedirects, /^\/docs\/1000\.0\.0 /m)
+
+    const multiHeaders = appendDocsNoindexHeaders("", prefixes)
+    for (const pattern of [
+        "/docs/1000.0.0",
+        "/docs/1000.0.0/*",
+        "/docs/1000.1.0",
+        "/docs/1000.1.0/*",
+        "/docs/nightly",
+        "/docs/nightly/*",
+    ]) {
+        assert.ok(multiHeaders.includes(`${pattern}\n  X-Robots-Tag: noindex`), `Missing noindex rule for ${pattern}`)
+    }
+
     const slugs = new Map([
         ["1000.1.0", new Set(["index"])],
         ["1000.0.0", new Set(["index"])],
@@ -150,12 +217,25 @@ test("A feature page has its words in its first HTML, omits hidden homepage DOM,
     }
 })
 
-test("Pages kept out of search say so", () => {
+test("Pages kept out of search say so, and alias docs prefixes redirect instead of emitting stub HTML", () => {
     assert.match(readFileSync(join(dist, "404.html"), "utf8"), /name="robots" content="noindex"/)
-    assert.match(readFileSync(join(dist, "docs/nightly/index.html"), "utf8"), /name="robots" content="noindex"/)
+    for (const target of docsTargets()) {
+        if (target.alias) {
+            const aliasIndex = join(dist, target.alias.replace(/^\//, ""), "index.html")
+            assert.equal(
+                existsSync(aliasIndex),
+                false,
+                `${target.alias} should redirect via _redirects, not emit stub HTML`,
+            )
+        }
+        if (!target.isDefault) {
+            const versionIndex = join(dist, target.base.replace(/^\//, ""), "index.html")
+            assert.match(readFileSync(versionIndex, "utf8"), /name="robots" content="noindex"/)
+        }
+    }
 })
 
-test("LLM text endpoints are generated from features and docs, linked from layouts and kept out of the sitemap", () => {
+test("LLM text endpoints are generated from features and docs, omitted from HTML alternate links and kept out of the sitemap", () => {
     const summary = readFileSync(join(dist, "llms.txt"), "utf8")
     const full = readFileSync(join(dist, "llms-full.txt"), "utf8")
     assert.match(summary, /^# NeonFlux\n/)
@@ -174,16 +254,21 @@ test("LLM text endpoints are generated from features and docs, linked from layou
         listed.filter((address) => /\/llms(?:-full)?\.txt/.test(address)),
         [],
     )
-    for (const path of ["/", "/docs/"]) {
-        const html = pageOf(new URL(path, site).href)
-        assert.match(html, /<link rel="alternate" type="text\/plain" href="\/llms\.txt"/)
+    for (const address of listed) {
+        const html = pageOf(address)
+        assert.doesNotMatch(
+            html,
+            /<link\b[^>]*rel="alternate"[^>]*href="\/llms\.txt"/,
+            `${address} must not emit a rel="alternate" link to /llms.txt`,
+        )
     }
 })
 
-test("Cloudflare Pages headers set strict hashed CSP, HSTS, caching and noindex rules", () => {
+test("Cloudflare Workers Static Assets headers set strict hashed CSP, HSTS, caching and noindex rules", () => {
     const headersPath = join(dist, "_headers")
     assert.ok(existsSync(headersPath), "_headers is missing from dist")
     const headers = readFileSync(headersPath, "utf8")
+    assert.doesNotMatch(headers, /\bno-transform\b/i)
     assert.match(headers, /^\/\*\n[\s\S]*Strict-Transport-Security: max-age=31536000; includeSubDomains/m)
     assert.match(headers, /^\/\*\n[\s\S]*X-Content-Type-Options: nosniff/m)
     assert.match(headers, /Referrer-Policy: strict-origin-when-cross-origin/)
@@ -211,24 +296,27 @@ test("Cloudflare Pages headers set strict hashed CSP, HSTS, caching and noindex 
     assert.match(headers, /\/_astro\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/)
     assert.match(headers, /\/fonts\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/)
     assert.match(headers, /\/art\/\*\n\s+Cache-Control: [^\n]*stale-while-revalidate/)
-    assert.match(headers, /\/pagefind\/\*\n\s+Cache-Control: [^\n]*stale-while-revalidate/)
-    for (const route of ["/favicon*", "/icon-*.png", "/apple-touch-icon.png", "/og-image.png"]) {
+    const pagefindBlock = headerBlock(headers, "/pagefind/*")
+    assert.ok(pagefindBlock, "Missing /pagefind/* block in _headers")
+    assert.match(pagefindBlock, /^\s+Cache-Control: [^\n]*stale-while-revalidate/m)
+    assert.match(pagefindBlock, /^\s+X-Robots-Tag: noindex$/m)
+    for (const route of ["/favicon*", "/icon-*.png", "/apple-touch-icon.png", "/og-image.png", "/site.webmanifest"]) {
         assert.ok(
             headers.includes(`${route}\n  Cache-Control: public, max-age=86400, stale-while-revalidate=604800`),
-            `Missing icon or share image cache rule for ${route}`,
+            `Missing icon, manifest or share image cache rule for ${route}`,
         )
     }
-    const rootBlock = headers
-        .split(/\r?\n\r?\n/)
-        .find((block) => block.startsWith("/*\n") || block.startsWith("/*\r\n"))
+    const rootBlock = headerBlock(headers, "/*")
     assert.ok(rootBlock, "Missing root /* block in _headers")
     assert.doesNotMatch(rootBlock, /^\s+x-robots-tag\s*:.*noindex/im)
     for (const path of [
+        "/404",
         "/404.html",
         "/sitemap.xml",
         "/llms.txt",
         "/llms-full.txt",
         `/${indexNowKey}.txt`,
+        "/docs/nightly",
         "/docs/nightly/*",
     ]) {
         assert.ok(headers.includes(`${path}\n  X-Robots-Tag: noindex`), `Missing noindex header rule for ${path}`)
@@ -253,7 +341,26 @@ test("The homepage links every feature page statically, pre-renders opening hero
     assert.ok(html.includes("data-fx-face"))
 })
 
-test("Structured data covers homepage FAQPage, docs CollectionPage and TechArticle, and feature WebPage graphs", () => {
+test("Structured data has zero dangling @id refs across every listed page and matches the schema contract", () => {
+    for (const address of listed) {
+        const nodes = jsonLdGraph(pageOf(address))
+        assert.deepEqual(findDanglingIdRefs(nodes), [], `${address} has dangling JSON-LD @id references`)
+        const ids = nodes.map((node) => node["@id"]).filter(Boolean)
+        assert.equal(new Set(ids).size, ids.length, `${address} has duplicate top-level JSON-LD @id values`)
+        for (const breadcrumb of nodes.filter((node) => node["@type"] === "BreadcrumbList")) {
+            assert.deepEqual(
+                breadcrumb.itemListElement?.[0],
+                {
+                    "@type": "ListItem",
+                    position: 1,
+                    name: "Home",
+                    item: `${site}/`,
+                },
+                `${address} BreadcrumbList must start with Home pointing to ${site}/`,
+            )
+        }
+    }
+
     const homeNodes = jsonLdGraph(pageOf(`${site}/`))
     assert.ok(homeNodes.some((node) => node["@type"] === "WebSite"))
     const app = homeNodes.find(
@@ -265,29 +372,96 @@ test("Structured data covers homepage FAQPage, docs CollectionPage and TechArtic
     assert.ok(app, "Homepage misses multi-typed SoftwareApplication / SoftwareSourceCode node")
     assert.equal(app.offers?.price, "0")
     const org = homeNodes.find((node) => node["@type"] === "Organization")
-    assert.ok(org?.logo && Array.isArray(org.sameAs) && org.sameAs.length >= 2)
-    const faq = homeNodes.find((node) => node["@type"] === "FAQPage")
-    assert.equal(faq?.mainEntity?.length, homeFaqs.length)
+    assert.deepEqual(org?.logo, {
+        "@type": "ImageObject",
+        url: `${site}/icon-512.png`,
+        width: 512,
+        height: 512,
+    })
+    assert.ok(Array.isArray(org?.sameAs))
+    assert.ok(org.sameAs.includes("https://fluxerly.neontechspace.com/"))
+    assert.ok(org.sameAs.includes("https://github.com/NeonTechSpace"))
+    assert.ok(org.sameAs.includes("https://www.npmjs.com/org/neontechspace"))
+    assert.equal(org.sameAs.includes(org.url), false, "Organization.sameAs must not duplicate Organization.url")
+    assert.equal(
+        homeNodes.some((node) => node["@type"] === "FAQPage"),
+        false,
+        "Homepage must not emit retired FAQPage schema",
+    )
 
     const docsIndexNodes = jsonLdGraph(pageOf(`${site}/docs/`))
     assert.ok(docsIndexNodes.some((node) => node["@type"] === "CollectionPage"))
     assert.ok(docsIndexNodes.some((node) => node["@type"] === "BreadcrumbList"))
+    assert.ok(docsIndexNodes.some((node) => node["@type"] === "WebSite"))
+    assert.ok(docsIndexNodes.some((node) => node["@type"] === "Organization"))
 
-    const guideNodes = jsonLdGraph(pageOf(`${site}/docs/features/moderation/`))
+    const guideHtml = pageOf(`${site}/docs/features/moderation/`)
+    const guideNodes = jsonLdGraph(guideHtml)
     const article = guideNodes.find((node) => node["@type"] === "TechArticle")
     assert.equal(article?.url, `${site}/docs/features/moderation/`)
-    assert.equal(article?.mainEntityOfPage, `${site}/docs/features/moderation/`)
+    assert.deepEqual(article?.mainEntityOfPage, {
+        "@type": "WebPage",
+        "@id": `${site}/docs/features/moderation/`,
+    })
+    assert.match(article?.datePublished ?? "", /^\d{4}-\d{2}-\d{2}/)
+    assert.match(article?.dateModified ?? "", /^\d{4}-\d{2}-\d{2}/)
+    assert.match(guideHtml, /<meta property="article:published_time" content="\d{4}-\d{2}-\d{2}/)
+    assert.match(guideHtml, /<meta property="article:modified_time" content="\d{4}-\d{2}-\d{2}/)
     assert.ok(guideNodes.some((node) => node["@type"] === "BreadcrumbList"))
+    assert.ok(guideNodes.some((node) => node["@type"] === "WebSite"))
     assert.ok(guideNodes.some((node) => node["@type"] === "Organization"))
 
     const featureNodes = jsonLdGraph(pageOf(`${site}/features/moderation/`))
     assert.ok(featureNodes.some((node) => node["@type"] === "WebPage"))
     assert.ok(featureNodes.some((node) => node["@type"] === "BreadcrumbList"))
+    assert.ok(featureNodes.some((node) => node["@type"] === "WebSite"))
+    assert.ok(featureNodes.some((node) => node["@type"] === "Organization"))
+
+    const normalized = normalizeGraph([
+        techArticleGraph({
+            title: "Example",
+            description: "Example description",
+            path: "/docs/example/",
+            datePublished: "2026-11-01",
+            dateModified: "2026-12-01",
+        }),
+        organization,
+    ])
+    assert.deepEqual(findDanglingIdRefs(normalized), [])
+    assert.equal(normalized.filter((node) => node["@id"] === organization["@id"]).length, 1)
+    assert.equal(normalized[0].datePublished, "2026-11-01")
+    assert.equal(normalized[0].dateModified, "2026-12-01")
+    const undated = techArticleGraph({ title: "Undated", description: "No dates", path: "/docs/undated/" })[0]
+    assert.equal("datePublished" in undated, false)
+    assert.equal("dateModified" in undated, false)
 })
 
-test("IndexNow verification file and offline notification payload match the built sitemap", async () => {
+test("IndexNow verification file, offline notification payload and CLI modes match the built sitemap", async () => {
     const keyFile = readFileSync(join(dist, `${indexNowKey}.txt`), "utf8")
-    assert.equal(keyFile, indexNowKey)
+    assert.equal(keyFile.trim(), indexNowKey)
+    assert.equal(
+        await readIndexNowKey("key.txt", indexNowKey, { readFile: async () => `${indexNowKey}\n` }),
+        indexNowKey,
+    )
+    await assert.rejects(
+        () => readIndexNowKey("key.txt", indexNowKey, { readFile: async () => "not-a-valid-key\n" }),
+        /does not match/,
+    )
+
+    assert.deepEqual(parseIndexNowArgs([]), { dryRun: false, urls: undefined, changedSince: undefined })
+    assert.deepEqual(parseIndexNowArgs(["--dry-run", "--urls", "/,/docs/"]), {
+        dryRun: true,
+        urls: ["/", "/docs/"],
+        changedSince: undefined,
+    })
+    assert.deepEqual(parseIndexNowArgs(["--changed-since=HEAD~1"]), {
+        dryRun: false,
+        urls: undefined,
+        changedSince: "HEAD~1",
+    })
+    assert.throws(() => parseIndexNowArgs(["--urls", "/", "--changed-since", "HEAD~1"]), /not both/)
+    assert.throws(() => parseIndexNowArgs(["--unknown"]), /Unknown IndexNow argument/)
+
     const urls = parseSitemapUrls(sitemap)
     assert.deepEqual(urls, listed)
     const payload = buildIndexNowPayload(site, indexNowKey, urls)
@@ -309,6 +483,64 @@ test("IndexNow verification file and offline notification payload match the buil
     assert.deepEqual(JSON.parse(sent.init.body), payload)
     assert.equal(result.status, 200)
     assert.equal(result.urlCount, listed.length)
+
+    let dryRunCalled = false
+    const dryRun = await submitIndexNow(
+        { distDir: dist, dryRun: true },
+        {
+            fetch: async () => {
+                dryRunCalled = true
+                return { status: 200, text: async () => "" }
+            },
+        },
+    )
+    assert.equal(dryRunCalled, false)
+    assert.equal(dryRun.dryRun, true)
+    assert.equal(dryRun.urlCount, listed.length)
+    assert.deepEqual(dryRun.payload, payload)
+
+    let customSent = null
+    const customResult = await submitIndexNow(
+        { distDir: dist, urls: ["/", "/docs/features/moderation/"] },
+        {
+            fetch: async (_endpoint, init) => {
+                customSent = JSON.parse(init.body)
+                return { status: 202, text: async () => "" }
+            },
+        },
+    )
+    assert.equal(customResult.status, 202)
+    assert.equal(customResult.urlCount, 2)
+    assert.deepEqual(customSent.urlList, [`${site}/`, `${site}/docs/features/moderation/`])
+
+    assert.deepEqual(
+        changedUrlsFromFiles(
+            [
+                "projects/site/content/docs/nightly/features/moderation.md",
+                "projects/site/src/pages/index.astro",
+                "projects/site/tests/seo.test.mjs",
+            ],
+            listed,
+            site,
+            "nightly",
+        ),
+        [`${site}/`, `${site}/docs/features/moderation/`],
+    )
+
+    let skippedCalled = false
+    const skipped = await submitIndexNow(
+        { distDir: dist, changedSince: "HEAD~1" },
+        {
+            readChangedFiles: () => ["projects/site/tests/seo.test.mjs"],
+            fetch: async () => {
+                skippedCalled = true
+                return { status: 200, text: async () => "" }
+            },
+        },
+    )
+    assert.equal(skippedCalled, false)
+    assert.equal(skipped.skipped, true)
+    assert.equal(skipped.urlCount, 0)
 })
 
 test("The homepage and feature pages each have one h1 and a skip link to main", () => {

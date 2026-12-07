@@ -1,4 +1,4 @@
-import { homeDescription, homeFaqs } from "./features.js"
+import { homeDescription } from "./features.js"
 
 // The facts shared by every page's head, and the structured data search engines read
 export const siteName = "NeonFlux"
@@ -17,9 +17,18 @@ export const organization = {
     "@type": "Organization",
     "@id": `${siteUrl}/#organization`,
     name: "NeonTechSpace",
-    url: "https://github.com/NeonTechSpace",
-    logo: absolute("/icon-512.png"),
-    sameAs: ["https://github.com/NeonTechSpace", "https://www.npmjs.com/org/neontechspace"],
+    url: `${siteUrl}/`,
+    logo: {
+        "@type": "ImageObject",
+        url: absolute("/icon-512.png"),
+        width: 512,
+        height: 512,
+    },
+    sameAs: [
+        "https://github.com/NeonTechSpace",
+        "https://www.npmjs.com/org/neontechspace",
+        "https://fluxerly.neontechspace.com/",
+    ],
 }
 
 const website = {
@@ -64,6 +73,53 @@ const software = {
     publisher: { "@id": organization["@id"] },
 }
 
+const sharedNodes = [website, software, organization]
+const sharedById = new Map(sharedNodes.map((node) => [node["@id"], node]))
+
+function collectIdRefs(value, refs) {
+    if (Array.isArray(value)) {
+        for (const item of value) collectIdRefs(item, refs)
+        return
+    }
+    if (!value || typeof value !== "object") return
+    const keys = Object.keys(value)
+    if (keys.length === 1 && keys[0] === "@id" && typeof value["@id"] === "string") {
+        refs.add(value["@id"])
+        return
+    }
+    for (const nested of Object.values(value)) collectIdRefs(nested, refs)
+}
+
+/** Flattens nested graph arrays, deduplicates nodes by @id and appends any referenced shared site entities */
+export function normalizeGraph(graph) {
+    const flat = (Array.isArray(graph) ? graph : [graph]).flat(Infinity).filter(Boolean)
+    const seenIds = new Set()
+    const nodes = []
+    for (const node of flat) {
+        const id = typeof node === "object" && typeof node["@id"] === "string" ? node["@id"] : undefined
+        if (id) {
+            if (seenIds.has(id)) continue
+            seenIds.add(id)
+        }
+        nodes.push(node)
+    }
+    let added = true
+    while (added) {
+        added = false
+        const refs = new Set()
+        for (const node of nodes) collectIdRefs(node, refs)
+        for (const ref of refs) {
+            if (seenIds.has(ref)) continue
+            const shared = sharedById.get(ref)
+            if (!shared) continue
+            seenIds.add(ref)
+            nodes.push(shared)
+            added = true
+        }
+    }
+    return nodes
+}
+
 /** Structured FAQPage node for pages that present direct question-and-answer lists */
 export function faqGraph(items) {
     const clean = items
@@ -83,9 +139,7 @@ export function faqGraph(items) {
     }
 }
 
-const homeFaqNode = faqGraph(homeFaqs)
-
-export const homeGraph = [website, software, organization, ...(homeFaqNode ? [homeFaqNode] : [])]
+export const homeGraph = [...sharedNodes]
 
 /** The trail above a page, as a list of its name and address from the homepage down */
 export const pageGraph = (trail) => [
@@ -100,40 +154,48 @@ export const pageGraph = (trail) => [
     },
 ]
 
-/** Structured CollectionPage node for the docs overview page */
+/** Structured CollectionPage node and shared site entities for the docs overview page */
 export function docsIndexGraph({ title, description, path = "/docs/" }) {
+    const url = absolute(path)
     return [
         {
             "@type": "CollectionPage",
-            "@id": `${siteUrl}/docs/#collection`,
+            "@id": `${url}#collection`,
             name: title,
             description,
-            url: absolute(path),
+            url,
             inLanguage: "en",
             isPartOf: { "@id": website["@id"] },
             about: { "@id": software["@id"] },
         },
+        ...sharedNodes,
     ]
 }
 
-/** Structured TechArticle node for docs pages */
-export function techArticleGraph({ title, description, path }) {
-    return {
-        "@type": "TechArticle",
-        headline: title,
-        description,
-        url: absolute(path),
-        mainEntityOfPage: absolute(path),
-        image: absolute(shareImage.path),
-        inLanguage: "en",
-        isPartOf: { "@id": website["@id"] },
-        about: { "@id": software["@id"] },
-        author: { "@id": organization["@id"] },
-        publisher: { "@id": organization["@id"] },
-    }
+/** Structured TechArticle node and shared site entities for docs pages */
+export function techArticleGraph({ title, description, path, datePublished, dateModified }) {
+    const url = absolute(path)
+    return [
+        {
+            "@type": "TechArticle",
+            headline: title,
+            description,
+            url,
+            mainEntityOfPage: { "@type": "WebPage", "@id": url },
+            image: absolute(shareImage.path),
+            inLanguage: "en",
+            ...(datePublished ? { datePublished } : {}),
+            ...(dateModified ? { dateModified } : {}),
+            isPartOf: { "@id": website["@id"] },
+            about: { "@id": software["@id"] },
+            author: { "@id": organization["@id"] },
+            publisher: { "@id": organization["@id"] },
+        },
+        ...sharedNodes,
+    ]
 }
 
-/** Structured WebPage and BreadcrumbList nodes for a feature page */
+/** Structured WebPage, BreadcrumbList and shared site entities for a feature page */
 export function featurePageGraph({ name, title, description, path }) {
     const webPage = {
         "@type": "WebPage",
@@ -148,8 +210,9 @@ export function featurePageGraph({ name, title, description, path }) {
     return [
         webPage,
         ...pageGraph([
-            { name: siteName, path: "/" },
+            { name: "Home", path: "/" },
             { name: name ?? title, path },
         ]),
+        ...sharedNodes,
     ]
 }

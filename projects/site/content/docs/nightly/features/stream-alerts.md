@@ -1,6 +1,6 @@
 ---
 title: Stream alerts
-description: Post new YouTube uploads and Twitch live streams in a channel
+description: Post channel alerts when followed YouTube channels upload videos or Twitch streamers go live, using push webhooks with no polling or YouTube API key
 ---
 
 Stream alerts post a card in a channel when a followed YouTube channel uploads a video or a followed Twitch streamer goes live. A server can follow up to 10 YouTube channels and up to 10 Twitch streamers

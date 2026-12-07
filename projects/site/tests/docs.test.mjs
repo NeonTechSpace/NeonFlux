@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, posix } from "node:path"
 import { test } from "node:test"
 import { buildNav, docsTargets, pageHref, parseStableVersion, versionLinks, versions } from "../src/docs/versions.js"
+import { FE, featurePath } from "../src/features.js"
 import { collapseLongCode, longCodeLines, remarkLongCode, shownCodeLines } from "../src/docs/long-code.mjs"
 import remarkEntries from "../src/docs/remark-entries.mjs"
 import rehypeTables from "../src/docs/rehype-tables.mjs"
@@ -115,14 +116,68 @@ test("Every link inside the built docs reaches a page, and every section link re
     assert.deepEqual(broken, [])
 })
 
-test("The built docs have a search index, and the version's own address sends visitors to the real page", () => {
+test("The built docs have a search index, and alias version prefixes redirect via _redirects instead of stub HTML", () => {
     assert.ok(existsSync(join(dist, "pagefind/pagefind.js")))
     assert.equal(versions.length, 1)
-    assert.match(
-        readFileSync(join(dist, "docs/nightly/features/tickets/index.html"), "utf8"),
-        /url=\/docs\/features\/tickets\//,
-    )
+    assert.equal(existsSync(join(dist, "docs/nightly/index.html")), false)
+    assert.equal(existsSync(join(dist, "docs/nightly/features/tickets/index.html")), false)
+    const redirects = readFileSync(join(dist, "_redirects"), "utf8")
+    assert.match(redirects, /^\/docs\/nightly \/docs\/ 302$/m)
+    assert.match(redirects, /^\/docs\/nightly\/\* \/docs\/:splat 302$/m)
     assert.doesNotMatch(readFileSync(join(dist, "docs/features/tickets/index.html"), "utf8"), /name="robots"/)
+})
+
+test("Docs pages render visible breadcrumbs, safe prefetch speculation rules, and full hub link coverage", () => {
+    const docsHomeHtml = readFileSync(join(dist, "docs/index.html"), "utf8")
+    const modHtml = readFileSync(join(dist, "docs/features/moderation/index.html"), "utf8")
+    const antiNukeHtml = readFileSync(join(dist, "docs/features/anti-nuke/index.html"), "utf8")
+
+    const homeNav = /<nav class="prose-crumbs" aria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/.exec(docsHomeHtml)?.[1]
+    assert.ok(homeNav, "/docs/ is missing visible breadcrumb navigation")
+    assert.match(homeNav, /<a href="\/">Home<\/a>/)
+    assert.match(homeNav, /<span aria-current="page">Docs<\/span>/)
+
+    const modNav = /<nav class="prose-crumbs" aria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/.exec(modHtml)?.[1]
+    assert.ok(modNav, "/docs/features/moderation/ is missing visible breadcrumb navigation")
+    assert.match(modNav, /<a href="\/">Home<\/a>/)
+    assert.match(modNav, /<a href="\/docs\/">Docs<\/a>/)
+    assert.match(modNav, /<span aria-current="page">Moderation<\/span>/)
+
+    assert.doesNotMatch(modHtml, /<\/aside>\s*<script\b/, "Docs layout must not block parsing between aside and main")
+
+    const specRaw = /<script type="speculationrules">([\s\S]*?)<\/script>/.exec(modHtml)?.[1]
+    assert.ok(specRaw, "Missing speculationrules script")
+    const spec = JSON.parse(specRaw)
+    assert.equal(spec.prerender, undefined, "speculationrules must not wildcard-prerender docs")
+    assert.equal(spec.prefetch?.[0]?.eagerness, "moderate")
+    const clauses = spec.prefetch?.[0]?.where?.and ?? []
+    assert.ok(clauses.some((clause) => clause.not?.selector_matches === "[rel~=nofollow]"))
+    assert.ok(
+        clauses.some(
+            (clause) => Array.isArray(clause.not?.href_matches) && clause.not.href_matches.includes("/docs/nightly/*"),
+        ),
+    )
+
+    const article = /<article class="prose"[^>]*>([\s\S]*?)<\/article>/.exec(docsHomeHtml)?.[1]
+    assert.ok(article, "/docs/ is missing main article")
+    const meta = JSON.parse(readFileSync(new URL("../content/docs/nightly/meta.json", import.meta.url), "utf8"))
+    const allSlugs = meta.sections.flatMap((section) => section.groups.flatMap((group) => group.pages))
+    for (const slug of allSlugs) {
+        const expectedHref = `${slug}/`
+        assert.ok(
+            article.includes(`href="${expectedHref}"`) || article.includes(`href="/docs/${expectedHref}"`),
+            `/docs/ hub article is missing visible link to ${slug}`,
+        )
+    }
+    for (const feature of FE) {
+        const href = featurePath(feature)
+        assert.ok(article.includes(`href="${href}"`), `/docs/ hub article is missing visible link to ${href}`)
+    }
+    assert.ok(modHtml.includes('href="/features/moderation/"'), "Moderation guide should link to /features/moderation/")
+    assert.ok(
+        antiNukeHtml.includes('href="/features/protection/"'),
+        "Anti-nuke guide should link to /features/protection/",
+    )
 })
 
 test("A long code block shows its start and keeps the rest for its button", () => {

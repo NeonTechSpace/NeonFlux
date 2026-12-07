@@ -1,6 +1,6 @@
 ---
 title: Logs
-description: Post a record of server changes to staff channels, and review every setting change in the audit log
+description: Route Fluxer member, message, role, channel and audit events to staff log channels by category, and review every NeonFlux setting change in the log
 ---
 
 Logs write what happens in the server to channels that staff pick. They cover joins, role and channel changes, message edits and deletions, and the actions Fluxer records in its own audit log. A separate audit log on the dashboard lists every change made to NeonFlux's settings

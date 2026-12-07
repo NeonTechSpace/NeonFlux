@@ -1,6 +1,6 @@
 ---
 title: Personal reminders
-description: Members ask NeonFlux to remind them of something later, by DM
+description: Set personal timed reminders from one minute to one year that NeonFlux delivers privately by direct message, with commands to list or cancel them
 ---
 
 A member asks NeonFlux to send them a reminder later, and it arrives by DM. The feature is on by default, since it needs no setup and posts nothing while the member's DMs are open

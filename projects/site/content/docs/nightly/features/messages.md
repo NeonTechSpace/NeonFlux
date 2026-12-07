@@ -1,6 +1,6 @@
 ---
 title: Messages
-description: Write announcements as saved drafts, post them as the bot, and schedule them ahead of time
+description: Draft plain text and embed announcements as saved templates, publish and edit them as the bot, and schedule one-time or repeating Fluxer channel posts
 ---
 
 Publishing lets staff write a message once, keep it as a draft, and have the bot post it in a channel. A message can be plain text or one embed, which is a card with a title, fields and colors. Posts can also be scheduled once or on a repeat

@@ -1,6 +1,6 @@
 ---
 title: Structure editor
-description: Rename and reorder categories and channels from the dashboard
+description: Inspect a Fluxer server's categories and channels as a tree on the dashboard, draft renames and moves, review all pending changes and save at once
 ---
 
 The structure editor shows a server's categories and channels as a tree. Staff rename them and change their order, review the result, then save everything at once. It exists only on the dashboard, with no chat command

@@ -17,6 +17,7 @@
 
 /pagefind/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+  X-Robots-Tag: noindex
 
 /favicon*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
@@ -29,6 +30,12 @@
 
 /og-image.png
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/site.webmanifest
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/404
+  X-Robots-Tag: noindex
 
 /404.html
   X-Robots-Tag: noindex
