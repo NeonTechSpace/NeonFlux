@@ -101,6 +101,7 @@ The [Node version file](../projects/.node-version) owns the exact development ru
 - [src/components/Seo.astro](../projects/site/src/components/Seo.astro) and [src/seo.js](../projects/site/src/seo.js) write what search engines and link previews read, [src/search-files.mjs](../projects/site/src/search-files.mjs) writes `sitemap.xml`, `robots.txt`, `_redirects` and the hashed CSP `_headers` after each build, and [scripts/indexnow.mjs](../projects/site/scripts/indexnow.mjs) notifies IndexNow from the built sitemap
 - [src/dashboard-url.js](../projects/site/src/dashboard-url.js) holds the dashboard address that the site's buttons open
 - `public/` holds the art, fonts, icons and share picture. Astro builds the site into `dist/`, which stays ignored
+- [wrangler.jsonc](../projects/site/wrangler.jsonc) configures Cloudflare Workers Static Assets deployment for `dist/`
 - `content/docs/<version>/` holds each docs version's Markdown pages, with `meta.json` listing the sidebar. [src/docs/versions.js](../projects/site/src/docs/versions.js) lists the versions and decides each one's address
 - [src/pages/docs/[...slug].astro](../projects/site/src/pages/docs/[...slug].astro) builds every page of every version, with [src/layouts/Docs.astro](../projects/site/src/layouts/Docs.astro), [src/styles/docs.css](../projects/site/src/styles/docs.css) and [src/scripts/docs.js](../projects/site/src/scripts/docs.js) for the layout, search and code copying
 - `tests/` holds checks of the version rules and of the build, such as every internal link

@@ -1,0 +1,17 @@
+{
+    "name": "neonflux",
+    "compatibility_date": "2026-12-01",
+    "workers_dev": false,
+    "preview_urls": true,
+    "assets": {
+        "directory": "./dist",
+        "html_handling": "force-trailing-slash",
+        "not_found_handling": "404-page",
+    },
+    "routes": [
+        {
+            "pattern": "neonflux.neontechspace.com",
+            "custom_domain": true,
+        },
+    ],
+}

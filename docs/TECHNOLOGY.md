@@ -188,4 +188,4 @@ Typechecks of the bot, backend and contracts also report the Effect language ser
 
 - Container images: [projects/bot/Dockerfile](../projects/bot/Dockerfile) builds `ghcr.io/neontechspace/neonflux-bot` (compiling [shared contracts](#shared-contracts) to JavaScript before staging production dependencies) and [projects/web/Dockerfile](../projects/web/Dockerfile) builds `ghcr.io/neontechspace/neonflux-dashboard` (Nitro `node-server` output), published through [images.yml](../.github/workflows/images.yml)
 - Dashboard hosting: Cloudflare Workers (`build:cloudflare` with optional `CLOUDFLARE_WORKER_NAME` for staging and production Workers), GHCR container image, or source-checkout Node server behind HTTPS
-- Public site hosting: [site.yml](../.github/workflows/site.yml) builds and deploys `projects/site/` independently to Cloudflare Pages
+- Public site hosting: [site.yml](../.github/workflows/site.yml) builds and deploys `projects/site/` independently to Cloudflare Workers Static Assets using [wrangler.jsonc](../projects/site/wrangler.jsonc)

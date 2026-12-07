@@ -10,8 +10,9 @@ web/.nitro/
 web/.vite/
 web/.wrangler/
 web/.local/
-# Astro's generated types, which site/.gitignore lists
+# Astro's generated types and Wrangler state, which site/.gitignore lists
 site/.astro/
+site/.wrangler/
 # The bot's private live smoke files, which bot/.gitignore lists
 bot/.smoke-live/
 bot/smoke-live.local.json

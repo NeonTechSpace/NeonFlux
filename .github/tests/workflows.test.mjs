@@ -78,7 +78,11 @@ test("Workflows default to read-only permissions, grant writes only to reviewed 
 
             for (const step of job.steps ?? []) {
                 if (typeof step.uses === "string" && !step.uses.startsWith("./")) {
-                    assert.match(step.uses, shaPin, `${file}:${jobId} action ${step.uses} must be pinned to a 40-char SHA`)
+                    assert.match(
+                        step.uses,
+                        shaPin,
+                        `${file}:${jobId} action ${step.uses} must be pinned to a 40-char SHA`,
+                    )
                 }
                 if (typeof step.uses === "string" && step.uses.startsWith("actions/checkout@")) {
                     assert.equal(
@@ -106,7 +110,9 @@ test("Workflows default to read-only permissions, grant writes only to reviewed 
 test("ci.yml aggregator waits for every job and jobs use filtered installs with main-only cache saves", () => {
     const ci = workflows.get("ci.yml")
     assert.ok(ci, "ci.yml must exist")
-    const otherJobs = Object.keys(ci.jobs).filter((name) => name !== "ci").sort()
+    const otherJobs = Object.keys(ci.jobs)
+        .filter((name) => name !== "ci")
+        .sort()
     const aggregator = ci.jobs.ci
     assert.ok(aggregator, "ci.yml must define aggregator job ci")
     assert.equal(aggregator.if, "always()")
@@ -122,7 +128,8 @@ test("ci.yml aggregator waits for every job and jobs use filtered installs with 
     assert.equal(preflightSetup?.with?.["save-cache"], "${{ github.ref == 'refs/heads/main' }}")
 
     const expectedFilters = {
-        "contracts-site": "pnpm install --frozen-lockfile --filter . --filter @neonflux/contracts... --filter @neonflux/site",
+        "contracts-site":
+            "pnpm install --frozen-lockfile --filter . --filter @neonflux/contracts... --filter @neonflux/site",
         web: "pnpm install --frozen-lockfile --filter @neonflux/web...",
         bot: "pnpm install --frozen-lockfile --filter . --filter @neonflux/bot...",
         backend: "pnpm install --frozen-lockfile --filter . --filter @neonflux/backend... --filter @neonflux/bot...",
@@ -236,10 +243,13 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
     })
     const planCheckout = plan.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
     assert.equal(planCheckout?.with?.["fetch-depth"], 0)
-    assert.deepEqual(
-        Object.keys(plan.outputs ?? {}).sort(),
-        ["bot_tags", "dashboard_tags", "oci_version", "publish_bot", "publish_dashboard"],
-    )
+    assert.deepEqual(Object.keys(plan.outputs ?? {}).sort(), [
+        "bot_tags",
+        "dashboard_tags",
+        "oci_version",
+        "publish_bot",
+        "publish_dashboard",
+    ])
 
     for (const [target, outputFlag, imageName] of [
         ["bot", "publish_bot", "ghcr.io/neontechspace/neonflux-bot"],
@@ -349,7 +359,9 @@ test("site.yml deploys projects/site independently with no cache, filtered insta
     assert.equal(pnpmSetup?.with?.cache, false)
     assert.ok(
         deploy.steps.some(
-            (step) => typeof step.run === "string" && step.run.trim() === "pnpm install --frozen-lockfile --filter @neonflux/site",
+            (step) =>
+                typeof step.run === "string" &&
+                step.run.trim() === "pnpm install --frozen-lockfile --filter @neonflux/site",
         ),
         "site.yml must install only @neonflux/site dependencies",
     )
@@ -358,9 +370,24 @@ test("site.yml deploys projects/site independently with no cache, filtered insta
     const verifyIdx = deploy.steps.findIndex((step) => step.id === "verify")
     const indexNowIdx = deploy.steps.findIndex((step) => step.id === "indexnow")
     assert.ok(wranglerIdx !== -1, "site.yml must deploy via cloudflare/wrangler-action")
-    assert.match(
-        deploy.steps[wranglerIdx].with?.command ?? "",
-        /--project-name=\$\{\{ vars\.CLOUDFLARE_PAGES_PROJECT \|\| 'neonflux' \}\}/,
-    )
+    assert.equal(deploy.steps[wranglerIdx].with?.command, "deploy --name=${{ vars.CLOUDFLARE_WORKER || 'neonflux' }}")
     assert.ok(verifyIdx > wranglerIdx && verifyIdx < indexNowIdx, "site.yml must verify live readback before IndexNow")
+
+    const wranglerRaw = readFileSync(new URL("../../projects/site/wrangler.jsonc", import.meta.url), "utf8")
+    // Strip JSONC trailing commas so Prettier-formatted .jsonc parses cleanly with JSON.parse
+    const wranglerConfig = JSON.parse(wranglerRaw.replace(/,(\s*[}\]])/g, "$1"))
+    assert.equal(wranglerConfig.name, "neonflux")
+    assert.equal(wranglerConfig.workers_dev, false)
+    assert.equal(wranglerConfig.preview_urls, true)
+    assert.deepEqual(wranglerConfig.assets, {
+        directory: "./dist",
+        html_handling: "force-trailing-slash",
+        not_found_handling: "404-page",
+    })
+    assert.deepEqual(wranglerConfig.routes, [
+        {
+            pattern: "neonflux.neontechspace.com",
+            custom_domain: true,
+        },
+    ])
 })

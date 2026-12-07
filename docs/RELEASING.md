@@ -54,7 +54,7 @@ The `:latest` tag moves only when the released version is strictly newer than ev
 Repository environments and tag rulesets guard container and static-site publishing on GitHub:
 
 - **`image` environment:** Gates the per-architecture build jobs (`publish-bot-amd64`, `publish-bot-arm64`, `publish-dashboard-amd64`, `publish-dashboard-arm64`) and manifest merge jobs (`publish-bot`, `publish-dashboard`) in [Container images](../.github/workflows/images.yml) behind a `main`-only deployment branch policy and required maintainer reviewers. Build jobs use `GITHUB_TOKEN` with `packages: write`, and merge jobs add `id-token: write` and `attestations: write`, with no extra registry secrets
-- **`website` environment:** Gates the `deploy` job in [Deploy static site](../.github/workflows/site.yml) behind a `main`-only deployment branch policy and required maintainer reviewers. Holds the `CLOUDFLARE_API_TOKEN` secret alongside the `CLOUDFLARE_ACCOUNT_ID` variable and optional `CLOUDFLARE_PAGES_PROJECT` variable (defaulting to `neonflux`)
+- **`website` environment:** Gates the `deploy` job in [Deploy static site](../.github/workflows/site.yml) behind a `main`-only deployment branch policy and required maintainer reviewers. Holds the `CLOUDFLARE_API_TOKEN` secret alongside the `CLOUDFLARE_ACCOUNT_ID` variable and optional `CLOUDFLARE_WORKER` variable (defaulting to `neonflux`)
 - **`v*` tag ruleset:** Blocks non-fast-forward updates and deletion on tags matching `v*` so published Stable tags such as `v1000.0.0` remain immutable and stay aligned with their GHCR tags and docs snapshots
 
 ## Deployment update order

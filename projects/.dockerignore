@@ -13,6 +13,7 @@ bot/scripts
 backend/scripts
 evals
 site/.astro
+site/.wrangler
 site/content
 site/public
 site/scripts
