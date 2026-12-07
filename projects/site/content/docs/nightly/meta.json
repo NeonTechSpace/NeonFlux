@@ -67,7 +67,11 @@
                     "pages": ["self-hosting/overview"]
                 },
                 {
-                    "title": "Set up",
+                    "title": "Hosting guides",
+                    "pages": ["self-hosting/docker-compose", "self-hosting/portainer", "self-hosting/managed-cloud"]
+                },
+                {
+                    "title": "Components and manual setup",
                     "pages": ["self-hosting/backend", "self-hosting/bot", "self-hosting/dashboard"]
                 },
                 {

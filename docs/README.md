@@ -22,7 +22,10 @@
 
 ## Documentation
 
-- [Self-hosting guide](SELF_HOSTING.md): Step-by-step setup from checkout to running backend, bot and optional dashboard, plus operator reference tables
+- [Self-hosting guide](SELF_HOSTING.md): Beginner route chooser, Docker Compose, Portainer, managed cloud, source checkout and operator reference
+- [Self-hosting with Docker Compose](../projects/site/content/docs/nightly/self-hosting/docker-compose.md): Full self-hosting walkthrough with published GHCR images and self-hosted Convex
+- [Self-hosting with Portainer](../projects/site/content/docs/nightly/self-hosting/portainer.md): Browser-managed full self-hosting walkthrough with Portainer Stacks
+- [Managed cloud hosting](../projects/site/content/docs/nightly/self-hosting/managed-cloud.md): Hosted setup walkthrough with Convex Cloud, Railway and Cloudflare Workers
 - [Run and develop the bot](BOT.md): Setup, commands and limits for each feature, and multi-server mode
 - [Configure the backend](BACKEND.md): Convex setup, stored data, retention and the bot's backend functions
 - [Run the dashboard](WEB.md): Fluxer sign-in, server settings and web verification
@@ -38,8 +41,7 @@
 
 ## Community
 
-The NeonSpace Fluxer server exists.
-Public joining is on hold until the bot is ready
+The NeonSpace Fluxer server exists. Public joining is on hold until the bot is ready
 
 ## Repository activity
 

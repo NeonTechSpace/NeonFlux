@@ -502,6 +502,7 @@ export function initBelowFold(ctx) {
         })
         $("bws")?.setAttribute("aria-disabled", String(!dirty2))
     }
+    const diffArrow = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`
     $("bwl").addEventListener("click", (e) => {
         const t = e.target.closest(".tog")
         if (t) {
@@ -513,7 +514,7 @@ export function initBelowFold(ctx) {
                 if (v !== bwSaved[i]) {
                     const a = document.createElement("div")
                     a.className = "bwe"
-                    a.innerHTML = `<span class="bwe-msg"><b>You</b> changed ${BW[i][0]}</span><span class="bw-diff ${v ? "on" : "off"}">${bwSaved[i] ? "On" : "Off"} &rarr; ${v ? "On" : "Off"}</span>`
+                    a.innerHTML = `<span class="bwe-msg"><b>You</b> changed ${BW[i][0]}</span><span class="bw-diff ${v ? "on" : "off"}">${bwSaved[i] ? "On" : "Off"}${diffArrow}${v ? "On" : "Off"}</span>`
                     $("bwa").prepend(a)
                     while ($("bwa").children.length > 4) $("bwa").lastChild.remove()
                 }
@@ -523,7 +524,7 @@ export function initBelowFold(ctx) {
         }
     })
     $("bwa").innerHTML =
-        `<div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Warning limit</span><span class="bw-diff on">5 &rarr; 3</span></div><div class="bwe"><span class="bwe-msg"><b>Mia</b> changed Welcome messages</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Tickets</span><span class="bw-diff on">Off &rarr; On</span></div><div class="bwe"><span class="bwe-msg"><b>Sam</b> changed Automod</span><span class="bw-diff on">Off &rarr; On</span></div>`
+        `<div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Warning limit</span><span class="bw-diff on">5${diffArrow}3</span></div><div class="bwe"><span class="bwe-msg"><b>Mia</b> changed Welcome messages</span><span class="bw-diff on">Off${diffArrow}On</span></div><div class="bwe"><span class="bwe-msg"><b>Alex</b> changed Tickets</span><span class="bw-diff on">Off${diffArrow}On</span></div><div class="bwe"><span class="bwe-msg"><b>Sam</b> changed Automod</span><span class="bw-diff on">Off${diffArrow}On</span></div>`
     bwDraw()
     $("bwr").innerHTML = ["Europe", "Game nights", "Announcements"]
         .map((r) => `<button class="alt" aria-pressed="false">${r}</button>`)
@@ -536,7 +537,11 @@ export function initBelowFold(ctx) {
         const b = e.target.closest("button")
         if (!b) return
         document.querySelectorAll(".bwt button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
-        document.querySelectorAll(".bwv").forEach((v) => (v.hidden = v.dataset.v !== b.dataset.v))
+        document.querySelectorAll(".bwv").forEach((v) => {
+            const inactive = v.dataset.v !== b.dataset.v
+            v.inert = inactive
+            v.setAttribute("aria-hidden", String(inactive))
+        })
     })
     ctx.enhance($("board"))
 
@@ -599,39 +604,196 @@ export function initBelowFold(ctx) {
         pre.append(b)
     })
 
+    const faqSec = $("faq")
+    const faqQs = faqSec?.querySelector(".qs")
     const faqItems = [...document.querySelectorAll("#faq details")]
-    const shutFaq = (d, instant) => {
-        if (!d.open) return
-        const p = d.querySelector("p")
-        d.classList.remove("on")
-        if (instant || !ctx.getMotion()) return void (d.open = false)
-        const a = p.animate(
-            [
-                { height: p.offsetHeight + "px", opacity: 1 },
-                { height: 0, opacity: 0, paddingTop: 0, paddingBottom: 0 },
-            ],
-            { duration: 220, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
-        )
-        a.onfinish = () => {
-            if (!d.classList.contains("on")) d.open = false
+    const faqAnims = new WeakMap()
+    let faqAnchorRaf = 0
+    let faqAnchorStop = null
+    let lastFaqWidth = 0
+    let pendingFaqMeasure = false
+    const stopFaqAnchor = () => {
+        if (faqAnchorRaf) {
+            cancelAnimationFrame(faqAnchorRaf)
+            faqAnchorRaf = 0
+        }
+        if (faqAnchorStop) {
+            faqAnchorStop()
+            faqAnchorStop = null
         }
     }
-    faqItems.forEach((d) =>
+    const measureFaq = (force = false) => {
+        if (!faqQs || !faqItems.length) return
+        const width = faqQs.getBoundingClientRect().width
+        if (!width) return
+        if (!force && Math.abs(width - lastFaqWidth) < 0.5) return
+        if (faqItems.some((d) => faqAnims.has(d))) {
+            pendingFaqMeasure = true
+            return
+        }
+        pendingFaqMeasure = false
+        lastFaqWidth = width
+        let closedHeight = 0
+        let maxAnswer = 0
+        const closed = []
+        for (const d of faqItems) {
+            const summary = d.querySelector("summary")
+            if (summary) {
+                closedHeight +=
+                    summary.getBoundingClientRect().height + (parseFloat(getComputedStyle(d).borderTopWidth) || 0)
+            }
+            if (d.open) {
+                const p = d.querySelector(".qa > p")
+                if (p) maxAnswer = Math.max(maxAnswer, p.getBoundingClientRect().height)
+            } else {
+                closed.push(d)
+            }
+        }
+        if (closed.length) {
+            for (const d of closed) {
+                d.classList.add("measuring")
+                d.open = true
+            }
+            for (const d of closed) {
+                const p = d.querySelector(".qa > p")
+                if (p) maxAnswer = Math.max(maxAnswer, p.getBoundingClientRect().height)
+            }
+            for (const d of closed) {
+                d.open = false
+                d.classList.remove("measuring")
+            }
+        }
+        if (closedHeight > 0) {
+            faqQs.style.setProperty("--faq-min-h", `${Math.ceil(closedHeight + maxAnswer)}px`)
+        }
+    }
+    measureFaq(true)
+    if (faqQs && "ResizeObserver" in window) {
+        new ResizeObserver(() => measureFaq(false)).observe(faqQs)
+    }
+    faqSec?.addEventListener("contentvisibilityautostatechange", (e) => {
+        if (!e.skipped) measureFaq(true)
+    })
+    void document.fonts?.ready?.then(
+        () => measureFaq(true),
+        () => {},
+    )
+
+    const FAQ_DURATION = 240
+    const FAQ_OPEN_EASE = "cubic-bezier(0.16, 1, 0.3, 1)"
+    const FAQ_CLOSE_EASE = "cubic-bezier(0.32, 0.72, 0, 1)"
+    const shutFaq = (d, instant = false, easing = FAQ_CLOSE_EASE) => {
+        if (!d.open) return null
+        const qa = d.querySelector(".qa")
+        const prev = faqAnims.get(d)
+        const from = qa ? qa.getBoundingClientRect().height : 0
+        const rawOpacity = qa ? parseFloat(getComputedStyle(qa).opacity) : 1
+        const fromOpacity = Number.isFinite(rawOpacity) ? rawOpacity : 1
+        if (prev) {
+            prev.cancel()
+            faqAnims.delete(d)
+        }
+        d.classList.remove("on")
+        if (instant || !ctx.getMotion() || !qa || from <= 0) {
+            d.classList.remove("closing")
+            d.open = false
+            return null
+        }
+        d.classList.add("closing")
+        const a = qa.animate(
+            [
+                { height: `${from}px`, opacity: fromOpacity },
+                { height: "0px", opacity: 0 },
+            ],
+            { duration: FAQ_DURATION, easing, fill: "forwards" },
+        )
+        faqAnims.set(d, a)
+        a.finished.then(
+            () => {
+                if (faqAnims.get(d) !== a) return
+                faqAnims.delete(d)
+                d.open = false
+                d.classList.remove("closing")
+                a.cancel()
+                if (pendingFaqMeasure) measureFaq(true)
+            },
+            () => {},
+        )
+        return a
+    }
+    faqItems.forEach((d, idx) =>
         d.querySelector("summary").addEventListener("click", (e) => {
             e.preventDefault()
-            if (d.classList.contains("on")) return shutFaq(d)
-            faqItems.filter((o) => o !== d).forEach((o) => shutFaq(o))
+            stopFaqAnchor()
+            if (d.classList.contains("on")) return void shutFaq(d)
+            const beforeTop = d.getBoundingClientRect().top
+            const aboveClosing = []
+            for (let i = 0; i < faqItems.length; i++) {
+                const o = faqItems[i]
+                if (o === d || !o.open) continue
+                const anim = shutFaq(o, false, FAQ_OPEN_EASE)
+                if (i < idx) aboveClosing.push(anim)
+            }
+            const qa = d.querySelector(".qa")
+            const prev = faqAnims.get(d)
+            const wasClosing = d.open && d.classList.contains("closing")
+            const from = wasClosing && qa ? qa.getBoundingClientRect().height : 0
+            const rawOpacity = wasClosing && qa ? parseFloat(getComputedStyle(qa).opacity) : 0
+            const fromOpacity = Number.isFinite(rawOpacity) ? rawOpacity : 0
+            if (prev) {
+                prev.cancel()
+                faqAnims.delete(d)
+            }
+            d.classList.remove("closing")
             d.open = true
             d.classList.add("on")
-            if (!ctx.getMotion()) return
-            const p = d.querySelector("p")
-            p.animate(
+            if (!ctx.getMotion() || !qa) {
+                if (aboveClosing.length) {
+                    const delta = d.getBoundingClientRect().top - beforeTop
+                    if (Math.abs(delta) > 0.5) window.scrollBy(0, delta)
+                }
+                return
+            }
+            const to = qa.getBoundingClientRect().height
+            const a = qa.animate(
                 [
-                    { height: 0, opacity: 0, paddingTop: 0, paddingBottom: 0 },
-                    { height: p.offsetHeight + "px", opacity: 1 },
+                    { height: `${from}px`, opacity: fromOpacity },
+                    { height: `${to}px`, opacity: 1 },
                 ],
-                { duration: 280, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+                { duration: FAQ_DURATION, easing: FAQ_OPEN_EASE },
             )
+            faqAnims.set(d, a)
+            a.finished.then(
+                () => {
+                    if (faqAnims.get(d) === a) {
+                        faqAnims.delete(d)
+                        if (pendingFaqMeasure) measureFaq(true)
+                    }
+                },
+                () => {},
+            )
+            const activeAbove = aboveClosing.filter(Boolean)
+            if (activeAbove.length) {
+                const abort = () => stopFaqAnchor()
+                addEventListener("wheel", abort, { passive: true, once: true })
+                addEventListener("touchstart", abort, { passive: true, once: true })
+                faqAnchorStop = () => {
+                    removeEventListener("wheel", abort)
+                    removeEventListener("touchstart", abort)
+                }
+                const track = () => {
+                    const delta = d.getBoundingClientRect().top - beforeTop
+                    if (Math.abs(delta) > 0.25) window.scrollBy(0, delta)
+                    faqAnchorRaf = requestAnimationFrame(track)
+                }
+                faqAnchorRaf = requestAnimationFrame(track)
+                void Promise.allSettled(activeAbove.map((anim) => anim.finished)).then(() => {
+                    if (!faqAnchorRaf) return
+                    stopFaqAnchor()
+                    const delta = d.getBoundingClientRect().top - beforeTop
+                    if (Math.abs(delta) > 0.25) window.scrollBy(0, delta)
+                })
+            }
         }),
     )
 

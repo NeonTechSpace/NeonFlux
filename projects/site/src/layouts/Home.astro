@@ -272,42 +272,45 @@ const liveStyle = (motion) => {
                         </p>
                         <div class="bw" id="bw">
                             <div class="bw-head">
-                                <div class="bwt" role="group" aria-label="Who you are">
-                                    <button data-v="own" aria-pressed="true">Running the server</button
-                                    ><button data-v="mem" aria-pressed="false">On the server</button
-                                    ><button data-v="out" aria-pressed="false">Anyone else</button>
+                                <span class="bwt-label" id="bwt-label">View as</span>
+                                <div class="bwt" role="group" aria-labelledby="bwt-label">
+                                    <button type="button" data-v="own" aria-pressed="true">Admin</button
+                                    ><button type="button" data-v="mem" aria-pressed="false">Member</button
+                                    ><button type="button" data-v="out" aria-pressed="false">Non-member</button>
                                 </div>
                             </div>
-                            <div class="bwv" data-v="own">
-                                <div class="bwl" id="bwl"></div>
-                                <div class="bwa">
-                                    <h3>Audit log</h3>
-                                    <div id="bwa"></div>
-                                </div>
-                            </div>
-                            <div class="bwv" data-v="mem" hidden>
-                                <div class="bwm">
-                                    <div class="me bwme"><b>You</b><span>Your profile</span></div>
-                                    <div>
-                                        <h3>Roles you can pick</h3>
-                                        <div class="bwr" id="bwr"></div>
-                                        <p>You only see what this server has switched on</p>
+                            <div class="bw-stage">
+                                <div class="bwv" data-v="own" aria-hidden="false">
+                                    <div class="bwl" id="bwl"></div>
+                                    <div class="bwa">
+                                        <h3>Audit log</h3>
+                                        <div id="bwa"></div>
                                     </div>
                                 </div>
-                            </div>
-                            <div class="bwv" data-v="out" hidden>
-                                <div class="bwo">
-                                    <img
-                                        src="/art/b-36-permission-lock.webp"
-                                        alt=""
-                                        width="261"
-                                        height="360"
-                                        loading="lazy"
-                                        decoding="async"
-                                    />
-                                    <h3>You can look, but this one's private</h3>
-                                    <p>You need to be on the server to see anything here</p>
-                                    <a href="#no-access">See the full page</a>
+                                <div class="bwv" data-v="mem" aria-hidden="true" inert>
+                                    <div class="bwm">
+                                        <div class="me bwme"><b>You</b><span>Your profile</span></div>
+                                        <div>
+                                            <h3>Roles you can pick</h3>
+                                            <div class="bwr" id="bwr"></div>
+                                            <p>You only see what this server has switched on</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="bwv" data-v="out" aria-hidden="true" inert>
+                                    <div class="bwo">
+                                        <img
+                                            src="/art/b-36-permission-lock.webp"
+                                            alt=""
+                                            width="261"
+                                            height="360"
+                                            loading="lazy"
+                                            decoding="async"
+                                        />
+                                        <h3>You can look, but this one's private</h3>
+                                        <p>You need to be on the server to see anything here</p>
+                                        <a href="#no-access">See the full page</a>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -890,7 +893,9 @@ pnpm run start</code></pre>
                                 homeFaqs.map((item) => (
                                     <details>
                                         <summary>{item.question}</summary>
-                                        <p>{item.answer}</p>
+                                        <div class="qa">
+                                            <p>{item.answer}</p>
+                                        </div>
                                     </details>
                                 ))
                             }

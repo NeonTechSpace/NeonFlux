@@ -1,0 +1,90 @@
+# Full self-hosting template running self-hosted Convex alongside the NeonFlux bot
+# and optional web dashboard from published GHCR images
+# Copy to docker-compose.yml in projects/, configure bot/.env (and web/.env if
+# running the dashboard), then follow docs/SELF_HOSTING.md
+# Start Convex first: docker compose up -d convex-backend convex-dashboard
+# Start the bot after pushing backend functions and setting Convex env vars:
+#   docker compose up -d bot
+# Include the optional dashboard behind an HTTPS reverse proxy:
+#   docker compose --profile dashboard up -d
+services:
+    convex-backend:
+        image: ghcr.io/get-convex/convex-backend:latest
+        stop_grace_period: 10s
+        stop_signal: SIGINT
+        ports:
+            # Bound to 127.0.0.1 so local CLI deploys and a host reverse proxy reach
+            # Convex without exposing unencrypted traffic directly to the internet
+            - "127.0.0.1:3210:3210"
+            - "127.0.0.1:3211:3211"
+        volumes:
+            - convex-data:/convex/data
+        environment:
+            # For a public VPS with a domain, override these in a .env file next to
+            # docker-compose.yml (for example https://convex.example.com)
+            - CONVEX_CLOUD_ORIGIN=${CONVEX_CLOUD_ORIGIN:-http://127.0.0.1:3210}
+            - CONVEX_SITE_ORIGIN=${CONVEX_SITE_ORIGIN:-http://127.0.0.1:3211}
+            - RUST_LOG=${RUST_LOG:-info}
+        healthcheck:
+            test: ["CMD", "curl", "-f", "http://localhost:3210/version"]
+            interval: 5s
+            start_period: 10s
+        restart: unless-stopped
+
+    convex-dashboard:
+        image: ghcr.io/get-convex/convex-dashboard:latest
+        stop_grace_period: 10s
+        stop_signal: SIGINT
+        ports:
+            # Keep the Convex admin UI private on 127.0.0.1 and use an SSH tunnel on remote servers
+            - "127.0.0.1:6791:6791"
+        environment:
+            - NEXT_PUBLIC_DEPLOYMENT_URL=${NEXT_PUBLIC_DEPLOYMENT_URL:-http://127.0.0.1:3210}
+        depends_on:
+            convex-backend:
+                condition: service_healthy
+        restart: unless-stopped
+
+    bot:
+        image: ghcr.io/neontechspace/neonflux-bot:nightly
+        # Shares convex-backend's loopback network so CONVEX_URL=http://127.0.0.1:3210
+        # passes NeonFlux's HTTPS-or-loopback origin check with zero TLS setup
+        # Public HTTPS URLs such as https://convex.example.com also work unchanged
+        network_mode: "service:convex-backend"
+        env_file:
+            - ./bot/.env
+        volumes:
+            # Optional structural cache snapshot directory. Set
+            # NEONFLUX_CACHE_SNAPSHOT_DIR=/var/cache/neonflux in bot/.env to persist
+            # guild, channel and role snapshots across restarts
+            - bot-cache:/var/cache/neonflux
+        depends_on:
+            convex-backend:
+                condition: service_healthy
+        read_only: true
+        tmpfs:
+            - /tmp
+        restart: unless-stopped
+
+    dashboard:
+        image: ghcr.io/neontechspace/neonflux-dashboard:nightly
+        profiles:
+            - dashboard
+        env_file:
+            # Set CONVEX_URL=https://convex.example.com, TRUST_PROXY=forwarded and
+            # NEONFLUX_WEBSITE_URL=https://dashboard.example.com in ./web/.env behind
+            # an HTTPS reverse proxy that forwards Host and X-Forwarded-Proto: https
+            - ./web/.env
+        ports:
+            - "127.0.0.1:3000:3000"
+        depends_on:
+            convex-backend:
+                condition: service_healthy
+        read_only: true
+        tmpfs:
+            - /tmp
+        restart: unless-stopped
+
+volumes:
+    convex-data:
+    bot-cache:

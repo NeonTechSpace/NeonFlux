@@ -363,7 +363,7 @@ export const BOX = FE.filter((feature) => !feature.notInBox)
 export const homeFaqs = [
     {
         question: "Can I invite this bot to my server?",
-        answer: "No hosted public invite is offered. NeonFlux is built to self-host: run your own copy for one community or as a multi-server bot",
+        answer: "No hosted public invite is offered. NeonFlux is built to self-host: Run your own copy for one community or as a multi-server bot",
     },
     {
         question: "What does it cost?",

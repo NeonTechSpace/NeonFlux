@@ -209,8 +209,6 @@ const htmlAttrPatterns = {
     rel: /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
     href: /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
     as: /\bas\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
-    type: /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
-    src: /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
 }
 
 function readHtmlAttr(attrs, name) {
@@ -221,7 +219,6 @@ function readHtmlAttr(attrs, name) {
 export function extractEarlyHintLinks(html) {
     const styles = []
     const fonts = []
-    const modules = []
     const seen = new Set()
     const add = (bucket, value) => {
         if (seen.has(value)) return
@@ -241,19 +238,9 @@ export function extractEarlyHintLinks(html) {
             /^\/fonts\/[^/]+\.woff2$/.test(href)
         ) {
             add(fonts, `<${href}>; rel=preload; as=font; type=font/woff2; crossorigin`)
-        } else if (rel === "modulepreload" && /^\/_astro\/[^/]+\.js$/.test(href)) {
-            add(modules, `<${href}>; rel=modulepreload`)
         }
     }
-    for (const match of html.matchAll(/<script\b([^>]*)>/gi)) {
-        const attrs = match[1] ?? ""
-        const type = readHtmlAttr(attrs, "type").toLowerCase()
-        const src = readHtmlAttr(attrs, "src")
-        if (type === "module" && /^\/_astro\/[^/]+\.js$/.test(src)) {
-            add(modules, `<${src}>; rel=modulepreload`)
-        }
-    }
-    return [...styles, ...fonts, ...modules]
+    return [...styles, ...fonts]
 }
 
 export function appendEarlyHintHeaders(headersText, routeHints) {

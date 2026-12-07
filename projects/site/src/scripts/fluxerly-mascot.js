@@ -799,15 +799,11 @@ function loadImage(src) {
     )
 }
 
-function compileShader(gl, type, source) {
+function startShader(gl, type, source) {
     const shader = gl.createShader(type)
     if (!shader) return null
     gl.shaderSource(shader, source)
     gl.compileShader(shader)
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        gl.deleteShader(shader)
-        return null
-    }
     return shader
 }
 
@@ -825,12 +821,12 @@ function createFaceRenderer(slot) {
         depth: false,
         stencil: false,
         premultipliedAlpha: true,
-        powerPreference: "high-performance",
     })
     if (!gl) return null
 
-    const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER)
-    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER)
+    const parallelExt = gl.getExtension("KHR_parallel_shader_compile")
+    const vs = startShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER)
+    const fs = startShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER)
     if (!vs || !fs) {
         if (vs) gl.deleteShader(vs)
         if (fs) gl.deleteShader(fs)
@@ -845,37 +841,19 @@ function createFaceRenderer(slot) {
     gl.attachShader(program, vs)
     gl.attachShader(program, fs)
     gl.linkProgram(program)
-    gl.deleteShader(vs)
-    gl.deleteShader(fs)
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        gl.deleteProgram(program)
-        return null
+
+    let shadersDeleted = false
+    const deleteShaders = () => {
+        if (shadersDeleted) return
+        shadersDeleted = true
+        gl.deleteShader(vs)
+        gl.deleteShader(fs)
     }
 
-    const vao = gl.createVertexArray()
-    const buffer = gl.createBuffer()
-    const aPos = gl.getAttribLocation(program, "aPos")
-    gl.bindVertexArray(vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
-    gl.enableVertexAttribArray(aPos)
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0)
-    const loc = {
-        time: gl.getUniformLocation(program, "uTime"),
-        wake: gl.getUniformLocation(program, "uWake"),
-        glow: gl.getUniformLocation(program, "uGlow"),
-        blink: gl.getUniformLocation(program, "uBlink"),
-        eye: gl.getUniformLocation(program, "uEye"),
-        brow: gl.getUniformLocation(program, "uBrow"),
-        cheek: gl.getUniformLocation(program, "uCheek"),
-        gaze: gl.getUniformLocation(program, "uGaze"),
-        view: gl.getUniformLocation(program, "uView"),
-        charge: gl.getUniformLocation(program, "uCharge"),
-        mistTurn: gl.getUniformLocation(program, "uMistTurn"),
-        dustPos: gl.getUniformLocation(program, "uDustPos"),
-        dustMeta: gl.getUniformLocation(program, "uDustMeta"),
-    }
-    const samplerLocs = FACE_PARTS.map((part) => gl.getUniformLocation(program, part.uniform))
+    let vao = null
+    let buffer = null
+    let loc = null
+    let samplerLocs = null
 
     const eyeBuf = new Float32Array(8)
     const browBuf = new Float32Array(8)
@@ -888,6 +866,24 @@ function createFaceRenderer(slot) {
     let released = false
     let ready = false
     const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+    const waitProgram = () => {
+        if (released || gl.isContextLost()) return Promise.resolve(false)
+        if (!parallelExt) return Promise.resolve(true)
+        return new Promise((resolve) => {
+            const poll = () => {
+                if (released || gl.isContextLost()) {
+                    resolve(false)
+                    return
+                }
+                if (gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR)) {
+                    resolve(true)
+                    return
+                }
+                requestAnimationFrame(poll)
+            }
+            requestAnimationFrame(poll)
+        })
+    }
 
     const resize = () => {
         if (released) return
@@ -906,8 +902,39 @@ function createFaceRenderer(slot) {
         canvas,
         resize,
         async load() {
-            const images = await Promise.all(FACE_PARTS.map((part) => loadImage(part.src)))
-            if (released) return false
+            const [compiled, images] = await Promise.all([
+                waitProgram(),
+                Promise.all(FACE_PARTS.map((part) => loadImage(part.src))),
+            ])
+            if (released || !compiled || gl.isContextLost()) return false
+            deleteShaders()
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false
+
+            vao = gl.createVertexArray()
+            buffer = gl.createBuffer()
+            const aPos = gl.getAttribLocation(program, "aPos")
+            gl.bindVertexArray(vao)
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+            gl.enableVertexAttribArray(aPos)
+            gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0)
+            loc = {
+                time: gl.getUniformLocation(program, "uTime"),
+                wake: gl.getUniformLocation(program, "uWake"),
+                glow: gl.getUniformLocation(program, "uGlow"),
+                blink: gl.getUniformLocation(program, "uBlink"),
+                eye: gl.getUniformLocation(program, "uEye"),
+                brow: gl.getUniformLocation(program, "uBrow"),
+                cheek: gl.getUniformLocation(program, "uCheek"),
+                gaze: gl.getUniformLocation(program, "uGaze"),
+                view: gl.getUniformLocation(program, "uView"),
+                charge: gl.getUniformLocation(program, "uCharge"),
+                mistTurn: gl.getUniformLocation(program, "uMistTurn"),
+                dustPos: gl.getUniformLocation(program, "uDustPos"),
+                dustMeta: gl.getUniformLocation(program, "uDustMeta"),
+            }
+            samplerLocs = FACE_PARTS.map((part) => gl.getUniformLocation(program, part.uniform))
+
             gl.useProgram(program)
             gl.bindVertexArray(vao)
             gl.disable(gl.BLEND)
@@ -1006,8 +1033,9 @@ function createFaceRenderer(slot) {
             ready = false
             for (const tex of textures) gl.deleteTexture(tex)
             textures.length = 0
-            gl.deleteVertexArray(vao)
-            gl.deleteBuffer(buffer)
+            if (vao) gl.deleteVertexArray(vao)
+            if (buffer) gl.deleteBuffer(buffer)
+            deleteShaders()
             gl.deleteProgram(program)
             gl.getExtension("WEBGL_lose_context")?.loseContext()
             canvas.remove()

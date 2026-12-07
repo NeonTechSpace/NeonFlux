@@ -19,26 +19,31 @@ The check verifies formatting, then typechecks, builds and tests the contracts, 
 
 ### Configure a server
 
-1. Create a Fluxer application with a bot account and invite it to the server it should manage
+1. Create a Fluxer application with a bot account and invite it to the server it should manage (replace `<application ID>`):
+
+```text
+https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
+```
+
 2. Give the bot permission to read messages and send replies in the channels it should serve
-3. Copy [the environment example](../projects/bot/.env.example) to `projects/bot/.env`
+3. Copy [the environment example](../projects/bot/.env.example) to `projects/bot/.env` (or enter the same keys in Portainer or Railway)
 4. Set `FLUXER_BOT_TOKEN` to the private bot token
 5. Set up the [backend](BACKEND.md) for the server, then set `CONVEX_URL` and `NEONFLUX_BOT_API_SECRET`
 
 | Variable | Value |
 | --- | --- |
 | `FLUXER_BOT_TOKEN` | Private bot token |
-| `CONVEX_URL` | Convex deployment URL, such as `https://your-deployment.convex.cloud` |
+| `CONVEX_URL` | Convex deployment URL: `https://<deployment>.convex.cloud`, `https://convex.example.com`, or `http://127.0.0.1:3210` over loopback |
 | `NEONFLUX_BOT_API_SECRET` | The backend's bot credential, the same text as in the Convex deployment, at least 32 characters and without surrounding spaces |
 | `NEONFLUX_SERVER_ID` | Only without a backend, the one server the bot serves. With a backend it lives in the Convex deployment, and the bot refuses to start while its own environment sets it |
 | `NEONFLUX_SERVER_MODE` | Only without a backend, where only `single` works. With a backend it lives in the Convex deployment, and the bot refuses to start while its own environment sets it |
 | `NEONFLUX_CUSTOM_STATUS` | Optional presence text of at most 128 UTF-16 code units, shown at DEFCON 3 in single mode and always in multi mode |
 | `NEONFLUX_BACKUP_KEY` | Optional backup recovery key, see [backup and restore](#selective-backup-and-restore) |
-| `NEONFLUX_CACHE_SNAPSHOT_DIR` | Optional local directory for warm structural cache snapshots (guilds, channels and roles only, never members, users, messages or voice states). Snapshots older than one hour are ignored, and leaving it unset disables disk snapshots |
+| `NEONFLUX_CACHE_SNAPSHOT_DIR` | Optional local directory for warm structural cache snapshots (guilds, channels and roles only, never members, users, messages or voice states). Snapshots older than one hour are ignored, and leaving it unset disables disk snapshots. Container images pre-create `/var/cache/neonflux` |
 
 The Convex deployment owns the server scope and the website origin. At startup the bot asks the backend for both and adopts them, so `NEONFLUX_SERVER_MODE`, `NEONFLUX_SERVER_ID` and `NEONFLUX_WEBSITE_URL` belong in the deployment, as [the backend guide](BACKEND.md#environment-variables) lists them. With a backend, the bot refuses to start while its environment sets the server mode or ID, with a message naming the variable to remove, and the bot never reads a website origin from its environment. Without a backend, the bot serves the one server `NEONFLUX_SERVER_ID` names. Commands that need no stored data still work, such as `!ping` and `!custom help`, while features that store data are unavailable
 
-`CONVEX_URL` must use HTTPS, except `localhost`, `127.0.0.1` or `::1` during development, and cannot contain credentials, a path, a query or a fragment. It is the deployment URL, not the HTTP Actions URL ending in `.convex.site`. Set both backend variables or neither
+`CONVEX_URL` must use HTTPS (`https://...`) or loopback HTTP (`http://127.0.0.1:...`, `http://localhost:...` or `http://[::1]:...`), and cannot contain credentials, a path, a query or a fragment. It is the deployment URL, not the HTTP Actions URL ending in `.convex.site`. Plain Docker container hostnames such as `http://convex-backend:3210` exit with code 1: Use `network_mode: "service:convex-backend"` with `CONVEX_URL=http://127.0.0.1:3210` for local or bot-only Docker hosting, or an HTTPS reverse proxy (`https://convex.example.com`) on a public host. Set both backend variables or neither
 
 The bot calls the backend's functions with the Convex client and never sends the secret itself. It sends a key derived from it, as [the backend guide](BACKEND.md#service-authentication-and-errors) describes
 
@@ -46,7 +51,9 @@ Process environment variables take precedence over the file. Missing or invalid 
 
 ### Start and stop
 
-From `projects/`, run:
+To run the published GHCR container image (`ghcr.io/neontechspace/neonflux-bot:nightly`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux`, no HTTP port) instead of building from source, follow [the self-hosting guide](SELF_HOSTING.md) for Docker Compose, Portainer Stacks or Railway. Only `:nightly` and `:sha-<7>` exist today, while `:latest` and Stable tags publish once Stable releases begin
+
+From a source checkout in `projects/`, run:
 
 ```sh
 pnpm run build

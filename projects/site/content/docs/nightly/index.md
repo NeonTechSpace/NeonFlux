@@ -71,9 +71,12 @@ Start with [First steps](./features/first-steps.md) for permissions, the command
 
 Self-hosting runs a Convex backend, the bot process and optionally the web dashboard:
 
-- [Overview](./self-hosting/overview.md): Architecture, prerequisites and setup order
-- [Backend](./self-hosting/backend.md): Convex deployment setup, secrets and function deployment
-- [Bot](./self-hosting/bot.md): Fluxer bot application, environment variables and startup logs
+- [Overview](./self-hosting/overview.md): Plain-language glossary, hosting route comparison and setup order
+- [Docker Compose](./self-hosting/docker-compose.md): Full self-hosting with GHCR images and self-hosted Convex
+- [Portainer](./self-hosting/portainer.md): Browser-managed full self-hosting with Portainer Stacks and GHCR images
+- [Managed cloud](./self-hosting/managed-cloud.md): Hosted setup with Convex Cloud, Railway and Cloudflare Workers
+- [Backend](./self-hosting/backend.md): Convex Cloud or self-hosted Convex setup, secrets and function deployment
+- [Bot](./self-hosting/bot.md): Fluxer bot application, invite link, environment variables and startup logs
 - [Dashboard](./self-hosting/dashboard.md): Fluxer OAuth, local testing, Cloudflare Workers and containers
 - [Server modes](./self-hosting/server-modes.md): Single mode for one community or multi mode for many
 - [Optional services](./self-hosting/optional-services.md): Turnstile, YouTube and Twitch webhooks, X feeds, backups and bill guard

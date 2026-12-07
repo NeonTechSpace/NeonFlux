@@ -4,26 +4,40 @@ This guide is for operators deploying NeonFlux's Convex backend and contributors
 
 ## Shared setup
 
-### Configure a cloud development deployment
+### Configure a Convex Cloud or self-hosted deployment
 
-NeonFlux uses a Convex cloud development deployment. Use a [deployment-specific development key](https://docs.convex.dev/cli/deploy-key-types), which lets the CLI target that deployment without an account login on this machine. Do not use a production key or a preview or project token for this setup
+NeonFlux pushes its functions (`projects/backend/convex/`) to either **Convex Cloud** or **self-hosted Convex** (`ghcr.io/get-convex/convex-backend:latest` and `ghcr.io/get-convex/convex-dashboard:latest`). No separate NeonFlux backend container exists. For full beginner walkthroughs covering Docker Compose, Portainer Stacks and managed cloud hosting, see [the self-hosting guide](SELF_HOSTING.md)
 
-1. Select the development deployment in the Convex dashboard
-2. Open its deployment settings and copy its deployment URL, which normally ends in `.convex.cloud`
-3. Create a development deploy key with permission to deploy functions and configure environment variables
-4. Copy [the backend environment example](../projects/backend/.env.example), a template for the Convex CLI only, to `projects/backend/.env.local` and fill `CONVEX_DEPLOY_KEY`
-5. Set the deployment's variables from [the table below](#environment-variables) through the dashboard: the server scope, `NEONFLUX_BOT_API_SECRET`, the website origin, the OAuth application ID, the Turnstile secret for web verification and the WebSub values for YouTube alerts and Twitch credentials. Local `.env.local` values do not reach the deployed functions
-6. Set the same secret in `projects/bot/.env`, with `CONVEX_URL` set to the copied deployment URL. The bot adopts the scope and the website origin from the deployment. See [the bot guide](BOT.md) for the bot token and the remaining bot settings
+**Option A: Convex Cloud**
 
-Keep the bot API secret separate from the Fluxer bot token, OAuth credentials and the Convex deploy key. The deploy key belongs only in the backend's local configuration. Never provision the whole backend `.env.local` with `convex env set --from-file`, because that would upload the deploy key into the application environment. Environment files are ignored, and only the examples belong in version control
+1. Open [dashboard.convex.dev](https://dashboard.convex.dev) and select the deployment (Production for a permanent bot, or Development for local development using a [deployment-specific development key](https://docs.convex.dev/cli/deploy-key-types))
+2. Open **Settings -> URL & Deploy Key** and copy its deployment URL, which normally ends in `.convex.cloud`
+3. Create a deploy key for that deployment with permission to deploy functions and configure environment variables
+4. Copy [the backend environment example](../projects/backend/.env.example), a template for the Convex CLI only, to `projects/backend/.env.local` and set `CONVEX_DEPLOY_KEY` (leaving the commented `CONVEX_SELF_HOSTED_*` lines commented out)
 
-The bot needs the deployment URL, not the HTTP Actions URL ending in `.convex.site`. The backend's HTTP actions are the callbacks for [YouTube upload alerts](#youtube-upload-alerts) and [Twitch live alerts](#twitch-live-alerts), and the bot never uses them. Copy the exact URL when using a custom domain. The backend uses standard Convex functions and environment variables with no cloud-only identity dependency, but a self-hosted deployment procedure is not documented or verified
+**Option B: Self-hosted Convex**
+
+1. Start `ghcr.io/get-convex/convex-backend:latest` (ports `3210` API/WebSocket and `3211` HTTP actions, volume `/convex/data`, healthcheck `curl -f http://localhost:3210/version`) and `ghcr.io/get-convex/convex-dashboard:latest` (port `6791`, `NEXT_PUBLIC_DEPLOYMENT_URL`) using [projects/docker-compose.self-hosted.example.yml](../projects/docker-compose.self-hosted.example.yml) or Portainer
+2. Generate the admin key inside the running container with `./generate_admin_key.sh`
+3. Copy [the backend environment example](../projects/backend/.env.example) to `projects/backend/.env.local`, delete or comment out `CONVEX_DEPLOY_KEY`, and set `CONVEX_SELF_HOSTED_URL` (for example `http://127.0.0.1:3210` or `https://convex.example.com`) and `CONVEX_SELF_HOSTED_ADMIN_KEY`
+
+**Common steps for both options**
+
+1. Set the deployment's variables from [the table below](#environment-variables) under **Settings -> Environment Variables** in either the Convex Cloud dashboard or the self-hosted Convex admin UI (port `6791`): The server scope, `NEONFLUX_BOT_API_SECRET`, the website origin, the OAuth application ID, the Turnstile secret for web verification and the WebSub values for YouTube alerts and Twitch credentials. Local `.env.local` values do not reach the deployed functions
+2. Deploy functions from `projects/` with `pnpm run deploy:prod` (self-hosted Convex or Convex Cloud production/staging) or `pnpm run deploy:dev` (Convex Cloud development)
+3. Set the same secret in the bot environment (`projects/bot/.env`, Portainer or Railway), with `CONVEX_URL` set to the HTTPS or loopback deployment URL (`parseOrigin()` in [service.ts](../projects/contracts/src/service.ts) refuses non-loopback HTTP addresses such as `http://convex-backend:3210`). The bot adopts the scope and the website origin from the deployment. See [the bot guide](BOT.md) for the bot token and the remaining bot settings
+
+Keep the bot API secret separate from the Fluxer bot token, OAuth credentials and Convex deploy or admin keys. Deploy and admin keys belong only in the backend's local configuration. Never provision the whole backend `.env.local` with `convex env set --from-file`, because that would upload `CONVEX_DEPLOY_KEY` or `CONVEX_SELF_HOSTED_ADMIN_KEY` into the application environment. Environment files are ignored, and only the examples belong in version control
+
+The bot needs the deployment URL, not the HTTP Actions URL ending in `.convex.site`. The backend's HTTP actions are the callbacks for [YouTube upload alerts](#youtube-upload-alerts) and [Twitch live alerts](#twitch-live-alerts), and the bot never uses them. Copy the exact URL when using a custom domain or HTTPS reverse proxy
 
 ### Environment variables
 
 | Variable | Where | Purpose |
 | --- | --- | --- |
-| `CONVEX_DEPLOY_KEY` | `projects/backend/.env.local` only | Lets the CLI deploy to the development deployment |
+| `CONVEX_DEPLOY_KEY` | `projects/backend/.env.local` only (Convex Cloud) | Lets the CLI deploy to a Convex Cloud deployment. Leave unset when deploying to self-hosted Convex |
+| `CONVEX_SELF_HOSTED_URL` | `projects/backend/.env.local` only (self-hosted) | Self-hosted Convex backend origin such as `http://127.0.0.1:3210` or `https://convex.example.com` |
+| `CONVEX_SELF_HOSTED_ADMIN_KEY` | `projects/backend/.env.local` only (self-hosted) | Admin key generated by `./generate_admin_key.sh` in the self-hosted Convex container |
 | `NEONFLUX_SERVER_MODE` | Convex | `single` (default) or `multi`. The bot adopts it at startup and refuses to start while its own environment sets it |
 | `NEONFLUX_SERVER_ID` | Convex | The one allowed server in single mode. Must be absent in multi mode. The bot adopts it at startup and refuses to start while its own environment sets it |
 | `NEONFLUX_BOT_API_SECRET` | Convex and bot | Shared bot service secret of at least 32 characters, without surrounding spaces. The bot sends only a key derived from it |
