@@ -147,6 +147,8 @@ export function initBelowFold(ctx) {
     /* ---------- the week ---------- */
     const wk = $("wk"),
         rail = $("rail"),
+        flEl = rail?.querySelector(".fl"),
+        hdEl = rail?.querySelector(".hd"),
         feed = $("feed"),
         fea = $("fea"),
         cdayEl = $("cday"),
@@ -162,9 +164,12 @@ export function initBelowFold(ctx) {
         lineT = [],
         lastDay = "",
         lastTimeStr = "",
-        lastWVal = "",
+        lastSteppedMin = -1,
+        lastTimeAt = -Infinity,
+        lastScaleStr = "",
+        lastHdX = "",
         lastAriaNow = -1,
-        lastSun = "",
+        lastSun = -1,
         lastRailW = 0
 
     const clearLineTimers = () => {
@@ -173,10 +178,20 @@ export function initBelowFold(ctx) {
         lineT.length = 0
     }
 
+    const syncRailHead = () => {
+        if (!hdEl || lastRailW <= 0) return
+        const ratio = Math.max(0, Math.min(1, wt / 168))
+        const hdX = (ratio * lastRailW).toFixed(1)
+        if (hdX !== lastHdX) {
+            lastHdX = hdX
+            hdEl.style.translate = `${hdX}px 0 0`
+        }
+    }
+
     const syncRailWidth = (w) => {
         if (w > 0 && w !== lastRailW) {
             lastRailW = w
-            rail.style.setProperty("--rail-w", `${w.toFixed(2)}px`)
+            syncRailHead()
         }
     }
 
@@ -202,7 +217,7 @@ export function initBelowFold(ctx) {
         syncRailWidth(w)
     }).observe(rail)
 
-    function wClock() {
+    function wClock(force = false) {
         const h = wt % 24,
             d = Math.floor(wt / 24) % 7
         const day = DAY[d]
@@ -210,26 +225,36 @@ export function initBelowFold(ctx) {
             lastDay = day
             cdayEl.textContent = day
         }
-        const timeStr = String(Math.floor(h)).padStart(2, "0") + ":" + String(Math.floor((h % 1) * 60)).padStart(2, "0")
-        if (timeStr !== lastTimeStr) {
-            lastTimeStr = timeStr
-            ctimeEl.textContent = timeStr
+        const now = performance.now()
+        const steppedMin = Math.floor((h * 60) / 5) * 5
+        if (force || (steppedMin !== lastSteppedMin && now - lastTimeAt >= 120)) {
+            lastSteppedMin = steppedMin
+            lastTimeAt = now
+            const timeStr =
+                String(Math.floor(steppedMin / 60)).padStart(2, "0") + ":" + String(steppedMin % 60).padStart(2, "0")
+            if (timeStr !== lastTimeStr) {
+                lastTimeStr = timeStr
+                ctimeEl.textContent = timeStr
+            }
         }
-        const wStr = (wt / 168).toFixed(5)
-        if (wStr !== lastWVal) {
-            lastWVal = wStr
-            rail.style.setProperty("--w", wStr)
+        const ratio = Math.max(0, Math.min(1, wt / 168))
+        const scaleStr = ratio.toFixed(4)
+        if (flEl && scaleStr !== lastScaleStr) {
+            lastScaleStr = scaleStr
+            flEl.style.transform = `scaleX(${scaleStr})`
         }
+        syncRailHead()
         const ariaNow = Math.round(wt)
         if (ariaNow !== lastAriaNow) {
             lastAriaNow = ariaNow
             rail.setAttribute("aria-valuenow", String(ariaNow))
         }
-        const sun = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI))
-        const sunStr = (0.18 + sun * 0.36).toFixed(3)
-        if (sunEl && sunStr !== lastSun) {
-            lastSun = sunStr
-            sunEl.style.opacity = sunStr
+        if (sunEl) {
+            const sun = 0.18 + Math.max(0, Math.sin(((h - 6) / 12) * Math.PI)) * 0.36
+            if (Math.abs(sun - lastSun) >= 0.01) {
+                lastSun = sun
+                sunEl.style.opacity = sun.toFixed(2)
+            }
         }
     }
 
@@ -309,7 +334,7 @@ export function initBelowFold(ctx) {
     }
 
     function wStep(dt) {
-        if (!wPlay || !wVis || !ctx.getMotion()) return
+        if (!wPlay || !wVis || !ctx.getMotion() || ctx.isScrolling?.()) return
         if (wHold > 0) {
             wHold -= dt
             return
@@ -320,14 +345,17 @@ export function initBelowFold(ctx) {
             wt = 0
             wi = -1
             SC.forEach((x) => x.el.classList.remove("done", "now"))
+            wClock(true)
             return
         }
+        let hitScene = false
         if (wi < SC.length - 1 && wt >= next[0]) {
             wt = next[0]
             wShow(wi + 1)
             wHold = Math.max(3.1, next[2].length * 0.95 + 0.8)
+            hitScene = true
         }
-        wClock()
+        wClock(hitScene)
     }
 
     let railRect = null
@@ -347,7 +375,7 @@ export function initBelowFold(ctx) {
         wt = SC[best][0]
         wShow(best)
         wHold = 3.4
-        wClock()
+        wClock(true)
     }
 
     let drag = false
@@ -380,7 +408,7 @@ export function initBelowFold(ctx) {
             wt = SC[n][0]
             wShow(n)
             wHold = 3.4
-            wClock()
+            wClock(true)
         }
     })
     $("wkp").addEventListener("click", () => {
@@ -393,7 +421,7 @@ export function initBelowFold(ctx) {
 
     wt = SC[0][0]
     wShow(0, true)
-    wClock()
+    wClock(true)
     wi = 0
     wHold = 2
 
@@ -434,15 +462,18 @@ export function initBelowFold(ctx) {
         )
         .join("")
 
-    function deckShow(k) {
+    function deckShow(k, initial = false) {
         ctx.setDeckK(k)
         const gen = ++deckGen
         const pick = rail2.querySelector(`button[data-k="${k}"]`)
-        if (pick) {
+        if (pick && (!initial || k !== "mod")) {
             const targetScroll = pick.offsetLeft - (rail2.clientWidth - pick.offsetWidth) / 2
             rail2.scrollLeft = targetScroll
         }
-        rail2.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === k)))
+        rail2.querySelectorAll("button").forEach((b) => {
+            const next = String(b.dataset.k === k)
+            if (b.getAttribute("aria-pressed") !== next) b.setAttribute("aria-pressed", next)
+        })
         const f = byK[k],
             st = $("stage"),
             mv = FEATURE_LIVE_ART[k]
@@ -461,7 +492,7 @@ export function initBelowFold(ctx) {
         if (b) deckShow(b.dataset.k)
     })
     ctx.enhance($("try"))
-    deckShow(initDeckK)
+    deckShow(initDeckK, true)
 
     /* ---------- the dashboard, as an example ---------- */
     const BW = [
@@ -536,7 +567,10 @@ export function initBelowFold(ctx) {
     document.querySelector(".bwt").addEventListener("click", (e) => {
         const b = e.target.closest("button")
         if (!b) return
-        document.querySelectorAll(".bwt button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
+        document.querySelectorAll(".bwt button").forEach((x) => {
+            const next = String(x === b)
+            if (x.getAttribute("aria-pressed") !== next) x.setAttribute("aria-pressed", next)
+        })
         document.querySelectorAll(".bwv").forEach((v) => {
             const inactive = v.dataset.v !== b.dataset.v
             v.inert = inactive
@@ -612,6 +646,7 @@ export function initBelowFold(ctx) {
     let faqAnchorStop = null
     let lastFaqWidth = 0
     let pendingFaqMeasure = false
+    let faqSeen = false
     const stopFaqAnchor = () => {
         if (faqAnchorRaf) {
             cancelAnimationFrame(faqAnchorRaf)
@@ -667,17 +702,42 @@ export function initBelowFold(ctx) {
             faqQs.style.setProperty("--faq-min-h", `${Math.ceil(closedHeight + maxAnswer)}px`)
         }
     }
-    measureFaq(true)
-    if (faqQs && "ResizeObserver" in window) {
-        new ResizeObserver(() => measureFaq(false)).observe(faqQs)
+    const activateFaqMeasure = () => {
+        if (faqSeen) return
+        faqSeen = true
+        measureFaq(true)
+        if (faqQs && "ResizeObserver" in window) {
+            new ResizeObserver(() => {
+                if (faqSeen) measureFaq(false)
+            }).observe(faqQs)
+        }
+        if (document.fonts && document.fonts.status !== "loaded") {
+            void document.fonts.ready.then(
+                () => {
+                    if (faqSeen) measureFaq(true)
+                },
+                () => {},
+            )
+        }
+    }
+    if (faqSec && "IntersectionObserver" in window) {
+        const faqIo = new IntersectionObserver(
+            (entries) => {
+                if (!entries.some((entry) => entry.isIntersecting)) return
+                faqIo.disconnect()
+                activateFaqMeasure()
+            },
+            { rootMargin: "400px 0px" },
+        )
+        faqIo.observe(faqSec)
+    } else if (faqSec) {
+        activateFaqMeasure()
     }
     faqSec?.addEventListener("contentvisibilityautostatechange", (e) => {
-        if (!e.skipped) measureFaq(true)
+        if (e.skipped) return
+        if (!faqSeen) activateFaqMeasure()
+        else measureFaq(true)
     })
-    void document.fonts?.ready?.then(
-        () => measureFaq(true),
-        () => {},
-    )
 
     const FAQ_DURATION = 240
     const FAQ_OPEN_EASE = "cubic-bezier(0.16, 1, 0.3, 1)"
@@ -724,6 +784,7 @@ export function initBelowFold(ctx) {
     faqItems.forEach((d, idx) =>
         d.querySelector("summary").addEventListener("click", (e) => {
             e.preventDefault()
+            if (!faqSeen) activateFaqMeasure()
             stopFaqAnchor()
             if (d.classList.contains("on")) return void shutFaq(d)
             const beforeTop = d.getBoundingClientRect().top
@@ -833,7 +894,7 @@ export function initBelowFold(ctx) {
 
     return {
         step: wStep,
-        isActive: () => ctx.getMotion() && wPlay && wVis,
+        isActive: () => ctx.getMotion() && wPlay && wVis && !ctx.isScrolling?.(),
         syncMotion() {
             if (!ctx.getMotion()) {
                 clearLineTimers()

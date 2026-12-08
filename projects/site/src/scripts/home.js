@@ -357,7 +357,7 @@ if(h){
       m+=vec3(.22,.28,.75)*pow(.5+.5*sin(cube.x*1.4+cube.y*.9-T*.5),22.)*.34;
       m+=vec3(.34,.40,.92)*pow(max(dot(rf,Lv),0.),18.)*.65;
       m+=vec3(.40,.32,.95)*pow(1.-ndv,3.)*.52;
-      {vec3 ab=abs(nfl);vec2 fu=ab.z>.5?vec2(cube.x*sign(nfl.z),cube.y):ab.x>.5?vec2(-cube.z*sign(nfl.x),cube.y):vec2(cube.x,-cube.z*sign(nfl.y));vec2 uv=fu*.5+.5;float lod=max(0.,log2(1024./max(1.,2.*V.z*max(ndv,.25)))-.4);float e=smoothstep(.3,.7,textureLod(E,uv,lod).a),e3=textureLod(E,uv+vec2(.006,-.007),lod).a;m*=1.-.7*e3*(1.-e);m=mix(m,vec3(.84,.90,1.),e);}
+      {vec3 ab=abs(nfl);vec2 fu=ab.z>.5?vec2(cube.x*sign(nfl.z),cube.y):ab.x>.5?vec2(-cube.z*sign(nfl.x),cube.y):vec2(cube.x,-cube.z*sign(nfl.y));vec2 uv=fu*.5+.5;float lod=max(0.,log2(512./max(1.,2.*V.z*max(ndv,.25)))-.4);float e=smoothstep(.3,.7,textureLod(E,uv,lod).a),e3=textureLod(E,uv+vec2(.006,-.007),lod).a;m*=1.-.7*e3*(1.-e);m=mix(m,vec3(.84,.90,1.),e);}
       m+=ec*((1.-smoothstep(0.,lw,e1))*.85+.14*exp(-e1*28.));
       if(closed&&abs(nfl.y)<.5){float seamPulse=.55+.45*sin(cube.x*2.4+cube.z*2.4-T*1.6);m+=mix(vec3(.46,.72,1.),vec3(1.,.48,.82),seamPulse)*exp(-abs(cube.y-.45)*82.)*.48;}
       frontCol=opq>=.999?m:mix(frontCol,m,opq);
@@ -419,10 +419,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         return u
     }
-    function progAsync(gl, fs, isCancelled) {
-        const ext = gl.getExtension("KHR_parallel_shader_compile")
-        const job = startProg(gl, fs)
-        if (!ext) return Promise.resolve(finishProg(gl, job))
+    function pollProg(gl, job, ext, isCancelled) {
         return new Promise((resolve, reject) => {
             const poll = () => {
                 if (isCancelled?.() || gl.isContextLost()) {
@@ -445,6 +442,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             requestAnimationFrame(poll)
         })
     }
+    function progAsync(gl, fs, isCancelled) {
+        const ext = gl.getExtension("KHR_parallel_shader_compile")
+        const job = startProg(gl, fs)
+        if (!ext) return Promise.resolve(finishProg(gl, job))
+        return pollProg(gl, job, ext, isCancelled)
+    }
     const EMPTY_PX = new Uint8Array(4)
     function texPlaceholder(gl, unit) {
         const t = gl.createTexture()
@@ -459,10 +462,11 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     function tex(gl, unit, src, mip) {
         const t = gl.createTexture()
+        const isBitmap = typeof ImageBitmap !== "undefined" && src instanceof ImageBitmap
         gl.activeTexture(gl.TEXTURE0 + unit)
         gl.bindTexture(gl.TEXTURE_2D, t)
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, !isBitmap)
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !isBitmap)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
@@ -733,6 +737,25 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (targetG.ct) gl.deleteTexture(targetG.ct)
         targetG.ct = tex(gl, 3, cc, true)
     }
+    function flushDeferredHeroTex(targetG = G) {
+        if (!targetG || G !== targetG || !visible || !homeOn()) return false
+        let uploaded = false
+        if (targetG.atlasPendingSrc && !targetG.atlasUploaded) {
+            const src = targetG.atlasPendingSrc
+            targetG.atlasPendingSrc = null
+            targetG.atlasUploaded = true
+            if (targetG.atTex) targetG.gl.deleteTexture(targetG.atTex)
+            targetG.atTex = tex(targetG.gl, 1, src, true)
+            src.close?.()
+            uploaded = true
+        }
+        if (targetG.wallDeferred && !targetG.wallReady) {
+            targetG.wallDeferred = false
+            uploadWallTex(targetG)
+            uploaded = true
+        }
+        return uploaded
+    }
     function ensureWallTex(targetG = G) {
         if (!targetG || G !== targetG || targetG.wallReady || targetG.wallPending) return
         targetG.wallPending = true
@@ -745,6 +768,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             : Promise.resolve()
         void loadMono.then(() => {
             if (!G || G !== targetG || targetG.wallReady) return
+            if (!visible || !homeOn()) {
+                targetG.wallDeferred = true
+                return
+            }
             uploadWallTex(targetG)
         })
     }
@@ -756,18 +783,50 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         try {
             at.fetchPriority = "low"
         } catch {}
-        const up = () => {
-            if (!G || G !== targetG || targetG.atlasUploaded) return
-            targetG.atlasUploaded = true
-            if (targetG.atTex) targetG.gl.deleteTexture(targetG.atTex)
-            targetG.atTex = tex(targetG.gl, 1, at, true)
-            if (motion && visible && homeOn()) drawHero()
+        let started = false
+        const commit = (src) => {
+            if (!G || G !== targetG || targetG.atlasUploaded) {
+                src?.close?.()
+                return
+            }
+            targetG.atlasPendingSrc = src
+            if (!visible || !homeOn()) return
+            if (flushDeferredHeroTex(targetG) && motion && visible && homeOn() && !running) drawHero()
         }
-        at.addEventListener("load", up, { once: true })
+        const decodeAndCommit = () => {
+            if (started) return
+            started = true
+            if (!G || G !== targetG || targetG.atlasUploaded) return
+            if (typeof createImageBitmap === "function") {
+                void createImageBitmap(at, { imageOrientation: "flipY", premultiplyAlpha: "premultiply" }).then(
+                    commit,
+                    () => (at.decode ? at.decode().catch(() => {}) : Promise.resolve()).then(() => commit(at)),
+                )
+                return
+            }
+            void (at.decode ? at.decode().catch(() => {}) : Promise.resolve()).then(() => commit(at))
+        }
+        at.addEventListener("load", decodeAndCommit, { once: true })
+        at.addEventListener(
+            "error",
+            () => {
+                if (G === targetG) targetG.atlasRequested = false
+            },
+            { once: true },
+        )
         at.src = "/art/atlas.webp"
-        if (at.complete && at.naturalWidth) up()
+        if (at.complete && at.naturalWidth) decodeAndCommit()
     }
-    function initGL() {
+    function afterTwoRafs() {
+        return new Promise((resolve) => {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    setTimeout(resolve, 0)
+                })
+            })
+        })
+    }
+    function initGL(deferSync = false) {
         if (!canvas || G || glInitializing) return
         const gl = canvas.getContext("webgl2", {
             antialias: false,
@@ -779,10 +838,30 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         glInitializing = true
         const gen = ++glGen
-        void progAsync(gl, HERO, () => gen !== glGen || !motion || !homeOn())
-            .then((u) => {
+        const isCancelled = () => gen !== glGen || !motion || !homeOn()
+        const ext = gl.getExtension("KHR_parallel_shader_compile")
+        // Phase A: overlap async shader compile with Bricolage font load, and defer sync fallback past Frame 0 commit
+        let shaderReadyPromise
+        if (ext) {
+            try {
+                const job = startProg(gl, HERO)
+                shaderReadyPromise = pollProg(gl, job, ext, isCancelled)
+            } catch (err) {
+                shaderReadyPromise = Promise.reject(err)
+            }
+        } else {
+            const waitSync = deferSync ? Promise.all([afterTwoRafs(), pageLoaded, bricolageReady]) : bricolageReady
+            shaderReadyPromise = waitSync.then(() => {
+                if (isCancelled() || gl.isContextLost()) return null
+                return finishProg(gl, startProg(gl, HERO))
+            })
+        }
+        // Phase B: once shader compile and Bricolage both resolve, upload textures and render the first hero frame
+        void Promise.all([shaderReadyPromise, bricolageReady])
+            .then(([u]) => {
+                if (gen !== glGen) return
                 glInitializing = false
-                if (!u || gen !== glGen || !motion || !homeOn()) return
+                if (!u || isCancelled() || gl.isContextLost()) return
                 G = {
                     gl,
                     u,
@@ -807,21 +886,23 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     piBuf: new Float32Array(12),
                     wallReady: false,
                     wallPending: false,
+                    wallDeferred: false,
                     atlasRequested: false,
                     atlasUploaded: false,
+                    atlasPendingSrc: null,
                     atTex: null,
                     ct: null,
                     wt: null,
                 }
                 const ec = G.ec
-                ec.width = 1024
-                ec.height = 1024
+                ec.width = 512
+                ec.height = 512
                 const x = ec.getContext("2d")
-                x.font = "800 200px Bricolage, sans-serif"
+                x.font = "800 100px Bricolage, sans-serif"
                 x.textAlign = "center"
                 x.textBaseline = "middle"
                 x.fillStyle = "#fff"
-                x.fillText("trust me", 512, 512)
+                x.fillText("trust me", 256, 256)
                 tex(gl, 2, ec, true)
                 G.atTex = texPlaceholder(gl, 1)
                 G.ct = texPlaceholder(gl, 3)
@@ -833,8 +914,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 drawHero()
             })
             .catch(() => {
+                if (gen !== glGen) return
                 glInitializing = false
-                if (gen === glGen) noGL()
+                noGL()
             })
     }
     function rescaleGL() {
@@ -1034,6 +1116,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
 
     function drawHero() {
         if (!G || !G.w || !G.h) return
+        flushDeferredHeroTex(G)
         const { gl, u } = G
         knock = Math.max(0, knock - 0.016)
         const seal = NA ? 0 : 1 - ss(0.1, 0.27, p),
@@ -1262,6 +1345,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 cancelAnimationFrame(glReadyRaf)
                 glReadyRaf = 0
             }
+            G?.atlasPendingSrc?.close?.()
             G = null
             glReady = false
             stick?.classList.remove("gl-ready")
@@ -1297,15 +1381,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         void progAsync(gl, BGF, () => gen !== bgGen)
             .then((u) => {
+                if (gen !== bgGen) return
                 bgInitializing = false
-                if (!u || gen !== bgGen) return
+                if (!u) return
                 B = { gl, c, u, cw: 0, ch: 0 }
                 nf.classList.add("bgon")
                 sizeBG()
-                drawBG()
-                bgDirty = false
+                if (bgDirty) {
+                    drawBG()
+                    bgDirty = false
+                }
             })
             .catch(() => {
+                if (gen !== bgGen) return
                 bgInitializing = false
             })
     }
@@ -1328,7 +1416,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             (entries) => {
                 if (entries.some((entry) => entry.isIntersecting)) ensureBG()
             },
-            { rootMargin: "400px 0px 400px 0px" },
+            { rootMargin: "1200px 0px" },
         )
         restObserver.observe(restEl)
     }
@@ -1337,7 +1425,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const page = root.classList.contains("page"),
             w = page ? innerWidth : nf.clientWidth,
             h = page ? innerHeight : nf.scrollHeight,
-            sc = Math.min(1, Math.sqrt(1100000 / Math.max(1, w * h))),
+            sc = Math.min(1, Math.sqrt(220000 / Math.max(1, w * h))),
             cw = Math.max(1, Math.round(w * sc)),
             ch = Math.max(1, Math.round(h * sc))
         if (page) {
@@ -1637,7 +1725,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             const pill = document.createElement("i")
             pill.className = "pill"
             pill.setAttribute("aria-hidden", "true")
+            let placed = false
+            let activeBtn = on
+            let lastW = 0,
+                lastH = 0,
+                lastL = -1,
+                lastT = -1
+            let goTimer = 0
             if (w) {
+                placed = true
+                lastW = w
+                lastH = h
+                lastL = l
+                lastT = t
                 pill.style.width = w + "px"
                 pill.style.height = h + "px"
                 pill.style.transform = `translate3d(${l}px,${t}px,0)`
@@ -1645,10 +1745,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             row.prepend(pill)
             row.classList.toggle("haspill", !!on)
             row._pill = pill
-            const place = () => {
+            const place = (animate) => {
                 const cur = row.querySelector('button[aria-pressed="true"]')
                 if (!cur) {
+                    activeBtn = null
                     row.classList.remove("haspill")
+                    pill.classList.remove("go")
                     return
                 }
                 const cw = cur.offsetWidth
@@ -1659,25 +1761,39 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 const ch = cur.offsetHeight,
                     cl = cur.offsetLeft,
                     ct = cur.offsetTop
+                const moved = cw !== lastW || ch !== lastH || cl !== lastL || ct !== lastT
+                const shouldAnimate = animate && placed && cur !== activeBtn && moved
+                activeBtn = cur
                 row.classList.add("haspill")
+                if (!moved && placed) return
+                clearTimeout(goTimer)
+                if (shouldAnimate) {
+                    pill.classList.add("go")
+                    goTimer = setTimeout(() => {
+                        pill.classList.remove("go")
+                    }, 500)
+                } else {
+                    pill.classList.remove("go")
+                }
+                placed = true
+                lastW = cw
+                lastH = ch
+                lastL = cl
+                lastT = ct
                 pill.style.width = cw + "px"
                 pill.style.height = ch + "px"
                 pill.style.transform = `translate3d(${cl}px,${ct}px,0)`
             }
-            let goRaf = requestAnimationFrame(() => {
-                goRaf = 0
-                if (pill.isConnected) pill.classList.add("go")
-            })
-            const mo = new MutationObserver(place)
+            const mo = new MutationObserver(() => place(true))
             mo.observe(row, {
                 subtree: true,
                 attributes: true,
                 attributeFilter: ["aria-pressed"],
             })
-            const ro = new ResizeObserver(place)
+            const ro = new ResizeObserver(() => place(false))
             ro.observe(row)
             row._pillCleanup = () => {
-                if (goRaf) cancelAnimationFrame(goRaf)
+                clearTimeout(goTimer)
                 mo.disconnect()
                 ro.disconnect()
             }
@@ -1700,10 +1816,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     const loadDemos = () => {
         if (demosMod) return Promise.resolve(demosMod)
         if (!demosPromise) {
-            demosPromise = import("./home-demos.js").then((m) => {
-                demosMod = m
-                return m
-            })
+            demosPromise = import("./home-demos.js")
+                .then((m) => {
+                    demosMod = m
+                    return m
+                })
+                .catch((err) => {
+                    demosPromise = null
+                    throw err
+                })
         }
         return demosPromise
     }
@@ -1727,6 +1848,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         belowObserver = null
     const demoCtx = {
         getMotion: () => motion,
+        isScrolling: () => scrolling,
         enhance,
         unbindPills,
         ripple,
@@ -1745,8 +1867,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             belowObserver.disconnect()
             belowObserver = null
         }
-        belowPromise = import("./home-below.js")
-            .then((m) => {
+        belowPromise = Promise.all([import("./home-below.js"), loadDemos().catch(() => null)])
+            .then(([m]) => {
                 belowCtrl = m.initBelowFold(demoCtx)
                 return belowCtrl
             })
@@ -1763,7 +1885,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 (entries) => {
                     if (entries.some((entry) => entry.isIntersecting)) ensureBelowFold()
                 },
-                { rootMargin: "900px 0px" },
+                { rootMargin: "1800px 0px" },
             )
             belowObserver.observe(restEl)
         } else if (restEl) {
@@ -2284,6 +2406,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             cancelAnimationFrame(glReadyRaf)
             glReadyRaf = 0
         }
+        G?.atlasPendingSrc?.close?.()
         motion = false
         glReady = false
         stick?.classList.remove("gl-ready")
@@ -2332,11 +2455,22 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         heroTarget = idx
         tp = STOP[idx]
     }
-    let scrollRaf = 0
+    let scrollRaf = 0,
+        scrolling = false,
+        scrollEndTimer = 0
+    const markScrolling = () => {
+        scrolling = true
+        clearTimeout(scrollEndTimer)
+        scrollEndTimer = setTimeout(() => {
+            scrolling = false
+            startFrame()
+        }, 120)
+    }
     addEventListener(
         "scroll",
         () => {
             tiltRect = null
+            markScrolling()
             if (scrollRaf) return
             scrollRaf = requestAnimationFrame(() => {
                 scrollRaf = 0
@@ -2549,7 +2683,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
 
     let heroWheelBound = false
     function syncHeroWheel(y = lastScrollY) {
-        const want = inHero() && (!layoutMeasured || y <= restTop + viewH)
+        const want = inHero() && (!layoutMeasured || y <= restTop + 160)
         if (want === heroWheelBound) return
         heroWheelBound = want
         if (want) addEventListener("wheel", onHeroWheel, { passive: false })
@@ -2581,8 +2715,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
                 setHeroVisible(lastScrollY < restTop - 2 && lastScrollY + viewH > pinTop + 2)
             }
-            if (motion && visible && homeOn() && G) drawHero()
-            if (motion && isDesktop && B && !heroCovers(lastScrollY)) drawBG()
+            const heroDrawing = motion && visible && homeOn() && !!G
+            if (heroDrawing) drawHero()
+            if (motion && isDesktop && B && !heroCovers(lastScrollY) && ((!heroDrawing && !scrolling) || bgDirty)) {
+                drawBG()
+                bgDirty = false
+            }
         })
     }
     // Only react to horizontal container resizes on full pages; vertical height changes (FAQ, week feed, tabs) never rebuild WebGL
@@ -2616,9 +2754,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function needsFrame() {
         if (!motion || document.hidden) return false
         if (visible && homeOn() && G) return true
-        if (isDesktop && !heroCovers()) return true
-        if (belowCtrl?.isActive()) return true
-        if (B && bgDirty) return true
+        if (!scrolling && isDesktop && !heroCovers()) return true
+        if (!scrolling && belowCtrl?.isActive()) return true
+        if (!scrolling && B && bgDirty) return true
         if (knock > 0 || autoT !== null) return true
         return false
     }
@@ -2648,7 +2786,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         pm[0] += (pmT[0] - pm[0]) * 0.06
         pm[1] += (pmT[1] - pm[1]) * 0.06
         if (rp[2] < 8) rp[2] += dt
-        if (visible && homeOn() && G) {
+        const heroDrawing = visible && homeOn() && !!G
+        if (heroDrawing) {
             drawHero()
             if (G.warmup > 0) {
                 G.warmup--
@@ -2681,15 +2820,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         if (isDesktop && !heroCovers()) {
             if (!B) ensureBG()
-            if (bgDirty || now - lastBgDraw >= BG_FRAME_MS) {
+            else if (!heroDrawing && !scrolling && (bgDirty || now - lastBgDraw >= BG_FRAME_MS)) {
                 drawBG()
                 bgDirty = false
                 lastBgDraw = now
             }
         }
-        if (belowCtrl) belowCtrl.step(dt)
+        if (belowCtrl && !scrolling) belowCtrl.step(dt)
         if (homeOn()) setAct(NA ? 4 : idx)
-        if (B && bgDirty && !(motion && isDesktop)) {
+        if (B && bgDirty && !(motion && isDesktop) && !scrolling) {
             drawBG()
             bgDirty = false
         }
@@ -2714,7 +2853,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                       removeEventListener("load", finish)
                       resolve()
                   }
-                  const timer = setTimeout(finish, 1200)
+                  const timer = setTimeout(finish, 600)
                   addEventListener("load", finish, { once: true })
               })
 
@@ -2722,15 +2861,25 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         noGL()
     } else {
         applyMotion(true)
-        void Promise.all([pageLoaded, bricolageReady]).then(() => {
+        const kickoffGL = () => {
             ready = true
             if (!motion || G || glInitializing || !homeOn()) return
-            // Yield one animation frame after window load so the tab spinner finishes and SSR paint commits before WebGL init
-            requestAnimationFrame(() => {
-                if (!motion || G || glInitializing || !homeOn()) return
-                initGL()
-            })
-        })
+            initGL(true)
+        }
+        // Start WebGL Phase A right after Frame 0 commits so KHR_parallel_shader_compile overlaps font and CSS loading
+        requestAnimationFrame(() => setTimeout(kickoffGL, 0))
+        if (document.readyState !== "complete") {
+            addEventListener(
+                "load",
+                () => {
+                    if (homeOn()) {
+                        measureLayout()
+                        if (motion && G) size()
+                    }
+                },
+                { once: true },
+            )
+        }
     }
     setAct(0)
     route(true)

@@ -19,6 +19,7 @@ import {
     appendDocsNoindexHeaders,
     buildRedirects,
     buildSitemap,
+    extractEarlyHintLinks,
     nonDefaultDocsPrefixes,
     routeLastmodResolver,
 } from "../src/search-files.mjs"
@@ -124,11 +125,46 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
     )
     assert.equal([...xml.matchAll(/<loc>https:\/\/neonflux\.neontechspace\.com\/<\/loc>/g)].length, 1)
 
-    for (const extraHomeFile of ["projects/site/src/seo.js", "projects/site/src/scripts/fluxerly-mascot.js"]) {
+    for (const extraHomeFile of [
+        "projects/site/src/seo.js",
+        "projects/site/src/scripts/fluxerly-mascot.js",
+        "projects/site/src/styles/home-critical.css",
+    ]) {
         const updatedDates = new Map(dates)
         updatedDates.set(extraHomeFile, "2026-12-02")
         assert.equal(routeLastmodResolver(updatedDates, "nightly", "2026-11-30")("/"), "2026-12-02")
     }
+
+    assert.deepEqual(
+        extractEarlyHintLinks(
+            `<!doctype html><html><head>
+                <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+                <link rel="preload" href="/art/hero-cube.webp" as="image" type="image/webp" fetchpriority="high">
+                <script type="module" src="/_astro/home.abc123.js"></script>
+                <link id="rest-css" rel="stylesheet" href="/_astro/rest.def456.css" media="print">
+                <noscript><link rel="stylesheet" href="/_astro/rest.def456.css"></noscript>
+            </head><body><script type="module" src="/_astro/body.xyz789.js"></script></body></html>`,
+        ),
+        [
+            "</fonts/bricolage.woff2>; rel=preload; as=font; type=font/woff2; crossorigin",
+            "</art/hero-cube.webp>; rel=preload; as=image",
+            "</_astro/home.abc123.js>; rel=preload; as=script; crossorigin",
+        ],
+    )
+    assert.deepEqual(
+        extractEarlyHintLinks(
+            `<!doctype html><html><head>
+                <link id="rest-css" rel="stylesheet" href="/_astro/rest.def456.css" media="all">
+                <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+                <script type="module" src="/_astro/home.abc123.js"></script>
+            </head></html>`,
+        ),
+        [
+            "</_astro/rest.def456.css>; rel=preload; as=style",
+            "</fonts/bricolage.woff2>; rel=preload; as=font; type=font/woff2; crossorigin",
+            "</_astro/home.abc123.js>; rel=preload; as=script; crossorigin",
+        ],
+    )
 
     const multiTargets = docsTargets([
         { folder: "nightly", channel: "nightly" },

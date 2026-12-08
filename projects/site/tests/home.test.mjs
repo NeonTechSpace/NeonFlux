@@ -78,9 +78,10 @@ test("Homepage renders h1 first, keeps it visible before WebGL, visibly links al
     assert.equal(firstHeading?.[1], "1", `Expected first heading to be h1, got h${firstHeading?.[1]}`)
     assert.match(page, /<p class="calm-h">/)
     assert.match(page, /<p class="calmna-h">/)
-    assert.match(cssAssets, /\.gl-ready \.h-word\{[^}]*color:transparent/)
-    assert.doesNotMatch(cssAssets, /@keyframes lt\{[^}]*opacity:0/)
-    assert.doesNotMatch(cssAssets, /@keyframes factIn\{[^}]*opacity:0/)
+    const allHomeCss = `${page}\n${cssAssets}`
+    assert.match(allHomeCss, /\.gl-ready \.h-word\{[^}]*color:transparent/)
+    assert.doesNotMatch(allHomeCss, /@keyframes lt\{[^}]*opacity:0/)
+    assert.doesNotMatch(allHomeCss, /@keyframes factIn\{[^}]*opacity:0/)
 
     const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(page)?.[0]
     assert.ok(footer, "Homepage footer is missing")

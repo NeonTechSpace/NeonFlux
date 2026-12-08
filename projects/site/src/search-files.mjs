@@ -16,6 +16,7 @@ const homeSourceFiles = [
     "projects/site/src/scripts/home.js",
     "projects/site/src/scripts/fluxerly-mascot.js",
     "projects/site/src/styles/home.css",
+    "projects/site/src/styles/home-critical.css",
 ]
 const featureSourceFiles = ["projects/site/src/pages/features/[feature].astro", "projects/site/src/features.js"]
 
@@ -209,6 +210,9 @@ const htmlAttrPatterns = {
     rel: /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
     href: /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
     as: /\bas\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+    media: /\bmedia\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+    src: /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+    type: /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
 }
 
 function readHtmlAttr(attrs, name) {
@@ -217,20 +221,28 @@ function readHtmlAttr(attrs, name) {
 }
 
 export function extractEarlyHintLinks(html) {
+    const headMatch = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(html)
+    const scope = (headMatch ? headMatch[1] : html).replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, "")
     const styles = []
     const fonts = []
+    const images = []
+    const scripts = []
     const seen = new Set()
     const add = (bucket, value) => {
         if (seen.has(value)) return
         seen.add(value)
         bucket.push(value)
     }
-    for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
+    for (const match of scope.matchAll(/<link\b([^>]*)>/gi)) {
         const attrs = match[1] ?? ""
         const rel = readHtmlAttr(attrs, "rel").toLowerCase()
         const href = readHtmlAttr(attrs, "href")
         if (!href) continue
-        if (rel === "stylesheet" && /^\/_astro\/[^/]+\.css$/.test(href)) {
+        if (
+            rel === "stylesheet" &&
+            readHtmlAttr(attrs, "media").toLowerCase() !== "print" &&
+            /^\/_astro\/[^/]+\.css$/.test(href)
+        ) {
             add(styles, `<${href}>; rel=preload; as=style`)
         } else if (
             rel === "preload" &&
@@ -238,9 +250,23 @@ export function extractEarlyHintLinks(html) {
             /^\/fonts\/[^/]+\.woff2$/.test(href)
         ) {
             add(fonts, `<${href}>; rel=preload; as=font; type=font/woff2; crossorigin`)
+        } else if (
+            rel === "preload" &&
+            readHtmlAttr(attrs, "as").toLowerCase() === "image" &&
+            /^\/art\/[\w./-]+\.(?:webp|png|avif|jpe?g)$/.test(href)
+        ) {
+            add(images, `<${href}>; rel=preload; as=image`)
         }
     }
-    return [...styles, ...fonts]
+    for (const match of scope.matchAll(/<script\b([^>]*)>/gi)) {
+        const attrs = match[1] ?? ""
+        const type = readHtmlAttr(attrs, "type").toLowerCase()
+        const src = readHtmlAttr(attrs, "src")
+        if (type === "module" && /^\/_astro\/[^/]+\.js$/.test(src)) {
+            add(scripts, `<${src}>; rel=preload; as=script; crossorigin`)
+        }
+    }
+    return [...styles, ...fonts, ...images, ...scripts]
 }
 
 export function appendEarlyHintHeaders(headersText, routeHints) {

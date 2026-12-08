@@ -14,7 +14,8 @@ import {
     homeHero,
 } from "../features.js"
 import { nonDefaultDocsPrefixes } from "../search-files.mjs"
-import "../styles/home.css"
+import criticalCss from "../styles/home-critical.css?inline"
+import restCssUrl from "../styles/home.css?url"
 
 const { title, description, graph, feature = false } = Astro.props
 
@@ -50,11 +51,17 @@ const liveStyle = (motion) => {
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
+        {!feature && <link rel="preload" href="/art/hero-cube.webp" as="image" type="image/webp" fetchpriority="high" />}
+        <script src="../scripts/home.js"></script>
+        <style is:inline set:html={criticalCss} />
+        <link id="rest-css" rel="stylesheet" href={restCssUrl} media={feature ? "all" : "print"} />
+        {!feature && <noscript><link rel="stylesheet" href={restCssUrl} /></noscript>}
         <script is:inline>
             // Read before the first paint, with the same remembered choice as docs and the 404 page
             ;(() => {
                 const root = document.documentElement
                 if (!window.__inline && self === top) root.classList.add("page")
+                if (location.hash === "#no-access") root.classList.add("na")
                 let stored = null
                 try {
                     stored = localStorage.getItem("nf.motion")
@@ -62,6 +69,14 @@ const liveStyle = (motion) => {
                 const still = stored ? stored !== "on" : matchMedia("(prefers-reduced-motion: reduce)").matches
                 root.toggleAttribute("data-still", still)
                 root.classList.toggle("still", still)
+                const rc = document.getElementById("rest-css")
+                if (rc && rc.media === "print") {
+                    const on = () => {
+                        rc.media = "all"
+                    }
+                    rc.addEventListener("load", on, { once: true })
+                    if (rc.sheet) on()
+                }
             })()
         </script>
         <Seo {title} {description} {graph} />
@@ -187,7 +202,17 @@ const liveStyle = (motion) => {
                     <div class="stick" id="stick">
                         <canvas id="gl" aria-hidden="true"></canvas>
                         <h1 class="h-word" id="hword">NeonFlux</h1>
-                        <div class="anchor" id="anchor"></div>
+                        <div class="anchor" id="anchor">
+                            <img
+                                class="hero-poster"
+                                src="/art/hero-cube.webp"
+                                width="784"
+                                height="750"
+                                alt=""
+                                fetchpriority="high"
+                                decoding="sync"
+                            />
+                        </div>
                         <div id="hits"></div>
                         <div class="h-say">
                             <p class="tag">Free, open Fluxer bot</p>
@@ -958,6 +983,5 @@ pnpm run start</code></pre>
             </div>
             </main>
         </div>
-        <script src="../scripts/home.js"></script>
     </body>
 </html>

@@ -18,6 +18,7 @@ const homeAndFeatureFiles = new Set([
     "projects/site/src/layouts/Home.astro",
     "projects/site/src/scripts/home.js",
     "projects/site/src/styles/home.css",
+    "projects/site/src/styles/home-critical.css",
 ])
 const homeOnlyFiles = new Set(["projects/site/src/pages/index.astro", "projects/site/src/scripts/fluxerly-mascot.js"])
 const docsSharedFiles = new Set([
