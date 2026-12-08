@@ -1345,22 +1345,6 @@ html[data-still] .spk.done b {
 .fmp a[aria-current="page"] b {
     color: var(--link);
 }
-.fms {
-    position: fixed;
-    inset: 0;
-    z-index: 19;
-    background: #02030e99;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s ease;
-}
-.fms.on {
-    opacity: 1;
-    pointer-events: auto;
-}
-.still .fms {
-    transition: none;
-}
 @container nf (max-width:700px) {
     .fmp {
         top: 100%;

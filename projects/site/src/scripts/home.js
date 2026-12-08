@@ -55,7 +55,7 @@ import {
     let isDesktop = desktopMql.matches
     const onDesktopChange = (e) => {
         isDesktop = e.matches
-        if (isDesktop && B && !heroCovers()) {
+        if (isDesktop && B) {
             bgDirty = true
             startFrame()
         }
@@ -172,9 +172,10 @@ import {
     })()
 
     /* ---------- shared GLSL: multi-planar semi-liquid flux energy field ---------- */
-    const NOISE = `float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+    const FLUX_BASE = `float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
 float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
-float fluxBase(vec2 p,float t){vec2 q=p*1.45;q+=.48*vec2(sin(q.y*1.25+t*.18),cos(q.x*1.15-t*.15));q+=.26*vec2(sin(q.y*2.35-t*.14+q.x*.65),cos(q.x*2.15+t*.16-q.y*.55));vec2 w=q+.34*vec2(cos(q.y*1.9+t*.11),sin(q.x*1.8-t*.12));return sin(w.x*1.35+w.y*.65+t*.07)+.72*cos(w.y*1.55-w.x*.55-t*.06)+.38*sin(w.x*2.4+w.y*2.1);}
+float fluxBase(vec2 p,float t){vec2 q=p*1.45;q+=.48*vec2(sin(q.y*1.25+t*.18),cos(q.x*1.15-t*.15));q+=.26*vec2(sin(q.y*2.35-t*.14+q.x*.65),cos(q.x*2.15+t*.16-q.y*.55));vec2 w=q+.34*vec2(cos(q.y*1.9+t*.11),sin(q.x*1.8-t*.12));return sin(w.x*1.35+w.y*.65+t*.07)+.72*cos(w.y*1.55-w.x*.55-t*.06)+.38*sin(w.x*2.4+w.y*2.1);}`
+    const SKY_FN = `${FLUX_BASE}
 float fluxH(vec2 p,float t,vec2 m,vec3 rp){vec2 q=p*1.45;q+=.48*vec2(sin(q.y*1.25+t*.18),cos(q.x*1.15-t*.15));q+=.26*vec2(sin(q.y*2.35-t*.14+q.x*.65),cos(q.x*2.15+t*.16-q.y*.55));vec2 d=p-m;q+=d*1.35*exp(-dot(d,d)*5.5);vec2 e=p-rp.xy;float r=length(e);q+=e/max(r,.001)*sin(r*24.-rp.z*13.)*exp(-rp.z*2.1)*exp(-r*1.9)*.22;vec2 w=q+.34*vec2(cos(q.y*1.9+t*.11),sin(q.x*1.8-t*.12));return sin(w.x*1.35+w.y*.65+t*.07)+.72*cos(w.y*1.55-w.x*.55-t*.06)+.38*sin(w.x*2.4+w.y*2.1);}
 vec3 sky(vec2 p,float t,vec2 m,vec3 rp,vec2 fc,float base,float glow){float vig=1.-smoothstep(.18,1.65,length(p*vec2(.78,1.02)));vec3 c=mix(vec3(.018,.020,.048),vec3(.036,.040,.088),vig);vec2 pDeep=p*.56+vec2(1.9,0.);float hDeep=fluxBase(pDeep,t*.45);float deepMass=smoothstep(-.35,.95,.5+.5*sin(hDeep*1.45));c+=mix(vec3(.028,.042,.12),vec3(.085,.036,.165),.5+.5*sin(pDeep.x*1.2-pDeep.y*1.4))*deepMass*.48*vig;vec2 pn=p;float eps=.042;float h0=fluxH(pn,t,m,rp),hx=fluxH(pn+vec2(eps,0.),t,m,rp),hy=fluxH(pn+vec2(0.,eps),t,m,rp);vec3 N=normalize(vec3((h0-hx)*3.8,(h0-hy)*3.8,1.));vec3 L1=normalize(vec3(-.48,.68,.55)),L2=normalize(vec3(.62,-.32,.71));float ndl1=max(dot(N,L1),0.),ndl2=max(dot(N,L2),0.);float spec=pow(max(dot(reflect(vec3(0,0,-1),N),L1),0.),20.),spec2=pow(max(dot(reflect(vec3(0,0,-1),N),L2),0.),14.);float crest=smoothstep(.18,.96,.5+.5*sin(h0*2.35)),valley=smoothstep(.0,.55,.5+.5*sin(h0*2.35)),filament=pow(clamp(1.-abs(sin(h0*1.95)),0.,1.),5.2);c*=mix(.72,1.06,valley);vec2 d=p-m;float pg=exp(-dot(d,d)*4.5);float flowMix=.5+.5*sin(pn.x*1.4-pn.y*1.1+h0*.8+t*.09);vec3 liquidBody=mix(vec3(.07,.11,.29),vec3(.17,.08,.32),flowMix);vec3 energyCol=mix(vec3(.36,.62,1.),vec3(.76,.44,1.),flowMix);vec3 roseTint=vec3(1.,.44,.78);float vis=clamp(base*6.2,.20,1.0);c+=liquidBody*(crest*.40+ndl1*.18)*vis;c+=energyCol*(filament*.30+ndl2*.09)*vis;c+=mix(energyCol,roseTint,.42)*(spec*.36+spec2*.14)*(vis+.35*pg);c+=mix(energyCol,roseTint,.35)*glow*pg*(.42+filament*.75+spec*.9);vec2 a1=p-vec2(.22,.38),a2=p-vec2(.72,.04);float lo=smoothstep(-.52,-.04,p.y);c+=L*lo*(vec3(.28,.40,1.)*.24*exp(-dot(a1,a1)*4.8)+vec3(.62,.26,1.)*.14*exp(-dot(a2,a2)*7.5));
 #ifdef FAR
@@ -184,21 +185,21 @@ return c+(hash(vec3(fc,1.))-.5)/170.;}`
     const VS = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
     const HERO = `#version 300 es
-precision highp float;uniform vec2 RS,M;uniform vec3 V,BC,LC,RP;uniform float T,WT,seal,scan,PA,bgT,smoke,chk,L,FL,OP,BS;uniform mat3 Q,QL;uniform float SHD;uniform vec4 TX,WB,WR;uniform vec4 P[12];uniform float PI[12];uniform sampler2D W,A,E,C;out vec4 o;const float D=5.,B=2.4;
-${NOISE}
+precision highp float;uniform vec2 RS;uniform vec3 V,BC,LC;uniform float T,WT,seal,scan,PA,smoke,chk,FL,OP,BS,SHD;uniform mat3 Q,QL;uniform vec4 WB,WR;uniform vec4 P[12];uniform float PI[12];uniform sampler2D W,A,E,C;out vec4 o;const float D=5.;
+${FLUX_BASE}
 bool box(vec3 ro,vec3 rd,mat3 q,vec3 c,vec3 h,out float a,out float b,out vec3 na,out vec3 nb){vec3 O=(ro-c)*q,d=rd*q;d+=vec3(equal(d,vec3(0)))*1e-5;vec3 m=1./d,n=m*O,k=abs(m)*h,t1=-n-k,t2=-n+k;a=max(max(t1.x,t1.y),t1.z);b=min(min(t2.x,t2.y),t2.z);if(a>b||b<0.)return false;na=q*(-sign(d)*step(t1.yzx,t1.xyz)*step(t1.zxy,t1.xyz));nb=q*(sign(d)*step(t2.xyz,t2.yzx)*step(t2.xyz,t2.zxy));return true;}
 float boxSil(vec3 ro,vec3 rd,float a,float b,vec3 na,vec3 nb){float u=max(dot(rd,nb),0.),v=max(-dot(rd,na),0.);float d=(b-a)*u*v/max(sqrt(u*u+v*v),1e-4);float pw=max(D-(ro.z+rd.z*a),.5)/(D*max(V.z,1.));return smoothstep(0.,pw*1.35,d);}
 float edge(vec3 p,vec3 c,mat3 q,vec3 h){vec3 d=h-abs((p-c)*q);float a=min(d.x,min(d.y,d.z)),b=max(d.x,max(d.y,d.z));return d.x+d.y+d.z-a-b;}
 vec3 env(vec3 d){return mix(vec3(.025,.032,.12),vec3(.18,.11,.38),.5+.5*d.y)+vec3(.24,.30,.64)*pow(max(d.y,0.),5.);}
 vec4 over(vec4 L0,vec4 s){return vec4(L0.rgb*(1.-s.a)+s.rgb,L0.a*(1.-s.a)+s.a);}
-vec3 compWord(vec3 bg,vec2 fcPos,float animT){vec2 bPad=vec2(max(96.,(WB.z-WB.x)*.28),44.);if(fcPos.x<WB.x-bPad.x||fcPos.x>WB.z+bPad.x||fcPos.y<WB.y-bPad.y||fcPos.y>WB.w+bPad.y)return bg;vec2 wrS=max(WR.zw,vec2(1.)),tuv=(fcPos-WR.xy)/wrS;bool inW=tuv.x>=0.&&tuv.x<=1.&&tuv.y>=0.&&tuv.y<=1.;vec4 wd=inW?textureLod(W,tuv,0.):vec4(0.);vec4 wBlur=inW?textureLod(W,tuv,3.5):vec4(0.);float aSh=inW?textureLod(W,tuv+vec2(-1.6,5.2)/wrS,0.).a:0.;vec2 wUV=clamp((fcPos-WB.xy)/max(WB.zw-WB.xy,vec2(1.)),0.,1.);bg*=1.-aSh*(1.-wd.a)*.56;float fluxBloom=clamp(wBlur.g-wBlur.r,0.,1.);vec3 auraCol=mix(vec3(.30,.58,1.),vec3(.88,.40,.98),.5+.5*sin(wUV.x*3.6-animT*.55));bg+=auraCol*fluxBloom*(1.-wd.a)*.44;vec2 wbMid=vec2((WB.x+WB.z)*.5,WB.y-4.),wbRad=max((WB.zw-WB.xy)*vec2(.58,.22),vec2(24.,8.));vec2 dp=(fcPos-wbMid)/wbRad;float d2=dot(dp,dp);float pool=exp(-d2*1.7)*(1.-smoothstep(.55,1.35,d2));bg+=mix(vec3(.18,.30,.72),vec3(.56,.26,.82),smoothstep(.36,.82,wUV.x))*pool*(1.-wd.a)*.20;if(wd.a<=.002)return bg;float aUp=textureLod(W,tuv+vec2(0.,2.2)/wrS,0.).a;float aLt=textureLod(W,tuv-vec2(2.0,0.)/wrS,0.).a;float isFlux=clamp((wd.g-wd.r)/max(wd.a,1e-4),0.,1.);float topRim=clamp(1.-aUp,0.,1.),leftRim=clamp(1.-aLt,0.,1.);float yShade=smoothstep(0.,.86,wUV.y);vec3 neonCol=mix(vec3(.56,.62,.80),vec3(.98,.99,1.),yShade);neonCol+=vec3(.14,.20,.44)*(1.-smoothstep(0.,.45,wUV.y));float sweep=pow(clamp(1.-abs(sin(wUV.x*2.4-wUV.y*.85-animT*.42)),0.,1.),12.);neonCol+=vec3(.88,.94,1.)*sweep*.42;neonCol+=vec3(1.)*(topRim*.44+leftRim*.18);vec3 wordCol=neonCol;if(isFlux>.01){vec2 fp=vec2(wUV.x*3.2-animT*.16,wUV.y*1.55);float fh=fluxBase(fp,animT*1.1),fhx=fluxBase(fp+vec2(.065,0.),animT*1.1),fhy=fluxBase(fp+vec2(0.,.065),animT*1.1);vec3 fN=normalize(vec3((fh-fhx)*3.5,(fh-fhy)*3.5,1.));float fSpec=pow(max(dot(reflect(vec3(0,0,-1),fN),normalize(vec3(-.38,.72,.58))),0.),14.);float fFil=pow(clamp(1.-abs(sin(fh*2.15)),0.,1.),2.6);float cMix=clamp((wUV.x-.42)*1.85+.18*sin(fh*1.4+animT*.5),0.,1.);vec3 fBase=mix(vec3(.24,.54,1.),vec3(.68,.36,1.),smoothstep(0.,.65,cMix));fBase=mix(fBase,vec3(1.,.42,.78),smoothstep(.45,1.,cMix));vec3 fluxCol=fBase*mix(.76,1.10,yShade)+mix(vec3(.52,.82,1.),vec3(1.,.58,.88),cMix)*fFil*.56+vec3(.98,.96,1.)*fSpec*.72;fluxCol+=vec3(.90,.95,1.)*(topRim*.58+leftRim*.26);wordCol=mix(neonCol,fluxCol,isFlux);}return mix(bg,wordCol,wd.a);}
-void main(){vec2 fc=gl_FragCoord.xy,p0=(fc-.5*RS)/min(RS.x,RS.y),sp=(fc-V.xy)/V.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));vec2 sq=max(TX.xy-fc,fc-TX.zw);float tq=smoothstep(0.,.3*RS.y,length(max(sq,vec2(0.))));vec3 sk=sky(p0,bgT,M,RP,fc,.09*tq,.2*tq);vec3 wordBg=compWord(sk,fc,WT);vec3 col=wordBg;
+vec4 compWord(vec2 fcPos,float animT,float edgeFade){vec2 bPad=vec2(max(96.,(WB.z-WB.x)*.28),44.);if(fcPos.x<WB.x-bPad.x||fcPos.x>WB.z+bPad.x||fcPos.y<WB.y-bPad.y||fcPos.y>WB.w+bPad.y)return vec4(0.);vec2 wrS=max(WR.zw,vec2(1.)),tuv=(fcPos-WR.xy)/wrS;bool inW=tuv.x>=0.&&tuv.x<=1.&&tuv.y>=0.&&tuv.y<=1.;vec4 wd=inW?textureLod(W,tuv,0.):vec4(0.);vec4 wBlur=inW?textureLod(W,tuv,3.5):vec4(0.);float aSh=inW?textureLod(W,tuv+vec2(-1.6,5.2)/wrS,0.).a:0.;vec2 wUV=clamp((fcPos-WB.xy)/max(WB.zw-WB.xy,vec2(1.)),0.,1.);float shA=aSh*(1.-wd.a)*.56;float fluxBloom=clamp(wBlur.g-wBlur.r,0.,1.);vec3 auraCol=mix(vec3(.30,.58,1.),vec3(.88,.40,.98),.5+.5*sin(wUV.x*3.6-animT*.55));vec3 glow=auraCol*fluxBloom*(1.-wd.a)*.44;vec2 wbMid=vec2((WB.x+WB.z)*.5,WB.y-4.),wbRad=max((WB.zw-WB.xy)*vec2(.58,.22),vec2(24.,8.));vec2 dp=(fcPos-wbMid)/wbRad;float d2=dot(dp,dp);float pool=exp(-d2*1.7)*(1.-smoothstep(.55,1.35,d2))*edgeFade;glow+=mix(vec3(.18,.30,.72),vec3(.56,.26,.82),smoothstep(.36,.82,wUV.x))*pool*(1.-wd.a)*.20;vec4 outW=vec4(glow,shA);if(wd.a<=.002)return outW;float aUp=textureLod(W,tuv+vec2(0.,2.2)/wrS,0.).a;float aLt=textureLod(W,tuv-vec2(2.0,0.)/wrS,0.).a;float isFlux=clamp((wd.g-wd.r)/max(wd.a,1e-4),0.,1.);float topRim=clamp(1.-aUp,0.,1.),leftRim=clamp(1.-aLt,0.,1.);float yShade=smoothstep(0.,.86,wUV.y);vec3 neonCol=mix(vec3(.56,.62,.80),vec3(.98,.99,1.),yShade);neonCol+=vec3(.14,.20,.44)*(1.-smoothstep(0.,.45,wUV.y));float sweep=pow(clamp(1.-abs(sin(wUV.x*2.4-wUV.y*.85-animT*.42)),0.,1.),12.);neonCol+=vec3(.88,.94,1.)*sweep*.42;neonCol+=vec3(1.)*(topRim*.44+leftRim*.18);vec3 wordCol=neonCol;if(isFlux>.01){vec2 fp=vec2(wUV.x*3.2-animT*.16,wUV.y*1.55);float fh=fluxBase(fp,animT*1.1),fhx=fluxBase(fp+vec2(.065,0.),animT*1.1),fhy=fluxBase(fp+vec2(0.,.065),animT*1.1);vec3 fN=normalize(vec3((fh-fhx)*3.5,(fh-fhy)*3.5,1.));float fSpec=pow(max(dot(reflect(vec3(0,0,-1),fN),normalize(vec3(-.38,.72,.58))),0.),14.);float fFil=pow(clamp(1.-abs(sin(fh*2.15)),0.,1.),2.6);float cMix=clamp((wUV.x-.42)*1.85+.18*sin(fh*1.4+animT*.5),0.,1.);vec3 fBase=mix(vec3(.24,.54,1.),vec3(.68,.36,1.),smoothstep(0.,.65,cMix));fBase=mix(fBase,vec3(1.,.42,.78),smoothstep(.45,1.,cMix));vec3 fluxCol=fBase*mix(.76,1.10,yShade)+mix(vec3(.52,.82,1.),vec3(1.,.58,.88),cMix)*fFil*.56+vec3(.98,.96,1.)*fSpec*.72;fluxCol+=vec3(.90,.95,1.)*(topRim*.58+leftRim*.26);wordCol=mix(neonCol,fluxCol,isFlux);}return vec4(outW.rgb*(1.-wd.a)+wordCol*wd.a,outW.a*(1.-wd.a)+wd.a);}
+void main(){vec2 fc=gl_FragCoord.xy,sp=(fc-V.xy)/V.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));float edgeFade=smoothstep(0.,.06,fc.y/RS.y)*smoothstep(1.,.94,fc.y/RS.y);vec4 acc=compWord(fc,WT,edgeFade);
 vec3 UH=vec3(1.,1.,1.)*BS,BH=vec3(1.,.725,1.)*BS,LH=vec3(1.,.275,1.)*BS;
 bool closed=OP<.005;
 vec3 c=closed?vec3(0):BC,hs=closed?UH:BH;float cy=closed?0.:-.275*BS;
 float fadeBox=mix(1.,.58,smoothstep(.45,1.,OP));
 float fadeLid=1.-smoothstep(.62,.96,OP);
-{vec2 baseP=vec2(c.x,c.y-hs.y*1.22)*D/max(D-c.z,1.5);vec2 so=sp-baseP;float rad=so.x*so.x*(.85+OP*.62)+so.y*so.y*(11.5+OP*6.5);float coreShd=exp(-rad*2.2);col*=1.-(.74*SHD*exp(-rad)+.22*SHD*coreShd);float ripple=fluxBase(so*2.8,T*.9);float poolPresence=mix(.38,1.,OP)*SHD;float poolGlow=exp(-rad*1.55)*poolPresence*(.20+.11*sin(ripple*2.2));float meniscusRing=exp(-abs(sqrt(max(rad,1e-4))-.94-.03*sin(ripple*2.))*13.)*poolPresence*.30;vec3 poolTint=mix(vec3(.42,.66,1.),vec3(.88,.48,1.),.5+.5*sin(so.x*2.4+T*.5));col+=poolTint*(poolGlow+meniscusRing);col+=vec3(.24,.30,.82)*(.14*SHD+.55*FL)*exp(-dot(sp,sp)*.22);}
+{vec2 baseP=vec2(c.x,c.y-hs.y*1.22)*D/max(D-c.z,1.5);vec2 so=sp-baseP;float rad=so.x*so.x*(.85+OP*.62)+so.y*so.y*(11.5+OP*6.5);float coreShd=exp(-rad*2.2);float shDark=clamp(.74*SHD*exp(-rad)+.22*SHD*coreShd,0.,.92)*edgeFade;acc=over(acc,vec4(0.,0.,0.,shDark));float ripple=fluxBase(so*2.8,T*.9);float poolPresence=mix(.38,1.,OP)*SHD*edgeFade;float poolGlow=exp(-rad*1.55)*poolPresence*(.20+.11*sin(ripple*2.2));float meniscusRing=exp(-abs(sqrt(max(rad,1e-4))-.94-.03*sin(ripple*2.))*13.)*poolPresence*.30;vec3 poolTint=mix(vec3(.42,.66,1.),vec3(.88,.48,1.),.5+.5*sin(so.x*2.4+T*.5));acc.rgb+=poolTint*(poolGlow+meniscusRing);acc.rgb+=vec3(.24,.30,.82)*(.14*SHD+.55*FL)*exp(-dot(sp,sp)*.42)*edgeFade;}
 vec3 Lv=normalize(vec3(-.52,.82,.58));
 float a=0.,b=0.,a2=0.,b2=0.;vec3 na=vec3(0),nb=vec3(0),na2=vec3(0),nb2=vec3(0);
 bool h=box(ro,rd,Q,c,hs,a,b,na,nb);
@@ -266,17 +267,13 @@ if(lidPending){
   else if(lidInChamber)L1=over(L1,lidL);
   else L2=over(L2,lidL);
 }
-col=col*(1.-L0.a)+L0.rgb;
+acc=over(acc,L0);
 if(h){
-  vec3 c0=col,boxCol=c0;
+  vec3 boxRgb=vec3(0);float boxT=1.;
   if(opq<.999){
     vec3 X=ro+rd*b,lx=(X-c)*Q,cx=vec3(lx.x,lx.y+cy,lx.z)*invS,nbl=nb*Q;
-    vec3 rBg=openTop?rd:normalize(mix(rd,refract(rd,na,1./1.06),.45));
-    vec3 sh=X+rBg*((-B-X.z)/min(rBg.z,-.05));
-    vec2 px=V.xy+V.z*sh.xy*D/(D+B);
-    vec3 bgThru=openTop?wordBg:compWord(sk,px,WT);
     vec3 roomTint=mix(vec3(.022,.026,.078),vec3(.062,.054,.155),clamp(cx.y*.5+.5,0.,1.));
-    vec3 wallCol=mix(bgThru*.68,roomTint,.56);
+    vec3 wallRgb=roomTint*.56;float wallT=.68*(1.-.56);
     float e2=edge(X,c,Q,hs);
     if(nbl.y<-.5){
       vec2 fxz=lx.xz*invS;
@@ -292,21 +289,22 @@ if(h){
       vec3 floorCol=poolCol+fluxGlow*(.32*exp(-rad2*1.2)+.52*fFil)*fCalm+vec3(.94,.88,1.)*fSpec*.58*fCalm;
       float rimD=max(abs(fxz.x),abs(fxz.y));
       floorCol+=mix(vec3(.50,.78,1.),vec3(1.,.50,.82),fMix)*smoothstep(.72,1.,rimD)*.46*fCalm;
-      wallCol=mix(bgThru*.22,floorCol,.94);
+      wallRgb=floorCol*.94;wallT=.22*(1.-.94);
     } else {
       float coreWash=exp(-dot(cx.xy,cx.xy)*1.35);
-      wallCol+=mix(vec3(.16,.26,.72),vec3(.38,.18,.70),clamp(cx.y*.5+.5,0.,1.))*coreWash*.24;
-      wallCol*=mix(.56,1.,smoothstep(0.,.30,e2));
+      wallRgb+=mix(vec3(.16,.26,.72),vec3(.38,.18,.70),clamp(cx.y*.5+.5,0.,1.))*coreWash*.24;
+      float wallAo=mix(.56,1.,smoothstep(0.,.30,e2));
+      wallRgb*=wallAo;wallT*=wallAo;
       vec3 camL=normalize((ro-c)*Q);
       bool mainBack=abs(camL.z)>=abs(camL.x)?(nbl.z*(-sign(camL.z))>.5):(nbl.x*(-sign(camL.x))>.5);
       float backGain=smoothstep(.02,.15,abs(abs(camL.z)-abs(camL.x)));
       float upBounce=exp(-(cx.y+1.)*2.2);
-      wallCol+=mix(vec3(.24,.46,.98),vec3(.68,.28,.90),.5+.5*sin(cx.x*2.2+T*.4))*upBounce*.26*(1.-.55*chk*float(mainBack));
+      wallRgb+=mix(vec3(.24,.46,.98),vec3(.68,.28,.90),.5+.5*sin(cx.x*2.2+T*.4))*upBounce*.26*(1.-.55*chk*float(mainBack));
       float waveY=-.74+.045*sin(cx.x*4.4+cx.z*4.4+T*1.35)+.02*cos(cx.x*8.-T*.9);
       float subLiquid=1.-smoothstep(waveY-.22,waveY+.12,cx.y);
       float meniscusLine=exp(-abs(cx.y-waveY)*24.);
       vec3 menCol=mix(vec3(.40,.70,1.),vec3(.88,.44,.96),.5+.5*sin(cx.x*2.6+T*.5));
-      wallCol+=menCol*(subLiquid*.24+meniscusLine*.46)*(1.-.6*chk*float(mainBack));
+      wallRgb+=menCol*(subLiquid*.24+meniscusLine*.46)*(1.-.6*chk*float(mainBack));
       if(chk>.001&&mainBack&&abs(nbl.y)<.5){
         vec3 ab=abs(nbl);
         vec2 fu=ab.z>.5?vec2(-cx.x*sign(nbl.z),cx.y):vec2(cx.z*sign(nbl.x),cx.y);
@@ -314,29 +312,30 @@ if(h){
         float padMask=smoothstep(.02,.055,min(min(cu.x,1.-cu.x),min(fu.y*.5+.5,.97-(fu.y*.5+.5))));
         float cd=textureLod(C,cu,max(0.,log2(1024./(2.*V.z))-.5)).a;
         float cg=chk*backGain;
-        wallCol=mix(wallCol,wallCol*.26,cg*.82);
-        wallCol+=vec3(.74,.92,1.)*cd*cg*padMask*.92;
+        float codeDim=1.-cg*.82*.74;
+        wallRgb*=codeDim;wallT*=codeDim;
+        wallRgb+=vec3(.74,.92,1.)*cd*cg*padMask*.92;
       }
     }
-    wallCol+=vec3(.38,.48,.88)*((1.-smoothstep(0.,lw*1.2,e2))*.22+.06*exp(-e2*18.))*(1.-.22*OP);
+    wallRgb+=vec3(.38,.48,.88)*((1.-smoothstep(0.,lw*1.2,e2))*.22+.06*exp(-e2*18.))*(1.-.22*OP);
     vec3 midP=(ro+rd*((a+b)*.5)-c)*invS;
-    wallCol+=mix(vec3(.22,.34,.92),vec3(.46,.24,.88),.45)*exp(-dot(midP,midP)*1.65)*(.16+.35*FL)*(1.-opq);
+    wallRgb+=mix(vec3(.22,.34,.92),vec3(.46,.24,.88),.45)*exp(-dot(midP,midP)*1.65)*(.16+.35*FL)*(1.-opq);
     if(smoke>.001){
       vec3 fr=mix(vec3(.05,.045,.18),vec3(.13,.10,.38),clamp(P0.y*.5+.5,0.,1.))+vec3(.07,.06,.22)*vn(cube*2.2+vec3(0,T*.12,0));
-      wallCol=mix(wallCol,fr,smoke*.88);
+      wallRgb=mix(wallRgb,fr,smoke*.88);wallT*=1.-smoke*.88;
     }
     vec3 O2=(ro-c)*Q,d2=rd*Q;
     float ts=(scan*BS-cy-O2.y)/d2.y;
     if(abs(scan)<1.5&&ts>a&&ts<b){
       vec3 sp3=(ro+rd*ts-c)*Q*invS;
       float sEdge=max(abs(sp3.x),abs(sp3.z));
-      wallCol+=vec3(.32,.56,1.)*(.12+.24*smoothstep(.65,1.,sEdge));
+      wallRgb+=vec3(.32,.56,1.)*(.12+.24*smoothstep(.65,1.,sEdge));
     }
-    if(abs(scan)<1.5){wallCol+=vec3(.42,.66,1.)*exp(-abs(cx.y-scan)*48.)*.38;}
-    boxCol=mix(c0,wallCol,fadeBox);
+    if(abs(scan)<1.5){wallRgb+=vec3(.42,.66,1.)*exp(-abs(cx.y-scan)*48.)*.38;}
+    boxRgb=wallRgb*fadeBox;boxT=mix(1.,wallT,fadeBox);
   }
-  boxCol=boxCol*(1.-L1.a)+L1.rgb;
-  vec3 frontCol=boxCol;
+  boxRgb=boxRgb*(1.-L1.a)+L1.rgb;boxT*=1.-L1.a;
+  vec3 frontRgb=boxRgb;float frontT=boxT;
   float e1=edge(P0,c,Q,hs);
   vec3 ec=mix(vec3(.52,.72,1.),vec3(.78,.56,1.),clamp(P0.y*.5+.5,0.,1.))*(1.-.22*OP);
   if(!openTop){
@@ -344,13 +343,13 @@ if(h){
     vec3 rf=reflect(rd,na);
     if(opq<.999){
       float F=.04+.78*pow(1.-ndv,4.2);
-      frontCol=mix(frontCol,env(rf),F*.68);
+      frontRgb=mix(frontRgb,env(rf),F*.68);frontT*=1.-F*.68;
       float rim=pow(1.-ndv,2.8);
-      frontCol+=rim*mix(vec3(.58,.40,1.),vec3(.52,.68,1.),smoothstep(-.4,.6,na.y))*.34*(1.-opq);
-      frontCol+=vec3(.82,.88,1.)*pow(max(dot(rf,Lv),0.),78.)*1.05;
-      frontCol+=ec*((1.-smoothstep(0.,lw,e1))*1.2+.24*exp(-e1*26.));
-      if(closed&&abs(nfl.y)<.5){frontCol+=ec*exp(-abs(cube.y-.45)*95.)*.34*(1.-opq)*(1.-chk);}
-      if(abs(scan)<2.){frontCol+=vec3(.55,.76,1.)*exp(-abs(cube.y-scan)*44.)*.62;}
+      frontRgb+=rim*mix(vec3(.58,.40,1.),vec3(.52,.68,1.),smoothstep(-.4,.6,na.y))*.34*(1.-opq);
+      frontRgb+=vec3(.82,.88,1.)*pow(max(dot(rf,Lv),0.),78.)*1.05;
+      frontRgb+=ec*((1.-smoothstep(0.,lw,e1))*1.2+.24*exp(-e1*26.));
+      if(closed&&abs(nfl.y)<.5){frontRgb+=ec*exp(-abs(cube.y-.45)*95.)*.34*(1.-opq)*(1.-chk);}
+      if(abs(scan)<2.){frontRgb+=vec3(.55,.76,1.)*exp(-abs(cube.y-scan)*44.)*.62;}
     }
     if(opq>.001){
       vec3 m=vec3(.022,.025,.084)+.006*vn(l0*vec3(1.4,80.,1.4)+nfl*3.);
@@ -360,21 +359,24 @@ if(h){
       {vec3 ab=abs(nfl);vec2 fu=ab.z>.5?vec2(cube.x*sign(nfl.z),cube.y):ab.x>.5?vec2(-cube.z*sign(nfl.x),cube.y):vec2(cube.x,-cube.z*sign(nfl.y));vec2 uv=fu*.5+.5;float lod=max(0.,log2(512./max(1.,2.*V.z*max(ndv,.25)))-.4);float e=smoothstep(.3,.7,textureLod(E,uv,lod).a),e3=textureLod(E,uv+vec2(.006,-.007),lod).a;m*=1.-.7*e3*(1.-e);m=mix(m,vec3(.84,.90,1.),e);}
       m+=ec*((1.-smoothstep(0.,lw,e1))*.85+.14*exp(-e1*28.));
       if(closed&&abs(nfl.y)<.5){float seamPulse=.55+.45*sin(cube.x*2.4+cube.z*2.4-T*1.6);m+=mix(vec3(.46,.72,1.),vec3(1.,.48,.82),seamPulse)*exp(-abs(cube.y-.45)*82.)*.48;}
-      frontCol=opq>=.999?m:mix(frontCol,m,opq);
+      frontRgb=opq>=.999?m:mix(frontRgb,m,opq);
+      frontT=opq>=.999?0.:frontT*(1.-opq);
     }
-    if(burn>0.)frontCol+=mix(vec3(.45,.66,1.),vec3(1.,.48,.75),clamp(cube.y*.5+.5,0.,1.))*burn*1.2;
+    if(burn>0.)frontRgb+=mix(vec3(.45,.66,1.),vec3(1.,.48,.75),clamp(cube.y*.5+.5,0.,1.))*burn*1.2;
   } else {
-    frontCol+=ec*((1.-smoothstep(0.,lw*1.2,e1))*1.1+.18*exp(-e1*24.));
+    frontRgb+=ec*((1.-smoothstep(0.,lw*1.2,e1))*1.1+.18*exp(-e1*24.));
   }
-  boxCol=mix(boxCol,frontCol,fadeBox);
-  col=mix(c0*(1.-L1.a)+L1.rgb,boxCol,ch1);
+  boxRgb=mix(boxRgb,frontRgb,fadeBox);
+  boxT=mix(boxT,frontT,fadeBox);
+  vec4 cubeL=vec4(acc.rgb*boxT+boxRgb,1.-(1.-acc.a)*boxT);
+  acc=mix(over(acc,L1),cubeL,ch1);
 }
-col=col*(1.-L2.a)+L2.rgb;
-o=vec4(col,1);}`
+acc=over(acc,L2);
+o=vec4(clamp(acc.rgb,0.,1.),clamp(acc.a,0.,1.));}`
     const BGF = `#version 300 es
 precision highp float;uniform vec2 RS,M;uniform vec3 RP;uniform float T,L;out vec4 o;
 #define FAR
-${NOISE}
+${SKY_FN}
 void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M,RP,fc,.038,.18),1);}`
     function startProg(gl, fs) {
         const mk = (t, s) => {
@@ -441,12 +443,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
             requestAnimationFrame(poll)
         })
-    }
-    function progAsync(gl, fs, isCancelled) {
-        const ext = gl.getExtension("KHR_parallel_shader_compile")
-        const job = startProg(gl, fs)
-        if (!ext) return Promise.resolve(finishProg(gl, job))
-        return pollProg(gl, job, ext, isCancelled)
     }
     const EMPTY_PX = new Uint8Array(4)
     function texPlaceholder(gl, unit) {
@@ -598,7 +594,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 sayCheckRaf = 0
                 if (!G || !G.r || G.r.width >= 1024) return
                 const sb = sayEl?.getBoundingClientRect().bottom
-                if (sb != null && Math.abs(sb - (G.sayB ?? sb)) > 2) size()
+                if (sb != null && Math.abs(sb - (G.sayB ?? sb)) > 2 && size() && motion && visible && homeOn())
+                    drawHero()
             })
         }
     }
@@ -617,6 +614,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     let hitArtRequested = false,
         hitsUnboxing = false,
         glReady = false,
+        glOpen = false,
         glReadyRaf = 0,
         glInitializing = false,
         glGen = 0
@@ -830,12 +828,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!canvas || G || glInitializing) return
         const gl = canvas.getContext("webgl2", {
             antialias: false,
-            alpha: false,
+            alpha: true,
+            premultipliedAlpha: true,
         })
         if (!gl) {
             noGL()
             return
         }
+        gl.clearColor(0, 0, 0, 0)
         glInitializing = true
         const gen = ++glGen
         const isCancelled = () => gen !== glGen || !motion || !homeOn()
@@ -878,7 +878,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     layoutKey: "",
                     wbCss: null,
                     wrCss: null,
-                    txCss: null,
                     hitBase: new Float32Array(BOX.length),
                     wc: document.createElement("canvas"),
                     ec: document.createElement("canvas"),
@@ -920,12 +919,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             })
     }
     function rescaleGL() {
-        if (!G || !G.cssW || !G.wbCss || !G.wrCss || !G.txCss) return
+        if (!G || !G.cssW || !G.wbCss || !G.wrCss) return false
         const { gl, u } = G
         const dpr = Math.min(devicePixelRatio || 1, 1.5) * G.scale,
             w = Math.round(G.cssW * dpr),
             h = Math.round(G.cssH * dpr)
-        if (w === G.w && h === G.h) return
+        if (w === G.w && h === G.h) return false
         G.dpr = dpr
         G.w = w
         G.h = h
@@ -936,12 +935,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         gl.uniform4f(u.WB, G.wbCss[0] * dpr, h - G.wbCss[1] * dpr, G.wbCss[2] * dpr, h - G.wbCss[3] * dpr)
         gl.uniform4f(u.WR, G.wrCss[0] * dpr, h - G.wrCss[1] * dpr, G.wrCss[2] * dpr, G.wrCss[3] * dpr)
         gl.uniform3f(u.V, G.cx * dpr, h - G.cy * dpr, G.s * dpr)
-        gl.uniform4f(u.TX, G.txCss[0] * dpr, h - G.txCss[1] * dpr, G.txCss[2] * dpr, h - G.txCss[3] * dpr)
+        return true
     }
     function size(force = false) {
-        if (!G) return
+        if (!G) return false
         const r = stick.getBoundingClientRect()
-        if (!r.width || !r.height) return
+        if (!r.width || !r.height) return false
         const wtDpr = Math.min(devicePixelRatio || 1, 1.5),
             dpr = wtDpr * G.scale,
             w = Math.round(r.width * dpr),
@@ -955,7 +954,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const wordKey = `${wtDpr.toFixed(4)}|${NA ? 1 : 0}|${cs.fontSize}|${cs.letterSpacing}|${cs.textAlign}|${Math.round(hr.left - r.left)}|${Math.round(hr.top - r.top)}|${Math.round(hr.width)}|${Math.round(hr.height)}`
         const layoutKey = `${Math.round(r.width)}|${Math.round(r.height)}|${Math.round(an.left - r.left)}|${Math.round(an.right - r.left)}|${Math.round(an.top - r.top)}|${Math.round(an.bottom - r.top)}|${Math.round(say.left - r.left)}|${Math.round(say.top - r.top)}|${Math.round(say.right - r.left)}|${Math.round(say.bottom - r.top)}|${Math.round(hr.top - r.top)}|${Math.round(hr.left - r.left)}|${Math.round(hr.right - r.left)}`
         const sizeChanged = w !== G.w || h !== G.h
-        if (!force && !sizeChanged && wordKey === G.wordKey && layoutKey === G.layoutKey) return
+        if (!force && !sizeChanged && wordKey === G.wordKey && layoutKey === G.layoutKey) return false
 
         if (sizeChanged) {
             G.w = w
@@ -1037,9 +1036,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             G.s = Math.min(RW / 2 / BOX_MX, RH / 2 / BOX_MY)
             G.cx = Lx - r.left + RW / 2
             G.cy = Ty - r.top + RH / 2
-            G.txCss = [say.left - r.left, say.bottom - r.top, say.right - r.left, say.top - r.top]
             gl.uniform3f(u.V, G.cx * dpr, h - G.cy * dpr, G.s * dpr)
-            gl.uniform4f(u.TX, G.txCss[0] * dpr, h - G.txCss[1] * dpr, G.txCss[2] * dpr, h - G.txCss[3] * dpr)
             const kb = $("knock").style,
                 ks = G.s * 1.5
             kb.left = G.cx - ks + "px"
@@ -1109,6 +1106,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 b._sc = null
             }
         }
+        return sizeChanged
     }
 
     const heroItems = BOX.map((_, i) => ({ x: 0, y: 0, z: 0, sc: 0, i, useDom: false }))
@@ -1219,7 +1217,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         gl.uniform3f(u.LC, vLc0[0], vLc0[1] + liftY, vLc0[2] + liftZ)
         gl.uniform1f(u.T, T)
         gl.uniform1f(u.WT, motion ? T : 7)
-        gl.uniform1f(u.bgT, isDesktop && motion ? T : 7)
         gl.uniform1f(u.seal, seal)
         gl.uniform1f(u.scan, scan)
         gl.uniform1f(u.OP, open)
@@ -1227,10 +1224,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         gl.uniform1f(u.chk, chk)
         gl.uniform1f(u.PA, PA * (1 - chk * 0.9))
         gl.uniform1f(u.SHD, NA ? 0.6 : (1 - open * 0.22) * shdScale)
-        gl.uniform1f(u.L, 1)
         gl.uniform1f(u.FL, NA ? 0 : ss(0.68, 0.84, p) * (1 - ss(0.84, 0.98, p)))
-        gl.uniform2f(u.M, G.mx ?? 9, G.my ?? 9)
-        gl.uniform3f(u.RP, rp[0], rp[1], rp[2])
+        const isOpened = NA || p > 0.08
+        if (isOpened !== glOpen) {
+            glOpen = isOpened
+            stick?.classList.toggle("gl-open", isOpened)
+        }
         const count = heroItems.length
         for (let i = 0; i < count; i++) {
             const fl = motion ? Math.sin(T * 0.9 + i * 1.3) * 0.022 : 0,
@@ -1320,21 +1319,28 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!glReady && !glReadyRaf) {
             const targetG = G
             glReadyRaf = requestAnimationFrame(() => {
-                glReadyRaf = 0
-                if (!G || G !== targetG || !motion || !homeOn()) return
-                glReady = true
-                stick?.classList.add("gl-ready")
-                startFrame()
+                if (!G || G !== targetG || !motion || !homeOn()) {
+                    glReadyRaf = 0
+                    return
+                }
+                drawHero()
+                glReadyRaf = requestAnimationFrame(() => {
+                    glReadyRaf = 0
+                    if (!G || G !== targetG || !motion || !homeOn()) return
+                    glReady = true
+                    drawHero()
+                    stick?.classList.add("gl-ready")
+                    startFrame()
+                })
             })
         }
     }
 
-    /* ---------- page background, initialized lazily when needed ---------- */
+    /* ---------- unified page background (shared by hero and rest of page) ---------- */
     let B = null,
         bgInitializing = false,
         bgGen = 0,
-        bgScheduled = false,
-        restObserver = null
+        bgScheduled = false
     const bgCanvas = $("bg")
     if (canvas) {
         canvas.addEventListener("webglcontextlost", (e) => {
@@ -1348,7 +1354,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             G?.atlasPendingSrc?.close?.()
             G = null
             glReady = false
-            stick?.classList.remove("gl-ready")
+            glOpen = false
+            stick?.classList.remove("gl-ready", "gl-open")
             syncHitsUnboxing(false)
         })
         canvas.addEventListener("webglcontextrestored", () => {
@@ -1368,29 +1375,48 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             ensureBG()
         })
     }
-    function ensureBG() {
+    function ensureBG(deferSync = false) {
         if (B || bgInitializing || !window.WebGL2RenderingContext) return
         const c = bgCanvas,
-            gl = c?.getContext("webgl2", { antialias: false, alpha: false })
+            gl = c?.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true })
         if (!gl) return
         bgInitializing = true
         const gen = ++bgGen
-        if (restObserver) {
-            restObserver.disconnect()
-            restObserver = null
+        const isCancelled = () => gen !== bgGen || gl.isContextLost()
+        const ext = gl.getExtension("KHR_parallel_shader_compile")
+        let shaderPromise
+        if (ext) {
+            try {
+                shaderPromise = pollProg(gl, startProg(gl, BGF), ext, isCancelled)
+            } catch (err) {
+                shaderPromise = Promise.reject(err)
+            }
+        } else {
+            const waitSync = deferSync ? Promise.all([afterTwoRafs(), pageLoaded]) : Promise.resolve()
+            shaderPromise = waitSync.then(() => {
+                if (isCancelled()) return null
+                return finishProg(gl, startProg(gl, BGF))
+            })
         }
-        void progAsync(gl, BGF, () => gen !== bgGen)
+        void shaderPromise
             .then((u) => {
                 if (gen !== bgGen) return
                 bgInitializing = false
-                if (!u) return
+                if (!u || gl.isContextLost()) return
                 B = { gl, c, u, cw: 0, ch: 0 }
-                nf.classList.add("bgon")
                 sizeBG()
-                if (bgDirty) {
+                requestAnimationFrame(() => {
+                    if (gen !== bgGen || !B) return
                     drawBG()
-                    bgDirty = false
-                }
+                    requestAnimationFrame(() => {
+                        if (gen !== bgGen || !B) return
+                        drawBG()
+                        bgDirty = false
+                        lastBgDraw = performance.now()
+                        nf.classList.add("bgon")
+                        startFrame()
+                    })
+                })
             })
             .catch(() => {
                 if (gen !== bgGen) return
@@ -1404,21 +1430,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             bgScheduled = false
             ensureBG()
         })
-    }
-    function watchBG() {
-        if (B || restObserver || !window.WebGL2RenderingContext) return
-        const restEl = $("rest")
-        if (!restEl) {
-            ensureBG()
-            return
-        }
-        restObserver = new IntersectionObserver(
-            (entries) => {
-                if (entries.some((entry) => entry.isIntersecting)) ensureBG()
-            },
-            { rootMargin: "1200px 0px" },
-        )
-        restObserver.observe(restEl)
     }
     function sizeBG() {
         if (!B) return
@@ -1435,7 +1446,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             bgMetrics.height = h
         }
         if (B.cw === cw && B.ch === ch) return
-        bgDirty = true
         B.cw = cw
         B.ch = ch
         B.c.width = cw
@@ -1444,15 +1454,13 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         B.h = h
         B.gl.viewport(0, 0, cw, ch)
         B.gl.uniform2f(B.u.RS, cw, ch)
-        if (!motion) {
-            drawBG()
-            bgDirty = false
-        } else {
-            startFrame()
-        }
+        drawBG()
+        bgDirty = false
+        lastBgDraw = performance.now()
+        if (motion) startFrame()
     }
     function drawBG() {
-        if (!B || !nf.classList.contains("bgon")) return
+        if (!B || !B.cw || !B.ch) return
         const { gl, u } = B
         gl.uniform1f(u.T, motion && isDesktop ? T : 7)
         gl.uniform1f(u.L, 0)
@@ -1461,21 +1469,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
     function ripple(cx, cy) {
-        if (!B && !G) return
-        let left, top, width, height
-        if (G && visible && homeOn() && stickMetrics.width && stickMetrics.height) {
-            left = stickMetrics.left
-            top = stickViewTop()
-            width = stickMetrics.width
-            height = stickMetrics.height
-        } else if (bgMetrics.width && bgMetrics.height) {
-            left = bgMetrics.left
-            top = root.classList.contains("page") ? 0 : bgMetrics.topDoc - lastScrollY
-            width = bgMetrics.width
-            height = bgMetrics.height
-        } else return
-        const m = Math.min(width, height)
+        if (!B || !bgMetrics.width || !bgMetrics.height) return
+        const left = bgMetrics.left,
+            top = root.classList.contains("page") ? 0 : bgMetrics.topDoc - lastScrollY,
+            width = bgMetrics.width,
+            height = bgMetrics.height,
+            m = Math.min(width, height)
         rp = [(cx - left - width / 2) / m, -(cy - top - height / 2) / m, 0]
+        bgDirty = true
         startFrame()
     }
     let ptrRaf = 0,
@@ -1491,10 +1492,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             ptrRaf = requestAnimationFrame(() => {
                 ptrRaf = 0
                 if (G && G.r && stickMetrics.width && stickMetrics.height) {
-                    const top = stickViewTop(),
-                        m = Math.min(stickMetrics.width, stickMetrics.height)
-                    G.mx = (ptrX - stickMetrics.left - stickMetrics.width / 2) / m
-                    G.my = -(ptrY - top - stickMetrics.height / 2) / m
+                    const top = stickViewTop()
                     pmT = [
                         (ptrX - stickMetrics.left) / stickMetrics.width - 0.5,
                         (ptrY - top) / stickMetrics.height - 0.5,
@@ -2081,17 +2079,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 if (!instant && (away || na)) $("main")?.focus({ preventScroll: true })
                 if (motion && ready && !G && !glInitializing && window.WebGL2RenderingContext) {
                     initGL()
-                } else if (G) {
-                    size()
+                } else if (G && size() && motion && visible && homeOn()) {
+                    drawHero()
                 }
                 const finishHome = () => {
                     measureLayout()
                     if (homeOn()) scrollP()
                     if (B) sizeBG()
-                    else if (!homeOn() || !motion || !heroCovers()) {
-                        if (ready) ensureBG()
-                        else scheduleBG()
-                    } else watchBG()
+                    else if (ready) ensureBG()
+                    else scheduleBG()
                     syncTop()
                     snapSync()
                     syncHeroWheel()
@@ -2356,7 +2352,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
             autoT = null
             p = tp
-            if (G) G.mx = G.my = null
             if (B) B.mx = B.my = null
             rp = [0, 0, 9]
             syncHitsUnboxing(false)
@@ -2366,7 +2361,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         syncHeroWheel()
         if (motion && ready && home) {
             if (!G && !glInitializing && document.fonts) initGL()
-            else if (G) size()
+            else if (G && size() && visible) drawHero()
         }
         startFrame()
         if (home && ready) {
@@ -2384,10 +2379,11 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             syncHeroWheel()
         }
         if (!initial && !B) {
-            if (!motion || !heroCovers()) {
-                if (ready) ensureBG()
-                else scheduleBG()
-            } else watchBG()
+            if (ready) ensureBG()
+            else scheduleBG()
+        } else if (!initial && B && !motion) {
+            drawBG()
+            bgDirty = false
         }
     }
     let ready = false
@@ -2409,7 +2405,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         G?.atlasPendingSrc?.close?.()
         motion = false
         glReady = false
-        stick?.classList.remove("gl-ready")
+        glOpen = false
+        stick?.classList.remove("gl-ready", "gl-open")
         syncHitsUnboxing(false)
         $("tog").style.display = "none"
         applyMotion()
@@ -2490,7 +2487,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     topBar.classList.toggle("hide", y > lastY && y > hideFrom() && !fmOpen())
                     lastY = y
                 }
-                if (!B && !heroCovers(y)) ensureBG()
+                if (!B) ensureBG()
                 startFrame()
             })
         },
@@ -2717,9 +2714,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             }
             const heroDrawing = motion && visible && homeOn() && !!G
             if (heroDrawing) drawHero()
-            if (motion && isDesktop && B && !heroCovers(lastScrollY) && ((!heroDrawing && !scrolling) || bgDirty)) {
+            if (B) {
                 drawBG()
                 bgDirty = false
+                lastBgDraw = performance.now()
             }
         })
     }
@@ -2754,9 +2752,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function needsFrame() {
         if (!motion || document.hidden) return false
         if (visible && homeOn() && G) return true
-        if (!scrolling && isDesktop && !heroCovers()) return true
+        if (isDesktop && (B || bgInitializing)) return true
         if (!scrolling && belowCtrl?.isActive()) return true
-        if (!scrolling && B && bgDirty) return true
+        if (B && bgDirty) return true
         if (knock > 0 || autoT !== null) return true
         return false
     }
@@ -2788,7 +2786,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (rp[2] < 8) rp[2] += dt
         const heroDrawing = visible && homeOn() && !!G
         if (heroDrawing) {
-            drawHero()
             if (G.warmup > 0) {
                 G.warmup--
             } else {
@@ -2817,21 +2814,22 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     okf = 0
                 }
             }
+            drawHero()
         }
-        if (isDesktop && !heroCovers()) {
-            if (!B) ensureBG()
-            else if (!heroDrawing && !scrolling && (bgDirty || now - lastBgDraw >= BG_FRAME_MS)) {
+        if (B) {
+            if (isDesktop) {
+                if (bgDirty || now - lastBgDraw >= BG_FRAME_MS) {
+                    drawBG()
+                    bgDirty = false
+                    lastBgDraw = now
+                }
+            } else if (bgDirty) {
                 drawBG()
                 bgDirty = false
-                lastBgDraw = now
             }
         }
         if (belowCtrl && !scrolling) belowCtrl.step(dt)
         if (homeOn()) setAct(NA ? 4 : idx)
-        if (B && bgDirty && !(motion && isDesktop) && !scrolling) {
-            drawBG()
-            bgDirty = false
-        }
         if (needsFrame()) requestAnimationFrame(frame)
         else running = false
     }
@@ -2863,6 +2861,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         applyMotion(true)
         const kickoffGL = () => {
             ready = true
+            ensureBG(true)
             if (!motion || G || glInitializing || !homeOn()) return
             initGL(true)
         }
@@ -2874,7 +2873,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 () => {
                     if (homeOn()) {
                         measureLayout()
-                        if (motion && G) size()
+                        if (motion && G && size() && visible) drawHero()
                     }
                 },
                 { once: true },

@@ -75,7 +75,14 @@ body {
     container: nf/inline-size;
     position: relative;
     overflow: clip;
-    background: var(--ground);
+    background-color: var(--ground);
+    background-image:
+        radial-gradient(56% 42% at 50% 16%, rgb(46 42 108 / 0.32), transparent 72%),
+        radial-gradient(52% 46% at 84% 48%, rgb(42 30 96 / 0.22), transparent 74%),
+        radial-gradient(48% 42% at 16% 84%, rgb(38 36 98 / 0.22), transparent 74%),
+        radial-gradient(96% 86% at 50% 48%, #101024 0%, #0b0c19 60%, #080914 100%);
+    background-size: 100% 100svh;
+    background-repeat: no-repeat;
     color: var(--ink);
     font: 400 calc(18px * var(--fs))/1.5 var(--body);
     border-radius: var(--radius, 14px);
@@ -170,13 +177,14 @@ html.page.snap {
     height: 100%;
     z-index: -1;
     pointer-events: none;
-    display: none;
+    opacity: 0;
+    transition: opacity 280ms ease-out;
 }
 .page #bg {
     position: fixed;
 }
 .bgon #bg {
-    display: block;
+    opacity: 1;
 }
 .skip-link {
     position: fixed;
@@ -445,6 +453,21 @@ html.page.snap {
 }
 .fmp[hidden] {
     display: none;
+    opacity: 0;
+    pointer-events: none;
+}
+.fms {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    background: #02030e99;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+}
+.fms.on {
+    opacity: 1;
+    pointer-events: auto;
 }
 .top .fmb {
     position: relative;
@@ -687,12 +710,7 @@ html[data-still] .top .tog i::after {
     overflow: clip;
     container: s/size;
     height: clamp(740px, 62cqw, 800px);
-    background-color: var(--ground);
-    background-image:
-        radial-gradient(52% 46% at 64% 26%, rgb(72 104 255 / 0.22), rgb(48 64 186 / 0.08) 50%, transparent 74%),
-        radial-gradient(46% 42% at 82% 48%, rgb(158 68 255 / 0.16), rgb(112 52 214 / 0.06) 52%, transparent 74%),
-        radial-gradient(44% 38% at 22% 84%, rgb(46 62 168 / 0.15), transparent 72%),
-        radial-gradient(96% 86% at 50% 48%, #0c0e22 0%, #0a0b16 56%, #060711 100%);
+    background: transparent;
 }
 .page .stick {
     position: sticky;
@@ -723,14 +741,23 @@ html[data-still] .top .tog i::after {
     padding-top: 62px;
     box-sizing: border-box;
     pointer-events: none;
+}
+.anchor::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
     background: radial-gradient(
         closest-side at 50% calc(50% + 31px),
-        rgb(64 84 224 / 0.18),
-        rgb(40 52 158 / 0.06) 58%,
+        rgb(64 84 224 / 0.16),
+        rgb(40 52 158 / 0.05) 58%,
         transparent 82%
     );
+    opacity: 1;
+    transition: opacity 260ms ease-out 60ms;
 }
 .hero-poster {
+    position: relative;
     width: 100%;
     height: 100%;
     object-fit: contain;
@@ -746,15 +773,24 @@ html[data-still] .top .tog i::after {
     width: 100%;
     height: 100%;
     opacity: 0;
+    transition: opacity 220ms ease-out;
 }
 .gl-ready #gl {
     opacity: 1;
 }
 .gl-ready .hero-poster {
     visibility: hidden;
+    transition: visibility 0s 240ms;
 }
-.gl-ready .anchor {
-    background: none;
+.gl-open .hero-poster {
+    visibility: hidden;
+    transition: none;
+}
+.gl-ready .anchor::before {
+    opacity: 0;
+}
+.gl-open .anchor::before {
+    transition: none;
 }
 .na .hero-poster {
     display: none;
@@ -777,15 +813,17 @@ html[data-still] .top .tog i::after {
     background-clip: text;
     -webkit-text-fill-color: transparent;
     filter: drop-shadow(0 12px 22px rgb(0 0 0 / 0.72));
+    opacity: 1;
+    transition: opacity 200ms ease-out 180ms;
     pointer-events: none;
 }
 .gl-ready .h-word {
     color: transparent;
-    background: none;
-    -webkit-background-clip: border-box;
-    background-clip: border-box;
     -webkit-text-fill-color: transparent;
-    filter: none;
+    opacity: 0;
+}
+.gl-open .h-word {
+    transition: none;
 }
 .h-say {
     position: absolute;
@@ -1225,15 +1263,14 @@ html[data-still] .top .tog i::after {
         min-height: 0;
         margin: 8px var(--gut);
         padding-top: 0;
+    }
+    .anchor::before {
         background: radial-gradient(
             closest-side at 50% 50%,
-            rgb(64 84 224 / 0.18),
-            rgb(40 52 158 / 0.06) 58%,
+            rgb(64 84 224 / 0.16),
+            rgb(40 52 158 / 0.05) 58%,
             transparent 82%
         );
-    }
-    .gl-ready .anchor {
-        background: none;
     }
     .nf .h-word {
         position: relative;
@@ -1565,7 +1602,20 @@ html.still .na .calmna {
 :is(.still, html[data-still]) .hint svg {
     animation: none;
 }
-:is(.still, html[data-still]) :is(.stk > *, .fmb svg, .top::before, .top::after, .nf-mark) {
+:is(.still, html[data-still])
+    :is(
+        .stk > *,
+        .fmb svg,
+        .top::before,
+        .top::after,
+        .nf-mark,
+        .fms,
+        #bg,
+        #gl,
+        .hero-poster,
+        .anchor::before,
+        .nf .h-word
+    ) {
     transition: none;
 }
 :is(.still, html[data-still])
