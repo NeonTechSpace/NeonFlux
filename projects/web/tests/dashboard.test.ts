@@ -1736,6 +1736,7 @@ test("Overview Clockwork Bench renders NeonFluxMascot, bench telemetry, state-aw
     }
     const compactMascot = stage.querySelector(".bench-stage-right .mascot-stage.mascot-compact") as HTMLElement | null
     assert.ok(compactMascot)
+    assert.equal(compactMascot.querySelector(".mascot-puddle"), null)
     assert.equal(compactMascot.classList.contains("is-boing"), false)
     withMotionEnabled(() => {
         fireEvent.click(compactMascot)

@@ -369,71 +369,68 @@ export function NeonFluxMascot({
     const px = 420
     // Back-to-front paint order: legs -> left-arm -> body -> head -> antenna-star -> key -> right-arm
     const layers = (
-        <>
-            <span className="mascot-puddle" aria-hidden="true" />
-            <span ref={rigRef} className="mascot-rig" aria-hidden="true">
+        <span ref={rigRef} className="mascot-rig" aria-hidden="true">
+            <img
+                className="mascot-layer mascot-layer-legs"
+                src="/art/mascot/legs.webp"
+                alt=""
+                width={px}
+                height={px}
+                decoding="async"
+            />
+            <span className="mascot-upper">
                 <img
-                    className="mascot-layer mascot-layer-legs"
-                    src="/art/mascot/legs.webp"
+                    className="mascot-layer mascot-layer-left-arm"
+                    src="/art/mascot/left-arm.webp"
                     alt=""
                     width={px}
                     height={px}
                     decoding="async"
                 />
-                <span className="mascot-upper">
+                <img
+                    className="mascot-layer mascot-layer-body"
+                    src="/art/mascot/body.webp"
+                    alt=""
+                    width={px}
+                    height={px}
+                    decoding="async"
+                />
+                <span className="mascot-head-rig">
                     <img
-                        className="mascot-layer mascot-layer-left-arm"
-                        src="/art/mascot/left-arm.webp"
+                        className="mascot-layer mascot-layer-head"
+                        src="/art/mascot/head.webp"
                         alt=""
                         width={px}
                         height={px}
                         decoding="async"
                     />
                     <img
-                        className="mascot-layer mascot-layer-body"
-                        src="/art/mascot/body.webp"
+                        className="mascot-layer mascot-layer-antenna-star"
+                        src="/art/mascot/antenna-star.webp"
                         alt=""
                         width={px}
                         height={px}
                         decoding="async"
                     />
-                    <span className="mascot-head-rig">
-                        <img
-                            className="mascot-layer mascot-layer-head"
-                            src="/art/mascot/head.webp"
-                            alt=""
-                            width={px}
-                            height={px}
-                            decoding="async"
-                        />
-                        <img
-                            className="mascot-layer mascot-layer-antenna-star"
-                            src="/art/mascot/antenna-star.webp"
-                            alt=""
-                            width={px}
-                            height={px}
-                            decoding="async"
-                        />
-                        <img
-                            className="mascot-layer mascot-layer-key"
-                            src="/art/mascot/key.webp"
-                            alt=""
-                            width={px}
-                            height={px}
-                            decoding="async"
-                        />
-                    </span>
                     <img
-                        className="mascot-layer mascot-layer-right-arm"
-                        src="/art/mascot/right-arm.webp"
+                        className="mascot-layer mascot-layer-key"
+                        src="/art/mascot/key.webp"
                         alt=""
                         width={px}
                         height={px}
                         decoding="async"
                     />
                 </span>
+                <img
+                    className="mascot-layer mascot-layer-right-arm"
+                    src="/art/mascot/right-arm.webp"
+                    alt=""
+                    width={px}
+                    height={px}
+                    decoding="async"
+                />
             </span>
-        </>
+        </span>
     )
 
     if (interactive) {

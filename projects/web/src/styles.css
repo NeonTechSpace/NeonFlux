@@ -296,7 +296,6 @@ html[data-still]
     animation-duration: 0.001ms !important;
     animation-delay: 0ms !important;
 }
-html[data-still] .brand-mark-lg::before,
 html[data-still] nav a[aria-current="page"]::before,
 html[data-still] .nav-rail-signal::after,
 html[data-still] button[data-saving="true"]::after,
@@ -310,7 +309,6 @@ html[data-still]
         .mascot-upper,
         .mascot-head-rig,
         .mascot-layer,
-        .mascot-puddle,
         .live-layer,
         .section-stage-art .art-emblem,
         .health-strip .art-emblem img,
@@ -370,19 +368,16 @@ html[data-still] .overview-text-link:hover .button-arrow,
 html[data-still] .brand-link:hover .brand-mark-img,
 html[data-still] .verification-brand-link:hover .brand-mark-img,
 html[data-still] .brand-mark-lg,
-html[data-still] .brand-mark-lg::before,
 html[data-still] nav a[aria-current="page"]::before,
 html[data-still] .nav-ring,
 html[data-still] .nav-group-toggle:hover .nav-ring,
 html[data-still] .mascot-stage,
 html[data-still] .mascot-interactive:is(:hover, :active),
-html[data-still] .mascot-interactive:hover .mascot-puddle,
 html[data-still] .mascot-interactive.is-boing,
 html[data-still] .mascot-rig,
 html[data-still] .mascot-upper,
 html[data-still] .mascot-head-rig,
 html[data-still] .mascot-layer,
-html[data-still] .mascot-puddle,
 html[data-still] .live-object,
 html[data-still] .live-layer,
 html[data-still] .section-stage-art,
@@ -406,7 +401,6 @@ html[data-still]
         .mascot-upper,
         .mascot-head-rig,
         .mascot-layer,
-        .mascot-puddle,
         .live-layer,
         .art-emblem img,
         .ambient-motes-far,
@@ -1413,7 +1407,7 @@ label:has(:disabled) {
     }
     .brand-link:hover .brand-mark-img {
         transform: scale(1.04);
-        filter: drop-shadow(0 4px 10px rgb(4 6 18 / 60%)) drop-shadow(0 0 12px rgb(122 152 255 / 54%));
+        filter: drop-shadow(0 4px 10px rgb(4 6 18 / 60%));
     }
 }
 .brand-link:active {
@@ -1461,7 +1455,7 @@ label:has(:disabled) {
     min-height: 0;
     object-fit: contain;
     object-position: center;
-    filter: drop-shadow(0 3px 8px rgb(4 6 18 / 55%)) drop-shadow(0 0 10px rgb(122 152 255 / 42%));
+    filter: drop-shadow(0 3px 8px rgb(4 6 18 / 55%));
     transition:
         transform 220ms var(--ease-spring),
         filter 200ms var(--ease);
@@ -1485,23 +1479,6 @@ label:has(:disabled) {
     height: 100px;
     animation: nf-brand-float 3.6s ease-in-out infinite;
 }
-.brand-mark-lg::before {
-    content: "";
-    position: absolute;
-    inset: -14px;
-    z-index: -1;
-    border-radius: 50%;
-    pointer-events: none;
-    background: radial-gradient(
-        circle at 48% 54%,
-        rgb(110 160 255 / 24%) 0%,
-        rgb(176 127 255 / 20%) 45%,
-        rgb(255 122 192 / 14%) 70%,
-        transparent 84%
-    );
-    filter: blur(16px);
-    animation: nf-brand-aura 3.6s ease-in-out infinite alternate;
-}
 @keyframes nf-brand-float {
     0%,
     100% {
@@ -1509,16 +1486,6 @@ label:has(:disabled) {
     }
     50% {
         transform: translateY(-5px);
-    }
-}
-@keyframes nf-brand-aura {
-    from {
-        transform: scale(0.92);
-        opacity: 0.72;
-    }
-    to {
-        transform: scale(1.1);
-        opacity: 1;
     }
 }
 .header-actions {
@@ -2700,39 +2667,6 @@ button.mascot-stage.mascot-interactive,
     border-radius: 20px;
     transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mascot-puddle {
-    position: absolute;
-    inset: 14% 8% 4%;
-    border-radius: 50%;
-    background: radial-gradient(
-        circle at 46% 62%,
-        rgb(110 160 255 / 24%) 0%,
-        rgb(176 127 255 / 20%) 44%,
-        rgb(255 122 192 / 14%) 70%,
-        transparent 82%
-    );
-    filter: blur(16px);
-    pointer-events: none;
-    z-index: 0;
-    will-change: transform, opacity;
-    animation: nf-puddle-breathe 2.8s ease-in-out infinite;
-}
-.mascot-puddle::after {
-    content: "";
-    position: absolute;
-    inset: -12%;
-    border-radius: 50%;
-    background: radial-gradient(
-        circle at 46% 62%,
-        rgb(132 174 255 / 38%) 0%,
-        rgb(186 134 255 / 34%) 44%,
-        rgb(255 122 192 / 26%) 70%,
-        transparent 84%
-    );
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
-}
 .mascot-rig {
     position: absolute;
     inset: 0;
@@ -2802,9 +2736,6 @@ button.mascot-stage.mascot-interactive,
         transform: rotate(-2.5deg) translateY(-2px);
         filter: drop-shadow(0 16px 26px rgb(3 4 14 / 72%));
     }
-    html:not([data-still]) .mascot-stage.mascot-interactive:hover:not(:disabled) .mascot-puddle::after {
-        opacity: 1;
-    }
 }
 button.mascot-stage:active:not(:disabled),
 .mascot-stage.mascot-interactive:active:not(:disabled) {
@@ -2843,10 +2774,6 @@ button.mascot-stage:focus-visible,
 .mascot-stage.is-boing .mascot-layer-right-arm,
 .mascot-stage.mascot-interactive.is-boing .mascot-layer-right-arm {
     animation: nf-right-arm-cheer 740ms var(--ease-spring);
-}
-.mascot-stage.is-boing .mascot-puddle,
-.mascot-stage.mascot-interactive.is-boing .mascot-puddle {
-    animation: nf-puddle-shockwave 740ms var(--ease-spring);
 }
 @keyframes nf-mascot-breathe {
     0%,
@@ -2938,50 +2865,25 @@ button.mascot-stage:focus-visible,
     0%,
     100% {
         transform: scale(0.92) rotate(-10deg);
-        filter: drop-shadow(0 0 4px rgb(255 214 110 / 42%)) brightness(1.02);
+        filter: brightness(1.02);
     }
     50% {
         transform: scale(1.16) rotate(12deg);
-        filter: drop-shadow(0 0 11px rgb(255 214 110 / 88%)) brightness(1.24);
+        filter: brightness(1.18);
     }
 }
 @keyframes nf-star-boing {
     0% {
         transform: scale(1) rotate(0deg);
-        filter: drop-shadow(0 0 8px rgb(255 214 110 / 68%)) brightness(1.14);
+        filter: brightness(1.08);
     }
     48% {
         transform: scale(1.38) rotate(180deg);
-        filter: drop-shadow(0 0 18px rgb(255 226 132 / 100%)) brightness(1.48);
+        filter: brightness(1.28);
     }
     100% {
         transform: scale(1) rotate(360deg);
-        filter: drop-shadow(0 0 6px rgb(255 214 110 / 50%)) brightness(1.06);
-    }
-}
-@keyframes nf-puddle-breathe {
-    0%,
-    100% {
-        transform: scale(0.92);
-        opacity: 0.65;
-    }
-    50% {
-        transform: scale(1.09);
-        opacity: 1;
-    }
-}
-@keyframes nf-puddle-shockwave {
-    0% {
-        transform: scale(1);
-        opacity: 0.85;
-    }
-    42% {
-        transform: scale(1.42);
-        opacity: 1;
-    }
-    100% {
-        transform: scale(1.06);
-        opacity: 0.85;
+        filter: brightness(1.04);
     }
 }
 @keyframes nf-mascot-boing {
@@ -7627,7 +7529,6 @@ summary:active {
         animation-duration: 0.001ms !important;
         animation-delay: 0ms !important;
     }
-    html:not([data-motion="on"]) .brand-mark-lg::before,
     html:not([data-motion="on"]) nav a[aria-current="page"]::before,
     html:not([data-motion="on"]) .nav-rail-signal::after,
     html:not([data-motion="on"]) button[data-saving="true"]::after,
@@ -7641,7 +7542,6 @@ summary:active {
             .mascot-upper,
             .mascot-head-rig,
             .mascot-layer,
-            .mascot-puddle,
             .live-layer,
             .section-stage-art .art-emblem,
             .health-strip .art-emblem img,
@@ -7704,19 +7604,16 @@ summary:active {
     html:not([data-motion="on"]) .brand-link:hover .brand-mark-img,
     html:not([data-motion="on"]) .verification-brand-link:hover .brand-mark-img,
     html:not([data-motion="on"]) .brand-mark-lg,
-    html:not([data-motion="on"]) .brand-mark-lg::before,
     html:not([data-motion="on"]) nav a[aria-current="page"]::before,
     html:not([data-motion="on"]) .nav-ring,
     html:not([data-motion="on"]) .nav-group-toggle:hover .nav-ring,
     html:not([data-motion="on"]) .mascot-stage,
     html:not([data-motion="on"]) .mascot-interactive:is(:hover, :active),
-    html:not([data-motion="on"]) .mascot-interactive:hover .mascot-puddle,
     html:not([data-motion="on"]) .mascot-interactive.is-boing,
     html:not([data-motion="on"]) .mascot-rig,
     html:not([data-motion="on"]) .mascot-upper,
     html:not([data-motion="on"]) .mascot-head-rig,
     html:not([data-motion="on"]) .mascot-layer,
-    html:not([data-motion="on"]) .mascot-puddle,
     html:not([data-motion="on"]) .live-object,
     html:not([data-motion="on"]) .live-layer,
     html:not([data-motion="on"]) .section-stage-art,
@@ -7740,7 +7637,6 @@ summary:active {
             .mascot-upper,
             .mascot-head-rig,
             .mascot-layer,
-            .mascot-puddle,
             .live-layer,
             .art-emblem img,
             .ambient-motes-far,
@@ -9609,7 +9505,7 @@ button.secondary.audit-detail-btn[aria-expanded="true"],
     }
     .verification-brand-link:hover .brand-mark-img {
         transform: scale(1.04);
-        filter: drop-shadow(0 4px 10px rgb(4 6 18 / 60%)) drop-shadow(0 0 12px rgb(122 152 255 / 54%));
+        filter: drop-shadow(0 4px 10px rgb(4 6 18 / 60%));
     }
 }
 .verification-brand a:active,
