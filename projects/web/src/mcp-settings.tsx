@@ -12,10 +12,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import type { PickerOption } from "./fuzzy"
+import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import { useAnimatedMount } from "./neonflux-art"
 import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
 const TTL_CHOICES = [7, 30, 60, 90] as const
@@ -69,8 +71,18 @@ function tokenMessageBadge(row: McpTokenSummary): string | null {
 }
 
 /** Dashboard section for creating, copying and revoking scoped per-server MCP bearer tokens */
-export function McpSection({ client, sessionToken, serverId, connected, catalog, catalogLoading }: SectionProps) {
+export function McpSection({
+    client,
+    sessionToken,
+    serverId,
+    connected,
+    connectionStatus,
+    catalog,
+    catalogLoading,
+}: SectionProps) {
     const { data: view, error } = useLiveQuery(client, dashboardApi.mcpList, { sessionToken, serverId })
+    const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
+    const isConnecting = !connected && (status === "connecting" || status === "reconnecting")
     const [name, setName] = useState("")
     const [scope, setScope] = useState<McpTokenScope>("read")
     const [ttlDays, setTtlDays] = useState<number>(MCP_DEFAULT_TTL_DAYS)
@@ -272,7 +284,10 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                     </p>
                 )}
 
-                <form onSubmit={(event) => void handleCreate(event)}>
+                <form
+                    data-connecting={isConnecting ? "true" : undefined}
+                    onSubmit={(event) => void handleCreate(event)}
+                >
                     <h3>Create token</h3>
                     <label>
                         Label
@@ -427,10 +442,14 @@ export function McpSection({ client, sessionToken, serverId, connected, catalog,
                 </form>
             </section>
 
-            <section className="panel" aria-labelledby="mcp-tokens-title">
+            <section
+                className="panel"
+                aria-labelledby="mcp-tokens-title"
+                data-connecting={isConnecting ? "true" : undefined}
+            >
                 <h2 id="mcp-tokens-title">Tokens for this server</h2>
                 {!view ? (
-                    !error && <p role="status">Loading MCP tokens…</p>
+                    !error && <SectionSkeleton inline variant="compact" label="Loading MCP tokens…" />
                 ) : tokens.length === 0 ? (
                     <p className="muted">No MCP tokens created for this server yet</p>
                 ) : (

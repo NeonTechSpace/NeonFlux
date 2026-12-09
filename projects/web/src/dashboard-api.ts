@@ -1,10 +1,12 @@
 import { anyApi } from "convex/server"
-import type { DashboardApi, DashboardSession } from "@neonflux/backend/dashboard-contracts"
+import type { DashboardApi, DashboardSession, DashboardSessionPeek } from "@neonflux/backend/dashboard-contracts"
+export type { DashboardSessionPeek }
 
 // References named and typed by the backend's own function definitions, so a changed argument or answer fails this package's typecheck
 const api = anyApi as unknown as DashboardApi
 export const dashboardApi = {
     webConfig: api.dashboard.webConfig,
+    peekSession: api.dashboard.peekSession,
     admit: api.dashboard.admit,
     refresh: api.dashboard.refresh,
     rotate: api.dashboard.rotate,
@@ -88,4 +90,14 @@ export function sessionIdentity(sessionToken: string): string {
 }
 
 /** inviteUrl adds NeonFlux to another server and is present only in multi-server mode */
-export type WebSession = DashboardSession & { convexUrl: string; inviteUrl?: string }
+export type WebSession = DashboardSession & {
+    convexUrl: string
+    inviteUrl?: string
+    leaseRemainingMs?: number | undefined
+}
+
+/** Server-seeded initial session state passed from SSR into SessionProvider */
+export type SessionBootstrap =
+    | { status: "authenticated"; session: WebSession; leaseRemainingMs?: number | undefined }
+    | { status: "unauthenticated" }
+    | { status: "unknown" }

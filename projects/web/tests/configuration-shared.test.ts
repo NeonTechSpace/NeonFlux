@@ -6,10 +6,12 @@ import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
 import type { DashboardConfigurationSnapshot } from "@neonflux/backend/dashboard-contracts"
 import { PAGE_WINDOW, useConfigurationState } from "../src/configuration-live.ts"
+import { GeneralSection } from "../src/general-settings.tsx"
 import { ResponseSettings } from "../src/response-settings.tsx"
 import { TemplatePicker, CalendarFields } from "../src/configuration-fields.tsx"
-import { ConfigurationSection, preloadForms, useTemplateOptions } from "../src/configuration-section.tsx"
+import { ConfigurationSection, prefetchForm, preloadForms, useTemplateOptions } from "../src/configuration-section.tsx"
 import { DraftScopeProvider, hasRowDraft } from "../src/drafts.ts"
+import { clearLiveQueryCache } from "../src/live-query.ts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -895,4 +897,212 @@ test("The drafts and templates section ends with the saved message sender, which
     })
     assert.ok(sender.getByText("Second"))
     assert.ok(sender.queryByText("First") === null)
+})
+
+test("useConfigurationState caches page-0 snapshots per client and session identity, survives token rotation, and clears with live cache", async () => {
+    const tokenA1 = "sess-a.1.sig1"
+    const tokenA2 = "sess-a.2.sig2"
+    const tokenB = "sess-b.1.sig3"
+    let serveLive = true
+    const listeners = new Set<() => void>()
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => (serveLive ? page("cached_cmd", 3) : undefined),
+            onUpdate: (listener: () => void) => {
+                listeners.add(listener)
+                return () => listeners.delete(listener)
+            },
+        }),
+    } as unknown as ConvexReactClient
+
+    function Probe({ sessionToken }: { sessionToken: string }) {
+        const state = useConfigurationState(client, sessionToken, "2", "responses")
+        return createElement(
+            "div",
+            null,
+            state.remote?.family === "responses"
+                ? `${state.remote.data.definitions[0]?.name ?? "none"}:${state.fresh ? "fresh" : "cached"}`
+                : "loading",
+        )
+    }
+
+    const first = render(createElement(Probe, { sessionToken: tokenA1 }))
+    assert.equal(first.container.textContent, "cached_cmd:fresh")
+
+    // Rotating the sessionToken window for the same sessionIdentity keeps remote intact without flashing loading
+    serveLive = false
+    first.rerender(createElement(Probe, { sessionToken: tokenA2 }))
+    assert.equal(first.container.textContent, "cached_cmd:fresh")
+    first.unmount()
+
+    // Remounting with warm cache paints immediately before the live subscription resolves
+    const warm = render(createElement(Probe, { sessionToken: tokenA2 }))
+    assert.equal(warm.container.textContent, "cached_cmd:cached")
+
+    // Switching to another account drops Account A's cached snapshot immediately
+    warm.rerender(createElement(Probe, { sessionToken: tokenB }))
+    assert.equal(warm.container.textContent, "loading")
+    warm.unmount()
+
+    // clearLiveQueryCache runs the registered configuration cache cleaner
+    clearLiveQueryCache(client)
+    const afterClear = render(createElement(Probe, { sessionToken: tokenA2 }))
+    assert.equal(afterClear.container.textContent, "loading")
+    afterClear.unmount()
+
+    // prefetchForm safely accepts both section IDs and non-config IDs without throwing
+    prefetchForm("custom")
+    prefetchForm("responses")
+    prefetchForm("overview")
+})
+
+test("useConfigurationState tracks client identity so switching clients never serves a prior client's state", async () => {
+    const token = "sess-client.1.sig"
+    const clientA = {
+        watchQuery: () => ({
+            localQueryResult: () => page("from_client_a", 1),
+            onUpdate: () => () => {},
+        }),
+    } as unknown as ConvexReactClient
+    const clientB = {
+        watchQuery: () => ({
+            localQueryResult: () => undefined,
+            onUpdate: () => () => {},
+        }),
+    } as unknown as ConvexReactClient
+
+    function Probe({ client }: { client: ConvexReactClient }) {
+        const state = useConfigurationState(client, token, "2", "responses")
+        return createElement(
+            "div",
+            null,
+            state.remote?.family === "responses"
+                ? `${state.remote.data.definitions[0]?.name ?? "none"}:${state.fresh ? "fresh" : "cached"}`
+                : `loading:${state.fresh ? "fresh" : "cached"}`,
+        )
+    }
+
+    const ui = render(createElement(Probe, { client: clientA }))
+    assert.equal(ui.container.textContent, "from_client_a:fresh")
+
+    ui.rerender(createElement(Probe, { client: clientB }))
+    assert.equal(ui.container.textContent, "loading:cached")
+})
+
+test("Revisiting a cached ConfigurationSection and NicknameSection locks forms with fresh=false until the live update arrives", async () => {
+    const token = "sess-fresh.1.sig"
+    let serveLive = true
+    let responseSnapshot = page("cached_cmd", 1)
+    let nicknameSnapshot: DashboardConfigurationSnapshot = {
+        family: "nickname",
+        serverId: "2",
+        configRevision: 4,
+        jobs: [],
+        data: { settings: { nickname: "Neon", revision: 4, result: null } },
+    }
+    const listeners = new Set<() => void>()
+    const client = {
+        watchQuery: (ref: unknown, args: { family?: string }) => {
+            const name = getFunctionName(ref as never)
+            return {
+                localQueryResult: () => {
+                    if (name === "dashboardViews:general") {
+                        return serveLive ? { serverId: "2", prefix: "!", replyStyle: "embed", revision: 1 } : undefined
+                    }
+                    if (!serveLive) return undefined
+                    return args.family === "nickname" ? nicknameSnapshot : responseSnapshot
+                },
+                onUpdate: (listener: () => void) => {
+                    listeners.add(listener)
+                    return () => listeners.delete(listener)
+                },
+            }
+        },
+        action: async () => ({ queued: true, conflict: false, revision: 2, jobId: "job1" }),
+    } as unknown as ConvexReactClient
+
+    // Warm the cache for ConfigurationSection ("custom")
+    const first = render(createElement(ConfigurationSection, { client, ...sectionProps, sessionToken: token }))
+    const firstCreate = within(first.getByRole("region", { name: "Create custom command" }))
+    assert.equal(firstCreate.getByRole("textbox", { name: "Response name" }).hasAttribute("disabled"), false)
+    first.unmount()
+
+    // Revisit while live query has not yet emitted: renders cached form as syncing/read-only
+    serveLive = false
+    const revisit = render(createElement(ConfigurationSection, { client, ...sectionProps, sessionToken: token }))
+    const createRegion = within(revisit.getByRole("region", { name: "Create custom command" }))
+    const createForm = revisit.getByRole("region", { name: "Create custom command" }).querySelector("form")!
+    assert.equal(createForm.getAttribute("data-syncing"), "true")
+    assert.ok(createRegion.getByText("Syncing latest settings…"))
+    assert.equal(createRegion.getByRole("textbox", { name: "Response name" }).hasAttribute("disabled"), true)
+    assert.equal(createRegion.getByRole("button", { name: "Create response" }).hasAttribute("disabled"), true)
+
+    // Once live update arrives, form unlocks cleanly
+    await act(async () => {
+        serveLive = true
+        responseSnapshot = page("cached_cmd", 2)
+        listeners.forEach((listener) => listener())
+    })
+    assert.equal(createForm.getAttribute("data-syncing"), null)
+    assert.equal(createRegion.queryByText("Syncing latest settings…"), null)
+    assert.equal(createRegion.getByRole("textbox", { name: "Response name" }).hasAttribute("disabled"), false)
+    revisit.unmount()
+
+    // Warm and revisit NicknameSection inside GeneralSection
+    const generalFirst = render(
+        createElement(GeneralSection, {
+            section: "general",
+            client,
+            sessionToken: token,
+            serverId: "2",
+            userId: "1",
+            connected: true,
+            catalogLoading: false,
+            catalogError: false,
+            refreshCatalog: () => {},
+            sectionHref: (id) => `/servers/2/${id}`,
+            openSection: () => {},
+        }),
+    )
+    assert.equal(generalFirst.getByRole("textbox", { name: "Nickname" }).hasAttribute("disabled"), false)
+    generalFirst.unmount()
+
+    serveLive = false
+    const generalRevisit = render(
+        createElement(GeneralSection, {
+            section: "general",
+            client,
+            sessionToken: token,
+            serverId: "2",
+            userId: "1",
+            connected: true,
+            catalogLoading: false,
+            catalogError: false,
+            refreshCatalog: () => {},
+            sectionHref: (id) => `/servers/2/${id}`,
+            openSection: () => {},
+        }),
+    )
+    const nickRegion = within(generalRevisit.getByRole("region", { name: "Bot nickname" }))
+    const nickForm = generalRevisit.getByRole("region", { name: "Bot nickname" }).querySelector("form")!
+    assert.equal(nickForm.getAttribute("data-syncing"), "true")
+    assert.ok(nickRegion.getByText("Syncing latest settings…"))
+    assert.equal(nickRegion.getByRole("textbox", { name: "Nickname" }).hasAttribute("disabled"), true)
+    assert.equal(nickRegion.getByRole("button", { name: "Apply nickname" }).hasAttribute("disabled"), true)
+    assert.equal(generalRevisit.getByRole("button", { name: "Reset to username" }).hasAttribute("disabled"), true)
+
+    await act(async () => {
+        serveLive = true
+        nicknameSnapshot = {
+            family: "nickname",
+            serverId: "2",
+            configRevision: 5,
+            jobs: [],
+            data: { settings: { nickname: "Neon", revision: 5, result: null } },
+        }
+        listeners.forEach((listener) => listener())
+    })
+    assert.equal(nickForm.getAttribute("data-syncing"), null)
+    assert.equal(nickRegion.getByRole("textbox", { name: "Nickname" }).hasAttribute("disabled"), false)
+    assert.equal(generalRevisit.getByRole("button", { name: "Reset to username" }).hasAttribute("disabled"), false)
 })

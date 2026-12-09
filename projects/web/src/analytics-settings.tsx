@@ -1,5 +1,6 @@
 import type { ConvexReactClient } from "convex/react"
 import {
+    useEffect,
     useImperativeHandle,
     useMemo,
     useRef,
@@ -13,6 +14,7 @@ import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { useAnimatedMount } from "./neonflux-art"
 import { SearchPicker } from "./search-picker"
+import { SectionSkeleton } from "./section-skeleton"
 import { SettingsForm } from "./settings-form"
 
 interface ChartTooltipHandle {
@@ -639,7 +641,26 @@ export function AnalyticsSection({
     ]
     const topTotal = remote?.topChannels[0]?.count ?? 0
     const rangeStale = remote !== undefined && remote.range !== range
-    const hoursStale = remote !== undefined && (rangeStale || (remote.channelId ?? undefined) !== channelId)
+    const channelStale = remote !== undefined && (remote.channelId ?? undefined) !== channelId
+    const hoursStale = remote !== undefined && (rangeStale || channelStale)
+    const [rangeDim, setRangeDim] = useState(false)
+    const [hoursDim, setHoursDim] = useState(false)
+    useEffect(() => {
+        if (!rangeStale) {
+            setRangeDim(false)
+            return
+        }
+        const timer = window.setTimeout(() => setRangeDim(true), 150)
+        return () => window.clearTimeout(timer)
+    }, [rangeStale, range])
+    useEffect(() => {
+        if (!hoursStale) {
+            setHoursDim(false)
+            return
+        }
+        const timer = window.setTimeout(() => setHoursDim(true), 150)
+        return () => window.clearTimeout(timer)
+    }, [hoursStale, range, channelId])
     return (
         <>
             {error && (
@@ -647,11 +668,7 @@ export function AnalyticsSection({
                     Live analytics are unavailable. Refresh your sign-in or check your server permission
                 </p>
             )}
-            {!remote && !error && (
-                <section className="panel">
-                    <p role="status">Loading analytics…</p>
-                </section>
-            )}
+            {!remote && !error && <SectionSkeleton variant="cards" label="Loading analytics…" />}
             {remote && (
                 <>
                     <SettingsForm
@@ -719,7 +736,14 @@ export function AnalyticsSection({
                     </section>
                     <section className="panel" aria-label="Top channels">
                         <div className="panel-heading">
-                            <h2>Top channels</h2>
+                            <div className="panel-heading-title">
+                                <h2>Top channels</h2>
+                                {rangeStale && (
+                                    <span className="muted panel-heading-status" role="status">
+                                        Loading the selected range…
+                                    </span>
+                                )}
+                            </div>
                             <label className="inline-field">
                                 Range
                                 <select
@@ -731,17 +755,8 @@ export function AnalyticsSection({
                                 </select>
                             </label>
                         </div>
-                        {remote.range !== range && (
-                            <p className="muted" role="status">
-                                Loading the selected range…
-                            </p>
-                        )}
                         {remote.topChannels.length ? (
-                            <ol
-                                key={remote.range}
-                                className="top-channels"
-                                data-stale={rangeStale ? "true" : undefined}
-                            >
+                            <ol key={remote.range} className="top-channels" data-stale={rangeDim ? "true" : undefined}>
                                 {remote.topChannels.map((row, index) => (
                                     <li key={row.channelId}>
                                         <span className="top-channel-name">{channelName(row.channelId)}</span>
@@ -764,7 +779,16 @@ export function AnalyticsSection({
                         )}
                     </section>
                     <section className="panel" aria-label="Busiest hours">
-                        <h2>Busiest hours</h2>
+                        <div className="panel-heading">
+                            <div className="panel-heading-title">
+                                <h2>Busiest hours</h2>
+                                {channelStale && (
+                                    <span className="muted panel-heading-status" role="status">
+                                        Loading the selected channel…
+                                    </span>
+                                )}
+                            </div>
+                        </div>
                         <p className="muted">
                             Messages per UTC hour over the last {remote.range} days, the range chosen for top channels.
                             Leave the channel empty for every channel
@@ -777,12 +801,7 @@ export function AnalyticsSection({
                             allowManual={catalogError}
                             onChange={(ids) => setChannelId(ids[0])}
                         />
-                        {(remote.channelId ?? undefined) !== channelId && (
-                            <p className="muted" role="status">
-                                Loading the selected channel…
-                            </p>
-                        )}
-                        <div data-stale={hoursStale ? "true" : undefined}>
+                        <div data-stale={hoursDim ? "true" : undefined}>
                             <BusiestHours
                                 days={remote.hours}
                                 range={remote.range}

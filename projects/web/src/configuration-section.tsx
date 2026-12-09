@@ -9,6 +9,7 @@ import type {
     DashboardConfigurationSnapshot,
     DashboardTemplatesView,
 } from "@neonflux/backend/dashboard-contracts"
+import { ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps, ConfigurationQueue, TemplateOption } from "./configuration-form"
 import { dashboardApi } from "./dashboard-api"
 import { lazyComponents, memberViews, sectionNames, useMemberView } from "./dashboard-sections"
@@ -18,6 +19,7 @@ import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./d
 import { JobStatus } from "./job-status"
 import { DisclosureCollapse, useAnimatedMount } from "./neonflux-art"
 import { preserveRemovedDefinitions } from "./configuration-retained"
+import { SectionSkeleton } from "./section-skeleton"
 import type { SavedMessageSend as SavedMessageSendComponent } from "./saved-message-send"
 
 const configurationSections = {
@@ -127,6 +129,19 @@ const forms = lazyComponents<SectionFamily, Form>({
 const extras = lazyComponents<"savedMessageSend", typeof SavedMessageSendComponent>({
     savedMessageSend: () => import("./saved-message-send").then((module) => module.SavedMessageSend),
 })
+const formFamilies = new Set<string>(Object.values(configurationSections).map((entry) => entry.family))
+/** Prefetches the lazy inner form bundle for a configuration section ID or family name */
+export function prefetchForm(sectionOrFamily: string): void {
+    const family = (
+        sectionOrFamily in configurationSections
+            ? configurationSections[sectionOrFamily as ConfigurationSectionId].family
+            : formFamilies.has(sectionOrFamily)
+              ? sectionOrFamily
+              : undefined
+    ) as SectionFamily | undefined
+    if (!family || forms.loaded.has(family)) return
+    void forms.load(family).catch(() => {})
+}
 /** Loads every configuration form, member view and extra companion ahead of use, for tests that render without waiting */
 export const preloadForms = () =>
     Promise.all([forms.preload(), extras.preload(), memberViews.preload()]).then(() => undefined)
@@ -263,11 +278,7 @@ function LazyMemberPanel({
                 </p>
             </section>
         )
-    return (
-        <section className="panel">
-            <p role="status">Loading…</p>
-        </section>
-    )
+    return <SectionSkeleton variant="compact" label="Loading…" />
 }
 function LazySavedMessageSend(props: Parameters<typeof SavedMessageSendComponent>[0]) {
     const { component: Send, failed, retry } = extras.use("savedMessageSend")
@@ -283,18 +294,7 @@ function LazySavedMessageSend(props: Parameters<typeof SavedMessageSendComponent
                 </p>
             </section>
         )
-    return (
-        <section className="panel loading-panel" aria-busy="true">
-            <p role="status" className="loading-label">
-                Loading saved message sender…
-            </p>
-            <div className="loading-skeleton" aria-hidden="true">
-                <span className="skeleton-bar wide" />
-                <span className="skeleton-bar medium" />
-                <span className="skeleton-bar short" />
-            </div>
-        </section>
-    )
+    return <SectionSkeleton variant="form" label="Loading saved message sender…" />
 }
 // The member page opens only on request, since it queues a role check by itself when none is recent
 function ManagerRolePicker(
@@ -473,18 +473,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 </section>
             ) : (
                 (!remote || !Form) &&
-                !state.error && (
-                    <section className="panel loading-panel" aria-busy="true">
-                        <p role="status" className="loading-label">
-                            Loading {sectionNames[section]}…
-                        </p>
-                        <div className="loading-skeleton" aria-hidden="true">
-                            <span className="skeleton-bar wide" />
-                            <span className="skeleton-bar medium" />
-                            <span className="skeleton-bar short" />
-                        </div>
-                    </section>
-                )
+                !state.error && <SectionSkeleton variant="form" label={`Loading ${sectionNames[section]}…`} />
             )}
             {retention?.missing.length ? (
                 <div className="notice" role="alert">
@@ -530,13 +519,15 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 </p>
             ))}
             {remote && Form && (
-                <Form
-                    {...common}
-                    remote={remote as ConfigSectionProps<SectionFamily>["remote"]}
-                    queue={queue(remote.family as SectionFamily)}
-                    kind={section === "auto" ? "auto" : "custom"}
-                    refreshCatalog={props.refreshCatalog}
-                />
+                <ConfigurationFreshContext.Provider value={state.fresh}>
+                    <Form
+                        {...common}
+                        remote={remote as ConfigSectionProps<SectionFamily>["remote"]}
+                        queue={queue(remote.family as SectionFamily)}
+                        kind={section === "auto" ? "auto" : "custom"}
+                        refreshCatalog={props.refreshCatalog}
+                    />
+                </ConfigurationFreshContext.Provider>
             )}
             {remote?.family === "publishing" && (
                 <LazySavedMessageSend

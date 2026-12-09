@@ -13,7 +13,14 @@ export interface DashboardSession {
     /** Servers where the user is a member without managing them, NeonFlux is installed and the server offers a member feature */
     memberServers?: Array<{ id: string; name: string; icon: string | null; features: DashboardMemberFeature[] }>
     expiresAt: number
+    /** Remaining read-access duration in milliseconds computed from the backend clock */
+    leaseRemainingMs?: number | undefined
 }
+/** Read-only server-side session lookup for SSR bootstrap without contacting Fluxer or mutating the session */
+export type DashboardSessionPeek =
+    | { status: "active"; session: DashboardSession; leaseRemainingMs?: number | undefined }
+    | { status: "stale" }
+    | { status: "invalid" }
 /** The deployment's public website settings: its origin, null when unset, and the Fluxer OAuth application ID */
 export interface DashboardWebConfig {
     websiteUrl: string | null

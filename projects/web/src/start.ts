@@ -37,14 +37,15 @@ const securityHeadersMiddleware = createMiddleware({ type: "request" }).server(a
     let candidate = result.response
     let scriptNonce: string | undefined
     const contentType = candidate.headers.get("content-type") ?? ""
-    if (contentType.toLowerCase().includes("text/html") && !candidate.headers.has("Content-Security-Policy")) {
+    const isHtml = contentType.toLowerCase().includes("text/html")
+    if (isHtml && !candidate.headers.has("Content-Security-Policy")) {
         scriptNonce = createCspNonce()
         const html = injectScriptNonce(await candidate.text(), scriptNonce)
         const headers = new Headers(candidate.headers)
         headers.delete("content-length")
         candidate = new Response(html, { status: candidate.status, statusText: candidate.statusText, headers })
     }
-    const response = applySecurityHeaders(candidate, { https, convexUrl, scriptNonce })
+    const response = applySecurityHeaders(candidate, { https, convexUrl, scriptNonce, varyCookie: isHtml })
     if (!response.headers.has("Cache-Control")) {
         try {
             response.headers.set("Cache-Control", "private, no-store")

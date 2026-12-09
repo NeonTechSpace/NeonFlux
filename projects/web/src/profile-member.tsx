@@ -6,6 +6,7 @@ import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
+import { SectionSkeleton } from "./section-skeleton"
 import { linkLines } from "./showcase-member"
 
 const hex = (color: number | null) => (color === null ? "" : `#${color.toString(16).padStart(6, "0")}`)
@@ -166,12 +167,7 @@ export function ProfileMember({
             </section>
         )
     const remote = view.data
-    if (!remote)
-        return (
-            <section className="panel">
-                <p role="status">Loading your profile…</p>
-            </section>
-        )
+    if (!remote) return <SectionSkeleton variant="form" label="Loading your profile…" />
     return (
         <>
             <section className="panel" aria-label="Your profile">

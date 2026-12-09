@@ -780,3 +780,103 @@ test("Feature filter groups all features under the six navigation categories", (
     assert.equal(optionValues.length, Object.keys(auditFeatures).length)
     assert.equal(new Set(optionValues).size, Object.keys(auditFeatures).length)
 })
+
+test("AuditLogSection keeps rendered tbody stable while the next page loads, delays dim by 150ms, and swaps tbody when new rows arrive", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] })
+    let page2Ready = false
+    let page2Listener: (() => void) | undefined
+    const page1 = {
+        entries: [
+            {
+                id: "entry-1",
+                kind: "setting" as const,
+                actorId: "1",
+                actorName: "Owner",
+                source: "dashboard" as const,
+                feature: "prefix" as const,
+                setting: "Command prefix",
+                summary: "Changed prefix to ?",
+                createdAt: 1000,
+                detail: false,
+            },
+        ],
+        nextCursor: "cursor-2",
+    }
+    const page2 = {
+        entries: [
+            {
+                id: "entry-2",
+                kind: "setting" as const,
+                actorId: "1",
+                actorName: "Owner",
+                source: "dashboard" as const,
+                feature: "prefix" as const,
+                setting: "Command prefix",
+                summary: "Changed prefix to !",
+                createdAt: 500,
+                detail: false,
+            },
+        ],
+        nextCursor: null,
+    }
+    const client = {
+        watchQuery: (ref: unknown, args: { cursor?: string | null }) => {
+            const name = getFunctionName(ref as never)
+            if (name === "privateData:access") {
+                return {
+                    localQueryResult: () => ({ serverId: "2", roleConfigured: false, check: null }),
+                    onUpdate: () => () => {},
+                }
+            }
+            return {
+                localQueryResult: () => (args.cursor === "cursor-2" ? (page2Ready ? page2 : undefined) : page1),
+                onUpdate: (listener: () => void) => {
+                    if (args.cursor === "cursor-2") page2Listener = listener
+                    return () => {}
+                },
+            }
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(
+        createElement(AuditLogSection, {
+            section: "audit",
+            client,
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            userId: "20",
+            connected: true,
+            catalog: { serverId: "2", channels: [], roles: [] },
+            catalogLoading: false,
+            catalogError: false,
+            refreshCatalog: () => {},
+            sectionHref: () => "/",
+            openSection: () => {},
+        }),
+    )
+    const tbodyBefore = ui.container.querySelector("tbody.audit-tbody")
+    assert.ok(tbodyBefore)
+    assert.equal(tbodyBefore.getAttribute("data-loading"), null)
+
+    fireEvent.click(ui.getByRole("button", { name: "Older" }))
+    // Same tbody DOM node stays mounted while page 2 is still pending, with no immediate dim flash
+    const tbodyPending = ui.container.querySelector("tbody.audit-tbody")
+    assert.equal(tbodyPending, tbodyBefore)
+    assert.equal(tbodyPending?.getAttribute("data-loading"), null)
+
+    // After 150ms still pending, subtle data-loading dim activates
+    await act(async () => {
+        context.mock.timers.tick(150)
+    })
+    assert.equal(ui.container.querySelector("tbody.audit-tbody")?.getAttribute("data-loading"), "true")
+
+    // Once page 2 arrives, tbody remounts for the newly arrived rows and clears data-loading
+    await act(async () => {
+        page2Ready = true
+        page2Listener?.()
+    })
+    const tbodyAfter = ui.container.querySelector("tbody.audit-tbody")
+    assert.ok(tbodyAfter)
+    assert.notEqual(tbodyAfter, tbodyBefore)
+    assert.equal(tbodyAfter.getAttribute("data-loading"), null)
+    assert.ok(ui.getByText("Changed prefix to !"))
+})

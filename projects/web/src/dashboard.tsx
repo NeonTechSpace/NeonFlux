@@ -11,9 +11,9 @@ import {
     useRef,
     useState,
 } from "react"
-import type { CSSProperties, ComponentType, RefObject } from "react"
+import type { CSSProperties, ComponentType, ReactNode, RefObject } from "react"
 import type { DashboardMemberFeature } from "@neonflux/backend/dashboard-contracts"
-import { AmbientLava, MotionToggle, useCardTilt } from "./ambient-lava"
+import { MotionToggle, useCardTilt } from "./ambient-lava"
 import { BrandMark } from "./brand-mark"
 import {
     CatalogRefreshProvider,
@@ -25,8 +25,8 @@ import {
 import type { CatalogClock } from "./catalog"
 import { CommandPalette } from "./command-palette"
 import { sessionIdentity, type WebSession } from "./dashboard-api"
-import { SessionProvider, SignIn, useSession } from "./session"
-import { useLiveClient } from "./live-client"
+import { SessionProvider, SignIn, useSession, useSessionBootstrap, type SessionBootstrap } from "./session"
+import { useConnectionStatus, useLiveClient, type ConnectionStatus } from "./live-client"
 import { clearLiveQueryCache } from "./live-query"
 import { ServerIcon, ServerPicker } from "./server-picker"
 import { fuzzyOptions } from "./fuzzy"
@@ -41,7 +41,7 @@ import {
     type AuthError,
     type DashboardLocation,
 } from "./dashboard-location"
-import { ArtEmblem, LiveObject, SECTION_ART, canAnimateUi, useAnimatedMount } from "./neonflux-art"
+import { ArtEmblem, LiveObject, NeonFluxMascot, SECTION_ART, canAnimateUi, useAnimatedMount } from "./neonflux-art"
 import {
     Icon,
     navigation,
@@ -56,9 +56,11 @@ import type { SectionId, SectionProps } from "./dashboard-sections"
 import { DraftScopeProvider, clearAllDrafts, clearServerDrafts, useDraftSections } from "./drafts"
 import { EditingPresenceProvider } from "./editing-presence"
 import { DashboardTour, useDashboardTour } from "./dashboard-tour"
+import { SectionSkeleton } from "./section-skeleton"
 
 const SIDEBAR_STORAGE_KEY = "neonflux:sidebar-collapsed"
 const SIDEBAR_GROUPS_STORAGE_KEY = "neonflux:sidebar-groups"
+const OVERVIEW_MODE_PREFIX = "neonflux.overview.mode:"
 const NAVIGATION_GROUPS = new Set<string>(navigation.map(([group]) => group))
 const RAIL_GROUP_LABELS: Record<string, string> = {
     Basics: "Basics",
@@ -320,6 +322,21 @@ function writeSidebarGroups(groups: ReadonlySet<string>) {
         }
     } catch {}
 }
+function clearOverviewModeHints(): void {
+    try {
+        if (typeof window === "undefined") return
+        const store = window.sessionStorage
+        const keys: string[] = []
+        for (let index = 0; index < store.length; index++) {
+            const key = store.key(index)
+            if (key?.startsWith(OVERVIEW_MODE_PREFIX)) keys.push(key)
+        }
+        for (const key of keys) store.removeItem(key)
+    } catch {}
+}
+function readLeaseRemainingMs(value: number | undefined): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : undefined
+}
 function isEditableTarget(target: EventTarget | null): boolean {
     if (!target || typeof target !== "object") return false
     const element = target as {
@@ -358,14 +375,16 @@ export function Dashboard({
     clientFactory,
     catalogClock,
     authError,
+    initialBootstrap,
     ...props
 }: Navigation & {
     clientFactory?: ((url: string) => ConvexReactClient) | undefined
     catalogClock?: CatalogClock | undefined
     authError?: AuthError | undefined
+    initialBootstrap?: SessionBootstrap | undefined
 }) {
     return (
-        <SessionProvider>
+        <SessionProvider {...(initialBootstrap !== undefined ? { initialBootstrap } : {})}>
             <DashboardSession
                 clientFactory={clientFactory}
                 catalogClock={catalogClock}
@@ -405,29 +424,71 @@ function DashboardSession({
     catalogClock?: CatalogClock | undefined
 }) {
     const session = useSession(),
+        bootstrap = useSessionBootstrap(),
+        client = useLiveClient(session.data?.convexUrl, clientFactory),
         [signingOut, setSigningOut] = useState(false),
         [logoutError, setLogoutError] = useState(""),
-        [hadSession, setHadSession] = useState(false),
-        [awaitingTabCheck, setAwaitingTabCheck] = useState(false)
-    const hadSessionRef = useRef(false)
+        [hadSession, setHadSession] = useState(() => Boolean(session.data)),
+        [revalidatingTab, setRevalidatingTab] = useState(false),
+        [hidingStaleReturn, setHidingStaleReturn] = useState(false)
+    const hadSessionRef = useRef(Boolean(session.data))
     const hiddenAtRef = useRef<number | undefined>(undefined)
     const checkBaselineRef = useRef(0)
     const updatedAtRef = useRef(0)
+    const localExpiresAtRef = useRef<number | undefined>(undefined)
     const mainRef = useRef<HTMLElement | null>(null)
     useCardTilt(mainRef)
     updatedAtRef.current = session.dataUpdatedAt
+    if (session.data) hadSessionRef.current = true
+
+    const bootstrapRef = useRef(bootstrap)
+    bootstrapRef.current = bootstrap
+    useIsomorphicLayoutEffect(() => {
+        if (!session.data) {
+            localExpiresAtRef.current = undefined
+            return
+        }
+        const now = Date.now()
+        const currentBootstrap = bootstrapRef.current
+        const bootstrapRemaining =
+            currentBootstrap.status === "authenticated" && currentBootstrap.session === session.data
+                ? currentBootstrap.leaseRemainingMs
+                : undefined
+        const remainingMs =
+            readLeaseRemainingMs(session.data.leaseRemainingMs ?? bootstrapRemaining) ??
+            Math.max(0, session.data.expiresAt - now)
+        localExpiresAtRef.current = now + remainingMs
+    }, [session.data, session.dataUpdatedAt])
 
     const staleSession = Boolean(
         session.data && session.dataUpdatedAt > 0 && Date.now() - session.dataUpdatedAt > SESSION_FRESH_MS,
     )
-    const verifyingReturn = awaitingTabCheck || (staleSession && session.isFetching)
+    const verifyingReturn = hidingStaleReturn || (staleSession && session.isFetching)
     const activeSession =
         session.data && !verifyingReturn && !(session.isError && staleSession) ? session.data : undefined
-    const activeAccount = activeSession
-        ? `${activeSession.user.id}:${sessionIdentity(activeSession.sessionToken)}`
+    const sessionAccount = session.data
+        ? `${session.data.user.id}:${sessionIdentity(session.data.sessionToken)}`
         : undefined
-    const lastAccountRef = useRef<string | undefined>(activeAccount)
-    const [readyAccount, setReadyAccount] = useState<string | undefined>(activeAccount)
+    const lastAccountRef = useRef<string | undefined>(undefined)
+    if (session.data === null) {
+        if (lastAccountRef.current !== undefined) {
+            lastAccountRef.current = undefined
+            clearCatalogCache()
+            clearOverviewModeHints()
+            if (client) clearLiveQueryCache(client)
+        }
+    } else if (session.data && sessionAccount) {
+        if (lastAccountRef.current !== sessionAccount) {
+            if (lastAccountRef.current !== undefined) {
+                clearCatalogCache()
+                clearOverviewModeHints()
+                if (client) clearLiveQueryCache(client)
+            } else {
+                clearOtherCatalogCaches(session.data.sessionToken)
+            }
+            lastAccountRef.current = sessionAccount
+        }
+    }
     const resolvedAuthError =
         authError !== undefined ? parseAuthError(authError) : navigate ? undefined : readWindowAuthError()
     const navigateRef = useRef(navigate)
@@ -462,21 +523,13 @@ function DashboardSession({
             hadSessionRef.current = true
             setHadSession(true)
         } else if (session.data === null) {
-            lastAccountRef.current = undefined
-            setReadyAccount(undefined)
             clearCatalogCache()
+            clearOverviewModeHints()
         }
     }, [session.data])
 
-    useEffect(() => {
-        if (!activeSession || !activeAccount) return
-        if (lastAccountRef.current && lastAccountRef.current !== activeAccount) clearCatalogCache()
-        else clearOtherCatalogCaches(activeSession.sessionToken)
-        lastAccountRef.current = activeAccount
-        if (readyAccount !== activeAccount) setReadyAccount(activeAccount)
-    }, [activeSession, activeAccount, readyAccount])
-
-    // Returning to a tab that was hidden or whose verification aged past 60s confirms live permissions before showing data
+    // Returning after >= 60s re-verifies silently within the 5m read lease (pausing writes without unmounting),
+    // and hides dashboard content behind verification once the 5m lease has expired
     useEffect(() => {
         if (typeof document === "undefined" || typeof window === "undefined") return
         let mounted = true
@@ -487,11 +540,23 @@ function DashboardSession({
             const now = Date.now()
             const sessionAge = updatedAtRef.current > 0 ? now - updatedAtRef.current : Infinity
             const hiddenFor = now - hiddenAt
-            if (sessionAge < TAB_RETURN_REVERIFY_MS && hiddenFor < TAB_RETURN_REVERIFY_MS) return
+            const leaseExpired =
+                sessionAge >= SESSION_FRESH_MS ||
+                (localExpiresAtRef.current !== undefined && now >= localExpiresAtRef.current)
+            if (hiddenFor < TAB_RETURN_REVERIFY_MS && !leaseExpired) return
             const token = ++checkBaselineRef.current
-            setAwaitingTabCheck(true)
-            void session.refetch().finally(() => {
-                if (mounted && checkBaselineRef.current === token) setAwaitingTabCheck(false)
+            if (leaseExpired) {
+                setRevalidatingTab(false)
+                setHidingStaleReturn(true)
+            } else {
+                setHidingStaleReturn(false)
+                setRevalidatingTab(true)
+            }
+            void session.refetch({ cancelRefetch: false }).finally(() => {
+                if (mounted && checkBaselineRef.current === token) {
+                    setRevalidatingTab(false)
+                    setHidingStaleReturn(false)
+                }
             })
         }
         const onVisibilityChange = () => {
@@ -508,84 +573,83 @@ function DashboardSession({
     }, [session.refetch])
 
     return (
-        <>
-            <AmbientLava />
-            <div className="app">
-                <AppHeader
-                    userName={activeSession?.user.name}
-                    userAvatar={activeSession?.user.avatar}
-                    onNavigateHome={navigate ? () => navigate({}) : undefined}
-                    signingOut={signingOut}
-                    onSignOut={async () => {
-                        if (signingOut) return
-                        setSigningOut(true)
-                        setLogoutError("")
-                        try {
-                            const response = await fetch("/api/session", { method: "DELETE" })
-                            if (!response.ok) throw new Error()
-                            clearAllDrafts()
-                            clearCatalogCache()
-                            window.location.replace("/")
-                        } catch {
-                            setLogoutError("Sign-out failed. Try again")
-                            setSigningOut(false)
-                        }
-                    }}
-                />
-                <main className="app-main" ref={mainRef}>
-                    {logoutError && (
-                        <p role="alert" className="notice error">
-                            {logoutError}
-                        </p>
-                    )}
-                    {session.isPending && <SessionVerifyingCard message="Checking your sign-in…" />}
-                    {!session.isPending && verifyingReturn && <SessionVerifyingCard message="Checking your sign-in…" />}
-                    {session.isError && !verifyingReturn && (
-                        <div role="alert" className="notice error">
-                            <span>Unable to refresh your sign-in. Your drafts stay in this tab</span>
-                            <button type="button" className="secondary" onClick={() => void session.refetch()}>
-                                Try again
-                            </button>
-                        </div>
-                    )}
-                    {session.data === null && !verifyingReturn && (
-                        <>
-                            {hadSession && (
-                                <p className="notice status-banner" role="status">
-                                    Your sign-in expired. Any unsaved drafts stay in this tab. Sign in again before
-                                    saving
-                                </p>
-                            )}
-                            <SignIn
-                                returnTo={dashboardHref(location ?? {})}
-                                authError={navigate ? (resolvedAuthError ?? null) : resolvedAuthError}
-                            />
-                        </>
-                    )}
-                    {activeSession &&
-                        (readyAccount === activeAccount ? (
-                            <ManagedDashboard
-                                session={activeSession}
-                                accessAvailable={!session.isError}
-                                refreshSession={() => void session.refetch()}
-                                refreshingSession={session.isFetching}
-                                clientFactory={clientFactory}
-                                catalogClock={catalogClock}
-                                location={location}
-                                navigate={navigate}
-                                tiltHandled
-                            />
-                        ) : (
-                            <SessionVerifyingCard message="Loading dashboard…" />
-                        ))}
-                </main>
-            </div>
-        </>
+        <div className="app">
+            <AppHeader
+                userName={activeSession?.user.name}
+                userAvatar={activeSession?.user.avatar}
+                checkingSession={session.isPending || verifyingReturn}
+                onNavigateHome={navigate ? () => navigate({}) : undefined}
+                signingOut={signingOut}
+                onSignOut={async () => {
+                    if (signingOut) return
+                    setSigningOut(true)
+                    setLogoutError("")
+                    try {
+                        const response = await fetch("/api/session", { method: "DELETE" })
+                        if (!response.ok) throw new Error()
+                        clearAllDrafts()
+                        clearCatalogCache()
+                        clearOverviewModeHints()
+                        if (client) clearLiveQueryCache(client)
+                        window.location.replace("/")
+                    } catch {
+                        setLogoutError("Sign-out failed. Try again")
+                        setSigningOut(false)
+                    }
+                }}
+            />
+            <main className="app-main" ref={mainRef}>
+                {logoutError && (
+                    <p role="alert" className="notice error">
+                        {logoutError}
+                    </p>
+                )}
+                {session.isPending && <SessionVerifyingCard message="Checking your sign-in…" />}
+                {!session.isPending && verifyingReturn && <SessionVerifyingCard message="Checking your sign-in…" />}
+                {session.isError && !verifyingReturn && (
+                    <div role="alert" className="notice error">
+                        <span>Unable to refresh your sign-in. Your drafts stay in this tab</span>
+                        <button type="button" className="secondary" onClick={() => void session.refetch()}>
+                            Try again
+                        </button>
+                    </div>
+                )}
+                {session.data === null && !verifyingReturn && (
+                    <>
+                        {hadSession && (
+                            <p className="notice status-banner" role="status">
+                                Your sign-in expired. Any unsaved drafts stay in this tab. Sign in again before saving
+                            </p>
+                        )}
+                        <SignIn
+                            returnTo={dashboardHref(location ?? {})}
+                            authError={navigate ? (resolvedAuthError ?? null) : resolvedAuthError}
+                        />
+                    </>
+                )}
+                {activeSession && (
+                    <ManagedDashboard
+                        session={activeSession}
+                        client={client}
+                        clientManaged
+                        accessAvailable={!session.isError && !revalidatingTab}
+                        refreshSession={() => void session.refetch()}
+                        refreshingSession={session.isFetching}
+                        clientFactory={clientFactory}
+                        catalogClock={catalogClock}
+                        location={location}
+                        navigate={navigate}
+                        tiltHandled
+                    />
+                )}
+            </main>
+        </div>
     )
 }
 function AppHeader({
     userName,
     userAvatar,
+    checkingSession = false,
     motionEnabled,
     onToggleMotion,
     signingOut = false,
@@ -594,6 +658,7 @@ function AppHeader({
 }: {
     userName?: string | undefined
     userAvatar?: string | null | undefined
+    checkingSession?: boolean | undefined
     motionEnabled?: boolean | undefined
     onToggleMotion?: (() => void) | undefined
     signingOut?: boolean
@@ -639,7 +704,7 @@ function AppHeader({
                     {...(motionEnabled !== undefined ? { enabled: motionEnabled } : {})}
                     {...(onToggleMotion ? { onToggle: onToggleMotion } : {})}
                 />
-                {userName && (
+                {userName ? (
                     <>
                         <span className="header-divider" aria-hidden="true" />
                         <div className="account">
@@ -683,12 +748,30 @@ function AppHeader({
                             </button>
                         </div>
                     </>
-                )}
+                ) : checkingSession ? (
+                    <>
+                        <span className="header-divider" aria-hidden="true" />
+                        <div className="account account-loading" aria-hidden="true">
+                            <span className="account-identity">
+                                <span className="account-monogram" />
+                                <span className="skeleton-bar" style={{ width: 72 }} />
+                            </span>
+                            <span className="skeleton-bar" style={{ width: 54, height: 28, borderRadius: 7 }} />
+                        </div>
+                    </>
+                ) : null}
             </div>
         </header>
     )
 }
-function ServerConnectionLine({ state }: { state: "live" | "readonly" | "offline" }) {
+const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
+    live: "Live sync",
+    connecting: "Connecting…",
+    reconnecting: "Reconnecting…",
+    offline: "Offline",
+    readonly: "Read only",
+}
+function ServerConnectionLine({ state }: { state: ConnectionStatus }) {
     return (
         <span className={`server-sync is-${state}`}>
             {state === "live" ? (
@@ -705,23 +788,23 @@ function ServerConnectionLine({ state }: { state: "live" | "readonly" | "offline
                     </g>
                 </svg>
             ) : (
-                <svg className="server-sync-wave" viewBox="0 0 18 10" width="16" height="9" aria-hidden="true">
+                <svg className="server-sync-wave" viewBox="0 0 20 11" width="20" height="11" aria-hidden="true">
                     {state === "offline" ? (
                         <>
-                            <path d="M1.5 5h4.2M12.3 5h4.2" />
-                            <path d="M7.6 2.6l2.8 4.8M10.4 2.6l-2.8 4.8" />
+                            <path d="M2 5.5h4.5M13.5 5.5h4.5" />
+                            <path d="M8.4 2.9l3.2 5.2M11.6 2.9l-3.2 5.2" />
+                        </>
+                    ) : state === "readonly" ? (
+                        <>
+                            <path d="M2 3.7h16" />
+                            <path d="M2 7.3h16" />
                         </>
                     ) : (
-                        <>
-                            <path d="M1.5 3.3h15" />
-                            <path d="M1.5 6.9h15" />
-                        </>
+                        <path d="M2.5 5.5h2.5M8.75 5.5h2.5M15 5.5h2.5" />
                     )}
                 </svg>
             )}
-            <span className="server-sync-label">
-                {state === "live" ? "Live sync" : state === "readonly" ? "Read only" : "Offline"}
-            </span>
+            <span className="server-sync-label">{CONNECTION_LABELS[state]}</span>
         </span>
     )
 }
@@ -738,17 +821,19 @@ function MemberFeatureView({
     sessionToken,
     serverId,
     connected,
+    connectionStatus,
     userId,
 }: {
     feature: DashboardMemberFeature
-    client: ConvexReactClient
+    client: ConvexReactClient | undefined
     sessionToken: string
     serverId: string
     connected: boolean
+    connectionStatus: ConnectionStatus
     userId: string
 }) {
     const { component: View, failed, retry } = useMemberView(feature)
-    if (View)
+    if (View && client)
         return (
             <View
                 key={`${userId}:${serverId}:${feature}`}
@@ -756,6 +841,7 @@ function MemberFeatureView({
                 sessionToken={sessionToken}
                 serverId={serverId}
                 connected={connected}
+                connectionStatus={connectionStatus}
             />
         )
     if (failed)
@@ -785,6 +871,8 @@ function MemberFeatureView({
 export function ManagedDashboard({
     session,
     accessAvailable,
+    client: providedClient,
+    clientManaged = false,
     clientFactory,
     catalogClock,
     tiltHandled,
@@ -794,20 +882,27 @@ export function ManagedDashboard({
     accessAvailable: boolean
     refreshSession: () => void
     refreshingSession: boolean
+    client?: ConvexReactClient | undefined
+    clientManaged?: boolean | undefined
     clientFactory?: ((url: string) => ConvexReactClient) | undefined
     catalogClock?: CatalogClock | undefined
     tiltHandled?: boolean | undefined
 } & Navigation) {
-    const client = useLiveClient(session.convexUrl, clientFactory)
+    const ownedClient = useLiveClient(clientManaged ? undefined : session.convexUrl, clientFactory)
+    const client = clientManaged ? providedClient : ownedClient
     const account = `${session.user.id}:${sessionIdentity(session.sessionToken)}`
-    const [readyAccount, setReadyAccount] = useState(account)
-    useEffect(() => {
-        if (!client || readyAccount === account) return
-        clearLiveQueryCache(client)
-        clearCatalogCache()
-        setReadyAccount(account)
-    }, [client, account, readyAccount])
-    return client && readyAccount === account ? (
+    const lastAccountRef = useRef<string | undefined>(undefined)
+    if (!clientManaged && lastAccountRef.current !== account) {
+        if (lastAccountRef.current !== undefined) {
+            if (client) clearLiveQueryCache(client)
+            clearCatalogCache()
+            clearOverviewModeHints()
+        } else {
+            clearOtherCatalogCaches(session.sessionToken)
+        }
+        lastAccountRef.current = account
+    }
+    return (
         <ServerDashboard
             key={account}
             session={session}
@@ -817,73 +912,72 @@ export function ManagedDashboard({
             tiltHandled={tiltHandled}
             {...props}
         />
-    ) : (
-        <SessionVerifyingCard message="Loading dashboard…" />
     )
 }
 // Sections that render no channel or role pickers skip fetching the catalog until a section needs it
 const CATALOG_UNUSED_SECTIONS = new Set<SectionId>(["overview", "general", "private", "export", "presets"])
 
 interface ActiveSectionViewProps {
+    section: SectionId
     Section: ComponentType<SectionProps> | undefined
     sectionFailed: boolean
     retrySection: () => void
-    sectionProps: SectionProps
+    sectionProps: SectionProps | undefined
+    userId: string
+    serverId: string
     connected: boolean
     draftResetKey: number
 }
 
 const ActiveSectionView = memo(function ActiveSectionView({
+    section,
     Section,
     sectionFailed,
     retrySection,
     sectionProps,
+    userId,
+    serverId,
     connected,
     draftResetKey,
 }: ActiveSectionViewProps) {
-    const { section, client, sessionToken, serverId, userId } = sectionProps
-    if (Section) {
-        return (
-            <div className="section-content" key={`${userId}:${serverId}:${section}:${draftResetKey}`}>
-                {section !== "overview" && section !== "presets" && (
-                    <header className="section-stage" data-group={sectionGroups[section].toLowerCase()}>
-                        <div className="section-stage-copy">
-                            <span className="stage-eyebrow">{sectionGroups[section]}</span>
-                            <p className="section-stage-title">{sectionNames[section]}</p>
-                            <p className="section-stage-desc">{sectionDescriptions[section]}</p>
-                        </div>
-                        <div className="section-stage-art" aria-hidden="true">
-                            {section === "logs" || section === "audit" ? (
-                                <LiveObject name="logs-scroll" size={72} />
-                            ) : section === "backup" || section === "export" ? (
-                                <LiveObject name="data-database" size={72} />
-                            ) : section === "structure" || section === "cleanup" ? (
-                                <LiveObject name="toolbox" size={72} />
-                            ) : (
-                                <ArtEmblem
-                                    src={SECTION_ART[section].src}
-                                    motion={SECTION_ART[section].motion}
-                                    size={72}
-                                />
-                            )}
-                        </div>
-                    </header>
-                )}
-                <EditingPresenceProvider
-                    client={client}
-                    sessionToken={sessionToken}
-                    serverId={serverId}
-                    section={section}
-                    currentUserId={userId}
-                    connected={connected}
-                >
-                    <Section {...sectionProps} />
-                </EditingPresenceProvider>
-            </div>
+    const stage =
+        section !== "overview" ? (
+            <header className="section-stage" data-group={sectionGroups[section].toLowerCase()}>
+                <div className="section-stage-copy">
+                    <span className="stage-eyebrow">{sectionGroups[section]}</span>
+                    <p className="section-stage-title">{sectionNames[section]}</p>
+                    <p className="section-stage-desc">{sectionDescriptions[section]}</p>
+                </div>
+                <div className="section-stage-art" aria-hidden="true">
+                    {section === "logs" || section === "audit" ? (
+                        <LiveObject name="logs-scroll" size={72} />
+                    ) : section === "backup" || section === "export" ? (
+                        <LiveObject name="data-database" size={72} />
+                    ) : section === "structure" || section === "cleanup" ? (
+                        <LiveObject name="toolbox" size={72} />
+                    ) : (
+                        <ArtEmblem src={SECTION_ART[section].src} motion={SECTION_ART[section].motion} size={72} />
+                    )}
+                </div>
+            </header>
+        ) : null
+
+    let body: ReactNode
+    if (Section && sectionProps) {
+        body = (
+            <EditingPresenceProvider
+                client={sectionProps.client}
+                sessionToken={sectionProps.sessionToken}
+                serverId={sectionProps.serverId}
+                section={section}
+                currentUserId={sectionProps.userId}
+                connected={connected}
+            >
+                <Section {...sectionProps} />
+            </EditingPresenceProvider>
         )
-    }
-    if (sectionFailed) {
-        return (
+    } else if (sectionFailed) {
+        body = (
             <section className="panel">
                 <p className="notice error" role="alert">
                     <span>This section could not be loaded. Check your connection</span>
@@ -893,18 +987,101 @@ const ActiveSectionView = memo(function ActiveSectionView({
                 </p>
             </section>
         )
+    } else if (section === "overview") {
+        body = (
+            <section className="command-stage" aria-labelledby="overview-title" aria-busy="true">
+                <div className="command-stage-main">
+                    <div className="command-stage-copy">
+                        <div className="command-stage-kicker">
+                            <span className="stage-eyebrow is-loading">Checking server</span>
+                        </div>
+                        <h2 id="overview-title" className="overview-title">
+                            Overview
+                        </h2>
+                        <p className="overview-subtitle" role="status">
+                            Loading setup progress…
+                        </p>
+                        <div className="command-stage-actions">
+                            <div className="command-stage-actions-skeleton" aria-hidden="true">
+                                <span className="skeleton-bar command-cta-skeleton" />
+                                <span className="skeleton-bar command-cta-skeleton is-secondary" />
+                            </div>
+                        </div>
+                    </div>
+                    <div className="bench-stage-right">
+                        <div className="bench-telemetry is-loading" aria-hidden="true">
+                            <div className="bench-metrics">
+                                <div className="bench-metric">
+                                    <span className="bench-metric-value is-muted">--</span>
+                                    <span className="bench-metric-label">Running</span>
+                                </div>
+                                <div className="bench-metric">
+                                    <span className="bench-metric-value is-muted">--</span>
+                                    <span className="bench-metric-label">Need setup</span>
+                                </div>
+                                <div className="bench-metric">
+                                    <span className="bench-metric-value is-muted">--</span>
+                                    <span className="bench-metric-label">Available</span>
+                                </div>
+                            </div>
+                            <div className="bench-rail" />
+                        </div>
+                        <NeonFluxMascot size="compact" interactive />
+                    </div>
+                </div>
+                <progress className="visually-hidden" max={1} value={0} aria-label="Features on">
+                    Loading
+                </progress>
+                <div className="command-stage-dock">
+                    <section className="health-strip" aria-labelledby="permission-check-title">
+                        <div className="health-strip-row">
+                            <div className="health-strip-main">
+                                <LiveObject name="testing-flask" size={32} className="health-art" />
+                                <h3 id="permission-check-title">Permission check</h3>
+                                <p className="health-summary" role="status">
+                                    Loading permission status…
+                                </p>
+                            </div>
+                            <div className="health-strip-actions">
+                                <button
+                                    type="button"
+                                    className="ghost-action health-check-btn"
+                                    data-connecting="true"
+                                    disabled
+                                >
+                                    <svg
+                                        className="inline-refresh-icon"
+                                        viewBox="0 0 16 16"
+                                        width="13"
+                                        height="13"
+                                        fill="none"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5V6H10"
+                                            stroke="currentColor"
+                                            strokeWidth="1.7"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                        />
+                                    </svg>
+                                    <span>Check again</span>
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </section>
+        )
+    } else {
+        body = <SectionSkeleton variant="form" label={`Loading ${sectionNames[section]}…`} />
     }
+
     return (
-        <section className="panel loading-panel" aria-busy="true">
-            <p role="status" className="loading-label">
-                Loading {sectionNames[section].toLowerCase()}…
-            </p>
-            <div className="loading-skeleton" aria-hidden="true">
-                <span className="skeleton-bar wide" />
-                <span className="skeleton-bar medium" />
-                <span className="skeleton-bar short" />
-            </div>
-        </section>
+        <div className="section-content" key={`${userId}:${serverId}:${section}:${draftResetKey}`}>
+            {stage}
+            {body}
+        </div>
     )
 })
 
@@ -921,7 +1098,7 @@ export function ServerDashboard({
 }: {
     session: WebSession
     accessAvailable: boolean
-    client: ConvexReactClient
+    client?: ConvexReactClient | undefined
     refreshSession?: (() => void) | undefined
     refreshingSession?: boolean | undefined
     catalogClock?: CatalogClock | undefined
@@ -934,9 +1111,9 @@ export function ServerDashboard({
     const multi = session.mode === "multi",
         memberServers = session.memberServers ?? []
     const [menuOpen, setMenuOpen] = useState(false),
-        [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed),
-        [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() =>
-            readSidebarGroups(here.section ?? "overview"),
+        [sidebarCollapsed, setSidebarCollapsed] = useState(false),
+        [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(
+            () => new Set([groupOfSection(here.section ?? "overview") ?? "Basics"]),
         ),
         [paletteOpen, setPaletteOpen] = useState(false),
         shortcutLabel = useShortcutLabel(),
@@ -951,8 +1128,10 @@ export function ServerDashboard({
     const showRailTip = useCallback((tip: RailTooltipState) => railTipRef.current?.show(tip), [])
     const hideRailTip = useCallback(() => railTipRef.current?.hide(), [])
     const clearRailTipNow = useCallback(() => railTipRef.current?.clearNow(), [])
-    const [connected, setConnected] = useState(client.connectionState().isWebSocketConnected)
-    useEffect(() => client.subscribeToConnectionState((state) => setConnected(state.isWebSocketConnected)), [client])
+    const connectionStatus = useConnectionStatus(client, accessAvailable)
+    const writable = connectionStatus === "live"
+    const isOffline = connectionStatus === "offline"
+    const offlineBannerPresence = useAnimatedMount(isOffline, 220)
     const requested = here.server ?? ""
     const serverId = session.servers.some((server) => server.id === requested)
         ? requested
@@ -1087,6 +1266,21 @@ export function ServerDashboard({
         setPrevTourOpen(tour.open)
         if (tour.open) setTourSessionKey((value) => value + 1)
     }
+    const initialSectionRef = useRef<SectionId>(here.section ?? "overview")
+    // Restore persisted sidebar preferences before paint so SSR and client hydration stay identical without flash
+    useIsomorphicLayoutEffect(() => {
+        if (readSidebarCollapsed()) {
+            prevSidebarCollapsedRef.current = true
+            sidebarCollapsedRef.current = true
+            setSidebarCollapsed(true)
+        }
+        const storedGroups = readSidebarGroups(initialSectionRef.current)
+        setOpenGroups((current) =>
+            current.size === storedGroups.size && [...storedGroups].every((group) => current.has(group))
+                ? current
+                : storedGroups,
+        )
+    }, [])
     const activeGroup = groupOfSection(section)
     const prevActiveGroupRef = useRef(activeGroup)
     useEffect(() => {
@@ -1378,23 +1572,26 @@ export function ServerDashboard({
         [go, session.servers, pendingSection],
     )
     const closePalette = useCallback(() => setPaletteOpen(false), [])
-    const writable = connected && accessAvailable
-    const sectionProps = useMemo<SectionProps>(
-        () => ({
-            section,
-            client,
-            sessionToken: session.sessionToken,
-            serverId,
-            userId: session.user.id,
-            connected: writable,
-            catalog,
-            catalogLoading,
-            catalogError,
-            refreshCatalog,
-            multi,
-            sectionHref,
-            openSection,
-        }),
+    const sectionProps = useMemo<SectionProps | undefined>(
+        () =>
+            client
+                ? {
+                      section,
+                      client,
+                      sessionToken: session.sessionToken,
+                      serverId,
+                      userId: session.user.id,
+                      connected: writable,
+                      connectionStatus,
+                      catalog,
+                      catalogLoading,
+                      catalogError,
+                      refreshCatalog,
+                      multi,
+                      sectionHref,
+                      openSection,
+                  }
+                : undefined,
         [
             section,
             client,
@@ -1402,6 +1599,7 @@ export function ServerDashboard({
             serverId,
             session.user.id,
             writable,
+            connectionStatus,
             catalog,
             catalogLoading,
             catalogError,
@@ -1460,8 +1658,7 @@ export function ServerDashboard({
             </section>
         )
     if (memberServer && shownMemberFeature) {
-        const server = memberServer,
-            live = connected && accessAvailable
+        const server = memberServer
         // The member view offers only the server's member features: the role picker, showcases, profiles, the voice room page and private cases, which the backend opens after a live check.
         // The first feature opens without a section in the link
         const shown = shownMemberFeature
@@ -1480,7 +1677,7 @@ export function ServerDashboard({
                             <div className="server-title">
                                 <p className="eyebrow">{memberFeatureNames[shown]}</p>
                                 <h2>{server.name}</h2>
-                                <ServerConnectionLine state={live ? "live" : connected ? "readonly" : "offline"} />
+                                <ServerConnectionLine state={connectionStatus} />
                             </div>
                         </div>
                         {multi && (
@@ -1506,10 +1703,20 @@ export function ServerDashboard({
                             </div>
                         )}
                     </div>
-                    {!connected && (
-                        <p className="notice" role="status">
-                            Offline. Reconnecting to NeonFlux…
-                        </p>
+                    {offlineBannerPresence.mounted && (
+                        <div
+                            className="notice-collapse"
+                            data-state={offlineBannerPresence.state}
+                            aria-hidden={offlineBannerPresence.isClosing || undefined}
+                            inert={offlineBannerPresence.isClosing ? true : undefined}
+                            onTransitionEnd={offlineBannerPresence.onTransitionEnd}
+                        >
+                            <div className="notice-collapse-inner">
+                                <p className="notice" role="status">
+                                    Offline. Reconnecting to NeonFlux…
+                                </p>
+                            </div>
+                        </div>
                     )}
                     {server.features.length > 1 && (
                         <nav className="inline-field member-nav" aria-label="Member features">
@@ -1529,7 +1736,8 @@ export function ServerDashboard({
                         client={client}
                         sessionToken={session.sessionToken}
                         serverId={memberServerId}
-                        connected={live}
+                        connected={writable}
+                        connectionStatus={connectionStatus}
                         userId={session.user.id}
                     />
                 </div>
@@ -1768,7 +1976,7 @@ export function ServerDashboard({
                             <ServerIcon server={server} />
                             <div className="server-title">
                                 <h2>{server.name}</h2>
-                                <ServerConnectionLine state={writable ? "live" : connected ? "readonly" : "offline"} />
+                                <ServerConnectionLine state={connectionStatus} />
                             </div>
                         </div>
                         <div className="server-toolbar-actions">
@@ -1828,10 +2036,22 @@ export function ServerDashboard({
                     <p className="visually-hidden" role="status">
                         {catalogRefreshed ? "Channel and role lists refreshed" : ""}
                     </p>
-                    {!connected && (
-                        <p className="notice" role="status">
-                            Offline. Your draft has been kept. Saving will be available when the live connection returns
-                        </p>
+                    {offlineBannerPresence.mounted && (
+                        <div
+                            className="notice-collapse"
+                            data-state={offlineBannerPresence.state}
+                            aria-hidden={offlineBannerPresence.isClosing || undefined}
+                            inert={offlineBannerPresence.isClosing ? true : undefined}
+                            onTransitionEnd={offlineBannerPresence.onTransitionEnd}
+                        >
+                            <div className="notice-collapse-inner">
+                                <p className="notice" role="status">
+                                    {drafts.size > 0
+                                        ? "Offline. Your unsaved drafts are kept in this tab. Saving will return when the live connection returns"
+                                        : "Offline. Reconnecting to NeonFlux… Saving is paused until the live connection returns"}
+                                </p>
+                            </div>
+                        </div>
                     )}
                     {tourPresence.mounted && (
                         <div
@@ -1854,11 +2074,14 @@ export function ServerDashboard({
                     )}
                     <DraftScopeProvider value={draftScope}>
                         <ActiveSectionView
+                            section={section}
                             Section={Section}
                             sectionFailed={sectionFailed}
                             retrySection={stableRetrySection}
                             sectionProps={sectionProps}
-                            connected={connected}
+                            userId={session.user.id}
+                            serverId={serverId}
+                            connected={writable}
                             draftResetKey={draftResetKey}
                         />
                     </DraftScopeProvider>

@@ -172,6 +172,15 @@ body {
     display: block;
     z-index: 0;
     pointer-events: none;
+    opacity: 0;
+    transition: opacity 380ms var(--ease);
+}
+.ambient-lava[data-ready="1"] {
+    opacity: 1;
+}
+html[data-still] .ambient-lava {
+    opacity: 1;
+    transition: none;
 }
 .ambient-motes {
     position: fixed;
@@ -256,7 +265,7 @@ html[data-still]
         .section-stage,
         .command-stage,
         .section-stage-art,
-        .section-content > :not(.section-stage),
+        .section-content > :not(.section-stage, .command-stage, .presence-collapse, .loading-panel, .section-skeleton),
         .nav-mode-stage,
         .nav-empty,
         .starter-card,
@@ -1284,6 +1293,46 @@ label:has(:disabled) {
     cursor: not-allowed;
     color: var(--muted);
 }
+form[data-syncing="true"]
+    :is(
+        input,
+        select,
+        textarea,
+        button,
+        button.secondary,
+        button.ghost-action,
+        button.danger-button,
+        button.danger-secondary
+    ):disabled,
+form[data-syncing="true"] input[type="checkbox"]:disabled,
+[data-connecting="true"]
+    :is(
+        input,
+        select,
+        textarea,
+        button,
+        button.secondary,
+        button.ghost-action,
+        button.danger-button,
+        button.danger-secondary
+    ):disabled,
+[data-connecting="true"] input[type="checkbox"]:disabled,
+button[data-connecting="true"]:disabled,
+button.secondary[data-connecting="true"]:disabled,
+button.ghost-action[data-connecting="true"]:disabled,
+button.danger-button[data-connecting="true"]:disabled {
+    opacity: 0.92;
+    filter: none;
+}
+form[data-syncing="true"] :is(input:not([type="checkbox"]), select, textarea):disabled,
+[data-connecting="true"] :is(input:not([type="checkbox"]), select, textarea):disabled {
+    background-color: var(--well);
+    border-color: var(--border-strong);
+}
+form[data-syncing="true"] label:has(:disabled),
+[data-connecting="true"] label:has(:disabled) {
+    color: var(--text);
+}
 .muted {
     color: var(--muted);
 }
@@ -1611,6 +1660,22 @@ button.motion-toggle:active:not(:disabled) {
     box-shadow:
         0 0 8px rgb(110 160 255 / 55%),
         0 1px 2px rgb(0 0 0 / 36%);
+}
+html[data-still] .motion-toggle .motion-icon {
+    color: var(--faint);
+}
+html[data-still] .motion-toggle .motion-wave-strip {
+    animation-play-state: paused;
+}
+html[data-still] .motion-toggle .motion-track {
+    border-color: var(--faint);
+    background: var(--well);
+    box-shadow: inset 0 1px 3px rgb(0 0 0 / 48%);
+}
+html[data-still] .motion-toggle .motion-thumb {
+    background: var(--faint);
+    transform: none;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 45%);
 }
 @media (hover: hover) {
     .motion-toggle:hover:not(:disabled) .motion-track {
@@ -2566,13 +2631,13 @@ nav a[data-group][aria-current="page"] .icon {
     gap: var(--content-gap);
     min-width: 0;
 }
-.section-content > :not(.section-stage, .command-stage, .presence-collapse) {
-    animation: nf-section-body-in 220ms var(--ease-out) 35ms backwards;
+.section-content > :not(.section-stage, .command-stage, .presence-collapse, .loading-panel, .section-skeleton) {
+    animation: nf-section-body-in 160ms var(--ease-out) backwards;
 }
 @keyframes nf-section-body-in {
     from {
-        opacity: 0;
-        transform: translateY(6px);
+        opacity: 0.88;
+        transform: translateY(3px);
     }
     to {
         opacity: 1;
@@ -3293,7 +3358,7 @@ button.mascot-stage:focus-visible,
     background: transparent;
     border: 0;
     box-shadow: none;
-    animation: nf-stage-in 300ms var(--ease) backwards;
+    animation: nf-stage-in 160ms var(--ease) backwards;
 }
 .section-stage::after {
     content: "";
@@ -3337,7 +3402,7 @@ button.mascot-stage:focus-visible,
     justify-content: center;
     filter: drop-shadow(0 12px 22px rgb(3 4 14 / 65%));
     transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
-    animation: nf-stage-art-in 360ms var(--ease-spring) 50ms backwards;
+    animation: nf-stage-art-in 180ms var(--ease-spring) backwards;
 }
 @media (hover: hover) {
     html:not([data-still]) .section-stage-art:hover {
@@ -3364,18 +3429,18 @@ button.mascot-stage:focus-visible,
     background: transparent;
     border: 0;
     box-shadow: none;
-    animation: nf-stage-in 300ms var(--ease) backwards;
+    animation: nf-stage-in 160ms var(--ease) backwards;
 }
 @keyframes nf-stage-in {
     from {
-        opacity: 0;
-        transform: translateY(10px);
+        opacity: 0.85;
+        transform: translateY(3px);
     }
 }
 @keyframes nf-stage-art-in {
     from {
-        opacity: 0;
-        transform: scale(0.9) translateY(8px);
+        opacity: 0.85;
+        transform: scale(0.97) translateY(3px);
     }
 }
 .command-stage-main {
@@ -3420,6 +3485,21 @@ button.mascot-stage:focus-visible,
     align-items: center;
     gap: 10px;
     margin-top: 6px;
+    min-height: 42px;
+}
+.command-stage-actions-skeleton {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.command-cta-skeleton {
+    width: 148px;
+    height: 42px;
+    border-radius: 10px;
+}
+.command-cta-skeleton.is-secondary {
+    width: 136px;
 }
 .command-cta-primary,
 .command-cta-secondary {
@@ -3534,7 +3614,7 @@ button.mascot-stage:focus-visible,
 
 /* Integrated permission check strip */
 .health-strip {
-    min-height: 52px;
+    min-height: 60px;
     box-sizing: border-box;
     background: var(--surface);
     border: 1px solid var(--border);
@@ -3631,6 +3711,10 @@ button.mascot-stage:focus-visible,
 .health-summary.is-error {
     color: var(--danger);
     font-weight: 500;
+}
+.health-refreshing {
+    color: var(--muted);
+    font-weight: 400;
 }
 .health-check-btn,
 .health-details-btn {
@@ -4318,11 +4402,11 @@ button.starter-card {
         padding-block 340ms var(--ease);
 }
 @starting-style {
-    .overview-catalog-collapse {
+    .overview-catalog-collapse[data-interactive="true"] {
         grid-template-rows: 0fr;
         opacity: 0;
     }
-    .overview-catalog-inner {
+    .overview-catalog-collapse[data-interactive="true"] > .overview-catalog-inner {
         padding-block: 0;
         transform: translateY(-8px);
     }
@@ -5147,8 +5231,8 @@ form:has(.confirm-check:checked) > .actions button[type="submit"]:not(:disabled)
 }
 .server-sync-wave {
     display: block;
-    width: 16px;
-    height: 9px;
+    width: 20px;
+    height: 11px;
     flex: none;
     fill: none;
     stroke: currentColor;
@@ -5157,11 +5241,6 @@ form:has(.confirm-check:checked) > .actions button[type="submit"]:not(:disabled)
     stroke-linejoin: round;
     opacity: 1;
     transition: opacity 200ms var(--ease);
-}
-@starting-style {
-    .server-sync-wave {
-        opacity: 0;
-    }
 }
 .server-sync-label {
     color: inherit;
@@ -5186,6 +5265,12 @@ form:has(.confirm-check:checked) > .actions button[type="submit"]:not(:disabled)
 }
 .server-sync.is-live .server-sync-wave-b {
     opacity: 0.58;
+}
+.server-sync.is-connecting {
+    color: var(--muted);
+}
+.server-sync.is-reconnecting {
+    color: var(--amber);
 }
 .server-sync.is-readonly {
     color: var(--link);
@@ -5896,6 +5981,62 @@ section[data-feedback="error"] .error {
 .skeleton-bar.short {
     width: 56%;
     margin: 0 auto;
+}
+.section-skeleton {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+}
+.section-skeleton.is-inline {
+    padding: 12px 0;
+}
+.section-skeleton.is-form {
+    min-height: 220px;
+}
+.section-skeleton.is-table {
+    min-height: 200px;
+}
+.section-skeleton.is-cards {
+    min-height: 210px;
+}
+.section-skeleton.is-compact {
+    min-height: 84px;
+}
+.section-skeleton .section-skeleton-body {
+    max-width: 100%;
+    margin: 0;
+}
+.section-skeleton .skeleton-bar.medium,
+.section-skeleton .skeleton-bar.short {
+    margin: 0;
+}
+.skeleton-bar.skeleton-input {
+    height: 38px;
+    max-width: 440px;
+    border-radius: 9px;
+}
+.skeleton-bar.skeleton-button {
+    width: 132px;
+    height: 36px;
+    border-radius: 9px;
+    margin-top: 4px;
+}
+.skeleton-bar.skeleton-row {
+    height: 28px;
+    border-radius: 7px;
+}
+.skeleton-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+}
+.skeleton-card {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border-radius: 12px;
+    background: rgb(157 188 255 / 4%);
+    border: 1px solid rgb(157 188 255 / 10%);
 }
 @keyframes shimmer {
     from {
@@ -7476,6 +7617,23 @@ summary:active {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    html:not([data-motion="on"]) .ambient-lava {
+        opacity: 1;
+        transition: none;
+    }
+    html:not([data-motion="on"]) .motion-toggle .motion-icon {
+        color: var(--faint);
+    }
+    html:not([data-motion="on"]) .motion-toggle .motion-track {
+        border-color: var(--faint);
+        background: var(--well);
+        box-shadow: inset 0 1px 3px rgb(0 0 0 / 48%);
+    }
+    html:not([data-motion="on"]) .motion-toggle .motion-thumb {
+        background: var(--faint);
+        transform: none;
+        box-shadow: 0 1px 2px rgb(0 0 0 / 45%);
+    }
     html:not([data-motion="on"])
         *:not(.motion-toggle, .motion-icon, .motion-track, .motion-thumb, input[type="checkbox"]),
     html:not([data-motion="on"]) *:not(input[type="checkbox"])::before,
@@ -7489,7 +7647,8 @@ summary:active {
             .section-stage,
             .command-stage,
             .section-stage-art,
-            .section-content > :not(.section-stage),
+            .section-content
+                > :not(.section-stage, .command-stage, .presence-collapse, .loading-panel, .section-skeleton),
             .nav-mode-stage,
             .nav-empty,
             .starter-card,
@@ -9395,6 +9554,17 @@ button.secondary.audit-detail-btn[aria-expanded="true"],
 .panel-heading h2 {
     margin: 0;
 }
+.panel-heading-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    min-width: 0;
+}
+.panel-heading-status {
+    font-size: 13px;
+    white-space: nowrap;
+}
 .inline-field {
     display: flex;
     align-items: center;
@@ -9517,8 +9687,16 @@ button.secondary.audit-detail-btn[aria-expanded="true"],
 }
 .verification-card {
     max-width: 512px;
+    min-height: 260px;
     margin: 0 auto;
     padding: 28px;
+}
+.turnstile-slot {
+    margin-block: 16px;
+    min-height: 65px;
+}
+.turnstile-widget {
+    min-height: 65px;
 }
 .verification-heading {
     display: flex;

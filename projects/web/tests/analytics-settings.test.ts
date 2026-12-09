@@ -261,3 +261,46 @@ test("Chart hover tooltip caches wrap rect on pointerenter and updates via CSS v
     fireEvent.pointerLeave(targetCol)
     assert.equal(membersRegion.querySelector(".chart-tooltip"), null)
 })
+
+test("Analytics renders inline range loading status inside panel-heading and delays data-stale dim by 150ms", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] })
+    let monthReady = false
+    let monthListener: (() => void) | undefined
+    const client = {
+        watchQuery: (_ref: unknown, args: { range: 7 | 30; channelId?: string }) => ({
+            localQueryResult: () => (args.range === 30 ? (monthReady ? snapshot(30) : undefined) : snapshot(7)),
+            onUpdate: (listener: () => void) => {
+                if (args.range === 30) monthListener = listener
+                return () => {}
+            },
+        }),
+    } as unknown as ConvexReactClient
+    const ui = render(
+        createElement(AnalyticsSection, {
+            client,
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            connected: true,
+            catalog: { serverId: "2", roles: [], channels: [{ id: "123", name: "general", type: 0 }] },
+        }),
+    )
+    const topRegion = ui.getByRole("region", { name: "Top channels" })
+    fireEvent.change(within(topRegion).getByLabelText("Range"), { target: { value: "30" } })
+
+    // Inline status sits inside .panel-heading-title and data-stale does not flash before 150ms
+    const inlineStatus = topRegion.querySelector(".panel-heading .panel-heading-status")
+    assert.equal(inlineStatus?.textContent, "Loading the selected range…")
+    assert.equal(topRegion.querySelector(".top-channels")?.getAttribute("data-stale"), null)
+
+    await act(async () => {
+        context.mock.timers.tick(150)
+    })
+    assert.equal(topRegion.querySelector(".top-channels")?.getAttribute("data-stale"), "true")
+
+    await act(async () => {
+        monthReady = true
+        monthListener?.()
+    })
+    assert.equal(topRegion.querySelector(".panel-heading .panel-heading-status"), null)
+    assert.equal(topRegion.querySelector(".top-channels")?.getAttribute("data-stale"), null)
+})

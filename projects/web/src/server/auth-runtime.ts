@@ -1,7 +1,16 @@
 import { ConvexHttpClient } from "convex/browser"
 import type { DashboardWebConfig } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi } from "../dashboard-api.ts"
-import { createAuthHandlers, createDefaultAuthRateLimiters, isWorkersRuntime, type AuthConfig } from "./auth.ts"
+import { dashboardApi, type SessionBootstrap } from "../dashboard-api.ts"
+import {
+    createAuthHandlers,
+    createDefaultAuthRateLimiters,
+    DEFAULT_SSR_PEEK_TIMEOUT_MS,
+    hasSessionCookie,
+    isWorkersRuntime,
+    peekSessionBootstrapWithCookies,
+    type AuthConfig,
+    type SessionPeekResult,
+} from "./auth.ts"
 import { parseTrustProxyMode, type TrustProxyMode } from "./rate-limit.ts"
 import { apiSecurityHeaders } from "./security-headers.ts"
 
@@ -108,10 +117,10 @@ interface WebRuntime {
     deployment: ResolvedDeployment
 }
 /** The web server's current settings, an isolated per-request Convex HTTP client, and the deployment's public website settings */
-export async function webRuntime(): Promise<WebRuntime> {
+export async function webRuntime(options: { fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<WebRuntime> {
     const settings = currentSettings()
     if (!settings) throw new Error("Website not configured")
-    const client = new ConvexHttpClient(settings.convexUrl)
+    const client = new ConvexHttpClient(settings.convexUrl, options.fetch ? { fetch: options.fetch } : undefined)
     if (cachedDeployment && cachedDeployment.convexUrl === settings.convexUrl) {
         return { settings, client, deployment: cachedDeployment.deployment }
     }
@@ -127,7 +136,9 @@ export async function webRuntime(): Promise<WebRuntime> {
         cachedDeployment = { convexUrl: settings.convexUrl, deployment: resolved }
         return { settings, client, deployment: resolved }
     } catch (error: unknown) {
-        console.error(error instanceof Error ? error.message : "Website settings could not be read")
+        if (!options.signal?.aborted) {
+            console.error(error instanceof Error ? error.message : "Website settings could not be read")
+        }
         throw error
     }
 }
@@ -185,4 +196,73 @@ export async function authRoute(
         logout: (sessionToken) => client.mutation(dashboardApi.logout, { sessionToken }),
         rateLimiters: authRateLimiters,
     })[handler](request)
+}
+
+function peekAuthConfig({
+    settings,
+    deployment,
+}: WebRuntime): Pick<AuthConfig, "origin" | "clientId" | "convexUrl" | "trustProxy"> {
+    return {
+        origin: deployment.websiteUrl,
+        clientId: deployment.clientId,
+        convexUrl: settings.convexUrl,
+        trustProxy: settings.trustProxy,
+    }
+}
+
+/** Read-only SSR session bootstrap using an isolated per-request ConvexHttpClient with a strict abortable 700ms budget */
+export async function peekServerSessionWithCookies(
+    request: Request,
+    options: { timeoutMs?: number | undefined } = {},
+): Promise<SessionPeekResult> {
+    if (!hasSessionCookie(request)) return { bootstrap: { status: "unauthenticated" } }
+    if (request.signal?.aborted) return { bootstrap: { status: "unknown" } }
+    const timeoutMs = options.timeoutMs ?? DEFAULT_SSR_PEEK_TIMEOUT_MS
+    const deadline = Date.now() + timeoutMs
+    const controller = new AbortController()
+    const onRequestAbort = () => controller.abort(request.signal.reason)
+    request.signal?.addEventListener("abort", onRequestAbort, { once: true })
+    let resolveAbort!: () => void
+    const aborted = new Promise<undefined>((resolve) => {
+        resolveAbort = () => resolve(undefined)
+    })
+    const onControllerAbort = () => resolveAbort()
+    controller.signal.addEventListener("abort", onControllerAbort, { once: true })
+    const scopedFetch: typeof fetch = (input, init) =>
+        runtimeFetch(input, {
+            ...init,
+            signal: init?.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
+        })
+    let budgetTimer: ReturnType<typeof setTimeout> | undefined
+    try {
+        budgetTimer = setTimeout(() => {
+            controller.abort(new DOMException("SSR session peek timed out", "TimeoutError"))
+        }, timeoutMs)
+        const runtimePromise = webRuntime({ fetch: scopedFetch, signal: controller.signal }).catch(() => undefined)
+        const current = await Promise.race([runtimePromise, aborted])
+        if (!current || controller.signal.aborted) return { bootstrap: { status: "unknown" } }
+        const remainingMs = deadline - Date.now()
+        if (remainingMs <= 0) {
+            controller.abort(new DOMException("SSR session peek timed out", "TimeoutError"))
+            return { bootstrap: { status: "unknown" } }
+        }
+        const { client } = current
+        return await peekSessionBootstrapWithCookies(request, {
+            config: peekAuthConfig(current),
+            now: Date.now,
+            peek: (sessionToken) => client.query(dashboardApi.peekSession, { sessionToken }),
+            rateLimiters: authRateLimiters,
+            timeoutMs: remainingMs,
+            signal: controller.signal,
+        })
+    } finally {
+        if (budgetTimer !== undefined) clearTimeout(budgetTimer)
+        request.signal?.removeEventListener("abort", onRequestAbort)
+        controller.signal.removeEventListener("abort", onControllerAbort)
+        if (!controller.signal.aborted) controller.abort()
+    }
+}
+
+export async function peekServerSession(request: Request): Promise<SessionBootstrap> {
+    return (await peekServerSessionWithCookies(request)).bootstrap
 }

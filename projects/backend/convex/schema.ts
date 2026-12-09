@@ -354,8 +354,12 @@ export default defineSchema({
         userId: v.string(),
         userName: v.string(),
         userAvatar: v.optional(v.union(v.string(), v.null())),
-        servers: v.array(v.object({ id: v.string(), name: v.string() })),
-        memberServers: v.array(v.object({ id: v.string(), name: v.string() })),
+        servers: v.array(
+            v.object({ id: v.string(), name: v.string(), icon: v.optional(v.union(v.string(), v.null())) }),
+        ),
+        memberServers: v.array(
+            v.object({ id: v.string(), name: v.string(), icon: v.optional(v.union(v.string(), v.null())) }),
+        ),
         expiresAt: v.number(),
         idleAt: v.optional(v.number()),
         lifetimeAt: v.number(),

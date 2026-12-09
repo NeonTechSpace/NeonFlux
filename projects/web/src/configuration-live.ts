@@ -6,7 +6,51 @@ import type {
     DashboardConfigurationFamily,
     DashboardConfigurationSnapshot,
 } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
+import { registerLiveCacheCleaner } from "./live-query"
+
+const CONFIG_CACHE_TTL_MS = 2 * 60 * 1000
+const MAX_CACHED_CONFIGS_PER_CLIENT = 64
+
+type ConfigCache = Map<string, { data: DashboardConfigurationSnapshot; at: number }>
+const configCaches = new WeakMap<ConvexReactClient, ConfigCache>()
+
+function readCachedConfig(client: ConvexReactClient, cacheKey: string): DashboardConfigurationSnapshot | undefined {
+    const cache = configCaches.get(client)
+    const entry = cache?.get(cacheKey)
+    if (!entry) return undefined
+    if (Date.now() - entry.at > CONFIG_CACHE_TTL_MS) {
+        cache?.delete(cacheKey)
+        return undefined
+    }
+    return entry.data
+}
+
+function writeCachedConfig(client: ConvexReactClient, cacheKey: string, data: DashboardConfigurationSnapshot): void {
+    let cache = configCaches.get(client)
+    if (!cache) {
+        cache = new Map()
+        configCaches.set(client, cache)
+    }
+    cache.delete(cacheKey)
+    cache.set(cacheKey, { data, at: Date.now() })
+    while (cache.size > MAX_CACHED_CONFIGS_PER_CLIENT) {
+        const oldest = cache.keys().next().value
+        if (oldest === undefined) break
+        cache.delete(oldest)
+    }
+}
+
+function dropCachedConfig(client: ConvexReactClient, cacheKey: string): void {
+    configCaches.get(client)?.delete(cacheKey)
+}
+
+/** Drops all cached configuration snapshots for a client, called on sign-out or session change */
+export function clearConfigurationCache(client: ConvexReactClient): void {
+    configCaches.delete(client)
+}
+
+registerLiveCacheCleaner(clearConfigurationCache)
 
 function unique<T>(rows: T[], key: (row: T) => string): T[] {
     return [...new Map(rows.map((row) => [key(row), row])).values()]
@@ -65,19 +109,51 @@ export function useConfigurationState(
     serverId: string,
     family: DashboardConfigurationFamily,
 ) {
-    const [remote, setRemote] = useState<DashboardConfigurationSnapshot>(),
-        [error, setError] = useState(false)
-    const [windows, setWindows] = useState<Partial<Record<DashboardConfigurationCollection, PageWindow>>>({}),
-        [loadingPage, setLoadingPage] = useState(false)
+    const sessionScope = sessionIdentity(sessionToken)
+    const scopeKey = `${sessionScope}:${serverId}:${family}`
+    const [state, setState] = useState<{
+        client: ConvexReactClient
+        scopeKey: string
+        remote?: DashboardConfigurationSnapshot | undefined
+        fresh: boolean
+        error: boolean
+    }>(() => {
+        const cached = readCachedConfig(client, scopeKey)
+        return cached
+            ? { client, scopeKey, remote: cached, fresh: false, error: false }
+            : { client, scopeKey, fresh: false, error: false }
+    })
+    const [paging, setPaging] = useState<{
+        client: ConvexReactClient
+        scopeKey: string
+        windows: Partial<Record<DashboardConfigurationCollection, PageWindow>>
+    }>({ client, scopeKey, windows: {} })
+    const [loadingPage, setLoadingPage] = useState(false)
     // The cursor of each loaded later page, so the window can move one page on
     const chains = useRef<Partial<Record<DashboardConfigurationCollection, string[]>>>({})
+    const windows = paging.client === client && paging.scopeKey === scopeKey ? paging.windows : {}
     const key = JSON.stringify(windows)
     useEffect(() => {
-        setRemote(undefined)
-        setError(false)
-        setWindows({})
+        chains.current = {}
+        setPaging((current) =>
+            current.client === client && current.scopeKey === scopeKey ? current : { client, scopeKey, windows: {} },
+        )
         setLoadingPage(false)
-    }, [serverId, family])
+        const cached = readCachedConfig(client, scopeKey)
+        if (cached) {
+            setState((current) =>
+                current.client === client && current.scopeKey === scopeKey && current.remote !== undefined
+                    ? current
+                    : { client, scopeKey, remote: cached, fresh: false, error: false },
+            )
+        } else {
+            setState((current) =>
+                current.client === client && current.scopeKey === scopeKey
+                    ? current
+                    : { client, scopeKey, fresh: false, error: false },
+            )
+        }
+    }, [client, scopeKey])
     useEffect(() => {
         let disposed = false,
             pending = false
@@ -119,6 +195,7 @@ export function useConfigurationState(
                 const used = new Set<string>(),
                     first = read({}, used)
                 if (!first) return
+                writeCachedConfig(client, scopeKey, first)
                 const all = [first],
                     nextCursors: DashboardConfigurationCursors = { ...first.nextCursors },
                     cursors: typeof chains.current = {}
@@ -149,11 +226,21 @@ export function useConfigurationState(
                         subscription.unsubscribe?.()
                         subscriptions.delete(id)
                     }
-                setRemote({ ...mergePages(first, all), nextCursors })
+                setState({
+                    client,
+                    scopeKey,
+                    remote: { ...mergePages(first, all), nextCursors },
+                    fresh: true,
+                    error: false,
+                })
                 setLoadingPage(false)
-                setError(false)
             } catch {
-                setError(true)
+                dropCachedConfig(client, scopeKey)
+                setState((current) =>
+                    current.client === client && current.scopeKey === scopeKey
+                        ? { ...current, fresh: false, error: true }
+                        : { client, scopeKey, fresh: false, error: true },
+                )
                 setLoadingPage(false)
             }
         }
@@ -162,25 +249,38 @@ export function useConfigurationState(
             disposed = true
             subscriptions.forEach((subscription) => subscription.unsubscribe?.())
         }
-    }, [client, sessionToken, serverId, family, key])
+    }, [client, sessionToken, serverId, family, scopeKey, key])
+    const sameScope = state.client === client && state.scopeKey === scopeKey
+    const remote = sameScope ? state.remote : readCachedConfig(client, scopeKey)
+    const fresh = sameScope ? state.fresh : false
+    const error = sameScope ? state.error : false
     function loadPage(collection: DashboardConfigurationCollection, cursor?: string) {
         if (!cursor || loadingPage || cursor !== remote?.nextCursors?.[collection]) return
         setLoadingPage(true)
-        setWindows((current) => {
-            const window = current[collection] ?? { pages: 0 }
+        setPaging((current) => {
+            const activeWindows = current.client === client && current.scopeKey === scopeKey ? current.windows : {}
+            const window = activeWindows[collection] ?? { pages: 0 }
             // A full window moves on by one page, so loaded pages, and their live queries, stay bounded
             return {
-                ...current,
-                [collection]:
-                    window.pages < PAGE_WINDOW
-                        ? { ...window, pages: window.pages + 1 }
-                        : { from: chains.current[collection]?.[1] ?? cursor, pages: window.pages },
+                client,
+                scopeKey,
+                windows: {
+                    ...activeWindows,
+                    [collection]:
+                        window.pages < PAGE_WINDOW
+                            ? { ...window, pages: window.pages + 1 }
+                            : { from: chains.current[collection]?.[1] ?? cursor, pages: window.pages },
+                },
             }
         })
     }
     /** Shows a collection from its first page again */
     function firstPages(collection: DashboardConfigurationCollection) {
-        setWindows(({ [collection]: _, ...rest }) => rest)
+        setPaging((current) => {
+            if (current.client !== client || current.scopeKey !== scopeKey) return { client, scopeKey, windows: {} }
+            const { [collection]: _, ...rest } = current.windows
+            return { client, scopeKey, windows: rest }
+        })
     }
     // Collections whose earlier later pages were dropped from the window
     const skipped = (Object.keys(windows) as DashboardConfigurationCollection[]).filter(
@@ -189,6 +289,7 @@ export function useConfigurationState(
     // start changes only when a window moves or returns to the first page, which removes rows on purpose
     return {
         remote,
+        fresh,
         error,
         loadingPage,
         loadPage,

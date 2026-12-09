@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { canAnimateUi, useFlipOrder } from "./neonflux-art"
+import { SectionSkeleton } from "./section-skeleton"
 import { FormInputError } from "./settings-form"
 
 type Role = DashboardCatalog["roles"][number]
@@ -111,9 +112,7 @@ export function MemberListSettings(
                 </p>
             </section>
             {props.catalogLoading && !props.catalog ? (
-                <section className="panel">
-                    <p role="status">Loading roles…</p>
-                </section>
+                <SectionSkeleton variant="form" label="Loading roles…" />
             ) : !order.length ? (
                 <section className="panel">
                     <p className="muted">

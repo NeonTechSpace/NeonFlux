@@ -5,6 +5,7 @@ import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
 /** A room's state is read again when the page opens after this long */
@@ -50,10 +51,27 @@ function RoomControls({
 }) {
     const view = room.view,
         roomId = room.channelId
-    const [name, setName] = useState(view?.name ?? ""),
-        [limit, setLimit] = useState(String(view?.userLimit ?? 0)),
-        [region, setRegion] = useState(view?.region ?? ""),
+    const remoteName = view?.name ?? "",
+        remoteLimit = String(view?.userLimit ?? 0),
+        remoteRegion = view?.region ?? ""
+    const [name, setName] = useState(remoteName),
+        [limit, setLimit] = useState(remoteLimit),
+        [region, setRegion] = useState(remoteRegion),
         [member, setMember] = useState("")
+    const syncedRef = useRef({ name: remoteName, limit: remoteLimit, region: remoteRegion })
+    useEffect(() => {
+        const previous = syncedRef.current
+        if (remoteName !== previous.name) {
+            setName((current) => (current === previous.name ? remoteName : current))
+        }
+        if (remoteLimit !== previous.limit) {
+            setLimit((current) => (current === previous.limit ? remoteLimit : current))
+        }
+        if (remoteRegion !== previous.region) {
+            setRegion((current) => (current === previous.region ? remoteRegion : current))
+        }
+        syncedRef.current = { name: remoteName, limit: remoteLimit, region: remoteRegion }
+    }, [remoteName, remoteLimit, remoteRegion])
     const limitNumber = Number(limit),
         nameValid = isVoiceChannelName(name),
         limitValid = /^\d{1,2}$/.test(limit.trim()),
@@ -217,12 +235,7 @@ export function VoiceRoomMember({
                 </p>
             </section>
         )
-    if (!remote)
-        return (
-            <section className="panel">
-                <p role="status">Loading your voice room…</p>
-            </section>
-        )
+    if (!remote) return <SectionSkeleton variant="form" label="Loading your voice room…" />
     const disabled = !connected || sending || pending
     return (
         <>
@@ -234,7 +247,7 @@ export function VoiceRoomMember({
                 )}
                 {remote.rooms.map((row) => (
                     <RoomControls
-                        key={`${row.channelId}:${row.view?.observedAt ?? 0}`}
+                        key={row.channelId}
                         room={row}
                         disabled={disabled}
                         send={(operation) => void send(operation)}

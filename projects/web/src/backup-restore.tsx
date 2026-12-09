@@ -1,15 +1,24 @@
 import { type BackupChange, type BackupItemState, type BackupPreviewFailure } from "@neonflux/contracts/backup"
 import { overwriteText, permissionList, permissionNames } from "@neonflux/contracts/permission-names"
 import type { DashboardBackupChangedItem } from "@neonflux/backend/dashboard-contracts"
+import type { ConvexReactClient } from "convex/react"
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
-import { useLiveQuery } from "./live-query"
+import type { ConnectionStatus } from "./live-client"
+import { registerLiveCacheCleaner, useLiveQuery } from "./live-query"
 import { mentionText, type MentionNames } from "./mentions"
 import { useAnimatedMount } from "./neonflux-art"
 import { dmCommand } from "./dm-command"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { capital, FieldChanges } from "./change-table"
+
+const AUTO_CHECK_COOLDOWN_MS = 60 * 1000
+const lastAutoCheckByClient = new WeakMap<ConvexReactClient, Map<string, number>>()
+registerLiveCacheCleaner((client) => {
+    lastAutoCheckByClient.delete(client)
+})
 
 /** Why a check failed. The commands are the owner's DM commands, which name the server when the bot serves several */
 const failures = (dm: (command: string) => string): Record<BackupPreviewFailure, string> => ({
@@ -178,9 +187,20 @@ function Row({
 }
 
 /** The owner's latest restore check: what restoring would change, what needs a look first, and the button that confirms exactly this check */
-export function BackupSection({ client, sessionToken, serverId, catalog, connected, multi = false }: SectionProps) {
+export function BackupSection({
+    client,
+    sessionToken,
+    serverId,
+    catalog,
+    connected,
+    connectionStatus,
+    multi = false,
+}: SectionProps) {
     const dm = (command: string) => dmCommand(command, serverId, multi)
-    const { data, error } = useLiveQuery(client, dashboardApi.backupRestore, { sessionToken, serverId })
+    const { data, error, fresh } = useLiveQuery(client, dashboardApi.backupRestore, { sessionToken, serverId })
+    const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
+    const isConnecting = status === "connecting" || status === "reconnecting"
+    const sessionKey = sessionIdentity(sessionToken)
     const [failed, setFailed] = useState(false),
         [wait, setWait] = useState(false),
         [confirmFailed, setConfirmFailed] = useState(false),
@@ -190,7 +210,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
         [reconcilingAction, setReconcilingAction] = useState(false),
         [identical, setIdentical] = useState(false),
         [cursors, setCursors] = useState<string[]>([]),
-        asked = useRef(false)
+        askedForRef = useRef<string | undefined>(undefined)
     const waitPresence = useAnimatedMount(wait, 220)
     const actionFailedPresence = useAnimatedMount(Boolean(actionFailed), 220)
     const lastActionFailedRef = useRef("")
@@ -201,26 +221,56 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
         planId = plan?.planId
     // The button and the checkbox say when a request is not taken, and opening the page asks quietly
     const request = useCallback(
-        (match?: boolean, quiet = false) => {
+        (match?: boolean, quiet = false): Promise<boolean> => {
             setFailed(false)
             setWait(false)
-            client
+            return client
                 .mutation(dashboardApi.requestBackupRestore, {
                     sessionToken,
                     serverId,
                     ...(match !== undefined ? { match } : {}),
                 })
-                .then((queued) => setWait(!queued && !quiet))
-                .catch(() => setFailed(true))
+                .then((queued) => {
+                    setWait(!queued && !quiet)
+                    return Boolean(queued)
+                })
+                .catch(() => {
+                    setFailed(true)
+                    return false
+                })
         },
         [client, sessionToken, serverId],
     )
-    // Opening the page asks for a fresh read, unless the plan shown is a restore that started, whose outcome stays on screen
+    // Opening the page asks for a fresh read, unless a check ran within the last minute or the plan shown is a restore that started
     useEffect(() => {
-        if (!data || asked.current) return
-        asked.current = true
-        if (plan?.confirmedAt === undefined) request(undefined, true)
-    }, [data, plan, request])
+        if (!connected || !fresh || !data) return
+        const scopeKey = `${sessionKey}:${serverId}`
+        if (askedForRef.current === scopeKey) return
+        askedForRef.current = scopeKey
+        if (plan?.confirmedAt !== undefined) return
+        if (
+            data.state === "queued" ||
+            data.state === "running" ||
+            data.state === "waiting" ||
+            (plan?.building && data.state !== "failed")
+        )
+            return
+        const now = Date.now()
+        if (data.state !== "failed") {
+            if (plan && now - plan.createdAt < AUTO_CHECK_COOLDOWN_MS) return
+            const seen = lastAutoCheckByClient.get(client)?.get(scopeKey)
+            if (seen !== undefined && now - seen < AUTO_CHECK_COOLDOWN_MS) return
+        }
+        void request(undefined, true).then((queued) => {
+            if (!queued) return
+            let clientMap = lastAutoCheckByClient.get(client)
+            if (!clientMap) {
+                clientMap = new Map()
+                lastAutoCheckByClient.set(client, clientMap)
+            }
+            clientMap.set(scopeKey, Date.now())
+        })
+    }, [connected, fresh, data, plan, client, sessionKey, serverId, request])
     // A new check is a new list
     useEffect(() => setCursors([]), [planId, identical])
     // Nothing else shows the section again when a check reaches its confirmation cutoff, so a timer turns the button off then
@@ -303,7 +353,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
         now = Date.now()
     const blocker =
         plan &&
-        (busy || plan.building
+        (busy
             ? "NeonFlux is working on this"
             : data?.state === "failed"
               ? "The last check failed. Check again first"
@@ -346,7 +396,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
     ]
     const unfinished = plan ? plan.itemCount - plan.settled : 0
     return (
-        <div className="role-section">
+        <div className="role-section" data-connecting={!connected && isConnecting ? "true" : undefined}>
             <section className="panel" aria-labelledby="backup-title">
                 <h2 id="backup-title">Backup restore</h2>
                 <p className="muted">
@@ -378,7 +428,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                     </p>
                 )}
                 {data === undefined ? (
-                    !error && <p role="status">Loading…</p>
+                    !error && <SectionSkeleton inline variant="cards" label="Loading…" />
                 ) : data === null ? (
                     <p className="muted" role="status">
                         No check yet
@@ -433,7 +483,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                             type="checkbox"
                                             checked={plan.match}
                                             disabled={busy || !connected}
-                                            onChange={(event) => request(event.target.checked)}
+                                            onChange={(event) => void request(event.target.checked)}
                                         />
                                         <span>
                                             Match fully
@@ -447,7 +497,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                         type="button"
                                         className="secondary"
                                         disabled={busy || !connected}
-                                        onClick={() => request()}
+                                        onClick={() => void request()}
                                     >
                                         Check again
                                     </button>
@@ -497,7 +547,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                                     type="button"
                                     className="secondary"
                                     disabled={busy || !connected}
-                                    onClick={() => request()}
+                                    onClick={() => void request()}
                                 >
                                     Check again
                                 </button>
@@ -511,7 +561,7 @@ export function BackupSection({ client, sessionToken, serverId, catalog, connect
                     <h2 id="restore-changes-title">Changes</h2>
                     <p className="muted">Problems come first, then updates and creations</p>
                     {items === undefined ? (
-                        <p role="status">Loading…</p>
+                        <SectionSkeleton inline variant="table" label="Loading…" />
                     ) : (
                         <ol key={`${planId}:${identical}:${cursors.length}`} className="restore-list">
                             {items.map((item, index) => (

@@ -1,4 +1,5 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router"
+import { AmbientLava } from "../ambient-lava"
 import stylesheet from "../styles.css?url"
 
 export const Route = createRootRoute({
@@ -19,6 +20,13 @@ export const Route = createRootRoute({
                 crossOrigin: "anonymous",
             },
             { rel: "preload", href: "/fonts/atkinson.woff2", as: "font", type: "font/woff2", crossOrigin: "anonymous" },
+            {
+                rel: "preload",
+                href: "/fonts/jetbrains-mono.woff2",
+                as: "font",
+                type: "font/woff2",
+                crossOrigin: "anonymous",
+            },
             { rel: "stylesheet", href: stylesheet },
             { rel: "preconnect", href: "https://fluxerusercontent.com", crossOrigin: "anonymous" },
         ],
@@ -47,9 +55,10 @@ function Root() {
         <html lang="en" suppressHydrationWarning>
             <head>
                 <HeadContent />
-                <script dangerouslySetInnerHTML={{ __html: motionInitScript }} />
+                <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: motionInitScript }} />
             </head>
             <body>
+                <AmbientLava />
                 <Outlet />
                 <Scripts />
             </body>

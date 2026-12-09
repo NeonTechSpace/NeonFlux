@@ -9,16 +9,25 @@ import type {
     StructureRead,
     StructureThread,
 } from "@neonflux/backend/dashboard-contracts"
+import type { ConvexReactClient } from "convex/react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { DragEvent } from "react"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useStoredDraft } from "./drafts"
-import { useLiveQuery } from "./live-query"
+import type { ConnectionStatus } from "./live-client"
+import { registerLiveCacheCleaner, useLiveQuery } from "./live-query"
 import { mentionText } from "./mentions"
 import { useAnimatedMount, useFlipOrder } from "./neonflux-art"
+import { SectionSkeleton } from "./section-skeleton"
 import { changeText, diffRows } from "./structure-diff"
 import { localTime } from "./time"
+
+const AUTO_READ_COOLDOWN_MS = 60 * 1000
+const lastAutoReadByClient = new WeakMap<ConvexReactClient, Map<string, number>>()
+registerLiveCacheCleaner((client) => {
+    lastAutoReadByClient.delete(client)
+})
 
 const kinds: Record<StructureChannelType, string> = {
     category: "Category",
@@ -84,8 +93,17 @@ function moveEntry(
 }
 
 /** The server's categories, channels and threads, read by NeonFlux for this manager, with a draft of names and order that saves through the bot */
-export function StructureSection({ client, sessionToken, serverId, connected, catalog }: SectionProps) {
-    const { data, error } = useLiveQuery(client, dashboardApi.structure, { sessionToken, serverId })
+export function StructureSection({
+    client,
+    sessionToken,
+    serverId,
+    connected,
+    connectionStatus,
+    catalog,
+}: SectionProps) {
+    const { data, error, fresh } = useLiveQuery(client, dashboardApi.structure, { sessionToken, serverId })
+    const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
+    const isConnecting = status === "connecting" || status === "reconnecting"
     const base = useStoredDraft<{ readAt: number; entries: StructureEntry[] } | null>("base", null)
     const draft = useStoredDraft<StructureEntry[] | null>("draft", null)
     const [preview, setPreview] = useState<DashboardStructurePreview | "loading">()
@@ -99,18 +117,39 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
     const sessionTokenRef = useRef(sessionToken)
     sessionTokenRef.current = sessionToken
     const sessionKey = sessionIdentity(sessionToken)
-    const request = useCallback(() => {
+    const request = useCallback((): Promise<boolean> => {
         setProblem("")
-        client
-            .mutation(dashboardApi.requestStructure, { sessionToken: sessionTokenRef.current, serverId })
-            .catch(() =>
-                setProblem("NeonFlux could not be asked to read the server. Refresh your sign-in or try again"),
-            )
+        return client.mutation(dashboardApi.requestStructure, { sessionToken: sessionTokenRef.current, serverId }).then(
+            () => true,
+            () => {
+                setProblem("NeonFlux could not be asked to read the server. Refresh your sign-in or try again")
+                return false
+            },
+        )
     }, [client, sessionKey, serverId])
+    const autoRequestedRef = useRef<string | undefined>(undefined)
     useEffect(() => {
-        if (!connected) return
-        request()
-    }, [connected, request])
+        if (!connected || !fresh) return
+        const scopeKey = `${sessionKey}:${serverId}`
+        if (autoRequestedRef.current === scopeKey) return
+        autoRequestedRef.current = scopeKey
+        if (data?.state === "queued" || data?.state === "applying") return
+        const now = Date.now()
+        if (data?.state !== "failed") {
+            if (data?.read && now - data.read.readAt < AUTO_READ_COOLDOWN_MS) return
+            const seen = lastAutoReadByClient.get(client)?.get(scopeKey)
+            if (seen !== undefined && now - seen < AUTO_READ_COOLDOWN_MS) return
+        }
+        void request().then((queued) => {
+            if (!queued) return
+            let clientMap = lastAutoReadByClient.get(client)
+            if (!clientMap) {
+                clientMap = new Map()
+                lastAutoReadByClient.set(client, clientMap)
+            }
+            clientMap.set(scopeKey, Date.now())
+        })
+    }, [connected, fresh, data?.state, data?.read?.readAt, client, sessionKey, serverId, request])
     const read = data?.read ?? null,
         busy = data?.state === "queued" || data?.state === "applying"
     // A sent draft ends once its results arrive, and stays to send again when the save failed before it was claimed
@@ -438,7 +477,7 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
     }
     const results = data?.save
     return (
-        <div className="role-section">
+        <div className="role-section" data-connecting={!connected && isConnecting ? "true" : undefined}>
             <section className="panel" aria-labelledby="structure-title">
                 <h2 id="structure-title">Server structure</h2>
                 <p className="muted">
@@ -456,7 +495,7 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                     </p>
                 )}
                 {data === undefined ? (
-                    !error && <p role="status">Loading…</p>
+                    !error && <SectionSkeleton inline variant="table" label="Loading…" />
                 ) : (
                     <>
                         {busy && (
@@ -483,13 +522,23 @@ export function StructureSection({ client, sessionToken, serverId, connected, ca
                                 {draft.value
                                     ? ". Your draft keeps the structure it started from, and the review shows which of your changes still apply"
                                     : ""}{" "}
-                                <button type="button" className="secondary" disabled={!connected} onClick={request}>
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    disabled={!connected}
+                                    onClick={() => void request()}
+                                >
                                     Load the current structure
                                 </button>
                             </p>
                         )}
                         <div className="actions">
-                            <button type="button" className="secondary" disabled={busy || !connected} onClick={request}>
+                            <button
+                                type="button"
+                                className="secondary"
+                                disabled={busy || !connected}
+                                onClick={() => void request()}
+                            >
                                 Check again
                             </button>
                         </div>

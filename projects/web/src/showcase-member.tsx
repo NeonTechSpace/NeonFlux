@@ -4,6 +4,7 @@ import type { Showcase, ShowcaseContent, ShowcaseMemberOperation } from "@neonfl
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { MemberRequests } from "./member-requests"
 
@@ -139,12 +140,7 @@ export function ShowcaseMember({
             </section>
         )
     const remote = view.data
-    if (!remote)
-        return (
-            <section className="panel">
-                <p role="status">Loading your showcases…</p>
-            </section>
-        )
+    if (!remote) return <SectionSkeleton variant="cards" label="Loading your showcases…" />
     const { settings } = remote,
         next = view.current ? remote.nextCursor : null,
         pending = (showcaseNo: number) =>

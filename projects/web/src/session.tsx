@@ -1,13 +1,59 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { createContext, useContext, useState } from "react"
 import type { ReactNode } from "react"
-import type { WebSession } from "./dashboard-api"
+import type { SessionBootstrap, WebSession } from "./dashboard-api"
 import { parseAuthError, type AuthError } from "./dashboard-location"
 import { BrandMark } from "./brand-mark"
 
-export function SessionProvider({ children }: { children: ReactNode }) {
-    const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
-    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+export type { SessionBootstrap }
+
+const SESSION_ADMISSION_MS = 5 * 60 * 1000
+const UNKNOWN_BOOTSTRAP: SessionBootstrap = { status: "unknown" }
+const SessionBootstrapContext = createContext<SessionBootstrap>(UNKNOWN_BOOTSTRAP)
+
+export function useSessionBootstrap(): SessionBootstrap {
+    return useContext(SessionBootstrapContext)
+}
+
+export function sessionBootstrapUpdatedAt(
+    leaseRemainingMs: number | undefined,
+    now: number = Date.now(),
+    expiresAt?: number,
+): number {
+    if (typeof leaseRemainingMs === "number" && Number.isFinite(leaseRemainingMs)) {
+        const remaining = Math.max(0, Math.min(SESSION_ADMISSION_MS, leaseRemainingMs))
+        return Math.max(0, now - Math.max(0, SESSION_ADMISSION_MS - remaining))
+    }
+    if (typeof expiresAt === "number" && Number.isFinite(expiresAt)) {
+        return Math.max(0, Math.min(now, expiresAt - SESSION_ADMISSION_MS))
+    }
+    return now
+}
+
+export function SessionProvider({
+    children,
+    initialBootstrap,
+}: {
+    children: ReactNode
+    initialBootstrap?: SessionBootstrap | undefined
+}) {
+    const [client] = useState(() => {
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        if (initialBootstrap?.status === "authenticated") {
+            const leaseRemainingMs = initialBootstrap.leaseRemainingMs ?? initialBootstrap.session.leaseRemainingMs
+            queryClient.setQueryData<WebSession | null>(["session"], initialBootstrap.session, {
+                updatedAt: sessionBootstrapUpdatedAt(leaseRemainingMs, Date.now(), initialBootstrap.session.expiresAt),
+            })
+        } else if (initialBootstrap?.status === "unauthenticated") {
+            queryClient.setQueryData<WebSession | null>(["session"], null, { updatedAt: Date.now() })
+        }
+        return queryClient
+    })
+    return (
+        <SessionBootstrapContext.Provider value={initialBootstrap ?? UNKNOWN_BOOTSTRAP}>
+            <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </SessionBootstrapContext.Provider>
+    )
 }
 // Read access lasts five minutes per refresh while the tab is visible. Background tabs stop polling to avoid
 // re-running live Convex queries, and visibility/focus listeners re-verify immediately when the user returns
@@ -42,10 +88,10 @@ export function useSession() {
             }
             throw new Error("Unable to refresh sign-in")
         },
-        staleTime: 60 * 1000,
-        refetchInterval: 3 * 60 * 1000,
+        staleTime: 2 * 60 * 1000,
+        refetchInterval: (query) => (query.state.data === null ? false : 3 * 60 * 1000),
         refetchIntervalInBackground: false,
-        refetchOnWindowFocus: true,
+        refetchOnWindowFocus: (query) => query.state.data !== null,
     })
 }
 function authErrorNotice(error: AuthError): string {

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react"
+import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react"
 
 /** Unsaved form drafts, kept per signed-in user, server and dashboard section in this tab's session storage. They survive
  *  switching sections or servers, reloading and signing in again, and end with the tab, a save, a discard or signing out */
@@ -134,19 +134,39 @@ export const useDraftVersion = () =>
         () => version,
         () => 0,
     )
+const EMPTY_DRAFT_SECTIONS: ReadonlySet<string> = Object.freeze(new Set<string>())
+let cachedDraftSectionsVersion = -1
+const draftSectionsCache = new Map<string, { signature: string; sections: ReadonlySet<string> }>()
+const getServerDraftSections = () => EMPTY_DRAFT_SECTIONS
+
+function readDraftSectionsSnapshot(userId: string, serverId: string): ReadonlySet<string> {
+    if (!userId || !serverId) return EMPTY_DRAFT_SECTIONS
+    const store = storage()
+    if (!store) return EMPTY_DRAFT_SECTIONS
+    if (cachedDraftSectionsVersion !== version) {
+        draftSectionsCache.clear()
+        cachedDraftSectionsVersion = version
+    }
+    const found: string[] = []
+    for (const entry of entries(store)) {
+        if (entry.scope[0] === userId && entry.scope[1] === serverId) found.push(entry.scope[2])
+    }
+    if (found.length === 0) return EMPTY_DRAFT_SECTIONS
+    const unique = new Set(found)
+    const signature = [...unique].sort().join("\n")
+    const scopeKey = `${userId}\n${serverId}`
+    const cached = draftSectionsCache.get(scopeKey)
+    if (cached && cached.signature === signature) return cached.sections
+    if (draftSectionsCache.size >= 64) draftSectionsCache.clear()
+    const frozen: ReadonlySet<string> = Object.freeze(unique)
+    draftSectionsCache.set(scopeKey, { signature, sections: frozen })
+    return frozen
+}
+
 /** Sections of one server with at least one unsaved draft */
 export function useDraftSections(userId: string, serverId: string): ReadonlySet<string> {
-    const current = useDraftVersion()
-    return useMemo(() => {
-        const store = storage()
-        return new Set(
-            store
-                ? entries(store)
-                      .filter((entry) => entry.scope[0] === userId && entry.scope[1] === serverId)
-                      .map((entry) => entry.scope[2])
-                : [],
-        )
-    }, [userId, serverId, current])
+    const getSnapshot = useCallback(() => readDraftSectionsSnapshot(userId, serverId), [userId, serverId])
+    return useSyncExternalStore(subscribe, getSnapshot, getServerDraftSections)
 }
 
 /** A stored draft for state outside SettingsForm. restored reports a draft found when the component mounted */

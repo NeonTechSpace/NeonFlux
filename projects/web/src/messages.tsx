@@ -5,6 +5,7 @@ import type { DashboardCatalog, DashboardMessageJob } from "@neonflux/backend/da
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useStoredDraft } from "./drafts"
+import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import { JobStatus } from "./job-status"
 import { requestError } from "./request-error"
@@ -12,6 +13,7 @@ import { SearchPicker } from "./search-picker"
 import { MessageBuilder } from "./message-builder"
 import { validateMessage } from "./message-content"
 import { FormInputError } from "./settings-form"
+import { SectionSkeleton } from "./section-skeleton"
 import { publicationChannels } from "./catalog-options"
 
 export function MessagesSection(props: SectionProps) {
@@ -30,6 +32,7 @@ export function MessagesSection(props: SectionProps) {
                 sessionToken={sessionToken}
                 serverId={serverId}
                 connected={props.connected && !error}
+                connectionStatus={props.connectionStatus}
                 catalog={props.catalog}
                 catalogLoading={props.catalogLoading}
                 catalogError={props.catalogError}
@@ -45,6 +48,7 @@ export function Messages({
     sessionToken,
     serverId,
     connected,
+    connectionStatus,
     catalog,
     catalogLoading,
     catalogError,
@@ -55,6 +59,7 @@ export function Messages({
     sessionToken: string
     serverId: string
     connected: boolean
+    connectionStatus?: ConnectionStatus | undefined
     catalog?: DashboardCatalog | undefined
     catalogLoading: boolean
     catalogError: boolean
@@ -62,6 +67,8 @@ export function Messages({
     /** The request list failed to load, which the section reports itself */
     jobsUnavailable?: boolean
 }) {
+    const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
+    const isConnecting = !connected && (status === "connecting" || status === "reconnecting")
     const compose = useStoredDraft("compose", emptyCompose),
         { channel, content } = compose.value
     const update = (next: typeof emptyCompose) =>
@@ -111,6 +118,7 @@ export function Messages({
                 <h2>Send a message</h2>
                 <p className="muted">Write a message or embed and send it to a channel</p>
                 <form
+                    data-connecting={isConnecting ? "true" : undefined}
                     onSubmit={async (event) => {
                         event.preventDefault()
                         if (!connected || sending || locked) return
@@ -210,11 +218,7 @@ export function Messages({
             <section className="panel">
                 <h2>Recent messages</h2>
                 {!jobs ? (
-                    !jobsUnavailable && (
-                        <p role="status" className="muted">
-                            Loading recent messages…
-                        </p>
-                    )
+                    !jobsUnavailable && <SectionSkeleton inline variant="compact" label="Loading recent messages…" />
                 ) : jobs.length === 0 ? (
                     <p className="muted">No recent messages</p>
                 ) : (

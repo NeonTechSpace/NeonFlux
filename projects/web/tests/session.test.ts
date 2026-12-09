@@ -15,7 +15,7 @@ for (const [name, value] of Object.entries({
 // The query library decides once at load whether it runs in a browser, so it loads after the window exists
 const { render, fireEvent, cleanup, act } = await import("@testing-library/react")
 const { focusManager, notifyManager, defaultScheduler } = await import("@tanstack/react-query")
-const { SessionProvider, SignIn, useSession } = await import("../src/session.tsx")
+const { SessionProvider, SignIn, sessionBootstrapUpdatedAt, useSession } = await import("../src/session.tsx")
 const { Dashboard } = await import("../src/dashboard.tsx")
 afterEach(() => {
     cleanup()
@@ -308,4 +308,117 @@ test("Sign out disables while in flight and navigates with location.replace", as
     } finally {
         Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow })
     }
+})
+
+test("Dashboard hydrates initialBootstrap synchronously with zero Checking your sign-in or Loading dashboard flash", (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    const fetchMock = context.mock.method(globalThis, "fetch", async () => {
+        throw new Error("unexpected immediate fetch during fresh bootstrap")
+    })
+    const active = {
+        sessionToken: "bootstrap-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        user: { id: "1", name: "Bootstrapped manager" },
+        mode: "single",
+        servers: [{ id: "2", name: "Synthetic Alpha", icon: null }],
+    } satisfies WebSession
+    const fakeClient = {
+        connectionState: () => ({ isWebSocketConnected: false, hasEverConnected: false, connectionRetries: 0 }),
+        subscribeToConnectionState: () => () => {},
+        close: async () => {},
+        action: async () => ({ serverId: "2", channels: [], roles: [] }),
+        mutation: async () => null,
+        watchQuery: () => ({ localQueryResult: () => undefined, onUpdate: () => () => {} }),
+    }
+    const authUi = render(
+        createElement(Dashboard, {
+            initialBootstrap: { status: "authenticated", session: active },
+            clientFactory: () => fakeClient as never,
+        }),
+    )
+    assert.ok(authUi.getByText("Bootstrapped manager"))
+    assert.ok(authUi.getByRole("heading", { name: "Synthetic Alpha" }))
+    assert.equal(authUi.queryByText("Checking your sign-in…"), null)
+    assert.equal(authUi.queryByText("Loading dashboard…"), null)
+    assert.ok(authUi.getByText("Connecting…"))
+    assert.equal(authUi.queryByText(/Offline/), null)
+    assert.equal(fetchMock.mock.callCount(), 0)
+    cleanup()
+
+    const unauthUi = render(
+        createElement(Dashboard, {
+            initialBootstrap: { status: "unauthenticated" },
+            clientFactory: () => fakeClient as never,
+        }),
+    )
+    assert.ok(unauthUi.getByText("Sign in to continue"))
+    assert.equal(unauthUi.queryByText("Checking your sign-in…"), null)
+    assert.equal(fetchMock.mock.callCount(), 0)
+})
+
+test("sessionBootstrapUpdatedAt is immune to server-client clock skew and useSession avoids redundant mount and signed-out focus fetches", async (context) => {
+    const clientNow = 1_000_000
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: clientNow })
+    notifyManager.setScheduler(queueMicrotask)
+    // 4 minutes left on a 5-minute lease -> updatedAt is clientNow - 60s regardless of skewed expiresAt
+    assert.equal(sessionBootstrapUpdatedAt(4 * 60 * 1000, clientNow, clientNow + 99_999_999), clientNow - 60_000)
+    assert.equal(sessionBootstrapUpdatedAt(4 * 60 * 1000, clientNow, 1), clientNow - 60_000)
+    // Fallback to expiresAt when leaseRemainingMs is absent
+    assert.equal(sessionBootstrapUpdatedAt(undefined, clientNow, clientNow + 4 * 60 * 1000), clientNow - 60_000)
+
+    const freshSession = {
+        sessionToken: "bootstrap-fresh",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        leaseRemainingMs: 4 * 60 * 1000,
+        user: { id: "1", name: "Skew-proof user" },
+        mode: "single",
+        servers: [],
+    } satisfies WebSession
+    let calls = 0
+    context.mock.method(globalThis, "fetch", async () => {
+        calls++
+        return Response.json(freshSession)
+    })
+
+    // Reload with 4 minutes left (age 60s < 2m staleTime) makes zero immediate POST /api/session calls
+    const freshUi = render(
+        createElement(SessionProvider, {
+            initialBootstrap: { status: "authenticated", session: freshSession, leaseRemainingMs: 4 * 60 * 1000 },
+            children: createElement(Probe),
+        }),
+    )
+    await act(() => new Promise((resolve) => setImmediate(resolve)))
+    assert.equal(freshUi.container.textContent, "Skew-proof user")
+    assert.equal(calls, 0)
+    cleanup()
+
+    // Reload with 90s left (age 3.5m > 2m staleTime) refreshes immediately in the background
+    const agingSession = { ...freshSession, leaseRemainingMs: 90 * 1000 }
+    const agingUi = render(
+        createElement(SessionProvider, {
+            initialBootstrap: { status: "authenticated", session: agingSession, leaseRemainingMs: 90 * 1000 },
+            children: createElement(Probe),
+        }),
+    )
+    await until(() => calls === 1)
+    assert.equal(agingUi.container.textContent, "Skew-proof user")
+    cleanup()
+
+    // Signed-out visitor never fires wasted 401 POST /api/session calls on mount or window focus
+    calls = 0
+    focusManager.setFocused(false)
+    render(
+        createElement(SessionProvider, {
+            initialBootstrap: { status: "unauthenticated" },
+            children: createElement(Probe),
+        }),
+    )
+    await act(() => new Promise((resolve) => setImmediate(resolve)))
+    assert.equal(calls, 0)
+    context.mock.timers.tick(10 * 60 * 1000)
+    focusManager.setFocused(true)
+    await act(() => new Promise((resolve) => setImmediate(resolve)))
+    assert.equal(calls, 0)
 })

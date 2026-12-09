@@ -113,8 +113,8 @@ export function Turnstile({
         }
     }, [resetKey])
     return (
-        <div style={{ marginBlock: 16 }}>
-            <div ref={container} />
+        <div className="turnstile-slot">
+            <div className="turnstile-widget" ref={container} />
             {error && (
                 <p className="notice error" role="alert">
                     {error}{" "}

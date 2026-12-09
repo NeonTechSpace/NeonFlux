@@ -5,6 +5,7 @@ import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
 // The member view. The bot reads the member's roles in a lookup, and claims and drops wait for the bot like other dashboard requests
@@ -24,19 +25,35 @@ export function RolePickerMember({
 }) {
     const { data: remote, error } = useLiveQuery(client, dashboardApi.rolePickerMember, { sessionToken, serverId })
     const [sending, setSending] = useState(false),
+        [lookupPending, setLookupPending] = useState<{
+            jobId?: string | undefined
+            priorSettled: ReadonlySet<string>
+        } | null>(null),
         [notice, setNotice] = useState("")
     const looked = useRef(false)
     async function send(operation: RolePickerMemberOperation) {
         setSending(true)
         setNotice("")
+        if (operation.type === "lookup") {
+            const priorSettled = new Set(
+                (remote?.requests ?? [])
+                    .filter((row) => row.operation.type === "lookup" && row.state !== "queued")
+                    .map((row) => row.id),
+            )
+            setLookupPending({ priorSettled })
+        }
         try {
-            await client.mutation(dashboardApi.rolePickerRequest, {
+            const result = await client.mutation(dashboardApi.rolePickerRequest, {
                 sessionToken,
                 serverId,
                 requestId: crypto.randomUUID(),
                 operation,
             })
+            if (operation.type === "lookup") {
+                setLookupPending((current) => (current ? { ...current, jobId: result?.jobId } : null))
+            }
         } catch (cause) {
+            if (operation.type === "lookup") setLookupPending(null)
             setNotice(requestError(cause))
         } finally {
             setSending(false)
@@ -44,12 +61,28 @@ export function RolePickerMember({
     }
     const pendingLookup =
         remote?.requests.some((row) => row.state === "queued" && row.operation.type === "lookup") ?? false
+    const lookupFinishedWithoutSnapshot = Boolean(
+        lookupPending &&
+        remote?.requests.some(
+            (row) =>
+                row.operation.type === "lookup" &&
+                row.state !== "queued" &&
+                (row.id === lookupPending.jobId || !lookupPending.priorSettled.has(row.id)),
+        ),
+    )
+    const lookupRequested = lookupPending !== null && !lookupFinishedWithoutSnapshot
     // One lookup when the view opens without fresh roles, so the menus can show what you hold
     useEffect(() => {
         if (!remote || looked.current || !connected) return
         looked.current = true
         if (!remote.snapshot && !pendingLookup) void send({ type: "lookup" })
     }, [remote, connected])
+    useEffect(() => {
+        if (!lookupPending) return
+        if (remote?.snapshot || pendingLookup || lookupFinishedWithoutSnapshot) {
+            setLookupPending(null)
+        }
+    }, [lookupPending, remote?.snapshot, pendingLookup, lookupFinishedWithoutSnapshot])
     // Role names and colors come from the bot: The last lookup's read first, then the names stored with the menus at their last save
     const roles = new Map<string, RolePickerRoleDisplay>(
         [...(remote?.menus.flatMap((menu) => menu.display ?? []) ?? []), ...(remote?.snapshot?.roles ?? [])].map(
@@ -86,13 +119,9 @@ export function RolePickerMember({
                 </p>
             </section>
         )
-    if (!remote)
-        return (
-            <section className="panel">
-                <p role="status">Loading the role picker…</p>
-            </section>
-        )
+    if (!remote) return <SectionSkeleton variant="cards" label="Loading the role picker…" />
     const snapshot = remote.snapshot,
+        checkingRoles = pendingLookup || (connected && !snapshot && !notice && (lookupRequested || !looked.current)),
         usable = connected && !sending && Boolean(snapshot?.allowed)
     return (
         <>
@@ -101,7 +130,7 @@ export function RolePickerMember({
                 <p className="muted">Choose or remove your roles below</p>
                 {!snapshot && (
                     <p role="status" className="notice">
-                        {pendingLookup ? "Checking your current roles…" : "Your current roles are not loaded yet"}
+                        {checkingRoles ? "Checking your current roles…" : "Your current roles are not loaded yet"}
                     </p>
                 )}
                 {snapshot && !snapshot.allowed && (

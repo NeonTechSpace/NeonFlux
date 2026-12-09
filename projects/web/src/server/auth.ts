@@ -1,5 +1,6 @@
-import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
+import type { DashboardSession, DashboardSessionPeek } from "@neonflux/backend/dashboard-contracts"
 import { ConvexError } from "convex/values"
+import type { SessionBootstrap, WebSession } from "../dashboard-api.ts"
 import { dashboardHref, dashboardLocationFromPath, dashboardSearch, isSectionId } from "../dashboard-location.ts"
 import { inviteUrl } from "./invite.ts"
 import { clientIpKey, createSlidingWindowRateLimiter, type RateLimiter, type TrustProxyMode } from "./rate-limit.ts"
@@ -36,6 +37,8 @@ const sessionAge = 90 * 86400
 // The access token is renewed once less than this remains, so it never runs out while the dashboard is in use
 const refreshMargin = 3600 * 1000
 export const PROVIDER_DISCOVERY_TTL_MS = 15 * 60 * 1000
+export const DEFAULT_SSR_PEEK_TIMEOUT_MS = 700
+const SESSION_TOKEN_PATTERN = /^[a-f0-9]{64}$/
 const HANDSHAKE_KEY_INFO = "neonflux oauth handshake cookie v1"
 const REFRESH_KEY_INFO = "neonflux refresh cookie v1"
 const MAX_DERIVED_KEYS = 32
@@ -208,6 +211,10 @@ export function cookieValue(request: Request, name = sessionCookie): string | un
         .map((value) => value.trim())
         .filter((value) => value.startsWith(`${name}=`))
     return values.length === 1 ? values[0]!.slice(name.length + 1) : undefined
+}
+/** Fast check before reading runtime config or contacting Convex: true only when a non-empty session cookie is present */
+export function hasSessionCookie(request: Request): boolean {
+    return Boolean(cookieValue(request, `__Host-${sessionCookie}`) || cookieValue(request, sessionCookie))
 }
 // A TLS-terminating proxy reaches the server over plain HTTP, and the server trusts no forwarded headers, so a request URL
 // reads http: behind it. Only its host is compared. The browser's Origin header still has to match the origin in full
@@ -413,10 +420,16 @@ const ended = (error: unknown) =>
     error.data !== null &&
     "status" in error.data &&
     (error.data.status === 401 || error.data.status === 403)
-async function signedOut(config: AuthConfig): Promise<Headers> {
+export function clearSessionCookieHeaders(origin: string): [string, string] {
+    const secure = isHttpsOrigin(origin) ? "; Secure" : ""
+    return [
+        `${sessionCookieName(origin)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
+        `${refreshCookieName(origin)}=; Path=/api/session; HttpOnly; SameSite=Strict; Max-Age=0${secure}`,
+    ]
+}
+function signedOut(config: Pick<AuthConfig, "origin">): Headers {
     const headers = new Headers()
-    headers.append("Set-Cookie", cookie(config, sessionCookieName(config.origin), "", 0))
-    headers.append("Set-Cookie", await refreshCookieHeader(config, undefined, 0))
+    for (const value of clearSessionCookieHeaders(config.origin)) headers.append("Set-Cookie", value)
     return headers
 }
 
@@ -425,6 +438,104 @@ export function createDefaultAuthRateLimiters(): AuthRateLimiters {
         auth: createSlidingWindowRateLimiter({ limit: 30, windowMs: 60_000 }),
         api: createSlidingWindowRateLimiter({ limit: 120, windowMs: 60_000 }),
     }
+}
+
+export interface SessionPeekDependencies {
+    config: Pick<AuthConfig, "origin" | "clientId" | "convexUrl" | "trustProxy">
+    now: () => number
+    peek: (sessionToken: string, signal?: AbortSignal) => Promise<DashboardSessionPeek>
+    rateLimiters?: Pick<AuthRateLimiters, "api"> | undefined
+    timeoutMs?: number | undefined
+    signal?: AbortSignal | undefined
+}
+export interface SessionPeekResult {
+    bootstrap: SessionBootstrap
+    clearCookies?: readonly string[] | undefined
+}
+
+/** Read-only SSR session bootstrap: validates token shape, cookie prefix, host, rate limit, timeout, and fail-closed clientToken */
+export async function peekSessionBootstrapWithCookies(
+    request: Request,
+    deps: SessionPeekDependencies,
+): Promise<SessionPeekResult> {
+    const { config } = deps
+    const token = cookieValue(request, sessionCookieName(config.origin))
+    if (!token) return { bootstrap: { status: "unauthenticated" } }
+    if (!sameHost(request, config.origin)) return { bootstrap: { status: "unknown" } }
+    if (!SESSION_TOKEN_PATTERN.test(token)) {
+        return {
+            bootstrap: { status: "unauthenticated" },
+            clearCookies: clearSessionCookieHeaders(config.origin),
+        }
+    }
+    const limiter = deps.rateLimiters?.api
+    if (limiter) {
+        const now = deps.now()
+        const ip = clientIpKey(request, config.trustProxy)
+        if (ip && !limiter.check(`api:ip:${ip}`, now).allowed) return { bootstrap: { status: "unknown" } }
+        const sessionCheck = limiter.check(`api:session:${await sessionHash(token)}`, now)
+        if (!sessionCheck.allowed) return { bootstrap: { status: "unknown" } }
+    }
+    if (deps.signal?.aborted) return { bootstrap: { status: "unknown" } }
+    const timeoutMs = deps.timeoutMs ?? DEFAULT_SSR_PEEK_TIMEOUT_MS
+    const controller = new AbortController()
+    const onParentAbort = () => controller.abort(deps.signal?.reason)
+    deps.signal?.addEventListener("abort", onParentAbort, { once: true })
+    let resolveAbort!: () => void
+    const aborted = new Promise<undefined>((resolve) => {
+        resolveAbort = () => resolve(undefined)
+    })
+    const onAbort = () => resolveAbort()
+    controller.signal.addEventListener("abort", onAbort, { once: true })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+        timer = setTimeout(() => {
+            controller.abort(new DOMException("SSR session peek timed out", "TimeoutError"))
+        }, timeoutMs)
+        const peekPromise = Promise.resolve()
+            .then(() => deps.peek(token, controller.signal))
+            .catch(() => undefined)
+        const peeked = await Promise.race([peekPromise, aborted])
+        if (!peeked || controller.signal.aborted) return { bootstrap: { status: "unknown" } }
+        if (peeked.status === "invalid") {
+            return {
+                bootstrap: { status: "unauthenticated" },
+                clearCookies: clearSessionCookieHeaders(config.origin),
+            }
+        }
+        if (peeked.status !== "active") return { bootstrap: { status: "unknown" } }
+        const { clientToken, ...publicSession } = peeked.session
+        // Browser scripts receive only the short-lived client capability, never the HttpOnly cookie token
+        if (typeof clientToken !== "string" || !clientToken || clientToken === token) {
+            return { bootstrap: { status: "unknown" } }
+        }
+        const leaseRemainingMs =
+            typeof peeked.leaseRemainingMs === "number" && Number.isFinite(peeked.leaseRemainingMs)
+                ? Math.max(0, peeked.leaseRemainingMs)
+                : typeof peeked.session.leaseRemainingMs === "number" &&
+                    Number.isFinite(peeked.session.leaseRemainingMs)
+                  ? Math.max(0, peeked.session.leaseRemainingMs)
+                  : Math.max(0, peeked.session.expiresAt - deps.now())
+        const session: WebSession = {
+            ...publicSession,
+            sessionToken: clientToken,
+            convexUrl: config.convexUrl,
+            leaseRemainingMs,
+            ...(peeked.session.mode === "multi" ? { inviteUrl: inviteUrl(config.clientId) } : {}),
+        }
+        return { bootstrap: { status: "authenticated", session, leaseRemainingMs } }
+    } catch {
+        return { bootstrap: { status: "unknown" } }
+    } finally {
+        if (timer !== undefined) clearTimeout(timer)
+        deps.signal?.removeEventListener("abort", onParentAbort)
+        controller.signal.removeEventListener("abort", onAbort)
+        if (!controller.signal.aborted) controller.abort()
+    }
+}
+
+export async function peekSessionBootstrap(request: Request, deps: SessionPeekDependencies): Promise<SessionBootstrap> {
+    return (await peekSessionBootstrapWithCookies(request, deps)).bootstrap
 }
 
 export function createAuthHandlers(deps: AuthDependencies) {
@@ -801,19 +912,24 @@ export function createAuthHandlers(deps: AuthDependencies) {
                 if (typeof clientToken !== "string" || !clientToken || clientToken === token) {
                     return json({ error: "Session refresh unavailable. Try again" }, 503, headers)
                 }
+                const leaseRemainingMs =
+                    typeof session.leaseRemainingMs === "number" && Number.isFinite(session.leaseRemainingMs)
+                        ? Math.max(0, session.leaseRemainingMs)
+                        : Math.max(0, session.expiresAt - deps.now())
                 // Multi mode offers the bot invite. Single mode serves only its configured server
                 return json(
                     {
                         ...publicSession,
                         sessionToken: clientToken,
                         convexUrl: config.convexUrl,
+                        leaseRemainingMs,
                         ...(session.mode === "multi" ? { inviteUrl: inviteUrl(config.clientId) } : {}),
                     },
                     200,
                     headers,
                 )
             } catch (error) {
-                if (ended(error)) return json({ error: "Session expired. Sign in again" }, 401, await signedOut(config))
+                if (ended(error)) return json({ error: "Session expired. Sign in again" }, 401, signedOut(config))
                 return json({ error: "Session refresh unavailable. Try again" }, 503, headers)
             }
         },
@@ -831,7 +947,7 @@ export function createAuthHandlers(deps: AuthDependencies) {
                 const state = await openRefreshCookie(cookieValue(request, refreshCookieName(config.origin)), config)
                 if (state && state.session === (await sessionHash(token))) await revoke(state.refreshToken)
             }
-            return json({ signedOut: true }, 200, await signedOut(config))
+            return json({ signedOut: true }, 200, signedOut(config))
         },
     }
 }

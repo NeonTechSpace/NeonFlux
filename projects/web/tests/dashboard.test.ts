@@ -14,7 +14,7 @@ import type {
 import type { WebSession } from "../src/dashboard-api.ts"
 import { dashboardLocationFromPath, sectionDescriptions } from "../src/dashboard-location.ts"
 import { Dashboard, ManagedDashboard, ServerDashboard, dashboardHref, dashboardSearch } from "../src/dashboard.tsx"
-import { AmbientLava, MotionToggle, useMotionPreference } from "../src/ambient-lava.tsx"
+import { AmbientLava, MotionToggle, useMotionEnabled, useMotionPreference } from "../src/ambient-lava.tsx"
 import type { DashboardLocation, NavigateOptions } from "../src/dashboard.tsx"
 import { navigation, preloadSections } from "../src/dashboard-sections.tsx"
 import type { SectionId } from "../src/dashboard-sections.tsx"
@@ -23,6 +23,7 @@ import { parseSearch, stringifySearch } from "../src/search-params.ts"
 import { ConfigForm } from "../src/configuration-form.tsx"
 import { useLiveQuery } from "../src/live-query.ts"
 import { CATALOG_CACHE_PREFIX } from "../src/catalog.tsx"
+import { writeDraft } from "../src/drafts.ts"
 import { dashboardApi } from "../src/dashboard-api.ts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -942,20 +943,30 @@ test("ManagedDashboard clears caches before mounting a switched account so the n
     ui.unmount()
 })
 
-test("Dashboard clears Account A sessionStorage cache across a tab-return re-verification switch to Account B", async () => {
-    const sessionFor = (userId: string, name: string, sessionToken: string): WebSession => ({
+test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while keeping WebSocket alive and clearing Account A cache on switch", async () => {
+    let now = 1_700_000_000_000
+    const dateNow = mock.method(Date, "now", () => now)
+    const sessionFor = (
+        userId: string,
+        name: string,
+        sessionToken: string,
+        expiresAt = now + 5 * 60 * 1000,
+    ): WebSession => ({
         sessionToken,
         convexUrl: "https://synthetic.invalid",
-        expiresAt: 1,
+        expiresAt,
         user: { id: userId, name },
         mode: "single",
         servers: [servers[0]!],
     })
     let activeSession = sessionFor("1", "Account A", "tab-tok-a")
     let resolvePendingSession: ((response: Response) => void) | undefined
+    const takePendingSession = () => {
+        const next = resolvePendingSession
+        resolvePendingSession = undefined
+        return next
+    }
     const originalFetch = globalThis.fetch
-    let now = 1_700_000_000_000
-    const dateNow = mock.method(Date, "now", () => now)
     let visibility: DocumentVisibilityState = "visible"
     const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
     Object.defineProperty(document, "visibilityState", {
@@ -996,10 +1007,14 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
         }
         return entry
     }
+    let clientCreates = 0
+    let clientCloses = 0
     const client = {
-        connectionState: () => ({ isWebSocketConnected: true }),
+        connectionState: () => ({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 }),
         subscribeToConnectionState: () => () => {},
-        close: async () => {},
+        close: async () => {
+            clientCloses += 1
+        },
         mutation: async (ref: unknown, args: { sessionToken: string; serverId: string }) => {
             if (getFunctionName(ref as never) !== "dashboardCatalog:request") return null
             const entry = entryFor(args.sessionToken)
@@ -1064,7 +1079,10 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
     try {
         const ui = render(
             createElement(Dashboard, {
-                clientFactory: () => client,
+                clientFactory: () => {
+                    clientCreates += 1
+                    return client
+                },
                 location: { server: "2", section: "rolepicker" },
                 navigate: () => {},
             }),
@@ -1072,6 +1090,8 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
         await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 10))
         })
+        assert.equal(clientCreates, 1)
+        assert.equal(clientCloses, 0)
         assert.equal(catalogCalls.length, 1)
         assert.equal(catalogCalls[0]!.sessionToken, "tab-tok-a")
         await act(async () => {
@@ -1083,23 +1103,45 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
         })
         const keysAfterA = storageCatalogKeys()
         assert.equal(keysAfterA.length, 1)
-        // Hide the tab for >60s, switch session to Account B, and return so verifyingReturn unmounts ManagedDashboard
+
+        // (a) Brief 1-second tab switch even after 2 minutes active never triggers tab-return re-verification
+        now += 120_000
+        visibility = "hidden"
+        fireEvent(document, new window.Event("visibilitychange"))
+        now += 1_000
+        visibility = "visible"
+        fireEvent(document, new window.Event("visibilitychange"))
+        assert.equal(sessionFetchCount, 1)
+        assert.equal(ui.queryByText("Checking your sign-in…"), null)
+        assert.ok(ui.getByText("Live sync"))
+
+        // (b) Fresh 65s tab return within 5m read lease keeps dashboard mounted, pauses writes cleanly,
+        // keeps WebSocket alive, and switches cleanly to Account B after wiping Account A's catalog cache
         visibility = "hidden"
         fireEvent(document, new window.Event("visibilitychange"))
         now += 65_000
-        activeSession = sessionFor("2", "Account B", "tab-tok-b")
+        activeSession = sessionFor("2", "Account B", "tab-tok-b", now + 5 * 60 * 1000)
         visibility = "visible"
         fireEvent(document, new window.Event("visibilitychange"))
-        assert.ok(ui.getByText("Checking your sign-in…"))
-        assert.ok(resolvePendingSession)
+        assert.equal(ui.queryByText("Checking your sign-in…"), null, "fresh tab return keeps dashboard mounted")
+        assert.equal(ui.queryByText(/Offline/), null, "fresh tab return never flashes Offline")
+        assert.ok(ui.getByText("Account A"), "header stays mounted during silent background revalidation")
+        assert.ok(ui.getByText("Read only"), "writes pause cleanly during background revalidation")
+        assert.equal(clientCloses, 0, "hoisted WebSocket stays alive")
+        const resolveFresh = takePendingSession()
+        assert.ok(resolveFresh)
         await act(async () => {
-            resolvePendingSession!(Response.json(activeSession))
+            resolveFresh(Response.json(activeSession))
             await new Promise((resolve) => setTimeout(resolve, 10))
         })
-        // Account A's cached catalog is gone and Account B's catalog call started after the clear
+        // Account A's cached catalog is gone and Account B's catalog call started after the clear with the same WebSocket
         assert.equal(window.sessionStorage.getItem(keysAfterA[0]!), null)
+        assert.equal(clientCreates, 1)
+        assert.equal(clientCloses, 0)
         assert.equal(catalogCalls.length, 2)
         assert.equal(catalogCalls[1]!.sessionToken, "tab-tok-b")
+        assert.ok(ui.getByText("Account B"))
+        assert.ok(ui.getByText("Live sync"))
         await act(async () => {
             catalogCalls[1]!.resolve({
                 serverId: "2",
@@ -1111,7 +1153,39 @@ test("Dashboard clears Account A sessionStorage cache across a tab-return re-ver
         assert.equal(keysAfterB.length, 1)
         assert.ok(window.sessionStorage.getItem(keysAfterB[0]!)?.includes("TabAccountBRole"))
         assert.ok(!window.sessionStorage.getItem(keysAfterB[0]!)?.includes("TabAccountARole"))
+
+        // (c) >5m stale tab return hides content behind Checking your sign-in… while keeping the hoisted WebSocket alive
+        visibility = "hidden"
+        fireEvent(document, new window.Event("visibilitychange"))
+        now += 5 * 60 * 1000 + 5_000
+        activeSession = sessionFor("2", "Account B", "tab-tok-b", now + 5 * 60 * 1000)
+        visibility = "visible"
+        fireEvent(document, new window.Event("visibilitychange"))
+        assert.ok(ui.getByText("Checking your sign-in…"))
+        assert.equal(clientCloses, 0, "stale tab return still keeps hoisted WebSocket alive")
+        const resolveStale = takePendingSession()
+        assert.ok(resolveStale)
+        await act(async () => {
+            resolveStale(Response.json(activeSession))
+            await new Promise((resolve) => setTimeout(resolve, 10))
+        })
+        assert.equal(ui.queryByText("Checking your sign-in…"), null)
+        assert.equal(ui.queryByText(/Offline/), null)
+        assert.ok(ui.getByText("Live sync"))
+        assert.equal(clientCreates, 1)
+        assert.equal(clientCloses, 0)
+        // Account B's cached catalog aged past CATALOG_FRESH_MS during the >5m absence; resolve the background SWR refresh cleanly
+        if (catalogCalls[2]) {
+            await act(async () => {
+                catalogCalls[2]!.resolve({
+                    serverId: "2",
+                    channels: [],
+                    roles: [{ id: "50", name: "TabAccountBRole", position: 1, managed: false }],
+                })
+            })
+        }
         ui.unmount()
+        assert.equal(clientCloses, 1)
     } finally {
         globalThis.fetch = originalFetch
         dateNow.mock.restore()
@@ -1206,6 +1280,7 @@ test("AmbientLava falls back to a fresh 2D canvas when WebGL shader compilation 
         // 2D fallback must run on a freshly mounted canvas element, not the WebGL-locked one
         assert.notEqual(seenContexts[0]!.canvas, seenContexts[1]!.canvas)
         assert.ok(drew2D >= 1)
+        assert.equal(ui.container.querySelector("canvas.ambient-lava")?.getAttribute("data-ready"), "1")
         ui.unmount()
     } finally {
         proto.getContext = originalGetContext
@@ -2157,4 +2232,409 @@ test("DashboardTour hides Skip tour on the final step and uses primary button st
     const finishBtn = ui.getByRole("button", { name: "Finish tour" })
     assert.equal(finishBtn.classList.contains("primary"), false)
     assert.equal(ui.queryByRole("button", { name: "Skip tour" }), null)
+})
+
+test("ServerDashboard renders shell without client, keeps 20x11 connection badge across all 5 states, shows draft-aware offline notice, and renders presets stage", async () => {
+    const managerSession: WebSession = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        user: { id: "1", name: "Synthetic user" },
+        mode: "single",
+        servers: [servers[0]!],
+    }
+
+    // SSR / pre-mount without client paints full sidebar, header, Connecting… badge, compact Overview bench, and permission dock
+    const ssrUi = render(
+        createElement(ServerDashboard, { session: managerSession, client: undefined, accessAvailable: true }),
+    )
+    assert.ok(ssrUi.getByRole("navigation", { name: "Configuration sections" }))
+    assert.ok(ssrUi.getByRole("heading", { name: "Synthetic Alpha" }))
+    assert.ok(ssrUi.getByText("Connecting…"))
+    assert.ok(ssrUi.getByText("Loading setup progress…"))
+    assert.equal(ssrUi.queryByText("Loading dashboard…"), null)
+    assert.equal(ssrUi.queryByText(/Offline/), null)
+    const ssrStage = ssrUi.container.querySelector(".command-stage")
+    assert.ok(ssrStage?.querySelector(".command-stage-actions-skeleton"))
+    assert.ok(ssrStage?.querySelector(".bench-stage-right .bench-telemetry.is-loading"))
+    assert.ok(ssrStage?.querySelector(".bench-stage-right .mascot-stage.mascot-compact"))
+    assert.deepEqual(
+        [...(ssrStage?.querySelectorAll(".bench-metric-value") ?? [])].map((node) => node.textContent),
+        ["--", "--", "--"],
+    )
+    const ssrDock = ssrStage?.querySelector(".command-stage-dock .health-strip") as HTMLElement | null
+    assert.ok(ssrDock)
+    assert.ok(within(ssrDock).getByText("Permission check"))
+    assert.ok(within(ssrDock).getByText("Loading permission status…"))
+    const connectingSvg = ssrUi.container.querySelector(".server-sync-wave")
+    assert.equal(connectingSvg?.getAttribute("width"), "20")
+    assert.equal(connectingSvg?.getAttribute("height"), "11")
+    cleanup()
+
+    // Non-overview fallback without client renders SectionSkeleton variant="form" to avoid height jump
+    const ssrConfigUi = render(
+        createElement(ServerDashboard, {
+            session: managerSession,
+            client: undefined,
+            accessAvailable: true,
+            location: { section: "moderation" },
+            navigate: () => {},
+        }),
+    )
+    assert.ok(ssrConfigUi.container.querySelector(".section-skeleton.is-form"))
+    assert.ok(ssrConfigUi.getByText("Loading Moderation and safety…"))
+    cleanup()
+
+    // Interactive 5-state transitions + draft-aware notice-collapse offline banner + unified presets stage
+    let connState = { isWebSocketConnected: false, hasEverConnected: false, connectionRetries: 0 }
+    const listeners = new Set<(next: typeof connState) => void>()
+    const emit = (next: typeof connState) => {
+        connState = next
+        for (const listener of [...listeners]) listener(connState)
+    }
+    const client = {
+        connectionState: () => connState,
+        subscribeToConnectionState: (listener: (next: typeof connState) => void) => {
+            listeners.add(listener)
+            return () => {
+                listeners.delete(listener)
+            }
+        },
+        action: async () => new Promise(() => {}),
+        mutation: async () => null,
+        watchQuery: (ref: unknown, args: { serverId: string; family?: string }) => ({
+            localQueryResult: () => result(getFunctionName(ref as never), args),
+            onUpdate: () => () => {},
+        }),
+    } as unknown as ConvexReactClient
+
+    const ui = render(createElement(ServerDashboard, { session: managerSession, client, accessAvailable: true }))
+    const assertBadge = (label: string, cls: string) => {
+        const badge = ui.container.querySelector(".server-sync")
+        assert.ok(badge?.classList.contains(cls), `expected ${cls}`)
+        assert.equal(badge?.querySelector(".server-sync-label")?.textContent, label)
+        const svg = badge?.querySelector(".server-sync-wave")
+        assert.equal(svg?.getAttribute("width"), "20")
+        assert.equal(svg?.getAttribute("height"), "11")
+    }
+
+    // 1. Connecting: no offline banner
+    assertBadge("Connecting…", "is-connecting")
+    assert.equal(ui.container.querySelector(".notice-collapse"), null)
+
+    // 2. Live sync
+    await act(async () => {
+        emit({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 })
+    })
+    assertBadge("Live sync", "is-live")
+    assert.equal(ui.container.querySelector(".notice-collapse"), null)
+
+    // 3. Reconnecting: no offline banner
+    await act(async () => {
+        emit({ isWebSocketConnected: false, hasEverConnected: true, connectionRetries: 1 })
+    })
+    assertBadge("Reconnecting…", "is-reconnecting")
+    assert.equal(ui.container.querySelector(".notice-collapse"), null)
+
+    // 4. Offline without drafts
+    await act(async () => {
+        emit({ isWebSocketConnected: false, hasEverConnected: true, connectionRetries: 2 })
+    })
+    assertBadge("Offline", "is-offline")
+    assert.ok(ui.container.querySelector(".notice-collapse[data-state='open']"))
+    assert.ok(ui.getByText("Offline. Reconnecting to NeonFlux… Saving is paused until the live connection returns"))
+
+    // 5. Read only
+    await act(async () => {
+        emit({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 })
+    })
+    ui.rerender(createElement(ServerDashboard, { session: managerSession, client, accessAvailable: false }))
+    assertBadge("Read only", "is-readonly")
+    assert.equal(ui.container.querySelector(".notice-collapse"), null)
+
+    // Offline WITH an unsaved draft switches banner copy to reassure drafts are kept
+    ui.rerender(createElement(ServerDashboard, { session: managerSession, client, accessAvailable: true }))
+    await act(async () => {
+        fireEvent.click(nav(ui, "General"))
+    })
+    fireEvent.change(prefix(ui), { target: { value: "$" } })
+    await act(async () => {
+        emit({ isWebSocketConnected: false, hasEverConnected: true, connectionRetries: 2 })
+    })
+    assert.ok(
+        ui.getByText(
+            "Offline. Your unsaved drafts are kept in this tab. Saving will return when the live connection returns",
+        ),
+    )
+
+    // Unified .section-stage renders for Setup presets
+    await act(async () => {
+        fireEvent.click(nav(ui, "Setup presets"))
+    })
+    const presetsStage = ui.container.querySelector("header.section-stage")
+    assert.ok(presetsStage)
+    assert.equal(presetsStage.querySelector(".section-stage-title")?.textContent, "Setup presets")
+})
+
+test("useMotionEnabled resolves to false for prefers-reduced-motion and nf.motion=off without StrictMode or useCardTilt", () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    const seen: boolean[] = []
+    function Probe() {
+        const enabled = useMotionEnabled()
+        seen.push(enabled)
+        return createElement("p", { "data-testid": "motion" }, String(enabled))
+    }
+    try {
+        // 1. System prefers-reduced-motion: reduce on mobile/verify (no StrictMode, no useCardTilt)
+        const reduced = render(createElement(Probe))
+        assert.equal(seen[0], true, "initial render matches SSR default")
+        assert.equal(reduced.getByTestId("motion").textContent, "false")
+        assert.equal(document.documentElement.hasAttribute("data-still"), true)
+        assert.equal(document.documentElement.dataset.motion, "off")
+        reduced.unmount()
+
+        // 2. Stored nf.motion="off" when system does not prefer reduced motion
+        window.matchMedia = ((query: string) => ({
+            matches: false,
+            media: query,
+            onchange: null,
+            addListener: () => {},
+            removeListener: () => {},
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: () => false,
+        })) as typeof window.matchMedia
+        window.localStorage.setItem("nf.motion", "off")
+        document.documentElement.removeAttribute("data-still")
+        delete document.documentElement.dataset.motion
+        seen.length = 0
+        const storedOff = render(createElement(Probe))
+        assert.equal(seen[0], true)
+        assert.equal(storedOff.getByTestId("motion").textContent, "false")
+        assert.equal(document.documentElement.hasAttribute("data-still"), true)
+        storedOff.unmount()
+    } finally {
+        window.matchMedia = originalMatchMedia
+        window.localStorage.removeItem("nf.motion")
+        document.documentElement.removeAttribute("data-still")
+        delete document.documentElement.dataset.motion
+    }
+})
+
+test("Hydrating Dashboard with persisted sidebar state, unsaved drafts, and SSR bootstrap causes zero hydration mismatches", async () => {
+    const { renderToString } = await import("react-dom/server")
+    const { hydrateRoot } = await import("react-dom/client")
+    const bootstrapSession: WebSession = {
+        sessionToken: "hydrate-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        user: { id: "1", name: "Hydrated user" },
+        mode: "single",
+        servers: [servers[0]!],
+    }
+    const fakeClient = {
+        connectionState: () => ({ isWebSocketConnected: false, hasEverConnected: false, connectionRetries: 0 }),
+        subscribeToConnectionState: () => () => {},
+        close: async () => {},
+        action: async () => new Promise(() => {}),
+        mutation: async () => null,
+        watchQuery: () => ({ localQueryResult: () => undefined, onUpdate: () => () => {} }),
+    } as unknown as ConvexReactClient
+    const element = createElement(Dashboard, {
+        initialBootstrap: { status: "authenticated", session: bootstrapSession },
+        clientFactory: () => fakeClient,
+        location: {},
+        navigate: () => {},
+    })
+
+    // Server render produces clean HTML before client storage exists
+    const html = renderToString(element)
+
+    // Populate persisted client preferences, unsaved drafts, and offline navigator before hydration
+    window.localStorage.setItem("neonflux:sidebar-collapsed", "1")
+    window.localStorage.setItem("neonflux:sidebar-groups", JSON.stringify(["Moderation", "Insights"]))
+    window.localStorage.setItem("nf.motion", "off")
+    writeDraft({ userId: "1", serverId: "2", section: "general" }, "prefix", { prefix: "$" })
+    const originalOnLine = Object.getOwnPropertyDescriptor(dom.window.navigator, "onLine")
+    Object.defineProperty(dom.window.navigator, "onLine", { configurable: true, get: () => false })
+
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    container.innerHTML = html
+    const recoverableErrors: unknown[] = []
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    try {
+        await act(async () => {
+            root = hydrateRoot(container, element, {
+                onRecoverableError: (error) => {
+                    recoverableErrors.push(error)
+                },
+            })
+        })
+        assert.deepEqual(recoverableErrors, [], "hydration completed with zero recoverable errors")
+        // Post-hydration effects restored persisted sidebar collapse, groups, motion, offline state, and draft bar
+        assert.ok(container.querySelector(".layout.sidebar-collapsed"))
+        assert.equal(
+            container.querySelector('button[aria-controls="nav-group-moderation"]')?.getAttribute("aria-expanded"),
+            "true",
+        )
+        assert.equal(
+            container.querySelector('button[aria-controls="nav-group-insights"]')?.getAttribute("aria-expanded"),
+            "true",
+        )
+        assert.ok(container.querySelector(".floating-draft-bar"))
+        assert.equal(container.querySelector(".motion-toggle")?.getAttribute("aria-checked"), "false")
+        assert.ok(container.querySelector(".server-sync.is-offline"))
+    } finally {
+        await act(async () => {
+            root?.unmount()
+        })
+        container.remove()
+        if (originalOnLine) Object.defineProperty(dom.window.navigator, "onLine", originalOnLine)
+        else delete (dom.window.navigator as { onLine?: unknown }).onLine
+        document.documentElement.removeAttribute("data-still")
+        delete document.documentElement.dataset.motion
+    }
+})
+
+test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight session fetches without aborting, and sign-out clears overview mode hints", async () => {
+    let now = 1_700_000_000_000
+    const dateNow = mock.method(Date, "now", () => now)
+    const originalFetch = globalThis.fetch
+    let visibility: DocumentVisibilityState = "visible"
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => visibility,
+    })
+    const client = {
+        connectionState: () => ({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 }),
+        subscribeToConnectionState: () => () => {},
+        close: async () => {},
+        action: async () => new Promise(() => {}),
+        mutation: async () => null,
+        watchQuery: (ref: unknown, args: { serverId: string; family?: string }) => ({
+            localQueryResult: () => result(getFunctionName(ref as never), args),
+            onUpdate: () => () => {},
+        }),
+    } as unknown as ConvexReactClient
+    // Client clock is 10 minutes ahead of server (expiresAt < now), while server reports 5m leaseRemainingMs
+    const skewedSession = (): WebSession & { leaseRemainingMs: number } => ({
+        sessionToken: "skew-tok",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: now - 10 * 60 * 1000,
+        leaseRemainingMs: 5 * 60 * 1000,
+        user: { id: "1", name: "Skew user" },
+        mode: "single",
+        servers: [servers[0]!],
+    })
+    let postCalls = 0
+    const signals: AbortSignal[] = []
+    let resolveInFlight: ((response: Response) => void) | undefined
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === "DELETE") return Response.json({ signedOut: true })
+        postCalls += 1
+        if (init?.signal) signals.push(init.signal)
+        if (postCalls === 1) return Response.json(skewedSession())
+        return new Promise<Response>((resolve) => {
+            resolveInFlight = resolve
+        })
+    }) as typeof fetch
+
+    const originalWindow = globalThis.window
+    try {
+        const ui = render(
+            createElement(Dashboard, {
+                clientFactory: () => client,
+                location: {},
+                navigate: () => {},
+            }),
+        )
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+        })
+        assert.equal(postCalls, 1)
+        assert.ok(ui.getByText("Skew user"))
+
+        // Brief 1s hide with skewed client clock never triggers false stale-session lock
+        visibility = "hidden"
+        fireEvent(document, new window.Event("visibilitychange"))
+        now += 1_000
+        visibility = "visible"
+        fireEvent(document, new window.Event("visibilitychange"))
+        assert.equal(postCalls, 1)
+        assert.equal(ui.queryByText("Checking your sign-in…"), null)
+
+        // 65s return triggers silent revalidation; a duplicate focus event while in flight does NOT abort it (cancelRefetch: false)
+        visibility = "hidden"
+        fireEvent(document, new window.Event("visibilitychange"))
+        now += 65_000
+        visibility = "visible"
+        fireEvent(document, new window.Event("visibilitychange"))
+        assert.equal(postCalls, 2)
+        assert.equal(ui.queryByText("Checking your sign-in…"), null)
+        assert.ok(ui.getByText("Read only"))
+
+        // Simulate a rapid focus/visibility re-entry while POST /api/session #2 is still in flight
+        visibility = "hidden"
+        fireEvent(document, new window.Event("visibilitychange"))
+        now += 65_000
+        visibility = "visible"
+        fireEvent(window, new window.Event("focus"))
+        assert.equal(postCalls, 2, "in-flight refresh is reused instead of cancelled and duplicated")
+        assert.equal(signals[1]?.aborted, false, "in-flight POST /api/session signal is never aborted")
+
+        await act(async () => {
+            resolveInFlight?.(Response.json(skewedSession()))
+            await new Promise((resolve) => setTimeout(resolve, 10))
+        })
+        assert.ok(ui.getByText("Live sync"))
+
+        // Sign-out clears neonflux.overview.mode:* keys alongside drafts and catalog cache
+        window.sessionStorage.setItem("neonflux.overview.mode:2", "fresh")
+        window.sessionStorage.setItem("other.keep", "yes")
+        const replaced: string[] = []
+        Object.defineProperty(globalThis, "window", {
+            configurable: true,
+            value: new Proxy(originalWindow, {
+                get(target, prop) {
+                    if (prop === "location")
+                        return {
+                            search: "",
+                            href: "http://localhost:3000/",
+                            origin: "http://localhost:3000",
+                            pathname: "/",
+                            hash: "",
+                            replace: (href: string) => replaced.push(href),
+                        }
+                    const value = Reflect.get(target, prop)
+                    return typeof value === "function" ? value.bind(target) : value
+                },
+            }),
+        })
+        await act(async () => {
+            fireEvent.click(ui.getByRole("button", { name: "Sign out" }))
+            await new Promise((resolve) => setTimeout(resolve, 10))
+        })
+        assert.deepEqual(replaced, ["/"])
+        assert.equal(originalWindow.sessionStorage.getItem("neonflux.overview.mode:2"), null)
+        assert.equal(originalWindow.sessionStorage.getItem("other.keep"), "yes")
+        ui.unmount()
+    } finally {
+        Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow })
+        globalThis.fetch = originalFetch
+        dateNow.mock.restore()
+        if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+        else delete (document as { visibilityState?: unknown }).visibilityState
+    }
 })

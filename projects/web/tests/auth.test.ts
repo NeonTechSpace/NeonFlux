@@ -5,8 +5,12 @@ import { ConvexError } from "convex/values"
 import {
     PROVIDER_DISCOVERY_TTL_MS,
     clearProviderDiscoveryCache,
+    clearSessionCookieHeaders,
     createAuthHandlers,
     discoverProvider,
+    hasSessionCookie,
+    peekSessionBootstrap,
+    peekSessionBootstrapWithCookies,
 } from "../src/server/auth.ts"
 import { createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
 import {
@@ -14,8 +18,16 @@ import {
     buildContentSecurityPolicy,
     createCspNonce,
     injectScriptNonce,
+    mergeVaryHeader,
 } from "../src/server/security-headers.ts"
-import { readWebSettings, resetWebRuntimeCache, runtimeEnv, securityHeaderContext } from "../src/server/auth-runtime.ts"
+import {
+    peekServerSession,
+    peekServerSessionWithCookies,
+    readWebSettings,
+    resetWebRuntimeCache,
+    runtimeEnv,
+    securityHeaderContext,
+} from "../src/server/auth-runtime.ts"
 import type { AuthDependencies } from "../src/server/auth.ts"
 
 const origin = "http://localhost:3000"
@@ -118,6 +130,7 @@ test("OAuth uses bound state, S256 PKCE and exact callback, and keeps provider c
     assert.equal(exposed.headers.get("strict-transport-security"), null)
     const data = await exposed.json()
     assert.equal(data.sessionToken, session.clientToken)
+    assert.equal(data.leaseRemainingMs, 300000)
     assert.notEqual(data.sessionToken, session.sessionToken)
     assert.equal(JSON.stringify(data).includes("synthetic-provider-token"), false)
     assert.equal(JSON.stringify(data).includes("synthetic-client-secret"), false)
@@ -1171,6 +1184,30 @@ test("Security headers attach strict nonce CSP without unsafe-inline, Turnstile 
     const httpRes = applySecurityHeaders(new Response("<html></html>"), { https: false })
     assert.equal(httpRes.headers.get("strict-transport-security"), null)
     assert.equal(httpRes.headers.get("content-security-policy")?.includes("upgrade-insecure-requests"), false)
+    assert.equal(httpRes.headers.get("vary"), null)
+
+    // HTML responses carry Vary: Cookie while preserving existing Vary values and never duplicating Cookie or altering *
+    assert.equal(mergeVaryHeader(null, "Cookie"), "Cookie")
+    assert.equal(mergeVaryHeader("Accept-Encoding", "Cookie"), "Accept-Encoding, Cookie")
+    assert.equal(mergeVaryHeader("Accept-Encoding, cookie", "Cookie"), "Accept-Encoding, cookie")
+    assert.equal(mergeVaryHeader("*", "Cookie"), "*")
+    const htmlPlain = applySecurityHeaders(
+        new Response("<html></html>", { headers: { "content-type": "text/html; charset=utf-8" } }),
+        { https: true, scriptNonce: nonce },
+    )
+    assert.equal(htmlPlain.headers.get("vary"), "Cookie")
+    const htmlExistingVary = applySecurityHeaders(
+        new Response("<html></html>", {
+            headers: { "content-type": "text/html; charset=utf-8", vary: "Accept-Encoding" },
+        }),
+        { https: true, scriptNonce: nonce },
+    )
+    assert.equal(htmlExistingVary.headers.get("vary"), "Accept-Encoding, Cookie")
+    const jsAsset = applySecurityHeaders(
+        new Response("console.log(1)", { headers: { "content-type": "application/javascript" } }),
+        { https: true },
+    )
+    assert.equal(jsAsset.headers.get("vary"), null)
 })
 
 test("Session endpoint exposes only the scoped browser clientToken and never echoes the HttpOnly cookie token", async () => {
@@ -1388,4 +1425,414 @@ test("OAuth fetch avoids bound this and redirect:error so Cloudflare Workers tok
     assert.equal(rCb.status, 303)
     assert.equal(rCb.headers.get("location"), "/?authError=unavailable")
     assert.equal(rf.admitted.length, 0)
+})
+
+test("hasSessionCookie and peekServerSession short-circuit unauthenticated SSR requests before reading config or contacting Convex", async (t) => {
+    resetWebRuntimeCache()
+    t.mock.method(console, "error", () => {})
+    let fetchCalls = 0
+    t.mock.method(globalThis, "fetch", async () => {
+        fetchCalls++
+        throw new Error("Unexpected network fetch")
+    })
+    assert.equal(hasSessionCookie(new Request(`${origin}/`)), false)
+    assert.equal(
+        hasSessionCookie(new Request(`${origin}/`, { headers: { cookie: "other=1; neonflux_session=" } })),
+        false,
+    )
+    assert.equal(
+        hasSessionCookie(new Request(`${origin}/`, { headers: { cookie: "neonflux_session=a; neonflux_session=b" } })),
+        false,
+    )
+    assert.equal(
+        hasSessionCookie(new Request(`${origin}/`, { headers: { cookie: "neonflux_session=synthetic-cookie" } })),
+        true,
+    )
+    assert.equal(
+        hasSessionCookie(
+            new Request("https://dashboard.invalid/", {
+                headers: { cookie: "__Host-neonflux_session=synthetic-cookie" },
+            }),
+        ),
+        true,
+    )
+
+    // Logged-out request returns unauthenticated in 0ms without calling fetch or requiring env vars
+    const envKeys = ["CONVEX_URL", "FLUXER_CLIENT_SECRET", "WEB_SESSION_SECRET"] as const
+    const savedEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]))
+    const holder = globalThis as { __env__?: unknown }
+    const savedCfEnv = holder.__env__
+    for (const key of envKeys) delete process.env[key]
+    delete holder.__env__
+    try {
+        const loggedOut = await peekServerSession(new Request(`${origin}/`))
+        assert.deepEqual(loggedOut, { status: "unauthenticated" })
+        assert.equal(fetchCalls, 0)
+
+        // Present cookie with missing web config degrades safely to unknown without throwing
+        const unconfigured = await peekServerSession(
+            new Request(`${origin}/`, { headers: { cookie: "neonflux_session=synthetic-cookie" } }),
+        )
+        assert.deepEqual(unconfigured, { status: "unknown" })
+        assert.equal(fetchCalls, 0)
+    } finally {
+        for (const key of envKeys) {
+            if (savedEnv[key] === undefined) delete process.env[key]
+            else process.env[key] = savedEnv[key]
+        }
+        if (savedCfEnv === undefined) delete holder.__env__
+        else holder.__env__ = savedCfEnv
+        resetWebRuntimeCache()
+    }
+})
+
+test("peekSessionBootstrap enforces token format, HTTPS cookie prefix, host match, api rate limit, cookie clearing, leaseRemainingMs, fail-closed clientToken, and abortable timeout", async () => {
+    const httpConfig = {
+        origin,
+        clientId: "synthetic-client-id",
+        convexUrl: "https://synthetic.convex.cloud",
+        trustProxy: "cloudflare" as const,
+    }
+    const httpsConfig = { ...httpConfig, origin: "https://dashboard.invalid" }
+    const cookieSecret = "0123456789abcdef".repeat(4)
+    const scopedClientToken = "session123.42." + "a".repeat(64)
+    const activeMulti = {
+        status: "active" as const,
+        leaseRemainingMs: 240_000,
+        session: {
+            sessionToken: scopedClientToken,
+            clientToken: scopedClientToken,
+            user: {
+                id: "1",
+                name: "Peek manager",
+                avatar: "https://fluxerusercontent.com/avatars/1/h.webp?size=128&animated=false",
+            },
+            mode: "multi" as const,
+            servers: [
+                {
+                    id: "10",
+                    name: "Alpha",
+                    icon: "https://fluxerusercontent.com/icons/10/a.webp?size=128&animated=false",
+                },
+            ],
+            memberServers: [{ id: "12", name: "Beta", icon: null, features: ["rolepicker" as const] }],
+            expiresAt: 500_000,
+            leaseRemainingMs: 240_000,
+        },
+    }
+
+    // Active HTTPS session returns scoped clientToken and server leaseRemainingMs without leaking cookie secret or clearing cookies
+    let peekCalls = 0
+    const okResult = await peekSessionBootstrapWithCookies(
+        new Request("https://dashboard.invalid/servers/10", {
+            headers: { cookie: `__Host-neonflux_session=${cookieSecret}` },
+        }),
+        {
+            config: httpsConfig,
+            now: () => 200_000,
+            peek: async (token) => {
+                peekCalls++
+                assert.equal(token, cookieSecret)
+                return activeMulti
+            },
+        },
+    )
+    assert.equal(peekCalls, 1)
+    assert.equal(okResult.clearCookies, undefined)
+    const ok = okResult.bootstrap
+    assert.equal(ok.status, "authenticated")
+    assert.equal(ok.leaseRemainingMs, 240_000)
+    assert.equal(ok.session.leaseRemainingMs, 240_000)
+    assert.equal(ok.session.sessionToken, scopedClientToken)
+    assert.equal("clientToken" in ok.session, false)
+    assert.equal(ok.session.convexUrl, httpsConfig.convexUrl)
+    assert.ok(ok.session.inviteUrl?.includes("client_id=synthetic-client-id"))
+    assert.equal(JSON.stringify(ok).includes(cookieSecret), false)
+
+    // Single-server mode omits inviteUrl and falls back to expiresAt - now when peek omits leaseRemainingMs
+    const { leaseRemainingMs: _omitPeekLease, ...activeWithoutLease } = activeMulti
+    const { leaseRemainingMs: _omitSessionLease, ...sessionWithoutLease } = activeMulti.session
+    const singleOk = await peekSessionBootstrap(
+        new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
+        {
+            config: httpConfig,
+            now: () => 200_000,
+            peek: async () => ({
+                ...activeWithoutLease,
+                session: { ...sessionWithoutLease, mode: "single" as const },
+            }),
+        },
+    )
+    assert.equal(singleOk.status, "authenticated")
+    assert.equal(singleOk.session.inviteUrl, undefined)
+    assert.equal(singleOk.leaseRemainingMs, 300_000)
+    assert.equal(singleOk.session.leaseRemainingMs, 300_000)
+
+    // Malformed session cookie values are rejected locally before rate-limiting or calling Convex, and clear both cookies
+    peekCalls = 0
+    const strictLimiter = createSlidingWindowRateLimiter({ limit: 1, windowMs: 10_000 })
+    for (const malformed of ["not-a-valid-token", "A".repeat(64), "a".repeat(63), scopedClientToken]) {
+        const res = await peekSessionBootstrapWithCookies(
+            new Request("https://dashboard.invalid/", {
+                headers: { "cf-connecting-ip": "198.51.100.88", cookie: `__Host-neonflux_session=${malformed}` },
+            }),
+            {
+                config: httpsConfig,
+                now: () => 200_000,
+                rateLimiters: { api: strictLimiter },
+                peek: async () => {
+                    peekCalls++
+                    return activeMulti
+                },
+            },
+        )
+        assert.deepEqual(res, {
+            bootstrap: { status: "unauthenticated" },
+            clearCookies: clearSessionCookieHeaders(httpsConfig.origin),
+        })
+        assert.deepEqual(res.clearCookies, [
+            "__Host-neonflux_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
+            "__Secure-neonflux_refresh=; Path=/api/session; HttpOnly; SameSite=Strict; Max-Age=0; Secure",
+        ])
+    }
+    assert.equal(peekCalls, 0)
+
+    // Plain neonflux_session cookie is ignored on HTTPS origins without touching Convex or clearing cookies
+    peekCalls = 0
+    const plainOnHttps = await peekSessionBootstrapWithCookies(
+        new Request("https://dashboard.invalid/", {
+            headers: { cookie: `neonflux_session=${cookieSecret}` },
+        }),
+        {
+            config: httpsConfig,
+            now: () => 200_000,
+            peek: async () => {
+                peekCalls++
+                return activeMulti
+            },
+        },
+    )
+    assert.deepEqual(plainOnHttps, { bootstrap: { status: "unauthenticated" } })
+    assert.equal(peekCalls, 0)
+
+    // Mismatched host fails safely to unknown without touching Convex or clearing cookies
+    const wrongHost = await peekSessionBootstrapWithCookies(
+        new Request("https://other.invalid/", {
+            headers: { cookie: `__Host-neonflux_session=${cookieSecret}` },
+        }),
+        {
+            config: httpsConfig,
+            now: () => 200_000,
+            peek: async () => {
+                peekCalls++
+                return activeMulti
+            },
+        },
+    )
+    assert.deepEqual(wrongHost, { bootstrap: { status: "unknown" } })
+    assert.equal(peekCalls, 0)
+
+    // Fail-closed: missing, empty, or echoed cookie token returns unknown without clearing cookies
+    const { clientToken: _omitted, ...withoutClient } = activeMulti.session
+    for (const broken of [
+        withoutClient,
+        { ...activeMulti.session, clientToken: "" },
+        { ...activeMulti.session, clientToken: cookieSecret },
+    ]) {
+        const res = await peekSessionBootstrapWithCookies(
+            new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
+            {
+                config: httpConfig,
+                now: () => 200_000,
+                peek: async () => ({ status: "active", session: broken }),
+            },
+        )
+        assert.deepEqual(res, { bootstrap: { status: "unknown" } })
+        assert.equal(JSON.stringify(res).includes(cookieSecret), false)
+    }
+
+    // Status mapping: invalid -> unauthenticated + clearCookies, stale/error -> unknown with no cookie clear
+    assert.deepEqual(
+        await peekSessionBootstrapWithCookies(
+            new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
+            { config: httpConfig, now: () => 200_000, peek: async () => ({ status: "invalid" }) },
+        ),
+        {
+            bootstrap: { status: "unauthenticated" },
+            clearCookies: [
+                "neonflux_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+                "neonflux_refresh=; Path=/api/session; HttpOnly; SameSite=Strict; Max-Age=0",
+            ],
+        },
+    )
+    assert.deepEqual(
+        await peekSessionBootstrapWithCookies(
+            new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
+            { config: httpConfig, now: () => 200_000, peek: async () => ({ status: "stale" }) },
+        ),
+        { bootstrap: { status: "unknown" } },
+    )
+    assert.deepEqual(
+        await peekSessionBootstrapWithCookies(
+            new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
+            {
+                config: httpConfig,
+                now: () => 200_000,
+                peek: async () => {
+                    throw new Error("Convex unreachable")
+                },
+            },
+        ),
+        { bootstrap: { status: "unknown" } },
+    )
+
+    // Rate limiter shares the api bucket and degrades to unknown without hitting Convex or clearing cookies once exceeded
+    const apiLimiter = createSlidingWindowRateLimiter({ limit: 1, windowMs: 10_000 })
+    peekCalls = 0
+    const req = () =>
+        new Request(`${origin}/`, {
+            headers: { "cf-connecting-ip": "198.51.100.44", cookie: `neonflux_session=${cookieSecret}` },
+        })
+    const first = await peekSessionBootstrap(req(), {
+        config: httpConfig,
+        now: () => 200_000,
+        rateLimiters: { api: apiLimiter },
+        peek: async () => {
+            peekCalls++
+            return activeMulti
+        },
+    })
+    assert.equal(first.status, "authenticated")
+    const second = await peekSessionBootstrapWithCookies(req(), {
+        config: httpConfig,
+        now: () => 200_000,
+        rateLimiters: { api: apiLimiter },
+        peek: async () => {
+            peekCalls++
+            return activeMulti
+        },
+    })
+    assert.deepEqual(second, { bootstrap: { status: "unknown" } })
+    assert.equal(peekCalls, 1)
+
+    // Tight timeout returns unknown cleanly, aborts the peek signal, and absorbs late rejections without unhandled rejection
+    let rejectLate!: (error: Error) => void
+    let observedSignal: AbortSignal | undefined
+    const timedOut = await peekSessionBootstrapWithCookies(
+        new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
+        {
+            config: httpConfig,
+            now: () => 200_000,
+            timeoutMs: 15,
+            peek: (_token, signal) => {
+                observedSignal = signal
+                return new Promise((_, reject) => {
+                    rejectLate = reject
+                })
+            },
+        },
+    )
+    assert.deepEqual(timedOut, { bootstrap: { status: "unknown" } })
+    assert.equal(observedSignal?.aborted, true)
+    rejectLate(new Error("late failure"))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+})
+
+test("peekServerSessionWithCookies aborts outbound Convex HTTP fetches on timeout and request abort", async (t) => {
+    resetWebRuntimeCache()
+    t.mock.method(console, "error", () => {})
+    const envKeys = ["CONVEX_URL", "FLUXER_CLIENT_SECRET", "WEB_SESSION_SECRET"] as const
+    const savedEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]))
+    const holder = globalThis as { __env__?: unknown }
+    const savedCfEnv = holder.__env__
+    delete holder.__env__
+    process.env.CONVEX_URL = "https://synthetic.convex.cloud"
+    process.env.FLUXER_CLIENT_SECRET = "synthetic-client-secret"
+    process.env.WEB_SESSION_SECRET = "x".repeat(32)
+    const token = "f".repeat(64)
+    try {
+        // Timeout aborts the outbound fetch passed into ConvexHttpClient
+        const seenSignals: Array<AbortSignal | undefined> = []
+        t.mock.method(globalThis, "fetch", (_input: RequestInfo | URL, init?: RequestInit) => {
+            seenSignals.push(init?.signal ?? undefined)
+            return new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+                    once: true,
+                })
+            })
+        })
+        const timedOut = await peekServerSessionWithCookies(
+            new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${token}` } }),
+            { timeoutMs: 20 },
+        )
+        assert.deepEqual(timedOut, { bootstrap: { status: "unknown" } })
+        assert.equal(seenSignals.length, 1)
+        assert.equal(seenSignals[0]?.aborted, true)
+
+        // Request abort cancels the outbound fetch immediately without waiting for timeoutMs
+        const reqController = new AbortController()
+        const abortSignals: Array<AbortSignal | undefined> = []
+        t.mock.method(globalThis, "fetch", (_input: RequestInfo | URL, init?: RequestInit) => {
+            abortSignals.push(init?.signal ?? undefined)
+            queueMicrotask(() => reqController.abort(new DOMException("Client disconnected", "AbortError")))
+            return new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+                    once: true,
+                })
+            })
+        })
+        const aborted = await peekServerSessionWithCookies(
+            new Request(`${origin}/`, {
+                headers: { cookie: `neonflux_session=${token}` },
+                signal: reqController.signal,
+            }),
+            { timeoutMs: 5_000 },
+        )
+        assert.deepEqual(aborted, { bootstrap: { status: "unknown" } })
+        assert.equal(abortSignals.length, 1)
+        assert.equal(abortSignals[0]?.aborted, true)
+
+        // End-to-end: webConfig + peekSession invalid clears both cookies, stale preserves cookies
+        let peekResponse: unknown = { status: "invalid" }
+        t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string }
+            if (body.path === "dashboard:webConfig") {
+                return Response.json({
+                    status: "success",
+                    value: { websiteUrl: "https://dashboard.invalid", clientId: "synthetic-client-id" },
+                })
+            }
+            if (body.path === "dashboard:peekSession") {
+                return Response.json({ status: "success", value: peekResponse })
+            }
+            throw new Error(`Unexpected Convex path: ${body.path}`)
+        })
+        const invalidRes = await peekServerSessionWithCookies(
+            new Request("https://dashboard.invalid/", {
+                headers: { cookie: `__Host-neonflux_session=${token}` },
+            }),
+        )
+        assert.deepEqual(invalidRes, {
+            bootstrap: { status: "unauthenticated" },
+            clearCookies: [
+                "__Host-neonflux_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
+                "__Secure-neonflux_refresh=; Path=/api/session; HttpOnly; SameSite=Strict; Max-Age=0; Secure",
+            ],
+        })
+        peekResponse = { status: "stale" }
+        const staleRes = await peekServerSessionWithCookies(
+            new Request("https://dashboard.invalid/", {
+                headers: { cookie: `__Host-neonflux_session=${token}` },
+            }),
+        )
+        assert.deepEqual(staleRes, { bootstrap: { status: "unknown" } })
+    } finally {
+        for (const key of envKeys) {
+            if (savedEnv[key] === undefined) delete process.env[key]
+            else process.env[key] = savedEnv[key]
+        }
+        if (savedCfEnv === undefined) delete holder.__env__
+        else holder.__env__ = savedCfEnv
+        resetWebRuntimeCache()
+    }
 })

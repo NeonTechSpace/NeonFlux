@@ -215,10 +215,8 @@ test("Preset confirmation resets immediately when plan.token changes, scope chip
         assert.equal(window.sessionStorage.getItem("neonflux:preset-focus"), null)
         assert.deepEqual(scrolledIds, ["presets-security-title"])
 
-        // Section stage carries data-group="basics" and no dead is-presets class
-        const stage = ui.container.querySelector("header.section-stage")
-        assert.equal(stage?.getAttribute("data-group"), "basics")
-        assert.equal(stage?.classList.contains("is-presets"), false)
+        // PresetSettings delegates section-stage rendering to ActiveSectionView (no duplicate header)
+        assert.equal(ui.container.querySelector("header.section-stage"), null)
 
         // Balanced security tier label reads Standard (not repeating Balanced)
         assert.equal(ui.container.querySelector(".security-meter-label")?.textContent, "Standard")

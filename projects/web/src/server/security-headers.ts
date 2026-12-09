@@ -4,6 +4,8 @@ export interface SecurityHeaderOptions {
     api?: boolean
     /** Per-request CSP nonce for SSR HTML scripts so script-src never requires 'unsafe-inline' */
     scriptNonce?: string | undefined
+    /** Appends Cookie to the Vary header for cookie-personalized SSR HTML responses */
+    varyCookie?: boolean | undefined
 }
 
 const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"
@@ -84,13 +86,30 @@ export function apiSecurityHeaders(origin: string): Record<string, string> {
     }
 }
 
+/** Appends a header token to a Vary value without duplicating tokens or altering Vary: * */
+export function mergeVaryHeader(existing: string | null, token: string): string {
+    if (!existing || !existing.trim()) return token
+    const parts = existing
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean)
+    if (parts.length === 0) return token
+    const lower = token.toLowerCase()
+    if (parts.some((part) => part === "*" || part.toLowerCase() === lower)) return parts.join(", ")
+    return [...parts, token].join(", ")
+}
+
 /** Applies security headers onto a Response without discarding already-set route-specific headers like API CSP */
 export function applySecurityHeaders(response: Response, options: SecurityHeaderOptions): Response {
     const defaults = securityHeaders(options)
+    const applyVaryCookie =
+        options.varyCookie ??
+        (!options.api && (response.headers.get("content-type") ?? "").toLowerCase().includes("text/html"))
     const setMissing = (headers: Headers) => {
         for (const [name, value] of Object.entries(defaults)) {
             if (!headers.has(name)) headers.set(name, value)
         }
+        if (applyVaryCookie) headers.set("Vary", mergeVaryHeader(headers.get("Vary"), "Cookie"))
     }
     try {
         setMissing(response.headers)

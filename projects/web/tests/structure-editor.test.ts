@@ -601,3 +601,92 @@ test("Structure rows carry data-kind and disconnected mount skips initial reques
     assert.equal(rows[0]?.getAttribute("data-kind"), "category")
     assert.ok(rows.some((row) => row.getAttribute("data-kind") === "text"))
 })
+
+test("Structure auto-read respects the 60s client cooldown while manual Check again always runs, and connecting sets data-connecting", async () => {
+    const recent = client(view({ read: { ...view().read!, readAt: Date.now() - 10_000 } }))
+    const ui = render(createElement(StructureSection, props(recent.convex)))
+    await act(async () => {})
+    assert.equal(recent.calls.length, 0)
+
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
+    })
+    assert.equal(recent.calls.length, 1)
+    assert.equal(recent.calls[0]?.[0], "structure:request")
+    ui.unmount()
+
+    // Remounting the same client after an automatic read skips duplicate auto-reads within 60s
+    const stale = client(view())
+    const first = render(createElement(StructureSection, props(stale.convex)))
+    await act(async () => {})
+    assert.equal(stale.calls.length, 1)
+    first.unmount()
+
+    const second = render(createElement(StructureSection, props(stale.convex)))
+    await act(async () => {})
+    assert.equal(stale.calls.length, 1)
+    second.unmount()
+
+    // Initial WebSocket connecting state sets data-connecting="true" instead of offline grey-out
+    const connectingUi = render(
+        createElement(StructureSection, {
+            ...props(recent.convex),
+            connected: false,
+            connectionStatus: "connecting",
+        }),
+    )
+    assert.equal(connectingUi.container.querySelector(".role-section")?.getAttribute("data-connecting"), "true")
+})
+
+test("StructureSection bypasses 60s cooldown on failed state and does not burn client cooldown when request rejects", async () => {
+    // 1. Failed state with a recent readAt (< 60s) still retries on mount and revisit
+    const failed = client(
+        view({
+            state: "failed",
+            failure: "unanswered",
+            read: { ...view().read!, readAt: Date.now() - 10_000 },
+        }),
+    )
+    const firstFailed = render(createElement(StructureSection, props(failed.convex)))
+    await act(async () => {})
+    assert.equal(failed.calls.length, 1)
+    firstFailed.unmount()
+
+    const secondFailed = render(createElement(StructureSection, props(failed.convex)))
+    await act(async () => {})
+    assert.equal(failed.calls.length, 2)
+    secondFailed.unmount()
+
+    // 2. Rejected request mutation does not record client cooldown so revisit retries cleanly
+    let shouldFail = true
+    const calls: string[] = []
+    const convex = {
+        watchQuery: () => ({
+            localQueryResult: () => view(),
+            onUpdate: () => () => {},
+        }),
+        mutation: async (ref: unknown) => {
+            calls.push(getFunctionName(ref as never))
+            if (shouldFail) throw new Error("transient failure")
+            return null
+        },
+        query: async () => undefined,
+    } as unknown as ConvexReactClient
+
+    const mount1 = render(createElement(StructureSection, props(convex)))
+    await act(async () => {})
+    assert.equal(calls.length, 1)
+    mount1.unmount()
+
+    shouldFail = false
+    const mount2 = render(createElement(StructureSection, props(convex)))
+    await act(async () => {})
+    assert.equal(calls.length, 2)
+    mount2.unmount()
+
+    // Once the mutation succeeds, revisiting within 60s respects the client cooldown
+    const mount3 = render(createElement(StructureSection, props(convex)))
+    await act(async () => {})
+    assert.equal(calls.length, 2)
+    mount3.unmount()
+})

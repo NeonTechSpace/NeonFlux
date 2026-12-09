@@ -4,11 +4,12 @@ import type { PrivateDataActionJob, PrivateDataActionOperation } from "@neonflux
 import type { DashboardPrivateResult, DashboardPrivateView } from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useRef, useState } from "react"
 import { AntiNukeIncidents } from "./antinuke-incidents"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { useSlidingThumb } from "./neonflux-art"
 import { requestError } from "./request-error"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
 function actionSummary(job: PrivateDataActionJob) {
@@ -95,7 +96,15 @@ export function PrivateCasesSection({
         [dir, setDir] = useState<"tab" | "forward" | "back">("tab")
     const viewsRef = useRef<HTMLDivElement>(null)
     useSlidingThumb(viewsRef, view.type)
-    const [result, setResult] = useState<DashboardPrivateResult>(),
+    const scopeKey = `${sessionIdentity(sessionToken)}:${serverId}`
+    const viewKey = JSON.stringify(view)
+    const [resultState, setResultState] = useState<{
+            scopeKey: string
+            viewKey: string
+            value: DashboardPrivateResult
+        }>(),
+        [loadingView, setLoadingView] = useState(false),
+        [dimView, setDimView] = useState(false),
         [failure, setFailure] = useState(""),
         [attempt, setAttempt] = useState(0)
     const [member, setMember] = useState("")
@@ -154,46 +163,55 @@ export function PrivateCasesSection({
         if (!access.data) return
         let active = true
         setFailure("")
+        setLoadingView(true)
         client.mutation(dashboardApi.privateView, { sessionToken, serverId, view }).then(
             (value) => {
-                if (active) setResult(value)
+                if (!active) return
+                setResultState({ scopeKey, viewKey, value })
+                setLoadingView(false)
             },
             (cause) => {
-                if (active)
-                    setFailure(
-                        requestError(cause, "This view could not be loaded. Check your connection and try again"),
-                    )
+                if (!active) return
+                setLoadingView(false)
+                setFailure(requestError(cause, "This view could not be loaded. Check your connection and try again"))
             },
         )
         return () => {
             active = false
         }
-    }, [Boolean(access.data), JSON.stringify(view), answerKey, attempt])
+    }, [Boolean(access.data), scopeKey, viewKey, answerKey, attempt])
     const open = (next: DashboardPrivateView) => {
         // The view already open has nothing to load and no step to go back to
-        if (JSON.stringify(next) === JSON.stringify(view)) return
+        if (JSON.stringify(next) === viewKey) return
         setDir("forward")
         setTrail([...trail, view])
-        setResult(undefined)
         setView(next)
     }
     const back = () => {
         setDir("back")
-        setResult(undefined)
         setView(trail.at(-1)!)
         setTrail(trail.slice(0, -1))
     }
     const top = (next: DashboardPrivateView) => {
         setDir("tab")
         setTrail([])
-        setResult(undefined)
         // The same view again changes nothing the load follows, so it asks to load again
-        if (JSON.stringify(next) === JSON.stringify(view)) setAttempt(attempt + 1)
+        if (JSON.stringify(next) === viewKey) setAttempt(attempt + 1)
         setView(next)
     }
-    const viewKey = JSON.stringify(view)
+    const activeResult = resultState?.scopeKey === scopeKey ? resultState : undefined
+    const result = activeResult?.value
     const memberValid = /^[1-9]\d{0,18}$/.test(member)
     const data = result?.status === "ok" ? result.data : undefined
+    const updatingView = Boolean(data) && !failure && (loadingView || activeResult?.viewKey !== viewKey)
+    useEffect(() => {
+        if (!updatingView) {
+            setDimView(false)
+            return
+        }
+        const timer = window.setTimeout(() => setDimView(true), 150)
+        return () => window.clearTimeout(timer)
+    }, [updatingView, viewKey])
     const caseRows = (cases: ModerationCase[]) => (
         <table className="audit-table">
             <thead>
@@ -326,7 +344,14 @@ export function PrivateCasesSection({
     return (
         <section className="panel" aria-labelledby="private-title">
             <div className="panel-heading">
-                <h2 id="private-title">Private cases</h2>
+                <div className="panel-heading-title">
+                    <h2 id="private-title">Private cases</h2>
+                    {updatingView && (
+                        <span className="muted panel-heading-status" role="status">
+                            Updating…
+                        </span>
+                    )}
+                </div>
                 <div ref={viewsRef} className="overview-filters" role="group" aria-label="Case views">
                     {caseViews.map((item) => {
                         const active = view.type === item.type
@@ -396,9 +421,13 @@ export function PrivateCasesSection({
                           : (latestAction.error ?? "Failed")}
                 </p>
             )}
-            {!access.error && !failure && (!result || result.status === "checking") && (
-                <p role="status">{result ? "Checking your access with NeonFlux…" : "Loading…"}</p>
-            )}
+            {!access.error &&
+                !failure &&
+                (!result ? (
+                    <SectionSkeleton inline variant="table" label="Loading…" />
+                ) : result.status === "checking" ? (
+                    <SectionSkeleton inline variant="compact" label="Checking your access with NeonFlux…" />
+                ) : null)}
             {result?.status === "refused" && (
                 <p className="notice error" role="alert">
                     {refused}{" "}
@@ -415,8 +444,13 @@ export function PrivateCasesSection({
                     </button>
                 </p>
             )}
-            {data && (
-                <div className="private-view-stage" key={viewKey} data-dir={dir}>
+            {data && activeResult && (
+                <div
+                    className="private-view-stage"
+                    key={activeResult.viewKey}
+                    data-dir={dir}
+                    data-stale={dimView ? "true" : undefined}
+                >
                     {data.type === "cases" &&
                         (data.cases.length ? caseRows(data.cases) : <p className="muted">No cases</p>)}
                     {data.type === "appeals" && appealRows(data.appeals)}

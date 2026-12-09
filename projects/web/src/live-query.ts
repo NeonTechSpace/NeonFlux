@@ -8,6 +8,8 @@ const MAX_CACHED_QUERIES_PER_CLIENT = 64
 
 type QueryCache = Map<string, { data: unknown; at: number }>
 const liveCaches = new WeakMap<ConvexReactClient, QueryCache>()
+type LiveCacheCleaner = (client: ConvexReactClient) => void
+const cacheCleaners = new Set<LiveCacheCleaner>()
 
 function queryCacheKey(query: FunctionReference<"query">, argsKey: string): string | undefined {
     try {
@@ -46,9 +48,17 @@ function dropCachedQuery(client: ConvexReactClient, cacheKey: string | undefined
     if (!cacheKey) return
     liveCaches.get(client)?.delete(cacheKey)
 }
+/** Registers a client-scoped cache cleaner called whenever clearLiveQueryCache runs */
+export function registerLiveCacheCleaner(cleaner: LiveCacheCleaner): () => void {
+    cacheCleaners.add(cleaner)
+    return () => {
+        cacheCleaners.delete(cleaner)
+    }
+}
 /** Drops all cached live-query snapshots for a client, called on sign-out or session change */
 export function clearLiveQueryCache(client: ConvexReactClient): void {
     liveCaches.delete(client)
+    for (const cleaner of [...cacheCleaners]) cleaner(client)
 }
 
 function sessionScopeOf(args: unknown): string {
@@ -66,6 +76,7 @@ function cacheArgsKey(args: unknown): string {
 
 /** One live Convex subscription for as long as the component is mounted and args is set. Passing undefined subscribes to nothing.
  *  Recently received snapshots stay warm in a client-scoped SWR cache so switching sections paints immediately without waiting.
+ *  Rotating session capability windows for the same query and session preserve fresh state while re-subscribing in the background.
  *  When args change within the same signed-in session, the previous result stays until the new one arrives, and current reports whether data matches args.
  *  Changing or clearing session identity drops previous data immediately so another account's rows are never shown */
 export function useLiveQuery<Query extends FunctionReference<"query">>(
@@ -75,9 +86,14 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
 ) {
     const key = args === undefined ? "" : JSON.stringify(args)
     const sessionScope = args === undefined ? "" : sessionScopeOf(args)
-    const cacheKey = args === undefined ? undefined : queryCacheKey(query, cacheArgsKey(args))
+    const normalizedArgsKey = args === undefined ? "" : cacheArgsKey(args)
+    const cacheKey = args === undefined ? undefined : queryCacheKey(query, normalizedArgsKey)
     const [state, setState] = useState<{
+        client: ConvexReactClient
         key: string
+        cacheKey: string | undefined
+        normalizedArgsKey: string
+        query: Query
         sessionScope: string
         data?: FunctionReturnType<Query>
         fresh: boolean
@@ -85,29 +101,95 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
     }>(() => {
         const cached = readCachedQuery<FunctionReturnType<Query>>(client, cacheKey)
         return cached !== undefined
-            ? { key, sessionScope, data: cached, fresh: false, error: false }
-            : { key: "", sessionScope, fresh: false, error: false }
+            ? {
+                  client,
+                  key,
+                  cacheKey,
+                  normalizedArgsKey,
+                  query,
+                  sessionScope,
+                  data: cached,
+                  fresh: false,
+                  error: false,
+              }
+            : {
+                  client,
+                  key: "",
+                  cacheKey: undefined,
+                  normalizedArgsKey: "",
+                  query,
+                  sessionScope,
+                  fresh: false,
+                  error: false,
+              }
     })
     useEffect(() => {
         if (args === undefined) {
             setState((current) =>
-                current.data === undefined && !current.error && current.key === ""
+                current.client === client && current.data === undefined && !current.error && current.key === ""
                     ? current
-                    : { key: "", sessionScope: "", fresh: false, error: false },
+                    : {
+                          client,
+                          key: "",
+                          cacheKey: undefined,
+                          normalizedArgsKey: "",
+                          query,
+                          sessionScope: "",
+                          fresh: false,
+                          error: false,
+                      },
             )
             return
         }
+        const isTokenRotation = (current: typeof state) =>
+            current.client === client &&
+            current.sessionScope === sessionScope &&
+            current.data !== undefined &&
+            (cacheKey !== undefined
+                ? current.cacheKey === cacheKey
+                : current.query === query && current.normalizedArgsKey === normalizedArgsKey)
         const cached = readCachedQuery<FunctionReturnType<Query>>(client, cacheKey)
         if (cached !== undefined) {
-            setState((current) =>
-                current.key === key && current.sessionScope === sessionScope && current.data === cached
-                    ? current
-                    : { key, sessionScope, data: cached, fresh: false, error: false },
-            )
+            setState((current) => {
+                if (
+                    current.client === client &&
+                    current.key === key &&
+                    current.sessionScope === sessionScope &&
+                    current.data === cached
+                ) {
+                    return current
+                }
+                return {
+                    client,
+                    key,
+                    cacheKey,
+                    normalizedArgsKey,
+                    query,
+                    sessionScope,
+                    data: cached,
+                    fresh: isTokenRotation(current) ? current.fresh : false,
+                    error: false,
+                }
+            })
         } else {
-            setState((current) =>
-                current.sessionScope === sessionScope ? current : { key: "", sessionScope, fresh: false, error: false },
-            )
+            setState((current) => {
+                if (current.sessionScope !== sessionScope || current.client !== client) {
+                    return {
+                        client,
+                        key: "",
+                        cacheKey: undefined,
+                        normalizedArgsKey: "",
+                        query,
+                        sessionScope,
+                        fresh: false,
+                        error: false,
+                    }
+                }
+                if (isTokenRotation(current)) {
+                    return current.key === key ? current : { ...current, key, error: false }
+                }
+                return current
+            })
         }
         const watch = client.watchQuery(query, args)
         const update = () => {
@@ -115,22 +197,37 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
                 const result = watch.localQueryResult()
                 if (result !== undefined) {
                     writeCachedQuery(client, cacheKey, result)
-                    setState({ key, sessionScope, data: result, fresh: true, error: false })
+                    setState({
+                        client,
+                        key,
+                        cacheKey,
+                        normalizedArgsKey,
+                        query,
+                        sessionScope,
+                        data: result,
+                        fresh: true,
+                        error: false,
+                    })
                 }
             } catch {
                 dropCachedQuery(client, cacheKey)
-                setState((current) => ({ ...current, sessionScope, fresh: false, error: true }))
+                setState((current) => ({ ...current, client, sessionScope, fresh: false, error: true }))
             }
         }
         const unsubscribe = watch.onUpdate(update)
         update()
         return unsubscribe
-    }, [client, key, sessionScope, cacheKey])
-    const sameSession = args !== undefined && state.sessionScope === sessionScope
+    }, [client, key, sessionScope, cacheKey, normalizedArgsKey])
+    const sameSession = args !== undefined && state.client === client && state.sessionScope === sessionScope
+    const sameQueryScope =
+        state.key === key ||
+        (cacheKey !== undefined
+            ? state.cacheKey === cacheKey
+            : state.query === query && state.normalizedArgsKey === normalizedArgsKey)
     return {
         data: sameSession ? state.data : undefined,
         error: sameSession ? state.error : false,
-        current: sameSession && state.key === key && state.data !== undefined,
-        fresh: sameSession && state.key === key && state.fresh && state.data !== undefined,
+        current: sameSession && sameQueryScope && state.data !== undefined,
+        fresh: sameSession && sameQueryScope && state.fresh && state.data !== undefined,
     }
 }

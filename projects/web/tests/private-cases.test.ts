@@ -561,3 +561,86 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     assert.equal((ui.getByRole("button", { name: "Void warning" }) as HTMLButtonElement).disabled, true)
     assert.equal((ui.getByRole("button", { name: "Erase case" }) as HTMLButtonElement).disabled, true)
 })
+
+test("Switching tabs in PrivateCasesSection keeps previous rows visible with inline Updating status instead of flashing Loading", async () => {
+    let resolveAppeals: ((value: DashboardPrivateResult) => void) | undefined
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => ({ serverId: "2", roleConfigured: true, check: passed, actions: [] }),
+            onUpdate: () => () => {},
+        }),
+        mutation: async (_ref: unknown, args: { view: DashboardPrivateView }) => {
+            if (args.view.type === "cases") {
+                return { status: "ok", data: { type: "cases", cases: [record(10)] } } satisfies DashboardPrivateResult
+            }
+            return new Promise<DashboardPrivateResult>((resolve) => {
+                resolveAppeals = resolve
+            })
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(
+        createElement(PrivateCasesSection, {
+            client,
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            connected: true,
+        }),
+    )
+    await act(async () => {})
+    assert.ok(ui.getByRole("button", { name: "Case 10" }))
+
+    fireEvent.click(ui.getByRole("button", { name: "Appeals" }))
+    // Previous table stays visible with inline Updating… status and zero Loading… collapse
+    assert.ok(ui.getByRole("button", { name: "Case 10" }))
+    assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status")?.textContent, "Updating…")
+    assert.equal(ui.queryByText("Loading…"), null)
+
+    await act(async () => {
+        resolveAppeals?.({ status: "ok", data: { type: "appeals", appeals: [appealOf(4, 10, "open")] } })
+    })
+    assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status"), null)
+    assert.ok(ui.getByText(/Appeal 4/))
+})
+
+test("Failed tab switch in PrivateCasesSection clears Updating status and stale dimming cleanly", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] })
+    let rejectAppeals: ((cause: Error) => void) | undefined
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => ({ serverId: "2", roleConfigured: true, check: passed, actions: [] }),
+            onUpdate: () => () => {},
+        }),
+        mutation: async (_ref: unknown, args: { view: DashboardPrivateView }) => {
+            if (args.view.type === "cases") {
+                return { status: "ok", data: { type: "cases", cases: [record(10)] } } satisfies DashboardPrivateResult
+            }
+            return new Promise<DashboardPrivateResult>((_, reject) => {
+                rejectAppeals = reject
+            })
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(
+        createElement(PrivateCasesSection, {
+            client,
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            connected: true,
+        }),
+    )
+    await act(async () => {})
+    assert.ok(ui.getByRole("button", { name: "Case 10" }))
+
+    fireEvent.click(ui.getByRole("button", { name: "Appeals" }))
+    await act(async () => {
+        context.mock.timers.tick(200)
+    })
+    assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status")?.textContent, "Updating…")
+    assert.equal(ui.container.querySelector(".private-view-stage")?.getAttribute("data-stale"), "true")
+
+    await act(async () => {
+        rejectAppeals?.(new Error("network failed"))
+    })
+    assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status"), null)
+    assert.equal(ui.container.querySelector(".private-view-stage")?.getAttribute("data-stale"), null)
+    assert.match(ui.getByRole("alert").textContent ?? "", /This view could not be loaded/)
+})

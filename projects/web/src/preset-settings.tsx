@@ -3,7 +3,7 @@ import type { CSSProperties } from "react"
 import type { PresetChange, PresetFamily, PresetName, PresetPlan } from "@neonflux/contracts/presets"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { ArtEmblem, LiveObject, canAnimateUi, type EmblemMotion } from "./neonflux-art"
+import { ArtEmblem, canAnimateUi, type EmblemMotion } from "./neonflux-art"
 
 const presetMeta: Record<
     PresetName,
@@ -252,22 +252,10 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
     }
     return (
         <div className="role-section">
-            <header className="section-stage" data-group="basics" aria-labelledby="presets-summary">
-                <div className="section-stage-copy">
-                    <span className="stage-eyebrow">Basics</span>
-                    <h2 id="presets-summary" className="section-stage-title">
-                        Setup presets
-                    </h2>
-                    <p className="section-stage-desc">
-                        Apply a bundle of recommended settings at once without changing channels or roles (Owner or
-                        Admin only). Each preset applies only the listed changes and asks for fresh confirmation if
-                        settings move first
-                    </p>
-                </div>
-                <div className="section-stage-art" aria-hidden="true">
-                    <LiveObject name="toolbox" size={72} />
-                </div>
-            </header>
+            <p className="muted">
+                Owner or Admin only. Each preset applies only the listed changes without changing channels or roles, and
+                asks for fresh confirmation if settings move first
+            </p>
             {presetGroups.map((group) => {
                 const plans = data.presets.filter((plan) => plan.kind === group.kind)
                 if (!plans.length) return null

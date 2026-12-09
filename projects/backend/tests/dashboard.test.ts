@@ -1330,7 +1330,7 @@ test("Unknown dashboard delivery expires as uncertain and remains owned without 
     )
     assert.equal((await t.run((ctx) => ctx.db.query("publishingAttempts").collect()))[0]!.unresolved, true)
 })
-test("Multi-server sessions report their mode and only well-formed server icons, without storing icons", async () => {
+test("Multi-server sessions report their mode and store only well-formed server icons", async () => {
     setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
     activeFetch = async (input, init) =>
         String(input).endsWith("/v1/users/@me/guilds?limit=100")
@@ -1353,8 +1353,12 @@ test("Multi-server sessions report their mode and only well-formed server icons,
         },
     ])
     assert.deepEqual((await t.run((ctx) => ctx.db.query("dashboardSessions").collect()))[0]!.servers, [
-        { id: "10", name: "Test server" },
-        { id: "12", name: "Second server" },
+        { id: "10", name: "Test server", icon: null },
+        {
+            id: "12",
+            name: "Second server",
+            icon: "https://fluxerusercontent.com/icons/12/b2.webp?size=128&animated=false",
+        },
     ])
 })
 test("Multi-server dashboards list installed servers the user manages and drop removed servers", async () => {
@@ -2755,4 +2759,256 @@ test("overview reports configured false only on untouched servers and true when 
         )
         assert.equal(result.configured, true, `${label} should mark server configured`)
     }
+})
+
+test("verifyProvider fetches oauth2/@me and guild page 1 in parallel, paginates later pages sequentially, and preserves @me error precedence", async () => {
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    const started: string[] = []
+    let releaseAuth!: () => void
+    let releaseGuilds!: () => void
+    const authGate = new Promise<void>((resolve) => {
+        releaseAuth = resolve
+    })
+    const guildsGate = new Promise<void>((resolve) => {
+        releaseGuilds = resolve
+    })
+    const pageOne = Array.from({ length: 100 }, (_, index) => ({
+        id: String(100 + index),
+        name: `Server ${index}`,
+        icon: index === 0 ? "first_icon" : null,
+        owner_id: "99",
+        permissions: index === 0 ? "32" : "0",
+    }))
+    let pageTwoStartedBeforePageOne = false
+    let pageOneDone = false
+    activeFetch = async (input) => {
+        const url = String(input)
+        if (url === "https://fluxer.com/.well-known/fluxer")
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        if (url.endsWith("/v1/oauth2/@me")) {
+            started.push("auth")
+            if (started.includes("guilds")) {
+                releaseAuth()
+                releaseGuilds()
+            }
+            await authGate
+            return Response.json({
+                application: { id: clientId },
+                scopes: ["identify", "guilds"],
+                user: { id: userId, username: "Parallel user", bot: false, system: false },
+            })
+        }
+        if (url.endsWith("/v1/users/@me/guilds?limit=100")) {
+            started.push("guilds")
+            if (started.includes("auth")) {
+                releaseAuth()
+                releaseGuilds()
+            }
+            await guildsGate
+            pageOneDone = true
+            return Response.json(pageOne)
+        }
+        if (url.endsWith("/v1/users/@me/guilds?limit=100&after=199")) {
+            started.push("guilds-page-2")
+            if (!pageOneDone) pageTwoStartedBeforePageOne = true
+            return Response.json([{ id: "250", name: "Page two", icon: "p2", owner_id: "20", permissions: "0" }])
+        }
+        throw new Error(`Unexpected route: ${url}`)
+    }
+    const t = backend()
+    for (const serverId of ["100", "250"]) assert.equal((await installation(t, "join", serverId)).status, 200)
+    const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    assert.deepEqual(started.slice(0, 2).sort(), ["auth", "guilds"])
+    assert.equal(started[2], "guilds-page-2")
+    assert.equal(pageTwoStartedBeforePageOne, false)
+    assert.deepEqual(
+        admitted.servers.map((server) => server.id),
+        ["100", "250"],
+    )
+
+    // When @me fails with OAUTH_CLIENT_MISMATCH or 401 while /guilds rejects with 503 first, @me error still wins cleanly
+    let releaseSlowAuth!: () => void
+    let authPayload: Response = Response.json({
+        application: { id: "999" },
+        scopes: ["identify", "guilds"],
+        user: { id: userId, username: "Wrong app", bot: false, system: false },
+    })
+    activeFetch = async (input) => {
+        const url = String(input)
+        if (url === "https://fluxer.com/.well-known/fluxer")
+            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        if (url.endsWith("/v1/oauth2/@me")) {
+            await new Promise<void>((resolve) => {
+                releaseSlowAuth = resolve
+            })
+            return authPayload.clone()
+        }
+        if (url.endsWith("/v1/users/@me/guilds?limit=100")) {
+            queueMicrotask(() => releaseSlowAuth())
+            return new Response("unavailable", { status: 503 })
+        }
+        throw new Error(`Unexpected route: ${url}`)
+    }
+    await assert.rejects(
+        t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
+        (error: unknown) =>
+            error instanceof ConvexError &&
+            (error.data as { status?: number; code?: string }).status === 403 &&
+            (error.data as { code?: string }).code === "OAUTH_CLIENT_MISMATCH",
+    )
+
+    authPayload = new Response("unauthorized", { status: 401 })
+    await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(401))
+
+    authPayload = Response.json({
+        application: { id: clientId },
+        scopes: ["identify"],
+        user: { id: userId, username: "Missing scope", bot: false, system: false },
+    })
+    await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(403))
+})
+
+test("peekSession returns read-only clientToken with icons without calling Fluxer, rejects clientTokens, and handles stale/invalid states", async () => {
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    const clock = sessionClock()
+    let providerCalls = 0
+    activeFetch = async (input, init) => {
+        providerCalls++
+        const url = String(input)
+        if (url.endsWith("/v1/oauth2/@me"))
+            return Response.json({
+                application: { id: clientId },
+                scopes: ["identify", "guilds"],
+                user: { id: userId, username: "Peek user", avatar: "u_hash", bot: false, system: false },
+            })
+        if (url.endsWith("/v1/users/@me/guilds?limit=100"))
+            return Response.json([
+                { id: "10", name: "Managed Alpha", icon: "icon_alpha", owner_id: "99", permissions: "32" },
+                { id: "12", name: "Member Beta", icon: "icon_beta", owner_id: "99", permissions: "0" },
+            ])
+        return defaultFetch(input, init)
+    }
+    const t = backend()
+    for (const serverId of ["10", "12"]) assert.equal((await installation(t, "join", serverId)).status, 200)
+    await t.run(async (ctx) => {
+        await ctx.db.insert("rolePickerSettings", { serverId: "12", enabled: true, menus: [] })
+    })
+    const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    assert.ok(admitted.clientToken)
+
+    // Active peek reads purely from Convex, never calls Fluxer, and returns a scoped clientToken (never cookie token)
+    providerCalls = 0
+    const active = await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken })
+    assert.equal(providerCalls, 0)
+    assert.equal(active.status, "active")
+    assert.equal(active.leaseRemainingMs, 300_000)
+    assert.equal(active.session.leaseRemainingMs, 300_000)
+    assert.equal(active.session.sessionToken, active.session.clientToken)
+    assert.notEqual(active.session.sessionToken, admitted.sessionToken)
+    assert.ok(active.session.clientToken!.includes("."))
+    assert.deepEqual(active.session.user, {
+        id: "20",
+        name: "Peek user",
+        avatar: "https://fluxerusercontent.com/avatars/20/u_hash.webp?size=128&animated=false",
+    })
+    assert.equal(active.session.mode, "multi")
+    assert.equal(active.session.expiresAt, admitted.expiresAt)
+    assert.deepEqual(active.session.servers, [
+        {
+            id: "10",
+            name: "Managed Alpha",
+            icon: "https://fluxerusercontent.com/icons/10/icon_alpha.webp?size=128&animated=false",
+        },
+    ])
+    assert.deepEqual(active.session.memberServers, [
+        {
+            id: "12",
+            name: "Member Beta",
+            icon: "https://fluxerusercontent.com/icons/12/icon_beta.webp?size=128&animated=false",
+            features: ["rolepicker"],
+        },
+    ])
+    // The minted clientToken works for live dashboard queries
+    assert.equal(
+        (await t.query(api.dashboardViews.general, { sessionToken: active.session.sessionToken, serverId: "10" }))
+            .serverId,
+        "10",
+    )
+
+    // Never accepts a dot-delimited clientToken or malformed/unknown cookie values
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: active.session.clientToken! }), {
+        status: "invalid",
+    })
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: "not-a-valid-token" }), {
+        status: "invalid",
+    })
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: "b".repeat(64) }), {
+        status: "invalid",
+    })
+
+    // Legacy rows stored without icon fields remain compatible and normalize icon to null
+    await t.run(async (ctx) => {
+        const row = (await ctx.db.query("dashboardSessions").first())!
+        await ctx.db.patch(row._id, {
+            servers: [{ id: "10", name: "Legacy Alpha" }],
+            memberServers: [{ id: "12", name: "Legacy Beta" }],
+        })
+    })
+    const legacy = await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken })
+    assert.equal(legacy.status, "active")
+    assert.deepEqual(legacy.session.servers, [{ id: "10", name: "Legacy Alpha", icon: null }])
+    assert.deepEqual(legacy.session.memberServers, [
+        { id: "12", name: "Legacy Beta", icon: null, features: ["rolepicker"] },
+    ])
+
+    // Live removal of an installation drops the server from peekSession immediately
+    assert.equal((await installation(t, "leave", "10")).status, 200)
+    const afterLeave = await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken })
+    assert.equal(afterLeave.status, "active")
+    assert.deepEqual(afterLeave.session.servers, [])
+    assert.equal((await installation(t, "join", "10")).status, 200)
+
+    // 15s lease buffer: 15_001ms remaining is active with exact leaseRemainingMs, while <=15_000ms returns stale without revoking
+    clock.now = admitted.expiresAt - 15_001
+    const justInsideWindow = await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken })
+    assert.equal(justInsideWindow.status, "active")
+    assert.equal(justInsideWindow.leaseRemainingMs, 15_001)
+    assert.equal(justInsideWindow.session.leaseRemainingMs, 15_001)
+    clock.now = admitted.expiresAt - 15_000
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken }), {
+        status: "stale",
+    })
+    assert.equal((await sessionRows(t)).length, 1)
+    assert.equal(providerCalls, 0)
+
+    // When read access expires (expiresAt <= now), peekSession returns stale without revoking the session
+    clock.now = admitted.expiresAt
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken }), {
+        status: "stale",
+    })
+    assert.equal((await sessionRows(t)).length, 1)
+    assert.equal(providerCalls, 0)
+
+    // Refresh still works after stale peek and reports full leaseRemainingMs
+    const refreshed = await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
+    assert.equal(refreshed.expiresAt, clock.now + 300_000)
+    assert.equal(refreshed.leaseRemainingMs, 300_000)
+
+    // Past idleAt or lifetimeAt returns invalid without mutating
+    const rowAfterRefresh = (await sessionRows(t))[0]!
+    clock.now = rowAfterRefresh.idleAt!
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken }), {
+        status: "invalid",
+    })
+    clock.now = rowAfterRefresh.lifetimeAt
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken }), {
+        status: "invalid",
+    })
+
+    // Revoked session returns invalid
+    clock.now = admitted.expiresAt - 1000
+    await t.mutation(api.dashboard.logout, { sessionToken: admitted.sessionToken })
+    assert.deepEqual(await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken }), {
+        status: "invalid",
+    })
 })

@@ -6,6 +6,7 @@ import { sectionLink, sectionNames } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { mentionText } from "./mentions"
 import { problemText } from "./overview"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
 const when = (at: number | undefined) => (at === undefined ? "Now" : localTime(at))
@@ -27,7 +28,7 @@ function RemovalPage({
     more: ((next: number) => void) | undefined
 }) {
     const { data } = useLiveQuery(client, dashboardApi.recovery, { sessionToken, serverId, removalsBefore: before })
-    if (!data) return <p role="status">Loading…</p>
+    if (!data) return <SectionSkeleton inline variant="compact" label="Loading…" />
     const next = data.nextRemovalsBefore
     return (
         <>
@@ -93,7 +94,7 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
                 </p>
             )}
             {!data ? (
-                !error && <p role="status">Loading…</p>
+                !error && <SectionSkeleton inline variant="table" label="Loading…" />
             ) : data.entries.length ? (
                 <ul className="request-list">
                     {data.entries

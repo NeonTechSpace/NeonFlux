@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
 import { JSDOM } from "jsdom"
-import { createElement } from "react"
+import { createElement, StrictMode } from "react"
 import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
@@ -9,6 +9,7 @@ import {
     CATALOG_CACHE_PREFIX,
     CATALOG_FRESH_MS,
     CATALOG_REFRESH_MS,
+    CATALOG_WAIT_MS,
     CatalogRefreshProvider,
     clearCatalogCache,
     useCatalog,
@@ -382,5 +383,186 @@ test("Bot-supplied catalog reuses fresh Convex snapshots with zero mutations, wa
     assert.equal(activeWatches, 0)
     fireEvent.change(ui.getByRole("combobox", { name: "Reward role" }), { target: { value: "mod" } })
     assert.ok(ui.getByRole("option", { name: "Moderator 41" }))
+    ui.unmount()
+})
+
+test("Warm sessionStorage catalog stays SSR-safe on render 1 and hydrates pre-paint across rotating token windows with zero Convex calls", async () => {
+    const time = manualClock(),
+        live = catalogClient()
+    const renderSnapshots: Array<{ roles: string[]; loading: boolean }> = []
+    function Probe({ token, serverId = "2" }: { token: string; serverId?: string }) {
+        const state = useCatalog(live.client, token, serverId, true, time.clock)
+        renderSnapshots.push({
+            roles: state.catalog?.roles.map((r) => r.name) ?? [],
+            loading: state.loading,
+        })
+        return createElement(
+            "p",
+            { "data-testid": "roles" },
+            state.catalog?.roles.map((r) => r.name).join(",") ?? "none",
+        )
+    }
+    const warmUp = render(createElement(Probe, { token: "sess-sync.100.aaa" }))
+    await live.answer(0, ["Announcements", "Moderators"])
+    warmUp.unmount()
+
+    // Remounting with a rotated token window stays SSR-safe on render 1 and hydrates pre-paint via layout effect
+    renderSnapshots.length = 0
+    const mounted = render(createElement(Probe, { token: "sess-sync.101.bbb" }))
+    assert.deepEqual(renderSnapshots[0], { roles: [], loading: true })
+    assert.deepEqual(renderSnapshots.at(-1), { roles: ["Announcements", "Moderators"], loading: false })
+    assert.equal(mounted.getByTestId("roles").textContent, "Announcements,Moderators")
+    assert.equal(live.calls.length, 1, "fresh warm hit triggers zero Convex calls")
+    mounted.unmount()
+
+    // Another session never reads the first session's warm catalog
+    renderSnapshots.length = 0
+    const other = render(createElement(Probe, { token: "sess-other.101.ccc" }))
+    assert.deepEqual(renderSnapshots[0], { roles: [], loading: true })
+    assert.equal(other.getByTestId("roles").textContent, "none")
+    other.unmount()
+})
+
+test("useCatalog cancels bot watches and wait timeouts on unmount, client replacement, and StrictMode double-mount", async () => {
+    const time = manualClock()
+    const makeBotClient = () => {
+        let activeWatches = 0
+        let view: {
+            serverId: string
+            state: "queued" | "done" | "failed"
+            requestedAt: number
+            expiresAt: number
+            checkedAt?: number
+            catalog: DashboardCatalog | null
+        } | null = null
+        const listeners = new Set<() => void>()
+        const client = {
+            watchQuery: () => ({
+                localQueryResult: () => view,
+                onUpdate: (listener: () => void) => {
+                    activeWatches += 1
+                    listeners.add(listener)
+                    return () => {
+                        activeWatches -= 1
+                        listeners.delete(listener)
+                    }
+                },
+            }),
+            mutation: async (_ref: unknown, args: { serverId: string }) => {
+                const requestedAt = time.clock.now()
+                view = {
+                    serverId: args.serverId,
+                    state: "queued",
+                    requestedAt,
+                    expiresAt: requestedAt + CATALOG_WAIT_MS,
+                    catalog: null,
+                }
+                return { status: "queued", requestedAt, expiresAt: requestedAt + CATALOG_WAIT_MS }
+            },
+        } as unknown as ConvexReactClient
+        return {
+            client,
+            activeWatches: () => activeWatches,
+            deliver: (serverId: string, roleName: string) => {
+                const now = time.clock.now()
+                view = {
+                    serverId,
+                    state: "done",
+                    requestedAt: now,
+                    expiresAt: now + CATALOG_WAIT_MS,
+                    checkedAt: now,
+                    catalog: {
+                        serverId,
+                        channels: [],
+                        roles: [{ id: "40", name: roleName, position: 1 }],
+                    },
+                }
+                for (const listener of [...listeners]) listener()
+            },
+        }
+    }
+
+    function Probe({ client, serverId = "8" }: { client: ConvexReactClient; serverId?: string }) {
+        const state = useCatalog(client, "cancel-session", serverId, true, time.clock)
+        return createElement(
+            "p",
+            { "data-testid": "state" },
+            `${state.loading}:${state.catalog?.roles.map((r) => r.name).join(",") ?? "none"}`,
+        )
+    }
+
+    // 1. Unmount while in-flight cancels watch and 30s timeout immediately
+    const c1 = makeBotClient()
+    const ui1 = render(createElement(Probe, { client: c1.client }))
+    assert.equal(c1.activeWatches(), 1)
+    assert.equal(time.pending(), 1)
+    ui1.unmount()
+    assert.equal(c1.activeWatches(), 0)
+    assert.equal(time.pending(), 0)
+
+    // 2. Client replacement tears down old client's watch/timer and completes on the new client
+    const c2 = makeBotClient()
+    const c3 = makeBotClient()
+    const ui2 = render(createElement(Probe, { client: c2.client }))
+    assert.equal(c2.activeWatches(), 1)
+    ui2.rerender(createElement(Probe, { client: c3.client }))
+    assert.equal(c2.activeWatches(), 0)
+    assert.equal(c3.activeWatches(), 1)
+    assert.equal(time.pending(), 1)
+    await act(async () => {
+        c3.deliver("8", "ReplacedClientRole")
+    })
+    assert.equal(ui2.getByTestId("state").textContent, "false:ReplacedClientRole")
+    assert.equal(c3.activeWatches(), 0)
+    assert.equal(time.pending(), 0)
+    ui2.unmount()
+    window.sessionStorage.clear()
+
+    // 3. StrictMode double-mount tears down first watch/timer and resolves cleanly on the second mount
+    const c4 = makeBotClient()
+    const ui3 = render(createElement(StrictMode, null, createElement(Probe, { client: c4.client, serverId: "9" })))
+    assert.equal(c4.activeWatches(), 1)
+    assert.equal(time.pending(), 1)
+    await act(async () => {
+        c4.deliver("9", "StrictRole")
+    })
+    assert.equal(ui3.getByTestId("state").textContent, "false:StrictRole")
+    assert.equal(c4.activeWatches(), 0)
+    assert.equal(time.pending(), 0)
+    ui3.unmount()
+})
+
+test("Starting offline times out bot-supplied catalog requests cleanly after CATALOG_WAIT_MS instead of hanging", async () => {
+    const time = manualClock()
+    let activeWatches = 0
+    let mutationCalls = 0
+    const offlineClient = {
+        watchQuery: () => ({
+            localQueryResult: () => undefined,
+            onUpdate: () => {
+                activeWatches += 1
+                return () => {
+                    activeWatches -= 1
+                }
+            },
+        }),
+        mutation: async () => {
+            mutationCalls += 1
+            return null
+        },
+    } as unknown as ConvexReactClient
+    function Probe() {
+        const state = useCatalog(offlineClient, "offline-session", "7", true, time.clock)
+        return createElement("p", { "data-testid": "state" }, `${state.loading}:${state.error}`)
+    }
+    const ui = render(createElement(Probe))
+    assert.equal(ui.getByTestId("state").textContent, "true:false")
+    assert.equal(activeWatches, 1)
+    assert.equal(mutationCalls, 0)
+    await time.advance(CATALOG_WAIT_MS - 1)
+    assert.equal(ui.getByTestId("state").textContent, "true:false")
+    await time.advance(1)
+    assert.equal(ui.getByTestId("state").textContent, "false:true")
+    assert.equal(activeWatches, 0, "timed-out watch unsubscribes cleanly")
     ui.unmount()
 })

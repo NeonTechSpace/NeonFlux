@@ -4,6 +4,7 @@ import type { QueryCtx, MutationCtx, ActionCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
 import type {
     DashboardSession,
+    DashboardSessionPeek,
     DashboardSaveResult,
     DashboardCatalog,
     DashboardMemberFeature,
@@ -27,6 +28,8 @@ import { fail, failedWith, isId } from "./validation.ts"
 import { constantTimeEqual } from "./serviceKey.ts"
 
 const ADMISSION_MS = 300000
+// SSR bootstrap refuses a read lease about to expire in flight so hydrated live queries do not open on a dead lease
+const PEEK_LEASE_BUFFER_MS = 15_000
 // Every dashboard query reads its session row, so each write to it reruns all of that session's live queries.
 // Renewals therefore extend read access only once it has run down by at least this much
 const RENEW_STEP_MS = 60000
@@ -208,13 +211,21 @@ export async function tokenHash(token: string) {
     const hash = await crypto.subtle.digest("SHA-256", encoder.encode(token))
     return Array.from(new Uint8Array(hash), (value) => value.toString(16).padStart(2, "0")).join("")
 }
-// Server-only cookie session token lookup. Rejects short-lived browser client tokens
-async function storedCookieSession(ctx: QueryCtx | MutationCtx, token: string) {
+// Server-only cookie session token lookup without throwing on malformed tokens. Rejects short-lived browser client tokens
+async function lookupCookieSession(
+    ctx: QueryCtx | MutationCtx,
+    token: string,
+): Promise<Doc<"dashboardSessions"> | null> {
+    if (!/^[a-f0-9]{64}$/.test(token)) return null
     const hash = await tokenHash(token)
-    const found = await ctx.db
+    return ctx.db
         .query("dashboardSessions")
         .withIndex("by_token", (q) => q.eq("tokenHash", hash))
         .unique()
+}
+// Server-only cookie session token lookup. Rejects short-lived browser client tokens
+async function storedCookieSession(ctx: QueryCtx | MutationCtx, token: string) {
+    const found = await lookupCookieSession(ctx, token)
     if (!found || !usable(found, Date.now())) fail(401, "Sign in again")
     return found
 }
@@ -348,7 +359,8 @@ const userValidator = v.object({
     avatar: v.optional(v.union(v.string(), v.null())),
 })
 const serverValidator = v.object({ id: v.string(), name: v.string(), icon: v.union(v.string(), v.null()) })
-const storedServers = (servers: Array<{ id: string; name: string }>) => servers.map(({ id, name }) => ({ id, name }))
+const storedServers = (servers: Array<{ id: string; name: string; icon?: string | null | undefined }>) =>
+    servers.map(({ id, name, icon }) => ({ id, name, icon: icon ?? null }))
 type Server = { id: string; name: string; icon: string | null }
 type MemberServer = Server & { features: DashboardMemberFeature[] }
 // Servers the user manages that NeonFlux currently serves. Removed servers disappear from the dashboard
@@ -502,6 +514,45 @@ export const webConfig = query({
     args: {},
     handler: (): DashboardWebConfig => ({ websiteUrl: configuredWebsiteUrl(), clientId: configuredClientId() }),
 })
+// Read-only cookie session lookup for SSR bootstrap. Never accepts client tokens, calls Fluxer, or mutates/revokes sessions
+export const peekSession = query({
+    args: { sessionToken: v.string() },
+    handler: async (ctx, { sessionToken }): Promise<DashboardSessionPeek> => {
+        const row = await lookupCookieSession(ctx, sessionToken)
+        const now = Date.now()
+        if (!row || !usable(row, now)) return { status: "invalid" }
+        if (row.expiresAt - now <= PEEK_LEASE_BUFFER_MS) return { status: "stale" }
+        const leaseRemainingMs = Math.max(0, row.expiresAt - now)
+        const scope = configuredServerScope()
+        const normalize = (list: typeof row.servers): Server[] =>
+            list
+                .filter((server) => scope.mode !== "single" || server.id === scope.serverIds[0])
+                .map(({ id, name, icon }) => ({ id, name, icon: icon ?? null }))
+        const [servers, memberServers] = await Promise.all([
+            installedServers(ctx, normalize(row.servers)),
+            memberFeatureServers(ctx, normalize(row.memberServers)),
+        ])
+        const clientToken = await mintClientToken(row._id, row.tokenHash, now)
+        return {
+            status: "active",
+            leaseRemainingMs,
+            session: {
+                sessionToken: clientToken,
+                clientToken,
+                user: {
+                    id: row.userId,
+                    name: row.userName,
+                    ...(row.userAvatar !== undefined ? { avatar: row.userAvatar } : {}),
+                },
+                mode: scope.mode,
+                servers,
+                memberServers,
+                expiresAt: row.expiresAt,
+                leaseRemainingMs,
+            },
+        }
+    },
+})
 export const admit = action({
     args: { accessToken: v.string() },
     handler: async (ctx, { accessToken }): Promise<DashboardSession> => {
@@ -528,7 +579,8 @@ export const admit = action({
             servers: identity.servers,
             memberServers: identity.memberServers,
         })
-        const clientToken = await mintClientToken(sessionId, hash, Date.now())
+        const now = Date.now()
+        const clientToken = await mintClientToken(sessionId, hash, now)
         return {
             sessionToken,
             clientToken,
@@ -537,6 +589,7 @@ export const admit = action({
             servers,
             memberServers,
             expiresAt,
+            leaseRemainingMs: Math.max(0, expiresAt - now),
         }
     },
 })
@@ -596,7 +649,8 @@ export const refresh = action({
                 internal.dashboard.renew,
                 { sessionToken, user: identity.user, servers: identity.servers, memberServers: identity.memberServers },
             )
-            const clientToken = await mintClientToken(stored._id, stored.tokenHash, Date.now())
+            const now = Date.now()
+            const clientToken = await mintClientToken(stored._id, stored.tokenHash, now)
             return {
                 sessionToken: clientToken,
                 clientToken,
@@ -605,6 +659,7 @@ export const refresh = action({
                 servers,
                 memberServers: memberServers ?? [],
                 expiresAt,
+                leaseRemainingMs: Math.max(0, expiresAt - now),
             }
         } catch (error) {
             if (failedWith(error, 401) || failedWith(error, 403))

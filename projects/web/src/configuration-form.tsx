@@ -10,8 +10,10 @@ import type {
     DashboardTemplatesView,
 } from "@neonflux/backend/dashboard-contracts"
 import type { SectionId } from "./dashboard-sections"
-import { SettingsForm } from "./settings-form"
+import { ConfigurationFreshContext, SettingsForm } from "./settings-form"
 import type { FormSaveMeta, FormSaveResult, FormValues, SettingsFormProps } from "./settings-form"
+
+export { ConfigurationFreshContext }
 
 /** A saved draft or template as template pickers list it */
 export type TemplateOption = DashboardTemplatesView["templates"][number]

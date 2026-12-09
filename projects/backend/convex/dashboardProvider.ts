@@ -234,11 +234,18 @@ export interface ProviderUser {
     user: { id: string; name: string; avatar?: string | null }
     api: string
 }
-async function authorizeProviderUser(accessToken: string, requiredScopes: readonly string[]): Promise<ProviderUser> {
+async function prepareProviderRequest(accessToken: string): Promise<{ clientId: string; api: string }> {
     if (!accessToken.length || accessToken.length > 4096 || /\s/.test(accessToken)) throw denied()
     const clientId = configuredClientId()
     const api = await fluxerApi()
-    const authorization = row(await providerJson(`${api}/v1/oauth2/@me`, accessToken)),
+    return { clientId, api }
+}
+function parseAuthorizedUser(
+    authorizationPayload: unknown,
+    clientId: string,
+    requiredScopes: readonly string[],
+): ProviderUser["user"] {
+    const authorization = row(authorizationPayload),
         user = row(authorization.user)
     // A token of another application means the web server's client secret belongs to a different application than FLUXER_CLIENT_ID
     if (row(authorization.application).id !== clientId)
@@ -260,27 +267,38 @@ async function authorizeProviderUser(accessToken: string, requiredScopes: readon
         throw denied()
     const avatar = avatarUrl(user.id, user.avatar)
     return {
-        user: {
-            id: user.id,
-            name: typeof user.global_name === "string" ? user.global_name.slice(0, 256) : user.username,
-            ...(avatar !== undefined ? { avatar } : {}),
-        },
-        api,
+        id: user.id,
+        name: typeof user.global_name === "string" ? user.global_name.slice(0, 256) : user.username,
+        ...(avatar !== undefined ? { avatar } : {}),
     }
 }
 /** Verifies only the Fluxer OAuth user identity via GET /v1/oauth2/@me without listing guilds */
 export async function verifyProviderUser(accessToken: string): Promise<ProviderUser> {
-    return authorizeProviderUser(accessToken, ["identify"])
+    const { clientId, api } = await prepareProviderRequest(accessToken)
+    const authorization = await providerJson(`${api}/v1/oauth2/@me`, accessToken)
+    return { user: parseAuthorizedUser(authorization, clientId, ["identify"]), api }
 }
 export async function verifyProvider(accessToken: string): Promise<ProviderIdentity> {
-    const { user, api } = await authorizeProviderUser(accessToken, ["identify", "guilds"])
+    const { clientId, api } = await prepareProviderRequest(accessToken)
+    // Start OAuth identity verification and the first guild page in parallel while preserving @me error precedence
+    const [authResult, firstPageResult] = await Promise.allSettled([
+        providerJson(`${api}/v1/oauth2/@me`, accessToken),
+        providerJson(`${api}/v1/users/@me/guilds?limit=100`, accessToken),
+    ])
+    if (authResult.status === "rejected") throw authResult.reason instanceof Error ? authResult.reason : unavailable()
+    const user = parseAuthorizedUser(authResult.value, clientId, ["identify", "guilds"])
+    if (firstPageResult.status === "rejected")
+        throw firstPageResult.reason instanceof Error ? firstPageResult.reason : unavailable()
     const guilds: unknown[] = []
     let after = ""
     for (let page = 0; page < 10; page++) {
-        const next = await providerJson(
-            `${api}/v1/users/@me/guilds?limit=100${after ? `&after=${after}` : ""}`,
-            accessToken,
-        )
+        const next =
+            page === 0
+                ? firstPageResult.value
+                : await providerJson(
+                      `${api}/v1/users/@me/guilds?limit=100${after ? `&after=${after}` : ""}`,
+                      accessToken,
+                  )
         if (!Array.isArray(next) || next.length > 100 || next.some((value) => !isId(row(value).id))) throw denied()
         if (next.length && after && BigInt(String(row(next[0]).id)) <= BigInt(after)) throw denied()
         guilds.push(...next)

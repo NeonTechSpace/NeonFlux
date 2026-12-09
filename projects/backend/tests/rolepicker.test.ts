@@ -236,7 +236,7 @@ test("Member sign-in lists installed servers with the role picker on, and manage
     const stored = (await f.t.run((ctx) => ctx.db.query("dashboardSessions").collect()))[0]!
     assert.deepEqual(
         [stored.servers, stored.memberServers],
-        [[{ id: "13", name: "Managed" }], [{ id: "10", name: "Member server" }]],
+        [[{ id: "13", name: "Managed", icon: null }], [{ id: "10", name: "Member server", icon: null }]],
     )
     // Members never reach manager functions, and member reads stay inside the member list
     await assert.rejects(

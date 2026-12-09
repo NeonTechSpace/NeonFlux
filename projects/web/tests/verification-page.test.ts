@@ -698,3 +698,101 @@ test("VerificationPage refetches session and shows SignIn when /api/verification
         `/auth/fluxer?returnTo=${encodeURIComponent(`/verify?token=${token}`)}`,
     )
 })
+
+test("VerificationPage omits duplicate AmbientLava, keeps steady heading while loading sign-in, and reserves Turnstile slot", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    context.mock.method(Date, "now", () => 100000)
+    window.turnstile = {
+        ready: () => {},
+        render: () => "synthetic-widget",
+        reset: () => {},
+        remove: () => {},
+    }
+    let resolveSession: ((response: Response) => void) | undefined
+    context.mock.method(globalThis, "fetch", async (url: unknown) => {
+        if (String(url) === "/api/session") {
+            return new Promise<Response>((resolve) => {
+                resolveSession = resolve
+            })
+        }
+        return Response.json({
+            challengeId: "test",
+            panelName: "Verify",
+            serverId: "2",
+            status: "issued",
+            linkExpiresAt: 700000,
+            expiresAt: 700000,
+            attemptsRemaining: 2,
+            instruction: "Test",
+            turnstileSiteKey: "synthetic-public-key",
+        })
+    })
+    const ui = render(createElement(VerificationPage, { token: "e".repeat(32) }))
+    // No duplicate AmbientLava canvas (lifted to __root.tsx), MotionToggle stays, and heading is already steady
+    assert.equal(ui.container.querySelector("canvas.ambient-lava"), null)
+    assert.ok(ui.container.querySelector("button.motion-toggle"))
+    assert.ok(ui.getByRole("heading", { name: "Server verification" }))
+    assert.ok(ui.getByText("Checking sign-in…"))
+
+    await act(async () => {
+        resolveSession?.(
+            Response.json({
+                sessionToken: "synthetic-session",
+                convexUrl: "https://synthetic.invalid",
+                expiresAt: 1,
+                user: { id: "1", name: "Member" },
+                mode: "single",
+                servers: [],
+            } satisfies WebSession),
+        )
+    })
+    await until(() => ui.container.querySelector(".turnstile-slot .turnstile-widget") !== null)
+    assert.ok(ui.container.querySelector(".turnstile-slot .turnstile-widget"))
+})
+
+test("VerificationPage seeds SessionProvider from initialBootstrap without flashing Checking sign-in", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    const token = "f".repeat(32)
+    let sessionFetches = 0
+    context.mock.method(globalThis, "fetch", async (url: unknown) => {
+        if (String(url) === "/api/session") {
+            sessionFetches++
+            return Response.json({ user: null }, { status: 401 })
+        }
+        return Response.json({
+            challengeId: "boot1",
+            panelName: "Verify",
+            serverId: "2",
+            status: "issued",
+            linkExpiresAt: Date.now() + 600_000,
+            expiresAt: Date.now() + 600_000,
+            attemptsRemaining: 2,
+            instruction: "Test",
+        })
+    })
+
+    // Unauthenticated bootstrap renders SignIn immediately without Checking sign-in or /api/session fetch
+    const unauth = render(createElement(VerificationPage, { token, initialBootstrap: { status: "unauthenticated" } }))
+    assert.ok(unauth.getByText("Sign in to continue"))
+    assert.equal(unauth.queryByText("Checking sign-in…"), null)
+    assert.equal(sessionFetches, 0)
+    unauth.unmount()
+
+    // Authenticated bootstrap renders VerificationChallenge immediately without Checking sign-in
+    const session: WebSession = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: Date.now() + 10 * 60 * 1000,
+        user: { id: "1", name: "Bootstrapped Member" },
+        mode: "single",
+        servers: [],
+    }
+    const auth = render(
+        createElement(VerificationPage, { token, initialBootstrap: { status: "authenticated", session } }),
+    )
+    assert.ok(auth.getByText("Signed in as Bootstrapped Member"))
+    assert.equal(auth.queryByText("Checking sign-in…"), null)
+    await until(() => auth.container.textContent?.includes("Guide the spark") ?? false)
+})

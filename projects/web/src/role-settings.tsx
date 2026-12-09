@@ -26,6 +26,7 @@ import { SearchPicker } from "./search-picker"
 import { MessageBuilder } from "./message-builder"
 import { validateMessage } from "./message-content"
 import { DisclosureCollapse } from "./neonflux-art"
+import { SectionSkeleton } from "./section-skeleton"
 import { publicationChannels, selectableRoles } from "./catalog-options"
 
 type RoleSection = "reaction" | "autorole" | "verification"
@@ -65,11 +66,7 @@ export function RolesSection(props: SectionProps & { section: RoleSection }) {
                     catalogError={props.catalogError}
                 />
             ) : (
-                !error && (
-                    <section className="panel">
-                        <p role="status">Loading role settings…</p>
-                    </section>
-                )
+                !error && <SectionSkeleton variant="form" label="Loading role settings…" />
             )}
         </>
     )

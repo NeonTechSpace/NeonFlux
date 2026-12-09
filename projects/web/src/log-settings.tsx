@@ -30,6 +30,7 @@ import { idValue, idsValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { ChoiceField } from "./configuration-fields"
 import { DisclosureCollapse } from "./neonflux-art"
+import { SectionSkeleton } from "./section-skeleton"
 import { messageChannels, publicationChannels } from "./catalog-options"
 
 type LogSettingsQueue = (
@@ -377,11 +378,7 @@ export function LogsSection({
                     Live logging settings are unavailable. Your draft has been kept. Refresh your sign-in before saving
                 </p>
             )}
-            {!remote && !error && (
-                <section className="panel">
-                    <p role="status">Loading logging settings…</p>
-                </section>
-            )}
+            {!remote && !error && <SectionSkeleton variant="form" label="Loading logging settings…" />}
             {remote && (
                 <LogSettings
                     remote={remote}

@@ -156,3 +156,43 @@ test("A pending request holds the controls and a refusal shows with its reason",
     assert.ok(ui.getByText("Lock: Failed"))
     assert.ok(ui.getByText("Hide: Pending"))
 })
+
+test("Background observedAt refresh preserves typed fields while syncing unmodified room values", async () => {
+    let current: DashboardVoiceMember = {
+        serverId: "5",
+        rooms: [room()],
+        requests: [],
+    }
+    const listeners = new Set<() => void>()
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => current,
+            onUpdate: (listener: () => void) => {
+                listeners.add(listener)
+                return () => listeners.delete(listener)
+            },
+        }),
+        mutation: async () => ({ jobId: "job1" }),
+    } as unknown as ConvexReactClient
+    const ui = render(createElement(VoiceRoomMember, { client, sessionToken: "token", serverId: "5", connected: true }))
+
+    const nameInput = ui.getByLabelText("Room name") as HTMLInputElement
+    const memberInput = ui.getByLabelText("Member ID") as HTMLInputElement
+    fireEvent.change(nameInput, { target: { value: "Typing draft" } })
+    fireEvent.change(memberInput, { target: { value: "100000000000099" } })
+
+    // Background refresh updates observedAt and userLimit
+    await act(async () => {
+        current = {
+            serverId: "5",
+            rooms: [room({ view: { ...view, userLimit: 8, observedAt: view.observedAt + 5000 } })],
+            requests: [],
+        }
+        listeners.forEach((listener) => listener())
+    })
+
+    // Typed fields stay intact while untouched Member limit updates cleanly
+    assert.equal((ui.getByLabelText("Room name") as HTMLInputElement).value, "Typing draft")
+    assert.equal((ui.getByLabelText("Member ID") as HTMLInputElement).value, "100000000000099")
+    assert.equal((ui.getByLabelText("Member limit, 0 for none") as HTMLInputElement).value, "8")
+})

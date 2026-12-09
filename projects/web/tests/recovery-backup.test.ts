@@ -735,3 +735,82 @@ test("Backup restore supports forgetting a settled check and reconciling unconfi
     await act(async () => {})
     assert.ok(reconciling.ui.getByText("Asking NeonFlux to check unconfirmed channels…"))
 })
+
+test("BackupSection skips duplicate automatic checks within 60s while manual Check again still runs immediately", async () => {
+    mock.method(Date, "now", () => CHECKED + 10_000)
+    const recent = open({
+        "backup:restoreView": restore("done"),
+        "backup:restoreItems": items(listing),
+    })
+    await act(async () => {})
+    assert.deepEqual(recent.calls, [])
+
+    await act(async () => {
+        fireEvent.click(recent.ui.getByRole("button", { name: "Check again" }))
+    })
+    assert.deepEqual(recent.calls, [
+        { name: "backup:restoreRequest", args: { sessionToken: "synthetic-session", serverId: "2" } },
+    ])
+})
+
+test("BackupSection auto-retries failed states including stale failed building plans and only records cooldown after a queued mutation", async () => {
+    // 1. Stale failed building plan created within 60s still triggers automatic retry and reports failed blocker
+    mock.method(Date, "now", () => CHECKED + 10_000)
+    const failedBuilding = open({
+        "backup:restoreView": restore("failed", { building: true }, "unanswered"),
+        "backup:restoreItems": items(listing),
+    })
+    await act(async () => {})
+    assert.deepEqual(failedBuilding.calls, [
+        { name: "backup:restoreRequest", args: { sessionToken: "synthetic-session", serverId: "2" } },
+    ])
+    assert.ok(failedBuilding.ui.getByText("The last check failed. Check again first"))
+    assert.equal(failedBuilding.ui.getByRole("button", { name: "Check again" }).hasAttribute("disabled"), false)
+    failedBuilding.ui.unmount()
+
+    // Remounting same client while still failed bypasses client WeakMap cooldown
+    const failedRevisit = render(createElement(BackupSection, { ...props("backup", failedBuilding.client), catalog }))
+    await act(async () => {})
+    assert.equal(failedBuilding.calls.length, 2)
+    failedRevisit.unmount()
+
+    // 2. When restoreRequest returns false or rejects, 60s client cooldown is not recorded so revisit retries
+    mock.method(Date, "now", () => CHECKED + 70_000)
+    let mode: "reject" | "false" | "true" = "reject"
+    const calls: string[] = []
+    const convex = {
+        watchQuery: (ref: unknown) => ({
+            localQueryResult: () =>
+                getFunctionName(ref as never) === "backup:restoreView" ? restore("done") : items(listing),
+            onUpdate: () => () => {},
+        }),
+        mutation: async (ref: unknown) => {
+            calls.push(getFunctionName(ref as never))
+            if (mode === "reject") throw new Error("transient network error")
+            return mode === "true"
+        },
+    } as unknown as ConvexReactClient
+
+    const mount1 = render(createElement(BackupSection, { ...props("backup", convex), catalog }))
+    await act(async () => {})
+    assert.equal(calls.length, 1)
+    mount1.unmount()
+
+    mode = "false"
+    const mount2 = render(createElement(BackupSection, { ...props("backup", convex), catalog }))
+    await act(async () => {})
+    assert.equal(calls.length, 2)
+    mount2.unmount()
+
+    mode = "true"
+    const mount3 = render(createElement(BackupSection, { ...props("backup", convex), catalog }))
+    await act(async () => {})
+    assert.equal(calls.length, 3)
+    mount3.unmount()
+
+    // Once a request actually queued, revisiting within 60s respects the client WeakMap cooldown
+    const mount4 = render(createElement(BackupSection, { ...props("backup", convex), catalog }))
+    await act(async () => {})
+    assert.equal(calls.length, 3)
+    mount4.unmount()
+})

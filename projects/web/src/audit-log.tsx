@@ -17,6 +17,7 @@ import { useLiveQuery } from "./live-query"
 import type { MentionNames } from "./mentions"
 import { useAnimatedMount, useSlidingThumb } from "./neonflux-art"
 import { requestError } from "./request-error"
+import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
 /** Features the log can be filtered by, named as the dashboard names their sections */
@@ -175,7 +176,7 @@ function EntryDetail({
                 The details are unavailable. Refresh your sign-in or check your server permission
             </p>
         )
-    if (data === undefined) return <p role="status">Loading the details…</p>
+    if (data === undefined) return <SectionSkeleton inline variant="compact" label="Loading the details…" />
     if (data === null) return <p className="muted">This entry has no stored details</p>
     return (
         <>
@@ -261,7 +262,7 @@ function CaseDetailDrawer({
                     {error}
                 </p>
             )}
-            {loading && <p role="status">Loading case details…</p>}
+            {loading && <SectionSkeleton inline variant="compact" label="Loading case details…" />}
             {data && (
                 <>
                     <p>
@@ -391,6 +392,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
     }, [queryInput])
 
     const cursor = cursors.at(-1) ?? null
+    const requestKey = `${stream}:${source}:${feature}:${cursor ?? "top"}`
     const { data, error, current } = useLiveQuery(client, dashboardApi.auditTimeline, {
         sessionToken,
         serverId,
@@ -399,6 +401,17 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         ...(feature ? { feature } : {}),
         cursor,
     })
+    const [renderedKey, setRenderedKey] = useState(requestKey)
+    if (current && renderedKey !== requestKey) setRenderedKey(requestKey)
+    const [showLoadingDim, setShowLoadingDim] = useState(false)
+    useEffect(() => {
+        if (current || !data) {
+            setShowLoadingDim(false)
+            return
+        }
+        const timer = window.setTimeout(() => setShowLoadingDim(true), 150)
+        return () => window.clearTimeout(timer)
+    }, [current, Boolean(data), requestKey])
     const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
     const check = access.data?.check
     const checkAnswerKey =
@@ -685,7 +698,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                 </p>
             )}
             {!data ? (
-                !error && <p role="status">Loading the audit log…</p>
+                !error && <SectionSkeleton inline variant="table" label="Loading the audit log…" />
             ) : !data.entries.length ? (
                 <p className="muted">{cursor ? "No older entries" : "No entries yet"}</p>
             ) : !visibleEntries.length ? (
@@ -703,10 +716,10 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                         </tr>
                     </thead>
                     <tbody
-                        key={`${stream}:${source}:${feature}:${cursor ?? "top"}`}
+                        key={renderedKey}
                         className="audit-tbody"
                         data-dir={dir}
-                        data-loading={!current ? "true" : undefined}
+                        data-loading={showLoadingDim ? "true" : undefined}
                     >
                         {visibleEntries.map((entry) => {
                             if (entry.kind === "moderation-case") {

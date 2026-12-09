@@ -556,3 +556,134 @@ test("Destructive confirmation keys never persist to sessionStorage, Reset label
     assert.equal(readDraft(scope, "Invites"), undefined)
     clearAllDrafts()
 })
+
+test("SettingsForm marks syncing forms with data-syncing and hydrates stored drafts immediately while fresh=false", () => {
+    clearAllDrafts()
+    const scope = { userId: "1", serverId: "44", section: "general" }
+    const first = render(
+        createElement(
+            DraftScopeProvider,
+            { value: scope },
+            createElement(SettingsForm, props({ snapshot: { revision: 1, values: { prefix: "!" } } })),
+        ),
+    )
+    fireEvent.change(first.getByLabelText("Prefix"), { target: { value: "$" } })
+    first.unmount()
+
+    // Reopening from warm cache (fresh=false) shows the draft immediately with data-syncing="true" and keeps inputs read-only
+    const baseProps = props({ fresh: false, snapshot: { revision: 1, values: { prefix: "!" } } })
+    const ui = render(createElement(DraftScopeProvider, { value: scope }, createElement(SettingsForm, baseProps)))
+    const form = ui.container.querySelector("form")!
+    assert.equal(form.getAttribute("data-syncing"), "true")
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "$")
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, true)
+    assert.ok(ui.getByText("Syncing latest settings…"))
+    assert.equal(ui.queryByText("Changed elsewhere"), null)
+    // Stored draft stays untouched in sessionStorage while stale
+    assert.equal((readDraft(scope, "General") as { values: { prefix: string } } | undefined)?.values.prefix, "$")
+
+    // Once fresh arrives with a conflicting server revision, form unlocks and reconciles the draft cleanly
+    ui.rerender(
+        createElement(
+            DraftScopeProvider,
+            { value: scope },
+            createElement(SettingsForm, {
+                ...baseProps,
+                fresh: true,
+                snapshot: { revision: 2, values: { prefix: "?" } },
+            }),
+        ),
+    )
+    assert.equal(form.getAttribute("data-syncing"), null)
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "$")
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, false)
+    assert.ok(ui.getByText("Changed elsewhere"))
+    clearAllDrafts()
+})
+
+test("Transient fresh=true -> false -> true blip preserves in-memory unsaved edits even with persistDraft=false and gates auto-merge notices", async () => {
+    clearAllDrafts()
+    const saves: Array<{ values: unknown; revision: number }> = []
+    const makeProps = (overrides: Partial<SettingsFormProps> = {}): SettingsFormProps => ({
+        title: "General",
+        description: "Prefix and style",
+        connected: true,
+        persistDraft: false,
+        fieldLabels: { prefix: "Command prefix", replyStyle: "Reply style" },
+        snapshot: { revision: 1, values: { prefix: "!", replyStyle: "embed" } },
+        save: async (values, revision) => {
+            saves.push({ values, revision })
+            return { saved: true, revision: revision + 1 }
+        },
+        fields: (values, edit, disabled) =>
+            createElement(
+                "div",
+                {},
+                createElement(
+                    "label",
+                    {},
+                    "Prefix",
+                    createElement("input", {
+                        value: String(values.prefix),
+                        disabled,
+                        onChange: (event: { target: { value: string } }) => edit("prefix", event.target.value),
+                    }),
+                ),
+                createElement(
+                    "label",
+                    {},
+                    "Reply style",
+                    createElement("input", {
+                        value: String(values.replyStyle),
+                        disabled,
+                        onChange: (event: { target: { value: string } }) => edit("replyStyle", event.target.value),
+                    }),
+                ),
+            ),
+        ...overrides,
+    })
+
+    const ui = render(createElement(SettingsForm, makeProps({ fresh: true })))
+    fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "$" } })
+    // Disjoint remote change creates an auto-merge notice while hydrated
+    ui.rerender(
+        createElement(
+            SettingsForm,
+            makeProps({ fresh: true, snapshot: { revision: 2, values: { prefix: "!", replyStyle: "text" } } }),
+        ),
+    )
+    assert.ok(ui.getByText(/Updated reply style from another change while keeping your draft/i))
+
+    // Transient drop to fresh=false (e.g. query error): keeps in-memory edit untouched, locks inputs/submit, hides auto-merge flash, never flips restored
+    ui.rerender(
+        createElement(
+            SettingsForm,
+            makeProps({ fresh: false, snapshot: { revision: 2, values: { prefix: "!", replyStyle: "text" } } }),
+        ),
+    )
+    const form = ui.container.querySelector("form")!
+    assert.equal(form.getAttribute("data-syncing"), "true")
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "$")
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, true)
+    assert.ok(ui.getByText("Syncing latest settings…"))
+    assert.equal(ui.queryByText(/Your earlier changes to this form were restored/), null)
+    assert.equal(ui.queryByText(/Updated reply style from another change/), null)
+
+    // Recovering to fresh=true unlocks and preserves the user's unsaved edit for submission
+    ui.rerender(
+        createElement(
+            SettingsForm,
+            makeProps({ fresh: true, snapshot: { revision: 2, values: { prefix: "!", replyStyle: "text" } } }),
+        ),
+    )
+    assert.equal(form.getAttribute("data-syncing"), null)
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "$")
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, false)
+    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, false)
+    assert.equal(ui.queryByText(/Your earlier changes to this form were restored/), null)
+    await act(async () => {
+        fireEvent.submit(form)
+    })
+    assert.deepEqual(saves, [{ values: { prefix: "$", replyStyle: "text" }, revision: 2 }])
+})

@@ -3,6 +3,8 @@ import type { ComponentType } from "react"
 import { memo, useEffect, useState } from "react"
 import type { DashboardCatalog, DashboardMemberFeature } from "@neonflux/backend/dashboard-contracts"
 import { isSectionId, navigation, sectionNames, type SectionId } from "./dashboard-location"
+import type { ConnectionStatus } from "./live-client"
+import { OverviewSection } from "./overview"
 
 export { isSectionId, navigation, sectionNames, type SectionId }
 export const sectionIcons: Record<SectionId, string> = {
@@ -76,6 +78,7 @@ export interface SectionProps {
     serverId: string
     userId: string
     connected: boolean
+    connectionStatus?: ConnectionStatus | undefined
     catalog?: DashboardCatalog | undefined
     catalogLoading: boolean
     catalogError: boolean
@@ -87,49 +90,98 @@ export interface SectionProps {
     openSection: (section: SectionId) => void
 }
 type Section = ComponentType<SectionProps>
-// Sections load their code the first time they open. Several sections share one module
-const configuration = () => import("./configuration-section").then((module) => module.ConfigurationView as Section)
+// Sections load their code the first time they open. Each configuration section kicks off configuration-section and
+// its inner form bundle in parallel using the same module specifiers as configuration-section so Vite shares chunks
+const configFormModules = {
+    custom: () => import("./response-settings"),
+    auto: () => import("./response-settings"),
+    moderation: () => import("./safety-settings"),
+    publishing: () => import("./publishing-settings"),
+    greetings: () => import("./greeting-settings"),
+    tickets: () => import("./ticket-settings"),
+    leveling: () => import("./community-settings"),
+    milestones: () => import("./community-settings"),
+    suggestions: () => import("./community-settings"),
+    cleanup: () => import("./cleanup-settings"),
+    events: () => import("./calendar-settings"),
+    schedules: () => import("./calendar-settings"),
+    voice: () => import("./voice-settings"),
+    lfg: () => import("./lfg-settings"),
+    rolepicker: () => import("./role-picker-settings"),
+    temproles: () => import("./temporary-role-settings"),
+    onboarding: () => import("./onboarding-checklist"),
+    presets: () => import("./preset-settings"),
+    sticky: () => import("./sticky-settings"),
+    sidebar: () => import("./sidebar-settings"),
+    memberlist: () => import("./memberlist-settings"),
+    alerts: () => import("./alerts-settings"),
+    lockdown: () => import("./lockdown-settings"),
+    antinuke: () => import("./antinuke-settings"),
+    jail: () => import("./jail-settings"),
+    rights: () => import("./rights-settings"),
+    helpdesk: () => import("./helpdesk-settings"),
+    showcase: () => import("./showcase-settings"),
+    profile: () => import("./showcase-settings"),
+    youtube: () => import("./youtube-settings"),
+    twitch: () => import("./twitch-settings"),
+    commandrules: () => import("./command-rules-settings"),
+    feeds: () => import("./feed-settings"),
+    counters: () => import("./counter-settings"),
+    boards: () => import("./board-settings"),
+    reminders: () => import("./reminder-settings"),
+    giveaways: () => import("./giveaway-settings"),
+} satisfies Partial<Record<SectionId, () => Promise<unknown>>>
+type ConfigSectionId = keyof typeof configFormModules
+const configurationFor =
+    (id: ConfigSectionId): (() => Promise<Section>) =>
+    () => {
+        void configFormModules[id]().catch(() => {})
+        return import("./configuration-section").then((module) => {
+            module.prefetchForm?.(id)
+            return module.ConfigurationView as Section
+        })
+    }
 const roles = () => import("./role-settings").then((module) => module.RolesSection as Section)
 const loaders: Record<SectionId, () => Promise<Section>> = {
-    overview: () => import("./overview").then((module) => module.OverviewSection),
+    overview: () => Promise.resolve(OverviewSection),
     general: () => import("./general-settings").then((module) => module.GeneralSection),
-    custom: configuration,
-    auto: configuration,
-    moderation: configuration,
-    cleanup: configuration,
-    rolepicker: configuration,
-    temproles: configuration,
-    onboarding: configuration,
-    presets: configuration,
-    showcase: configuration,
-    profile: configuration,
-    publishing: configuration,
-    greetings: configuration,
-    schedules: configuration,
-    tickets: configuration,
-    leveling: configuration,
-    milestones: configuration,
-    suggestions: configuration,
-    events: configuration,
-    voice: configuration,
-    commandrules: configuration,
-    lfg: configuration,
-    sticky: configuration,
-    sidebar: configuration,
-    memberlist: configuration,
-    alerts: configuration,
-    lockdown: configuration,
-    antinuke: configuration,
-    jail: configuration,
-    rights: configuration,
-    helpdesk: configuration,
-    youtube: configuration,
-    twitch: configuration,
-    feeds: configuration,
-    counters: configuration,
-    boards: configuration,
-    reminders: configuration,
-    giveaways: configuration,
+    custom: configurationFor("custom"),
+    auto: configurationFor("auto"),
+    moderation: configurationFor("moderation"),
+    cleanup: configurationFor("cleanup"),
+    rolepicker: configurationFor("rolepicker"),
+    temproles: configurationFor("temproles"),
+    onboarding: configurationFor("onboarding"),
+    presets: configurationFor("presets"),
+    showcase: configurationFor("showcase"),
+    profile: configurationFor("profile"),
+    publishing: configurationFor("publishing"),
+    greetings: configurationFor("greetings"),
+    schedules: configurationFor("schedules"),
+    tickets: configurationFor("tickets"),
+    leveling: configurationFor("leveling"),
+    milestones: configurationFor("milestones"),
+    suggestions: configurationFor("suggestions"),
+    events: configurationFor("events"),
+    voice: configurationFor("voice"),
+    commandrules: configurationFor("commandrules"),
+    lfg: configurationFor("lfg"),
+    sticky: configurationFor("sticky"),
+    sidebar: configurationFor("sidebar"),
+    memberlist: configurationFor("memberlist"),
+    alerts: configurationFor("alerts"),
+    lockdown: configurationFor("lockdown"),
+    antinuke: configurationFor("antinuke"),
+    jail: configurationFor("jail"),
+    rights: configurationFor("rights"),
+    helpdesk: configurationFor("helpdesk"),
+    youtube: configurationFor("youtube"),
+    twitch: configurationFor("twitch"),
+    feeds: configurationFor("feeds"),
+    counters: configurationFor("counters"),
+    boards: configurationFor("boards"),
+    reminders: configurationFor("reminders"),
+    giveaways: configurationFor("giveaways"),
     logs: () => import("./log-settings").then((module) => module.LogsSection),
     reaction: roles,
     autorole: roles,
@@ -193,6 +245,7 @@ export interface MemberViewProps {
     sessionToken: string
     serverId: string
     connected: boolean
+    connectionStatus?: ConnectionStatus | undefined
     title?: string
 }
 type MemberView = ComponentType<MemberViewProps>
@@ -209,6 +262,7 @@ export const preloadMemberViews = memberViews.preload
 export const useMemberView = memberViews.use
 
 const sections = lazyComponents(loaders)
+sections.loaded.set("overview", OverviewSection)
 /** Loads every section, member view and configuration form ahead of use, for tests that render without waiting */
 export const preloadSections = () =>
     Promise.all([
@@ -218,7 +272,18 @@ export const preloadSections = () =>
     ]).then(() => undefined)
 /** Starts loading a section early, such as when its link gets focus */
 export const prefetchSection = (id: SectionId) => {
-    if (!sections.loaded.has(id)) void sections.load(id).catch(() => {})
+    if (!sections.loaded.has(id)) {
+        void sections.load(id).catch(() => {})
+        return
+    }
+    if (id in configFormModules) {
+        void configFormModules[id as ConfigSectionId]().catch(() => {})
+        void import("./configuration-section")
+            .then((module) => {
+                module.prefetchForm?.(id)
+            })
+            .catch(() => {})
+    }
 }
 /** Props for a link to a section. A plain click navigates in place, while modified clicks keep the browser's own behavior */
 export function sectionLink(id: SectionId, href: (section: SectionId) => string, open: (section: SectionId) => void) {

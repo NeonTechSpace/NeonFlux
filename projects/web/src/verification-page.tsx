@@ -2,11 +2,11 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { VerificationView } from "@neonflux/backend/verification-contracts"
 import { VERIFICATION_SOLVE_TTL, type SparkSample } from "@neonflux/contracts/motion-captcha"
-import { AmbientLava, MotionToggle, useMotionPreference } from "./ambient-lava"
+import { MotionToggle, useMotionPreference } from "./ambient-lava"
 import { clearCatalogCache } from "./catalog"
 import { parseAuthError, type AuthError } from "./dashboard-location"
 import { clearAllDrafts } from "./drafts"
-import { SessionProvider, SignIn, useSession } from "./session"
+import { SessionProvider, SignIn, useSession, type SessionBootstrap } from "./session"
 import { BrandMark } from "./brand-mark"
 import { MotionCanvas } from "./motion-canvas"
 import { Turnstile } from "./turnstile"
@@ -68,13 +68,15 @@ export function VerificationPage({
     token,
     authError,
     onClearAuthError,
+    initialBootstrap,
 }: {
     token: string
     authError?: AuthError | undefined
     onClearAuthError?: (() => void) | undefined
+    initialBootstrap?: SessionBootstrap | undefined
 }) {
     return (
-        <SessionProvider>
+        <SessionProvider initialBootstrap={initialBootstrap}>
             <VerificationSession token={token} authError={authError} onClearAuthError={onClearAuthError} />
         </SessionProvider>
     )
@@ -138,83 +140,87 @@ function VerificationSession({
         }
     }
     return (
-        <>
-            <AmbientLava enabled={motion.enabled} />
-            <main className="verification-main">
-                <header className="verification-brand">
-                    <a className="verification-brand-link" href="/">
-                        <BrandMark size="sm" />
-                        <span>
-                            Neon<span className="brand-flux">Flux</span>
-                        </span>
-                    </a>
-                    <div className="verification-brand-actions">
-                        <span>Server access</span>
-                        <MotionToggle enabled={motion.enabled} onToggle={motion.toggle} />
-                        {session.data && (
-                            <button
-                                type="button"
-                                className="ghost-action"
-                                disabled={signingOut}
-                                onClick={() => void signOut()}
-                            >
-                                {signingOut ? "Signing out…" : "Sign out"}
-                            </button>
-                        )}
-                    </div>
-                </header>
-                {logoutError && (
+        <main className="verification-main">
+            <header className="verification-brand">
+                <a className="verification-brand-link" href="/">
+                    <BrandMark size="sm" />
+                    <span>
+                        Neon<span className="brand-flux">Flux</span>
+                    </span>
+                </a>
+                <div className="verification-brand-actions">
+                    <span>Server access</span>
+                    <MotionToggle enabled={motion.enabled} onToggle={motion.toggle} />
+                    {session.data && (
+                        <button
+                            type="button"
+                            className="ghost-action"
+                            disabled={signingOut}
+                            onClick={() => void signOut()}
+                        >
+                            {signingOut ? "Signing out…" : "Sign out"}
+                        </button>
+                    )}
+                </div>
+            </header>
+            {logoutError && (
+                <p className="notice error" role="alert">
+                    {logoutError}
+                </p>
+            )}
+            {!token ? (
+                <section className="panel verification-card">
+                    <h1>Server verification</h1>
                     <p className="notice error" role="alert">
-                        {logoutError}
+                        This verification link is invalid. Return to the server and react to the verification panel for
+                        a new link
                     </p>
-                )}
-                {!token ? (
-                    <section className="panel verification-card">
-                        <h1>Server verification</h1>
-                        <p className="notice error" role="alert">
-                            This verification link is invalid. Return to the server and react to the verification panel
-                            for a new link
-                        </p>
-                    </section>
-                ) : (
-                    <>
-                        {session.isPending && (
-                            <section className="panel verification-card loading-panel" aria-busy="true">
-                                <p role="status" className="loading-label">
-                                    Checking sign-in…
-                                </p>
+                </section>
+            ) : (
+                <>
+                    {session.isPending && (
+                        <section className="panel verification-card" aria-busy="true">
+                            <div className="verification-heading">
+                                <div>
+                                    <h1>Server verification</h1>
+                                    <p role="status" aria-live="polite" className="muted">
+                                        Checking sign-in…
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="loading-block">
                                 <div className="loading-skeleton" aria-hidden="true">
                                     <span className="skeleton-bar wide" />
                                     <span className="skeleton-bar medium" />
                                     <span className="skeleton-bar short" />
                                 </div>
-                            </section>
-                        )}
-                        {session.isError && (
-                            <p className="notice error" role="alert">
-                                <span>Sign-in is temporarily unavailable</span>
-                                <button type="button" className="secondary" onClick={() => void session.refetch()}>
-                                    Try again
-                                </button>
-                            </p>
-                        )}
-                        {session.data === null && (
-                            <SignIn
-                                returnTo={"/verify?token=" + token}
-                                authError={onClearAuthError ? (resolvedAuthError ?? null) : resolvedAuthError}
-                            />
-                        )}
-                        {session.data && (
-                            <VerificationChallenge
-                                token={token}
-                                userName={session.data.user.name}
-                                onSessionExpired={handleSessionExpired}
-                            />
-                        )}
-                    </>
-                )}
-            </main>
-        </>
+                            </div>
+                        </section>
+                    )}
+                    {session.isError && (
+                        <p className="notice error" role="alert">
+                            <span>Sign-in is temporarily unavailable</span>
+                            <button type="button" className="secondary" onClick={() => void session.refetch()}>
+                                Try again
+                            </button>
+                        </p>
+                    )}
+                    {session.data === null && (
+                        <SignIn
+                            returnTo={"/verify?token=" + token}
+                            authError={onClearAuthError ? (resolvedAuthError ?? null) : resolvedAuthError}
+                        />
+                    )}
+                    {session.data && (
+                        <VerificationChallenge
+                            token={token}
+                            userName={session.data.user.name}
+                            onSessionExpired={handleSessionExpired}
+                        />
+                    )}
+                </>
+            )}
+        </main>
     )
 }
 export function VerificationChallenge({

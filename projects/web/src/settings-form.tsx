@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useReducer, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import type {
     DashboardSaveResult,
@@ -73,7 +73,7 @@ interface StoredDraft {
 }
 type Event =
     | { type: "remote"; snapshot: Snapshot }
-    | { type: "sync-stale"; snapshot: Snapshot }
+    | { type: "sync-stale"; snapshot: Snapshot; stored?: StoredDraft | undefined }
     | { type: "hydrate"; snapshot: Snapshot; stored?: StoredDraft | undefined }
     | { type: "edit"; key: string; value: string | boolean }
     | { type: "resolve"; key: string; choice: "local" | "remote" }
@@ -85,9 +85,15 @@ type Event =
 function equal(a: Values, b: Values): boolean {
     return JSON.stringify(a) === JSON.stringify(b)
 }
+/** Provides live freshness from configuration section queries to nested settings forms when no explicit fresh prop is passed */
+export const ConfigurationFreshContext = createContext<boolean>(true)
+
 // Whether two snapshots agree on everything this form edits or depends on. The section revision is not compared
 function same(a: Snapshot, b: Snapshot): boolean {
     return equal(a.values, b.values) && JSON.stringify(a.context) === JSON.stringify(b.context)
+}
+function sameSnapshot(a: Snapshot, b: Snapshot): boolean {
+    return a.revision === b.revision && same(a, b) && JSON.stringify(a.fieldMeta) === JSON.stringify(b.fieldMeta)
 }
 function initialBaseFieldRevs(snapshot: Snapshot): Record<string, number> {
     const revs: Record<string, number> = {}
@@ -125,12 +131,12 @@ function stripConfirmRevs(revs?: Record<string, number>): Record<string, number>
     }
     return stripped
 }
-function draftFromStored(stored: StoredDraft, live: Snapshot): Draft {
+function draftFromStored(stored: StoredDraft, live: Snapshot, hydrated = true): Draft {
     const derivedDirty = (
         stored.dirtyKeys ?? Object.keys(stored.values).filter((key) => stored.values[key] !== stored.base.values[key])
     ).filter((key) => !VOLATILE_CONFIRM_KEYS.has(key))
     const baseState: Draft = {
-        hydrated: true,
+        hydrated,
         base: stored.base,
         current: stored.base,
         values: stored.values,
@@ -140,12 +146,14 @@ function draftFromStored(stored: StoredDraft, live: Snapshot): Draft {
         contextConflict: false,
         autoMergedKeys: [],
     }
-    return reducer(baseState, { type: "remote", snapshot: live })
+    const merged = reducer(baseState, { type: "remote", snapshot: live })
+    return { ...merged, hydrated }
 }
 function reducer(state: Draft, event: Event): Draft {
-    if (event.type === "sync-stale") return cleanDraft(event.snapshot, false)
+    if (event.type === "sync-stale")
+        return event.stored ? draftFromStored(event.stored, event.snapshot, false) : cleanDraft(event.snapshot, false)
     if (event.type === "hydrate")
-        return event.stored ? draftFromStored(event.stored, event.snapshot) : cleanDraft(event.snapshot, true)
+        return event.stored ? draftFromStored(event.stored, event.snapshot, true) : cleanDraft(event.snapshot, true)
     if (event.type === "dismiss-merged") return { ...state, autoMergedKeys: [] }
     if (event.type === "edit") {
         const nextValues = { ...state.values, [event.key]: event.value }
@@ -340,7 +348,7 @@ export interface SettingsFormProps {
     snapshot: Snapshot
     connected: boolean
     /** False while a cached live query snapshot is waiting for its first fresh subscription update */
-    fresh?: boolean
+    fresh?: boolean | undefined
     /** Optional human-readable field labels for conflict pickers and auto-merge notices */
     fieldLabels?: Record<string, string>
     save: (values: Values, expectedRevision: number, meta: FormSaveMeta) => Promise<FormSaveResult>
@@ -442,7 +450,7 @@ export function SettingsForm({
     description,
     snapshot,
     connected,
-    fresh = true,
+    fresh,
     fieldLabels,
     save,
     fields,
@@ -456,6 +464,8 @@ export function SettingsForm({
     onActivityChange,
     embedded = false,
 }: SettingsFormProps) {
+    const contextFresh = useContext(ConfigurationFreshContext),
+        effectiveFresh = fresh ?? contextFresh
     const scope = useDraftScope(),
         reportPresence = useEditingPresenceReporter(),
         key = row ? rowForm(row, draftKey) : draftKey,
@@ -469,12 +479,10 @@ export function SettingsForm({
         isDestructiveLabel = /^(remove|delete|forget|clear|reset|start lockdown|revoke|suspend)\b/i.test(submitLabel),
         destructiveAction = (confirmOnly && !/^apply\b/i.test(submitLabel)) || isDestructiveLabel,
         isCreateAction = /^(add|create|follow|grant|start|run)\b/i.test(submitLabel) && !isDestructiveLabel
-    const [stored] = useState(() =>
-        fresh && scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined,
-    )
+    const [stored] = useState(() => (scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined))
     const [restored, setRestored] = useState(Boolean(stored))
     const [draft, dispatch] = useReducer(reducer, undefined, () =>
-        fresh ? (stored ? draftFromStored(stored, snapshot) : cleanDraft(snapshot, true)) : cleanDraft(snapshot, false),
+        stored ? draftFromStored(stored, snapshot, effectiveFresh) : cleanDraft(snapshot, effectiveFresh),
     )
     const [saving, setSaving] = useState(false),
         [focused, setFocused] = useState(false),
@@ -501,15 +509,20 @@ export function SettingsForm({
     )
     // A change sent before the form was left keeps waiting for its result while the bot still lists it
     const [queued, setQueued] = useState<{ id: string; values: Values } | undefined>(() =>
-        fresh && stored?.queued && jobs?.some((job) => job.id === stored.queued!.id) ? stored.queued : undefined,
+        effectiveFresh && stored?.queued && jobs?.some((job) => job.id === stored.queued!.id)
+            ? stored.queued
+            : undefined,
     )
     const snapshotKey = JSON.stringify(snapshot)
     const conflictList = Object.values(draft.conflicts)
     const dirty = !equal(draft.values, draft.base.values) || draft.dirtyKeys.size > 0,
         submittable = dirty || submitUnchanged
     useEffect(() => {
-        if (!fresh) {
-            dispatch({ type: "sync-stale", snapshot })
+        if (!effectiveFresh) {
+            if (draft.hydrated || sameSnapshot(draft.current, snapshot)) return
+            const restoredDraft = scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined
+            setRestored(Boolean(restoredDraft))
+            dispatch({ type: "sync-stale", snapshot, stored: restoredDraft })
             return
         }
         if (!draft.hydrated) {
@@ -522,9 +535,9 @@ export function SettingsForm({
             return
         }
         dispatch({ type: "remote", snapshot })
-    }, [snapshotKey, fresh, draft.hydrated])
+    }, [snapshotKey, effectiveFresh, draft.hydrated])
     useEffect(() => {
-        if (!scope || !fresh || !draft.hydrated) return
+        if (!scope || !effectiveFresh || !draft.hydrated) return
         const persistableValues = stripConfirmKeys(draft.values)
         const persistableBaseValues = stripConfirmKeys(draft.base.values)
         const persistableDirtyKeys = [...draft.dirtyKeys].filter((fieldKey) => !VOLATILE_CONFIRM_KEYS.has(fieldKey))
@@ -542,10 +555,10 @@ export function SettingsForm({
             clearDraft(scope, key)
             setRestored(false)
         }
-    }, [scope, key, keepsDraft, draft, dirty, queued, fresh])
+    }, [scope, key, keepsDraft, draft, dirty, queued, effectiveFresh])
     useEffect(() => {
-        const activeDirty = fresh && dirty
-        const activeFocused = fresh && focused
+        const activeDirty = effectiveFresh && dirty
+        const activeFocused = effectiveFresh && focused
         onActivityChange?.({ dirty: activeDirty, focused: activeFocused })
         if (reportPresence) {
             reportPresence(
@@ -553,7 +566,7 @@ export function SettingsForm({
                 activeDirty || activeFocused ? { dirty: activeDirty, focused: activeFocused, scopeKey: title } : null,
             )
         }
-    }, [onActivityChange, reportPresence, key, title, fresh, dirty, focused])
+    }, [onActivityChange, reportPresence, key, title, effectiveFresh, dirty, focused])
     useEffect(() => () => reportPresence?.(key, null), [reportPresence, key])
     const job = jobs?.find((value) => value.id === queued?.id)
     useEffect(() => {
@@ -586,26 +599,26 @@ export function SettingsForm({
     }, [job?.state, queued, snapshotKey, resetAfterApplied])
     useEffect(() => {
         const listener = (event: BeforeUnloadEvent) => {
-            if (fresh && dirty) {
+            if (effectiveFresh && dirty) {
                 event.preventDefault()
                 event.returnValue = ""
             }
         }
         window.addEventListener("beforeunload", listener)
         return () => window.removeEventListener("beforeunload", listener)
-    }, [fresh, dirty])
-    const changed = (conflictList.length > 0 || draft.contextConflict) && !queued
+    }, [effectiveFresh, dirty])
+    const changed = effectiveFresh && (conflictList.length > 0 || draft.contextConflict) && !queued
     const awaitingBot =
         Boolean(queued) || Boolean(jobs?.some((value) => value.state === "queued" || value.state === "configured"))
     const edit = (fieldKey: string, value: string | boolean) => {
-        if (!fresh) return
+        if (!effectiveFresh) return
         dispatch({ type: "edit", key: fieldKey, value })
         setError("")
         setMessage("")
     }
     const autoMergedLabels = draft.autoMergedKeys.map((fieldKey) => fieldLabel(fieldKey, fieldLabels).toLowerCase())
     const showDraftNote = restored && dirty
-    const showAutoMerge = !changed && autoMergedLabels.length > 0
+    const showAutoMerge = effectiveFresh && !changed && autoMergedLabels.length > 0
     const lastAutoMergedRef = useRef<string[]>(autoMergedLabels)
     if (showAutoMerge) lastAutoMergedRef.current = autoMergedLabels
     const lastConflictsRef = useRef<FieldConflict[]>(conflictList)
@@ -615,7 +628,7 @@ export function SettingsForm({
     const conflictPresence = useAnimatedMount(changed, 220)
     const displayedAutoMerged = showAutoMerge ? autoMergedLabels : lastAutoMergedRef.current
     const displayedConflicts = changed ? conflictList : lastConflictsRef.current
-    const statusText = !fresh
+    const statusText = !effectiveFresh
         ? "Syncing latest settings…"
         : dirty
           ? confirmOnly || hasConfirmField
@@ -631,7 +644,7 @@ export function SettingsForm({
                 ? ""
                 : "Up to date"
     const statusTone: "syncing" | "dirty" | "saved" | "idle" =
-        !fresh || saving || awaitingBot ? "syncing" : dirty ? "dirty" : feedback === "saved" ? "saved" : "idle"
+        !effectiveFresh || saving || awaitingBot ? "syncing" : dirty ? "dirty" : feedback === "saved" ? "saved" : "idle"
     return (
         <section
             className={embedded ? "panel panel-embedded" : "panel"}
@@ -662,7 +675,7 @@ export function SettingsForm({
                             <button
                                 type="button"
                                 className="secondary"
-                                disabled={saving || Boolean(queued) || !fresh}
+                                disabled={saving || Boolean(queued) || !effectiveFresh}
                                 onClick={() => {
                                     dispatch({ type: "reload" })
                                     setRestored(false)
@@ -813,9 +826,10 @@ export function SettingsForm({
                 </div>
             )}
             <form
+                data-syncing={!effectiveFresh ? "true" : undefined}
                 onSubmit={async (event) => {
                     event.preventDefault()
-                    if (!submittable || changed || saving || awaitingBot || !connected || !fresh) return
+                    if (!submittable || changed || saving || awaitingBot || !connected || !effectiveFresh) return
                     setSaving(true)
                     setError("")
                     setMessage("")
@@ -859,13 +873,13 @@ export function SettingsForm({
                     }
                 }}
             >
-                {fields(draft.values, edit, saving || Boolean(queued) || !fresh)}
+                {fields(draft.values, edit, saving || Boolean(queued) || !effectiveFresh)}
                 <div className="actions">
                     <button
                         type="submit"
                         className={destructiveAction ? "danger-button" : undefined}
                         data-saving={saving || awaitingBot ? "true" : undefined}
-                        disabled={!submittable || changed || saving || awaitingBot || !connected || !fresh}
+                        disabled={!submittable || changed || saving || awaitingBot || !connected || !effectiveFresh}
                     >
                         {saving ? "Saving…" : awaitingBot ? "Waiting for bot…" : submitLabel}
                     </button>

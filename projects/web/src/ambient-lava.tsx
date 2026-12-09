@@ -1,4 +1,6 @@
-import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 const MOTION_STORAGE_KEY = "nf.motion"
 const STATIC_PHASE_SECONDS = 29.0
@@ -319,6 +321,7 @@ function systemPrefersReducedMotion(): boolean {
 function readInitialMotion(): boolean {
     const stored = readStoredMotion()
     if (stored) return stored === "on"
+    if (typeof document !== "undefined" && document.documentElement.hasAttribute("data-still")) return false
     return !systemPrefersReducedMotion()
 }
 
@@ -348,7 +351,7 @@ function getMotionServerSnapshot(): boolean {
 function setMotionState(next: boolean): void {
     const previous = getMotionSnapshot()
     motionEnabled = next
-    motionHydrated = motionListeners.size > 0
+    motionHydrated = true
     applyDocumentMotion(next)
     if (getMotionSnapshot() !== previous) notifyMotion()
 }
@@ -409,7 +412,7 @@ export function toggleMotionPreference(): void {
 /** Subscribes directly to the shared motion store. Returns true until client mount so SSR and initial hydration match */
 export function useMotionEnabled(): boolean {
     const enabled = useSyncExternalStore(subscribeMotion, getMotionSnapshot, getMotionServerSnapshot)
-    useEffect(() => {
+    useIsomorphicLayoutEffect(() => {
         syncMotionOnMount()
     }, [])
     return enabled
@@ -1133,25 +1136,32 @@ const SOFTWARE_FRAME_INTERVAL_MS = 50
 const SLOW_FRAME_THRESHOLD_MS = 28
 const SLOW_FRAME_STREAK_LIMIT = 30
 
+// Kept at module scope so route transitions or renderer fallback continue smoothly without resetting phase
+let sharedLavaSim: LavaSimState | null = null
+function getSharedLavaSim(): LavaSimState {
+    sharedLavaSim ??= createPrewarmedLavaState()
+    return sharedLavaSim
+}
+
 function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
     const canvasRef = useRef<HTMLCanvasElement>(null)
-    const simRef = useRef<LavaSimState | null>(null)
     const enabledRef = useRef(enabled)
     const loopControlRef = useRef<{ sync: () => void } | null>(null)
     const [rendererMode, setRendererMode] = useState<"webgl" | "2d">("webgl")
+    const [ready, setReady] = useState(false)
 
     enabledRef.current = enabled
 
     useEffect(() => {
         const canvas = canvasRef.current
         if (!canvas || typeof window === "undefined") return
-        simRef.current ??= createPrewarmedLavaState()
-        const sim = simRef.current
+        const sim = getSharedLavaSim()
 
         let renderer: Renderer | null =
             rendererMode === "webgl" ? createWebGLRenderer(canvas) : createCanvas2DRenderer(canvas)
         if (!renderer) {
             // Once a canvas acquires a WebGL context, getContext("2d") returns null on that same element; remounting with key="2d" gives a fresh canvas
+            setReady(false)
             if (rendererMode === "webgl") setRendererMode("2d")
             return
         }
@@ -1175,6 +1185,7 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
             const { width, height } = measureViewport()
             renderer.resize(width, height, qualityScale)
             renderer.draw(sim)
+            setReady(true)
         }
         const scheduleResize = () => {
             if (resizeRaf) return
@@ -1248,6 +1259,7 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
         const onContextLost = (event: Event) => {
             event.preventDefault()
             contextLost = true
+            setReady(false)
             stopLoop()
             renderer?.dispose()
             renderer = null
@@ -1258,6 +1270,7 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
             slowFrameStreak = 0
             renderer = createWebGLRenderer(canvas)
             if (!renderer) {
+                setReady(false)
                 setRendererMode("2d")
                 return
             }
@@ -1293,7 +1306,13 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
 
     return (
         <>
-            <canvas key={rendererMode} ref={canvasRef} className="ambient-lava" aria-hidden="true" />
+            <canvas
+                key={rendererMode}
+                ref={canvasRef}
+                className="ambient-lava"
+                data-ready={ready ? "1" : undefined}
+                aria-hidden="true"
+            />
             <div className="ambient-motes" aria-hidden="true">
                 <i className="ambient-motes-far" />
                 <i className="ambient-motes-near" />

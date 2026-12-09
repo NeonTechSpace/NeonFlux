@@ -1,5 +1,5 @@
 import type { ConvexReactClient } from "convex/react"
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import { permissionKeyTitles } from "@neonflux/contracts/permission-names"
 import type { StaffClass } from "@neonflux/contracts/moderation"
@@ -10,6 +10,7 @@ import type { SectionProps } from "./dashboard-sections"
 import { Icon, navigation, sectionIcons, sectionLink, sectionNames } from "./dashboard-sections"
 import { useDraftSections } from "./drafts"
 import { fuzzyOptions } from "./fuzzy"
+import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import {
     ArtEmblem,
@@ -61,6 +62,18 @@ export function problemText(problem: SetupProblem) {
 }
 
 const AUTO_CHECK_COOLDOWN_MS = 60 * 1000
+const OVERVIEW_MODE_PREFIX = "neonflux.overview.mode:"
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+
+function readOverviewModeHint(serverId: string): "fresh" | null {
+    try {
+        const value =
+            typeof window !== "undefined" ? window.sessionStorage.getItem(`${OVERVIEW_MODE_PREFIX}${serverId}`) : null
+        return value === "fresh" ? "fresh" : null
+    } catch {
+        return null
+    }
+}
 
 /** The bot's own permission check. The bot reads Fluxer with its token, so opening this asks it for a fresh check without using your sign-in.
  *  Skips duplicate automatic requests when the bot already answered within the last minute, while Check again always runs */
@@ -69,13 +82,19 @@ function PermissionCheck({
     sessionToken,
     serverId,
     connected,
+    connectionStatus,
 }: {
     client: ConvexReactClient
     sessionToken: string
     serverId: string
     connected: boolean
+    connectionStatus?: ConnectionStatus | undefined
 }) {
-    const { data: check, fresh: checkFresh } = useLiveQuery(client, dashboardApi.setupCheck, {
+    const {
+        data: check,
+        error: checkError,
+        fresh: checkFresh,
+    } = useLiveQuery(client, dashboardApi.setupCheck, {
         sessionToken,
         serverId,
     })
@@ -96,33 +115,59 @@ function PermissionCheck({
         requestedForServerRef.current = serverKey
         if (check?.state === "queued") return
         if (check?.checkedAt !== undefined && Date.now() - check.checkedAt < AUTO_CHECK_COOLDOWN_MS) return
+        if (
+            check?.state === "failed" &&
+            check.requestedAt !== undefined &&
+            Date.now() - check.requestedAt < AUTO_CHECK_COOLDOWN_MS
+        )
+            return
         request()
-    }, [connected, checkFresh, check?.state, check?.checkedAt, request, sessionKey, serverId])
-    const checking = check?.state === "queued" || (connected && check === undefined)
-    const hasProblems = Boolean(check && check.state !== "failed" && check.problems.length > 0)
+    }, [connected, checkFresh, check?.state, check?.checkedAt, check?.requestedAt, request, sessionKey, serverId])
+    const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
+    const isConnecting = status === "connecting" || status === "reconnecting"
+    const unavailable = checkError && check === undefined
+    const loadingRecord = check === undefined && !checkError
+    const botChecking = check?.state === "queued"
+    const hasPriorResult = Boolean(check && check.checkedAt !== undefined)
+    const initialBotCheck = botChecking && !hasPriorResult
+    const refreshingPrior = botChecking && hasPriorResult
     const isFailed = check?.state === "failed"
+    const hasProblems = Boolean(check && !isFailed && !initialBotCheck && check.problems.length > 0)
+    const isOk = Boolean(
+        !loadingRecord && !unavailable && !initialBotCheck && check !== null && !isFailed && !hasProblems,
+    )
     const detailsPresence = useAnimatedMount(hasProblems && Boolean(check) && detailsOpen, 260)
     const lastProblemsRef = useRef<SetupProblem[]>([])
     if (hasProblems && check) lastProblemsRef.current = check.problems
     const shownProblems = hasProblems && check ? check.problems : lastProblemsRef.current
-    const stripClass = `health-strip${isFailed ? " is-error" : hasProblems ? " is-warn" : !checking && check ? " is-ok" : ""}`
+    const stripClass = `health-strip${isFailed || unavailable ? " is-error" : hasProblems ? " is-warn" : isOk ? " is-ok" : ""}`
     return (
         <section className={stripClass} aria-labelledby="permission-check-title">
             <div className="health-strip-row">
                 <div className="health-strip-main">
-                    {hasProblems || isFailed ? (
+                    {hasProblems || isFailed || unavailable ? (
                         <ArtEmblem src="/art/b-25-errors-beacon.webp" motion="swing" size={32} className="health-art" />
                     ) : (
                         <LiveObject name="testing-flask" size={32} className="health-art" />
                     )}
                     <h3 id="permission-check-title">Permission check</h3>
-                    {checking ? (
+                    {unavailable ? (
+                        <p className="health-summary is-error" role="alert">
+                            Permission check is unavailable right now
+                        </p>
+                    ) : loadingRecord ? (
+                        status === "offline" ? (
+                            <p className="health-summary" role="status">
+                                Offline. Waiting to check permissions…
+                            </p>
+                        ) : (
+                            <p className="health-summary" role="status">
+                                Loading permission status…
+                            </p>
+                        )
+                    ) : initialBotCheck ? (
                         <p className="health-summary" role="status">
                             Asking NeonFlux to check its permissions…
-                        </p>
-                    ) : !connected && check === undefined ? (
-                        <p className="health-summary" role="status">
-                            Offline. Waiting to check permissions…
                         </p>
                     ) : check === null ? (
                         <p className="health-summary" role="status">
@@ -137,10 +182,12 @@ function PermissionCheck({
                             {check.problems.length === 1
                                 ? "1 item needs attention"
                                 : `${check.problems.length} items need attention`}
+                            {refreshingPrior && <span className="health-refreshing"> · Refreshing…</span>}
                         </p>
                     ) : (
                         <p className="health-summary" role="status">
                             No problems found. Every enabled feature has the permissions and role position it needs
+                            {refreshingPrior && <span className="health-refreshing"> · Refreshing…</span>}
                         </p>
                     )}
                 </div>
@@ -175,8 +222,13 @@ function PermissionCheck({
                     <button
                         type="button"
                         className="ghost-action health-check-btn"
-                        data-refreshing={checking ? "true" : undefined}
-                        disabled={checking || !connected}
+                        data-refreshing={botChecking ? "true" : undefined}
+                        data-connecting={
+                            !botChecking && ((!connected && isConnecting) || (connected && loadingRecord))
+                                ? "true"
+                                : undefined
+                        }
+                        disabled={loadingRecord || unavailable || botChecking || !connected}
                         onClick={request}
                     >
                         <svg
@@ -360,11 +412,16 @@ export function OverviewSection({
     serverId,
     userId,
     connected,
+    connectionStatus,
     sectionHref,
     openSection,
 }: SectionProps) {
     const { data, error } = useLiveQuery(client, dashboardApi.overview, { sessionToken, serverId })
     const drafts = useDraftSections(userId, serverId)
+    const [modeHint, setModeHint] = useState<"fresh" | null>(null)
+    useIsomorphicLayoutEffect(() => {
+        setModeHint(readOverviewModeHint(serverId))
+    }, [serverId])
     const [filter, setFilter] = useState<OverviewFilter>("all")
     const [category, setCategory] = useState<CategoryFilter>("Basics")
     const [query, setQuery] = useState("")
@@ -396,6 +453,16 @@ export function OverviewSection({
         setup = data?.sections.filter((row) => row.state === "setup").length ?? 0,
         off = data?.sections.filter((row) => row.state === "off").length ?? 0
     const isFresh = data !== undefined && (data.configured !== undefined ? !data.configured : on === 0 && setup === 0)
+    useEffect(() => {
+        if (data === undefined) return
+        try {
+            if (typeof window === "undefined") return
+            const storageKey = `${OVERVIEW_MODE_PREFIX}${serverId}`
+            if (isFresh) window.sessionStorage.setItem(storageKey, "fresh")
+            else window.sessionStorage.removeItem(storageKey)
+        } catch {}
+    }, [data, isFresh, serverId])
+    const expectFresh = data !== undefined ? isFresh : modeHint === "fresh"
     const effectiveCatalogOpen = catalogOpen ?? drafts.size > 0
     const showCatalog = data !== undefined && (!isFresh || effectiveCatalogOpen)
     const catalogPresence = useAnimatedMount(showCatalog, 340)
@@ -628,7 +695,12 @@ export function OverviewSection({
                             </p>
                         )}
                         <div className="command-stage-actions">
-                            {isFresh ? (
+                            {!data && !error ? (
+                                <div className="command-stage-actions-skeleton" aria-hidden="true">
+                                    <span className="skeleton-bar command-cta-skeleton" />
+                                    <span className="skeleton-bar command-cta-skeleton is-secondary" />
+                                </div>
+                            ) : isFresh ? (
                                 <>
                                     <a
                                         className="button command-cta-primary"
@@ -678,30 +750,36 @@ export function OverviewSection({
                             )}
                         </div>
                     </div>
-                    {data && !isFresh ? (
+                    {!expectFresh ? (
                         <div className="bench-stage-right">
-                            <div className="bench-telemetry" aria-hidden="true">
+                            <div className={`bench-telemetry${!data ? " is-loading" : ""}`} aria-hidden="true">
                                 <div className="bench-metrics">
                                     <div className="bench-metric">
-                                        <span className={`bench-metric-value${on > 0 ? " is-live" : " is-muted"}`}>
-                                            {on}
+                                        <span
+                                            className={`bench-metric-value${data && on > 0 ? " is-live" : " is-muted"}`}
+                                        >
+                                            {data ? on : "--"}
                                         </span>
                                         <span className="bench-metric-label">Running</span>
                                     </div>
                                     <div className="bench-metric">
-                                        <span className={`bench-metric-value${setup > 0 ? " is-brass" : " is-muted"}`}>
-                                            {setup}
+                                        <span
+                                            className={`bench-metric-value${data && setup > 0 ? " is-brass" : " is-muted"}`}
+                                        >
+                                            {data ? setup : "--"}
                                         </span>
                                         <span className="bench-metric-label">Need setup</span>
                                     </div>
                                     <div className="bench-metric">
-                                        <span className="bench-metric-value is-muted">{off}</span>
+                                        <span className="bench-metric-value is-muted">{data ? off : "--"}</span>
                                         <span className="bench-metric-label">Available</span>
                                     </div>
                                 </div>
                                 <div className="bench-rail">
-                                    {on > 0 && <span className="bench-rail-on" style={{ width: `${onPercent}%` }} />}
-                                    {setup > 0 && (
+                                    {data && on > 0 && (
+                                        <span className="bench-rail-on" style={{ width: `${onPercent}%` }} />
+                                    )}
+                                    {data && setup > 0 && (
                                         <span className="bench-rail-setup" style={{ width: `${setupPercent}%` }} />
                                     )}
                                 </div>
@@ -728,6 +806,7 @@ export function OverviewSection({
                         sessionToken={sessionToken}
                         serverId={serverId}
                         connected={connected}
+                        connectionStatus={connectionStatus}
                     />
                 </div>
             </section>
@@ -838,6 +917,7 @@ export function OverviewSection({
             {catalogPresence.mounted && (
                 <div
                     className="overview-catalog-collapse"
+                    data-interactive={isFresh ? "true" : undefined}
                     data-state={catalogPresence.state}
                     aria-hidden={catalogPresence.isClosing || undefined}
                     inert={catalogPresence.isClosing ? true : undefined}

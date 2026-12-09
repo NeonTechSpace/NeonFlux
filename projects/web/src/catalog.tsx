@@ -1,5 +1,5 @@
 import type { ConvexReactClient } from "convex/react"
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { DashboardCatalog, DashboardCatalogView } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 
@@ -38,8 +38,21 @@ const systemClock: CatalogClock = {
     clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+
+interface CatalogRequestHandle {
+    promise: Promise<DashboardCatalog>
+    cancel: () => void
+}
+
+interface InFlightCatalogEntry {
+    promise: Promise<DashboardCatalog>
+    consumers: number
+    cancel: () => void
+}
+
 // Deduplicates simultaneous catalog reads for the same client, session and server
-const inFlightCatalogs = new WeakMap<ConvexReactClient, Map<string, Promise<DashboardCatalog>>>()
+const inFlightCatalogs = new WeakMap<ConvexReactClient, Map<string, InFlightCatalogEntry>>()
 
 function fetchCatalogFromBot(
     client: ConvexReactClient,
@@ -47,11 +60,15 @@ function fetchCatalogFromBot(
     serverId: string,
     force: boolean,
     clock: CatalogClock,
-): Promise<DashboardCatalog> {
+): CatalogRequestHandle {
     if (typeof client.watchQuery !== "function" || typeof client.mutation !== "function") {
-        return client.action(dashboardApi.catalog, { sessionToken, serverId })
+        return {
+            promise: client.action(dashboardApi.catalog, { sessionToken, serverId }),
+            cancel: () => {},
+        }
     }
-    return new Promise<DashboardCatalog>((resolve, reject) => {
+    let cancel = () => {}
+    const promise = new Promise<DashboardCatalog>((resolve, reject) => {
         let settled = false
         let requested = false
         let freshAccepted = false
@@ -59,14 +76,26 @@ function fetchCatalogFromBot(
         let waitTimer: unknown
         let unsubscribe: (() => void) | undefined
 
+        const teardown = () => {
+            clock.clearTimeout(waitTimer)
+            waitTimer = undefined
+            const stop = unsubscribe
+            unsubscribe = undefined
+            stop?.()
+        }
+
         const finish = (outcome: { ok: true; catalog: DashboardCatalog } | { ok: false; error: unknown }) => {
             if (settled) return
             settled = true
-            clock.clearTimeout(waitTimer)
-            waitTimer = undefined
-            unsubscribe?.()
+            teardown()
             if (outcome.ok) resolve(outcome.catalog)
             else reject(outcome.error)
+        }
+
+        cancel = () => {
+            if (settled) return
+            settled = true
+            teardown()
         }
 
         const armTimeout = (ms: number) => {
@@ -154,8 +183,10 @@ function fetchCatalogFromBot(
         }
 
         unsubscribe = watch.onUpdate(inspect)
+        if (!settled) armTimeout(CATALOG_WAIT_MS)
         inspect()
     })
+    return { promise, cancel }
 }
 
 function fetchCatalogDeduped(
@@ -164,7 +195,7 @@ function fetchCatalogDeduped(
     serverId: string,
     bypassInFlight: boolean,
     clock: CatalogClock,
-): Promise<DashboardCatalog> {
+): CatalogRequestHandle {
     const key = `${catalogCacheGeneration}:${sessionFingerprint(sessionToken)}:${serverId}`
     let map = inFlightCatalogs.get(client)
     if (!map) {
@@ -172,12 +203,36 @@ function fetchCatalogDeduped(
         inFlightCatalogs.set(client, map)
     }
     const existing = !bypassInFlight ? map.get(key) : undefined
-    if (existing) return existing
-    const pending = fetchCatalogFromBot(client, sessionToken, serverId, bypassInFlight, clock).finally(() => {
-        if (map?.get(key) === pending) map.delete(key)
-    })
-    map.set(key, pending)
-    return pending
+    let entry: InFlightCatalogEntry
+    if (existing) {
+        existing.consumers += 1
+        entry = existing
+    } else {
+        const raw = fetchCatalogFromBot(client, sessionToken, serverId, bypassInFlight, clock)
+        entry = {
+            promise: raw.promise,
+            consumers: 1,
+            cancel: raw.cancel,
+        }
+        const clearFromMap = () => {
+            if (map?.get(key) === entry) map.delete(key)
+        }
+        void raw.promise.then(clearFromMap, clearFromMap)
+        map.set(key, entry)
+    }
+    let released = false
+    return {
+        promise: entry.promise,
+        cancel: () => {
+            if (released) return
+            released = true
+            entry.consumers -= 1
+            if (entry.consumers <= 0) {
+                if (map?.get(key) === entry) map.delete(key)
+                entry.cancel()
+            }
+        },
+    }
 }
 
 /** Ensures a recent bot-supplied catalog exists in Convex when the bot is online, without failing offline callers */
@@ -193,7 +248,7 @@ export async function ensureFreshCatalog(
     if (cached?.fresh) return
     const clearGeneration = catalogCacheGeneration
     try {
-        const result = await fetchCatalogDeduped(client, sessionToken, serverId, false, clock)
+        const result = await fetchCatalogDeduped(client, sessionToken, serverId, false, clock).promise
         if (catalogCacheGeneration === clearGeneration) writeCachedCatalog(sessionToken, serverId, result, clock.now())
     } catch {
         // Offline bots fall back cleanly to the backend's Fluxer OAuth lookup
@@ -326,7 +381,7 @@ export function clearOtherCatalogCaches(sessionToken: string): void {
  *  stale-while-revalidate when older. They never poll. Manual refresh bypasses the cache and makes one call on request,
  *  waiting if called again within CATALOG_REFRESH_MS */
 export function useCatalog(
-    client: ConvexReactClient,
+    client: ConvexReactClient | undefined,
     sessionToken: string,
     serverId: string,
     accessAvailable: boolean,
@@ -351,22 +406,73 @@ export function useCatalog(
         refreshed: false,
         waiting: false,
     })
-    const call = useRef<{ serverId: string; sessionKey: string; id: number; startedAt: number; inFlight: boolean }>({
+    const call = useRef<{
+        client: ConvexReactClient | undefined
+        serverId: string
+        sessionKey: string
+        id: number
+        startedAt: number
+        inFlight: boolean
+        cancel: (() => void) | undefined
+    }>({
+        client: undefined,
         serverId: "",
         sessionKey: "",
         id: 0,
         startedAt: -Infinity,
         inFlight: false,
+        cancel: undefined,
     })
     const timer = useRef<unknown>(undefined)
     const scope = useRef({ client, sessionToken, sessionKey, serverId, accessAvailable })
     scope.current = { client, sessionToken, sessionKey, serverId, accessAvailable }
+
+    // Hydrate warm sessionStorage catalogs before paint so SSR and initial client hydration never diverge
+    useIsomorphicLayoutEffect(() => {
+        if (!serverId || !accessAvailable) return
+        const cached = readCachedCatalog(sessionKey, serverId, clock.now())
+        if (!cached) return
+        setState((current) => {
+            if (
+                current.serverId === serverId &&
+                current.sessionKey === sessionKey &&
+                current.catalog &&
+                !current.error
+            ) {
+                return current
+            }
+            return {
+                serverId,
+                sessionKey,
+                catalog: cached.catalog,
+                loading: false,
+                refreshing: false,
+                error: false,
+                refreshed: false,
+                waiting: false,
+            }
+        })
+    }, [sessionKey, serverId, accessAvailable, clock])
+
     const load = useCallback(
         (refresh: boolean) => {
             const { client, sessionToken, sessionKey, serverId } = scope.current
+            if (!client) return
+            const previousCancel = call.current.cancel
+            call.current.cancel = undefined
+            previousCancel?.()
             const id = call.current.id + 1
             const clearGeneration = catalogCacheGeneration
-            call.current = { serverId, sessionKey, id, startedAt: clock.now(), inFlight: true }
+            const request = fetchCatalogDeduped(client, sessionToken, serverId, refresh, clock)
+            call.current = {
+                client,
+                serverId,
+                sessionKey,
+                id,
+                startedAt: clock.now(),
+                inFlight: true,
+                cancel: request.cancel,
+            }
             setState((current) =>
                 current.serverId === serverId && current.sessionKey === sessionKey
                     ? { ...current, loading: !current.catalog, refreshing: refresh, refreshed: false, waiting: false }
@@ -380,10 +486,11 @@ export function useCatalog(
                           waiting: false,
                       },
             )
-            void fetchCatalogDeduped(client, sessionToken, serverId, refresh, clock).then(
+            void request.promise.then(
                 (result) => {
                     if (call.current.id !== id) return
                     call.current.inFlight = false
+                    call.current.cancel = undefined
                     if (catalogCacheGeneration !== clearGeneration) {
                         setState((current) =>
                             current.serverId === serverId && current.sessionKey === sessionKey
@@ -407,6 +514,7 @@ export function useCatalog(
                 () => {
                     if (call.current.id !== id) return
                     call.current.inFlight = false
+                    call.current.cancel = undefined
                     if (catalogCacheGeneration !== clearGeneration) {
                         setState((current) =>
                             current.serverId === serverId && current.sessionKey === sessionKey
@@ -431,50 +539,98 @@ export function useCatalog(
         clock.clearTimeout(timer.current)
         timer.current = undefined
         let freshHit = false
-        // A new server or session checks sessionStorage first: fresh hits skip Convex, stale hits revalidate once
-        if (call.current.serverId !== serverId || call.current.sessionKey !== sessionKey) {
+        const scopeChanged = call.current.serverId !== serverId || call.current.sessionKey !== sessionKey
+        const clientChanged = call.current.client !== client
+        // A new server, session, or client checks sessionStorage first: fresh hits skip Convex, stale hits revalidate once
+        if (scopeChanged || clientChanged) {
+            const previousCancel = call.current.cancel
+            call.current.cancel = undefined
+            previousCancel?.()
             const cached =
                 serverId && accessAvailable ? readCachedCatalog(sessionKey, serverId, clock.now()) : undefined
             freshHit = Boolean(cached?.fresh)
             call.current = {
+                client,
                 serverId,
                 sessionKey,
                 id: call.current.id + 1,
                 startedAt: freshHit && cached ? cached.at : -Infinity,
                 inFlight: false,
+                cancel: undefined,
             }
-            setState({
-                serverId,
-                sessionKey,
-                catalog: cached?.catalog,
-                loading: Boolean(serverId && accessAvailable && !cached),
-                refreshing: false,
-                error: false,
-                refreshed: false,
-                waiting: false,
+            setState((current) => {
+                const sameScope = current.serverId === serverId && current.sessionKey === sessionKey
+                const preservedCatalog = sameScope && current.catalog ? current.catalog : cached?.catalog
+                if (
+                    sameScope &&
+                    preservedCatalog &&
+                    current.catalog === preservedCatalog &&
+                    !current.loading &&
+                    !current.refreshing &&
+                    !current.error &&
+                    !current.waiting
+                ) {
+                    return current
+                }
+                return {
+                    serverId,
+                    sessionKey,
+                    catalog: preservedCatalog,
+                    loading: Boolean(serverId && accessAvailable && !preservedCatalog),
+                    refreshing: false,
+                    error: false,
+                    refreshed: false,
+                    waiting: false,
+                }
             })
         } else if (serverId && accessAvailable && call.current.startedAt === -Infinity && !call.current.inFlight) {
             const cached = readCachedCatalog(sessionKey, serverId, clock.now())
             if (cached) {
                 freshHit = cached.fresh
                 if (cached.fresh) call.current.startedAt = cached.at
-                setState((current) => ({
-                    ...current,
-                    catalog: cached.catalog,
-                    loading: false,
-                    error: false,
-                }))
+                setState((current) =>
+                    current.serverId === serverId &&
+                    current.sessionKey === sessionKey &&
+                    current.catalog &&
+                    !current.loading &&
+                    !current.error
+                        ? current
+                        : {
+                              ...current,
+                              serverId,
+                              sessionKey,
+                              catalog: cached.catalog,
+                              loading: false,
+                              error: false,
+                          },
+                )
             }
         }
-        if (!serverId || !accessAvailable || freshHit || call.current.startedAt !== -Infinity) return
-        load(false)
+        if (client && serverId && accessAvailable && !freshHit && call.current.startedAt === -Infinity) {
+            load(false)
+        }
+        return () => {
+            clock.clearTimeout(timer.current)
+            timer.current = undefined
+            const activeCancel = call.current.cancel
+            call.current.cancel = undefined
+            if (activeCancel || call.current.inFlight) {
+                call.current.id += 1
+                if (call.current.inFlight) {
+                    call.current.inFlight = false
+                    call.current.startedAt = -Infinity
+                }
+                activeCancel?.()
+            }
+        }
     }, [client, sessionKey, serverId, accessAvailable, load, clock])
-    useEffect(() => () => clock.clearTimeout(timer.current), [clock])
     const refresh = useCallback(() => {
-        const { sessionKey, serverId, accessAvailable } = scope.current
+        const { client, sessionKey, serverId, accessAvailable } = scope.current
         if (
+            !client ||
             !serverId ||
             !accessAvailable ||
+            call.current.client !== client ||
             call.current.serverId !== serverId ||
             call.current.sessionKey !== sessionKey ||
             call.current.inFlight ||
@@ -490,6 +646,7 @@ export function useCatalog(
         timer.current = clock.setTimeout(() => {
             timer.current = undefined
             if (
+                scope.current.client &&
                 scope.current.serverId === serverId &&
                 scope.current.sessionKey === sessionKey &&
                 scope.current.accessAvailable
@@ -499,13 +656,15 @@ export function useCatalog(
         }, wait)
     }, [load, clock])
     const current = state.serverId === serverId && state.sessionKey === sessionKey ? state : undefined
+    const catalog = current?.catalog
+    const loading = catalog ? false : (current?.loading ?? Boolean(serverId && accessAvailable))
     return {
-        catalog: current?.catalog,
-        loading: current?.loading ?? Boolean(serverId && accessAvailable),
+        catalog,
+        loading,
         error: current?.error ?? false,
         refreshing: Boolean(current?.refreshing || current?.waiting),
         refreshed: current?.refreshed ?? false,
-        busy: Boolean(current?.loading || current?.refreshing || current?.waiting),
+        busy: Boolean(loading || current?.refreshing || current?.waiting),
         refresh,
     }
 }

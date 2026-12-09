@@ -141,3 +141,21 @@ test("Root route head links never preconnect to Cloudflare so non-verification p
         true,
     )
 })
+
+test("Dashboard layout and verify route loaders degrade cleanly to unknown outside a Start HTTP request and avoid client reloads", async () => {
+    const id = "1546006414139338753"
+    const { router, serverResult } = await loadPath(`/servers/${id}/general`)
+    assert.equal(serverResult?.type, "render")
+    assert.equal(serverResult?.status, 200)
+    const layout = router.state.matches.find((match) => match.routeId === "/_dashboard")
+    assert.ok(layout)
+    assert.deepEqual(layout.loaderData, { status: "unknown" })
+
+    const token = "a".repeat(32)
+    const verify = await loadPath(`/verify?token=${token}`)
+    assert.equal(verify.serverResult?.type, "render")
+    assert.equal(verify.serverResult?.status, 200)
+    const verifyMatch = verify.router.state.matches.find((match) => match.routeId === "/verify")
+    assert.ok(verifyMatch)
+    assert.deepEqual(verifyMatch.loaderData, { status: "unknown" })
+})

@@ -1,17 +1,18 @@
 import { validNickname } from "@neonflux/contracts/general"
-import { useRef, useState } from "react"
+import { useContext, useRef, useState } from "react"
 import type { ConvexReactClient } from "convex/react"
 import type {
     DashboardConfigurationOperationMap,
     DashboardConfigurationRequest,
 } from "@neonflux/backend/dashboard-contracts"
-import { ConfigForm } from "./configuration-form"
+import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { useConfigurationState } from "./configuration-live"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
+import { SectionSkeleton } from "./section-skeleton"
 import { FormInputError, SettingsForm } from "./settings-form"
 
 /** The General section: The command prefix, the reply style and the bot nickname */
@@ -26,11 +27,7 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                 </p>
             )}
             {!remote ? (
-                !error && (
-                    <section className="panel">
-                        <p role="status">Loading live settings…</p>
-                    </section>
-                )
+                !error && <SectionSkeleton variant="form" label="Loading live settings…" />
             ) : (
                 <SettingsForm
                     title="General"
@@ -132,26 +129,24 @@ function NicknameSection({
                 </p>
             )}
             {!remote ? (
-                !state.error && (
-                    <section className="panel">
-                        <p role="status">Loading bot nickname…</p>
-                    </section>
-                )
+                !state.error && <SectionSkeleton variant="compact" label="Loading bot nickname…" />
             ) : (
-                <NicknameSettings
-                    remote={remote}
-                    connected={connected && !state.error}
-                    queue={(operation, expectedConfigRevision, requestId) =>
-                        client.action(dashboardApi.queueConfiguration, {
-                            sessionToken,
-                            serverId,
-                            family: "nickname",
-                            operation,
-                            expectedConfigRevision,
-                            requestId,
-                        } as DashboardConfigurationRequest)
-                    }
-                />
+                <ConfigurationFreshContext.Provider value={state.fresh}>
+                    <NicknameSettings
+                        remote={remote}
+                        connected={connected && !state.error}
+                        queue={(operation, expectedConfigRevision, requestId) =>
+                            client.action(dashboardApi.queueConfiguration, {
+                                sessionToken,
+                                serverId,
+                                family: "nickname",
+                                operation,
+                                expectedConfigRevision,
+                                requestId,
+                            } as DashboardConfigurationRequest)
+                        }
+                    />
+                </ConfigurationFreshContext.Provider>
             )}
         </>
     )
@@ -169,9 +164,10 @@ export function NicknameSettings({
         [error, setError] = useState(""),
         [jobId, setJobId] = useState<string>()
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
+    const fresh = useContext(ConfigurationFreshContext)
     const job = remote.jobs.find((row) => row.id === jobId)
     const waiting = remote.jobs.some((row) => row.state === "queued")
-    const disabled = !connected || saving || waiting
+    const disabled = !connected || !fresh || saving || waiting
     async function reset() {
         const operation: DashboardConfigurationOperationMap["nickname"] = { type: "reset" },
             key = JSON.stringify({ operation, revision: remote.configRevision })

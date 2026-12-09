@@ -158,7 +158,8 @@ test("The member view looks up roles once, then shows selections and pending, ap
     )
     await act(async () => {})
     assert.deepEqual(live.requests, [{ type: "lookup" }])
-    assert.match(ui.getByRole("status").textContent!, /not loaded yet/)
+    // Shows Checking immediately once a connected lookup is in flight (no "not loaded yet" -> "Checking" double flash)
+    assert.match(ui.getByRole("status").textContent!, /Checking your current roles/)
     await live.publish(member({ requests: [request("job1", "queued", { type: "lookup" })] }))
     assert.match(ui.getByRole("status").textContent!, /Checking your current roles/)
     // Before a lookup the stored menu names render
@@ -578,4 +579,56 @@ test("A multi-select role list empties in one click, which an access save sends,
     )
     assert.equal(single.queryAllByRole("button", { name: /^Remove all/, hidden: true }).length, 0)
     assert.ok(single.getByRole("button", { name: "Remove logs", hidden: true }))
+})
+
+test("Offline RolePickerMember shows unloaded notice without queuing a lookup", async () => {
+    const live = liveClient(member())
+    const ui = render(
+        createElement(RolePickerMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: false,
+        }),
+    )
+    await act(async () => {})
+    assert.deepEqual(live.requests, [])
+    assert.match(ui.getByRole("status").textContent!, /Your current roles are not loaded yet/)
+})
+
+test("Failed role lookup clears Checking indicator cleanly for both queued-then-failed and directly failed lookups", async () => {
+    // 1. Lookup goes queued -> failed without producing a snapshot
+    const live = liveClient(member())
+    const ui = render(
+        createElement(RolePickerMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    await act(async () => {})
+    assert.match(ui.getByRole("status").textContent!, /Checking your current roles…/)
+
+    await live.publish(member({ requests: [request("job1", "queued", { type: "lookup" })] }))
+    assert.match(ui.getByRole("status").textContent!, /Checking your current roles…/)
+
+    await live.publish(member({ requests: [request("job1", "failed", { type: "lookup" }, "The bot was offline")] }))
+    assert.equal(ui.getByRole("status").textContent, "Your current roles are not loaded yet")
+
+    // 2. Clicking Refresh my roles after a prior failed lookup shows Checking until the new lookup fails directly
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Refresh my roles" }))
+    })
+    assert.match(ui.getByRole("status").textContent!, /Checking your current roles…/)
+
+    await live.publish(
+        member({
+            requests: [
+                request("job2", "failed", { type: "lookup" }, "Timed out"),
+                request("job1", "failed", { type: "lookup" }, "The bot was offline"),
+            ],
+        }),
+    )
+    assert.equal(ui.getByRole("status").textContent, "Your current roles are not loaded yet")
 })
