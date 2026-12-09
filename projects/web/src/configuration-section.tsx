@@ -19,7 +19,7 @@ import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./d
 import { JobStatus } from "./job-status"
 import { DisclosureCollapse, useAnimatedMount } from "./neonflux-art"
 import { preserveRemovedDefinitions } from "./configuration-retained"
-import { SectionSkeleton } from "./section-skeleton"
+import { SectionSkeleton, sectionSkeletonVariant } from "./section-skeleton"
 import type { SavedMessageSend as SavedMessageSendComponent } from "./saved-message-send"
 
 const configurationSections = {
@@ -473,7 +473,12 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 </section>
             ) : (
                 (!remote || !Form) &&
-                !state.error && <SectionSkeleton variant="form" label={`Loading ${sectionNames[section]}…`} />
+                !state.error && (
+                    <SectionSkeleton
+                        variant={sectionSkeletonVariant(section)}
+                        label={`Loading ${sectionNames[section]}…`}
+                    />
+                )
             )}
             {retention?.missing.length ? (
                 <div className="notice" role="alert">

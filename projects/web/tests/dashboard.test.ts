@@ -1112,7 +1112,8 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         fireEvent(document, new window.Event("visibilitychange"))
         assert.equal(sessionFetchCount, 1)
         assert.equal(ui.queryByText("Checking your sign-in…"), null)
-        assert.ok(ui.getByText("Live sync"))
+        assert.equal(ui.queryByText("Live sync"), null)
+        assert.equal(ui.container.querySelector(".server-sync"), null)
 
         // (b) Fresh 65s tab return within 5m read lease keeps dashboard mounted, pauses writes cleanly,
         // keeps WebSocket alive, and switches cleanly to Account B after wiping Account A's catalog cache
@@ -1136,7 +1137,9 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
             assert.equal(window.sessionStorage.getItem(keysAfterA[0]!), null)
             assert.equal(catalogCalls.length, 2)
             assert.ok(ui.getByText("Account B"))
-            assert.ok(ui.getByText("Live sync"))
+            assert.equal(ui.queryByText("Read only"), null)
+            assert.equal(ui.queryByText("Live sync"), null)
+            assert.equal(ui.container.querySelector(".server-sync"), null)
         })
         // Account A's cached catalog is gone and Account B's catalog call started after the clear with the same WebSocket
         assert.equal(clientCreates, 1)
@@ -1162,6 +1165,9 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         visibility = "visible"
         fireEvent(document, new window.Event("visibilitychange"))
         assert.ok(ui.getByText("Checking your sign-in…"))
+        assert.ok(ui.container.querySelector(".verifying-card .mascot-stage.mascot-compact"))
+        assert.ok(ui.container.querySelector(".verifying-card .verifying-skeleton-row .skeleton-block"))
+        assert.ok(ui.container.querySelector(".verifying-card .verifying-skeleton-row .skeleton-pill"))
         assert.equal(clientCloses, 0, "stale tab return still keeps hoisted WebSocket alive")
         const resolveStale = takePendingSession()
         assert.ok(resolveStale)
@@ -1170,7 +1176,8 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         })
         await waitFor(() => {
             assert.equal(ui.queryByText("Checking your sign-in…"), null)
-            assert.ok(ui.getByText("Live sync"))
+            assert.equal(ui.queryByText("Live sync"), null)
+            assert.equal(ui.container.querySelector(".server-sync"), null)
         })
         assert.equal(ui.queryByText(/Offline/), null)
         assert.equal(clientCreates, 1)
@@ -2235,7 +2242,7 @@ test("DashboardTour hides Skip tour on the final step and uses primary button st
     assert.equal(ui.queryByRole("button", { name: "Skip tour" }), null)
 })
 
-test("ServerDashboard renders shell without client, keeps 20x11 connection badge across all 5 states, shows draft-aware offline notice, and renders presets stage", async () => {
+test("ServerDashboard renders shell without client, hides healthy connection badge while keeping 20x11 degraded states, shows draft-aware offline notice, and renders section skeletons", async () => {
     const managerSession: WebSession = {
         sessionToken: "synthetic-session",
         convexUrl: "https://synthetic.invalid",
@@ -2245,7 +2252,7 @@ test("ServerDashboard renders shell without client, keeps 20x11 connection badge
         servers: [servers[0]!],
     }
 
-    // SSR / pre-mount without client paints full sidebar, header, Connecting… badge, compact Overview bench, and permission dock
+    // SSR / pre-mount without client paints full sidebar, header, Connecting… badge, compact Overview bench, permission dock, and grid skeleton
     const ssrUi = render(
         createElement(ServerDashboard, { session: managerSession, client: undefined, accessAvailable: true }),
     )
@@ -2259,31 +2266,53 @@ test("ServerDashboard renders shell without client, keeps 20x11 connection badge
     assert.ok(ssrStage?.querySelector(".command-stage-actions-skeleton"))
     assert.ok(ssrStage?.querySelector(".bench-stage-right .bench-telemetry.is-loading"))
     assert.ok(ssrStage?.querySelector(".bench-stage-right .mascot-stage.mascot-compact"))
-    assert.deepEqual(
-        [...(ssrStage?.querySelectorAll(".bench-metric-value") ?? [])].map((node) => node.textContent),
-        ["--", "--", "--"],
-    )
+    assert.equal(ssrStage?.querySelectorAll(".bench-metric-skeleton").length, 3)
+    assert.ok(ssrStage?.querySelector(".bench-rail-skeleton"))
     const ssrDock = ssrStage?.querySelector(".command-stage-dock .health-strip") as HTMLElement | null
     assert.ok(ssrDock)
     assert.ok(within(ssrDock).getByText("Permission check"))
     assert.ok(within(ssrDock).getByText("Loading permission status…"))
+    assert.ok(ssrDock.querySelector(".health-summary-bar"))
+    assert.ok(ssrUi.container.querySelector(".overview-skeleton-section"))
     const connectingSvg = ssrUi.container.querySelector(".server-sync-wave")
     assert.equal(connectingSvg?.getAttribute("width"), "20")
     assert.equal(connectingSvg?.getAttribute("height"), "11")
     cleanup()
 
-    // Non-overview fallback without client renders SectionSkeleton variant="form" to avoid height jump
-    const ssrConfigUi = render(
-        createElement(ServerDashboard, {
-            session: managerSession,
-            client: undefined,
-            accessAvailable: true,
-            location: { section: "moderation" },
-            navigate: () => {},
-        }),
+    // Non-overview fallback without client picks the matching SectionSkeleton variant for each section type
+    for (const [sectionId, expectedClass, expectedLabel] of [
+        ["moderation", ".section-skeleton.is-form", "Loading Moderation and safety…"],
+        ["presets", ".section-skeleton.is-presets", "Loading Setup presets…"],
+        ["analytics", ".section-skeleton.is-analytics", "Loading Analytics…"],
+        ["structure", ".section-skeleton.is-structure", "Loading Server structure…"],
+        ["audit", ".section-skeleton.is-table", "Loading Audit log…"],
+        ["backup", ".section-skeleton.is-cards", "Loading Backup restore…"],
+    ] as const) {
+        const ssrSectionUi = render(
+            createElement(ServerDashboard, {
+                session: managerSession,
+                client: undefined,
+                accessAvailable: true,
+                location: { section: sectionId },
+                navigate: () => {},
+            }),
+        )
+        assert.ok(ssrSectionUi.container.querySelector(expectedClass), `expected ${expectedClass} for ${sectionId}`)
+        assert.ok(ssrSectionUi.getByText(expectedLabel))
+        cleanup()
+    }
+
+    // Member view fallback without client uses matching SectionSkeleton variants
+    const memberSkeletonSession: WebSession = {
+        ...managerSession,
+        servers: [],
+        memberServers: [{ id: "5", name: "Member Guild", icon: null, features: ["rolepicker", "private", "profile"] }],
+    }
+    const ssrMemberUi = render(
+        createElement(ServerDashboard, { session: memberSkeletonSession, client: undefined, accessAvailable: true }),
     )
-    assert.ok(ssrConfigUi.container.querySelector(".section-skeleton.is-form"))
-    assert.ok(ssrConfigUi.getByText("Loading Moderation and safety…"))
+    assert.ok(ssrMemberUi.container.querySelector(".section-skeleton.is-cards"))
+    assert.ok(ssrMemberUi.getByText("Loading Choose your roles…"))
     cleanup()
 
     // Interactive 5-state transitions + draft-aware notice-collapse offline banner + unified presets stage
@@ -2323,11 +2352,12 @@ test("ServerDashboard renders shell without client, keeps 20x11 connection badge
     assertBadge("Connecting…", "is-connecting")
     assert.equal(ui.container.querySelector(".notice-collapse"), null)
 
-    // 2. Live sync
+    // 2. Healthy live connection stays quiet (no misleading Live sync badge)
     await act(async () => {
         emit({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 })
     })
-    assertBadge("Live sync", "is-live")
+    assert.equal(ui.container.querySelector(".server-sync"), null)
+    assert.equal(ui.queryByText("Live sync"), null)
     assert.equal(ui.container.querySelector(".notice-collapse"), null)
 
     // 3. Reconnecting: no offline banner
@@ -2599,7 +2629,9 @@ test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight sess
             resolveInFlight?.(Response.json(skewedSession()))
             await new Promise((resolve) => setTimeout(resolve, 10))
         })
-        assert.ok(ui.getByText("Live sync"))
+        assert.equal(ui.queryByText("Read only"), null)
+        assert.equal(ui.queryByText("Live sync"), null)
+        assert.equal(ui.container.querySelector(".server-sync"), null)
 
         // Sign-out clears neonflux.overview.mode:* keys alongside drafts and catalog cache
         window.sessionStorage.setItem("neonflux.overview.mode:2", "fresh")

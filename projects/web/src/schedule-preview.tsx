@@ -14,7 +14,8 @@ export function SchedulePreview({ schedule }: { schedule: SchedulesDefinition })
     const [open, setOpen] = useState(false),
         presence = useAnimatedMount(open, 260),
         now = Date.now(),
-        dates = schedule.upcoming ?? schedule.calendar.dates.filter((date) => date.dueAt > now)
+        dates = schedule.upcoming ?? schedule.calendar.dates.filter((date) => date.dueAt > now),
+        nextPostTime = dates[0] ? localTime(dates[0].dueAt) : "Scheduled post"
     return (
         <details
             open={presence.mounted}
@@ -42,7 +43,7 @@ export function SchedulePreview({ schedule }: { schedule: SchedulesDefinition })
             </summary>
             {presence.mounted && (
                 <DisclosureCollapse open={open} exitMs={260}>
-                    <MessagePreview message={schedule.content} heading="Saved message" />
+                    <MessagePreview message={schedule.content} heading="Saved message" timestampLabel={nextPostTime} />
                     <p className="muted">{civilRepeatText(schedule.calendar.recurrence)}</p>
                     {dates.length ? (
                         <table className="audit-table">

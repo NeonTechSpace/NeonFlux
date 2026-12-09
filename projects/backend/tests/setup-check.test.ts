@@ -49,7 +49,8 @@ test("the website asks the bot for a permission check, the bot answers once and 
     const t = backend(),
         args = await session(t)
     assert.equal(await t.query(api.setupCheck.view, args), null)
-    await t.mutation(api.setupCheck.request, args)
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "queued" })
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "already_queued" })
     assert.deepEqual(await t.query(api.setupCheck.view, args), {
         serverId: "10",
         state: "queued",
@@ -85,12 +86,12 @@ test("the website asks the bot for a permission check, the bot answers once and 
         checkedAt: now,
         problems: [problem],
     })
-    // A refresh right after a check is ignored, so the button cannot keep the bot reading Fluxer
+    // A refresh right after a check reports its cooldown, so the button cannot keep the bot reading Fluxer
     now += SETUP_CHECK_INTERVAL_MS - 1
-    await t.mutation(api.setupCheck.request, args)
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "cooldown", retryAfterMs: 1 })
     assert.equal((await t.query(api.setupCheck.view, args))?.state, "done")
     now += 1
-    await t.mutation(api.setupCheck.request, args)
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "queued" })
     assert.equal((await t.query(api.setupCheck.view, args))?.state, "queued")
     await assert.rejects(t.query(api.setupCheck.view, { ...args, serverId: "11" }))
 })
@@ -362,4 +363,21 @@ test("setup status exposes enabled security and invite log channels and records 
         recorded: true,
     })
     assert.deepEqual((await t.query(api.setupCheck.view, args))?.problems, publicLogProblem)
+})
+
+test("setupCheck.request returns queued, already_queued and cooldown with remaining milliseconds", async () => {
+    const t = backend(),
+        args = await session(t)
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "queued" })
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "already_queued" })
+    assert.deepEqual(await (await botCall(t, "/setup/record", { serverId: "10", problems: [] })).json(), {
+        recorded: true,
+    })
+    now += 3500
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), {
+        status: "cooldown",
+        retryAfterMs: SETUP_CHECK_INTERVAL_MS - 3500,
+    })
+    now += SETUP_CHECK_INTERVAL_MS - 3500
+    assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "queued" })
 })

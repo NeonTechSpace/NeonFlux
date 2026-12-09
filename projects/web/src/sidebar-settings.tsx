@@ -2,10 +2,12 @@ import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { idValue } from "./configuration-values"
+import { FluxerChannelGlyph } from "./fluxer-glyphs"
 import { FormInputError } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 
 const categories = (catalog?: DashboardCatalog) => catalog?.channels.filter((channel) => channel.type === 4) ?? []
+
 function linkName(value: string | boolean | undefined) {
     const parsed = typeof value === "string" ? value.trim() : ""
     if (!parsed.replace(/[\u000c\u202E]/g, "") || parsed.length > 100)
@@ -13,11 +15,57 @@ function linkName(value: string | boolean | undefined) {
     return parsed
 }
 
+function SidebarLinkPreview({
+    caption,
+    name,
+    categoryName,
+}: {
+    caption: string
+    name: string
+    categoryName?: string | undefined
+}) {
+    const trimmed = name.trim()
+    const hasName = trimmed.length > 0
+    return (
+        <div className="fx-sidebar-snippet">
+            <div className="fx-sidebar-snippet-head">
+                <span className="fx-sidebar-snippet-caption">{caption}</span>
+                <span className="fx-sidebar-chip">{categoryName ? "In category" : "Top-level"}</span>
+            </div>
+            <div className="fx-sidebar-frame">
+                {categoryName && (
+                    <div className="fx-sidebar-category">
+                        <FluxerChannelGlyph kind="category" size={12} className="fx-sidebar-cat-glyph" />
+                        <span className="fx-sidebar-category-name">{categoryName}</span>
+                    </div>
+                )}
+                <div
+                    className={`fx-sidebar-channel fx-sidebar-channel--active${categoryName ? " fx-sidebar-channel--nested" : ""}`}
+                >
+                    <FluxerChannelGlyph kind="link" size={16} className="fx-sidebar-glyph" />
+                    <span className={`fx-sidebar-channel-name${hasName ? "" : " fx-sidebar-channel--placeholder"}`}>
+                        {hasName ? trimmed : "Enter a link name"}
+                    </span>
+                    <span className="fx-sidebar-badge">Link</span>
+                </div>
+            </div>
+        </div>
+    )
+}
+
 export function SidebarSettings(props: ConfigSectionProps<"sidebar">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         link = data.link
-    const name = link ? props.catalog?.channels.find((channel) => channel.id === link.channelId)?.name : undefined
+    const existingChannel = link ? props.catalog?.channels.find((channel) => channel.id === link.channelId) : undefined
+    const name = existingChannel?.name
+    const existingCategoryName = existingChannel?.parentId
+        ? props.catalog?.channels.find((channel) => channel.id === existingChannel.parentId && channel.type === 4)?.name
+        : undefined
+    const categoryNameOf = (categoryId: string | boolean | undefined) =>
+        typeof categoryId === "string" && categoryId
+            ? props.catalog?.channels.find((channel) => channel.id === categoryId && channel.type === 4)?.name
+            : undefined
     const nameField = (
         value: string | boolean | undefined,
         edit: (key: string, value: string | boolean) => void,
@@ -44,13 +92,20 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar">) {
                     command !sidebar changes the same settings
                 </p>
                 {link && (
-                    <p>
-                        Current link:{" "}
-                        {name ??
-                            (props.catalogLoading
-                                ? "Loading channel name"
-                                : `Channel ${link.channelId}. Refresh the channel list to show its name`)}
-                    </p>
+                    <>
+                        <p>
+                            Current link:{" "}
+                            {name ??
+                                (props.catalogLoading
+                                    ? "Loading channel name"
+                                    : `Channel ${link.channelId}. Refresh the channel list to show its name`)}
+                        </p>
+                        <SidebarLinkPreview
+                            caption="Current Fluxer sidebar link"
+                            name={name ?? `Channel ${link.channelId}`}
+                            categoryName={existingCategoryName}
+                        />
+                    </>
                 )}
             </section>
             {link ? (
@@ -62,7 +117,16 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar">) {
                         submitLabel="Rename link"
                         snapshot={{ revision, values: { name: name ?? "" }, context: link.revision }}
                         operation={(values) => ({ type: "set", name: linkName(values.name) })}
-                        fields={(values, edit, disabled) => nameField(values.name, edit, disabled)}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                {nameField(values.name, edit, disabled)}
+                                <SidebarLinkPreview
+                                    caption="Fluxer sidebar preview"
+                                    name={String(values.name ?? "")}
+                                    categoryName={existingCategoryName}
+                                />
+                            </>
+                        )}
                     />
                     <ConfigForm<"sidebar">
                         {...common}
@@ -115,6 +179,11 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar">) {
                                 onChange={(ids) => edit("categoryId", ids[0] ?? "")}
                             />
                             <p className="field-help">Leave the category empty for a top-level link</p>
+                            <SidebarLinkPreview
+                                caption="Fluxer sidebar preview"
+                                name={String(values.name ?? "")}
+                                categoryName={categoryNameOf(values.categoryId)}
+                            />
                         </>
                     )}
                 />

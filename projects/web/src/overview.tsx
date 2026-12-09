@@ -21,6 +21,7 @@ import {
     useSlidingThumb,
     type EmblemMotion,
 } from "./neonflux-art"
+import { OverviewGridSkeleton, OverviewLoadingShell, PermissionCheckSkeleton } from "./section-skeleton"
 
 const list = (items: string[]) =>
     items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
@@ -62,8 +63,16 @@ export function problemText(problem: SetupProblem) {
 }
 
 const AUTO_CHECK_COOLDOWN_MS = 60 * 1000
+const REQUEST_SAFETY_TIMEOUT_MS = 10 * 1000
 const OVERVIEW_MODE_PREFIX = "neonflux.overview.mode:"
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+
+type SetupCheckRequestResult =
+    | { status: "queued" }
+    | { status: "already_queued" }
+    | { status: "cooldown"; retryAfterMs: number }
+    | null
+    | undefined
 
 function readOverviewModeHint(serverId: string): "fresh" | null {
     try {
@@ -75,9 +84,8 @@ function readOverviewModeHint(serverId: string): "fresh" | null {
     }
 }
 
-/** The bot's own permission check. The bot reads Fluxer with its token, so opening this asks it for a fresh check without using your sign-in.
- *  Skips duplicate automatic requests when the bot already answered within the last minute, while Check again always runs */
-function PermissionCheck({
+/** The bot's own permission check state and request lifecycle, lifted into OverviewSection so loading -> loaded transitions never re-subscribe or lose optimistic state */
+function usePermissionCheck({
     client,
     sessionToken,
     serverId,
@@ -98,22 +106,68 @@ function PermissionCheck({
         sessionToken,
         serverId,
     })
-    const [failed, setFailed] = useState(false)
+    const [requestError, setRequestError] = useState<string | null>(null)
+    const [requesting, setRequesting] = useState(false)
+    const [cooldownNote, setCooldownNote] = useState<string | null>(null)
     const [detailsOpen, setDetailsOpen] = useState(true)
     const problemsId = useId()
     const requestedForServerRef = useRef<string | undefined>(undefined)
-    const request = useCallback(() => {
-        if (!connected) return
-        setFailed(false)
-        client.mutation(dashboardApi.requestSetupCheck, { sessionToken, serverId }).catch(() => setFailed(true))
-    }, [client, sessionToken, serverId, connected])
+    const requestSeqRef = useRef(0)
+    const requestInFlightRef = useRef(false)
+    const requestBaseRef = useRef<{
+        state: string | undefined
+        checkedAt: number | undefined
+        requestedAt: number | undefined
+    }>({ state: undefined, checkedAt: undefined, requestedAt: undefined })
+    const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    const clearSafetyTimer = useCallback(() => {
+        if (safetyTimerRef.current !== null) {
+            clearTimeout(safetyTimerRef.current)
+            safetyTimerRef.current = null
+        }
+    }, [])
+
+    const clearTimers = useCallback(() => {
+        if (cooldownTimerRef.current !== null) {
+            clearTimeout(cooldownTimerRef.current)
+            cooldownTimerRef.current = null
+        }
+        clearSafetyTimer()
+    }, [clearSafetyTimer])
+
     const sessionKey = sessionIdentity(sessionToken)
+
+    useEffect(() => {
+        requestSeqRef.current += 1
+        requestInFlightRef.current = false
+        requestBaseRef.current = { state: undefined, checkedAt: undefined, requestedAt: undefined }
+        clearTimers()
+        setRequesting(false)
+        setCooldownNote(null)
+        setRequestError(null)
+        return () => {
+            requestSeqRef.current += 1
+            requestInFlightRef.current = false
+            clearTimers()
+        }
+    }, [sessionKey, serverId, clearTimers])
+
+    const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
+    const isConnecting = status === "connecting" || status === "reconnecting"
+    const unavailable = Boolean(checkError && check === undefined)
+    const loadingRecord = check === undefined && !checkError
+    const botChecking = check?.state === "queued"
+    const isChecking = botChecking || requesting
+    const isBusy = loadingRecord || unavailable || isChecking
+
     useEffect(() => {
         if (!connected || !checkFresh) return
         const serverKey = `${sessionKey}:${serverId}`
         if (requestedForServerRef.current === serverKey) return
         requestedForServerRef.current = serverKey
-        if (check?.state === "queued") return
+        if (requestInFlightRef.current || check?.state === "queued") return
         if (check?.checkedAt !== undefined && Date.now() - check.checkedAt < AUTO_CHECK_COOLDOWN_MS) return
         if (
             check?.state === "failed" &&
@@ -121,17 +175,104 @@ function PermissionCheck({
             Date.now() - check.requestedAt < AUTO_CHECK_COOLDOWN_MS
         )
             return
-        request()
-    }, [connected, checkFresh, check?.state, check?.checkedAt, check?.requestedAt, request, sessionKey, serverId])
-    const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
-    const isConnecting = status === "connecting" || status === "reconnecting"
-    const unavailable = checkError && check === undefined
-    const loadingRecord = check === undefined && !checkError
-    const botChecking = check?.state === "queued"
-    const hasPriorResult = Boolean(check && check.checkedAt !== undefined)
-    const initialBotCheck = botChecking && !hasPriorResult
-    const refreshingPrior = botChecking && hasPriorResult
+        const seq = requestSeqRef.current
+        setRequestError(null)
+        client.mutation(dashboardApi.requestSetupCheck, { sessionToken, serverId }).catch(() => {
+            if (requestSeqRef.current === seq) {
+                setRequestError("Could not request a permission check right now. Try again")
+            }
+        })
+    }, [
+        client,
+        connected,
+        checkFresh,
+        check?.state,
+        check?.checkedAt,
+        check?.requestedAt,
+        sessionKey,
+        sessionToken,
+        serverId,
+    ])
+
+    useEffect(() => {
+        if (!requesting) return
+        const base = requestBaseRef.current
+        const queuedArrived = check?.state === "queued"
+        const checkedAdvanced = check?.checkedAt !== undefined && check.checkedAt !== base.checkedAt
+        const failedAnew =
+            check?.state === "failed" && (base.state !== "failed" || check.requestedAt !== base.requestedAt)
+        if (queuedArrived || checkedAdvanced || failedAnew) {
+            clearSafetyTimer()
+            requestInFlightRef.current = false
+            setRequesting(false)
+        }
+    }, [requesting, check?.state, check?.checkedAt, check?.requestedAt, clearSafetyTimer])
+
+    const requestCheck = useCallback(() => {
+        if (!connected || isBusy || requestInFlightRef.current) return
+        requestInFlightRef.current = true
+        const seq = ++requestSeqRef.current
+        clearTimers()
+        requestBaseRef.current = {
+            state: check?.state,
+            checkedAt: check?.checkedAt,
+            requestedAt: check?.requestedAt,
+        }
+        setRequesting(true)
+        setRequestError(null)
+        setCooldownNote(null)
+        safetyTimerRef.current = setTimeout(() => {
+            safetyTimerRef.current = null
+            if (requestSeqRef.current === seq) {
+                requestInFlightRef.current = false
+                setRequesting(false)
+            }
+        }, REQUEST_SAFETY_TIMEOUT_MS)
+
+        void client
+            .mutation(dashboardApi.requestSetupCheck, { sessionToken, serverId })
+            .then((raw) => {
+                if (requestSeqRef.current !== seq) return
+                const result = raw as SetupCheckRequestResult
+                if (result?.status === "cooldown") {
+                    clearSafetyTimer()
+                    requestInFlightRef.current = false
+                    setRequesting(false)
+                    const retryAfterMs = typeof result.retryAfterMs === "number" ? result.retryAfterMs : 0
+                    const secs = retryAfterMs > 0 ? Math.max(1, Math.ceil(retryAfterMs / 1000)) : 0
+                    setCooldownNote(secs > 1 ? `Checked just now · available in ${secs}s` : "Checked just now")
+                    const clearAfterMs = Math.min(Math.max(retryAfterMs || 3500, 2500), 5000)
+                    cooldownTimerRef.current = setTimeout(() => {
+                        cooldownTimerRef.current = null
+                        if (requestSeqRef.current === seq) setCooldownNote(null)
+                    }, clearAfterMs)
+                }
+            })
+            .catch(() => {
+                if (requestSeqRef.current !== seq) return
+                clearSafetyTimer()
+                requestInFlightRef.current = false
+                setRequesting(false)
+                setRequestError("Could not request a permission check right now. Try again")
+            })
+    }, [
+        client,
+        sessionToken,
+        serverId,
+        connected,
+        isBusy,
+        check?.state,
+        check?.checkedAt,
+        check?.requestedAt,
+        clearTimers,
+        clearSafetyTimer,
+    ])
+
+    const hasPriorResult = Boolean(check && check.checkedAt !== undefined && check.state !== "failed")
+    const initialBotCheck = isChecking && !hasPriorResult
+    const refreshingPrior = isChecking && hasPriorResult
     const isFailed = check?.state === "failed"
+    const showFailed = isFailed && !isChecking
     const hasProblems = Boolean(check && !isFailed && !initialBotCheck && check.problems.length > 0)
     const isOk = Boolean(
         !loadingRecord && !unavailable && !initialBotCheck && check !== null && !isFailed && !hasProblems,
@@ -140,12 +281,69 @@ function PermissionCheck({
     const lastProblemsRef = useRef<SetupProblem[]>([])
     if (hasProblems && check) lastProblemsRef.current = check.problems
     const shownProblems = hasProblems && check ? check.problems : lastProblemsRef.current
-    const stripClass = `health-strip${isFailed || unavailable ? " is-error" : hasProblems ? " is-warn" : isOk ? " is-ok" : ""}`
+    const toggleDetails = useCallback(() => setDetailsOpen((current) => !current), [])
+
+    return {
+        check,
+        connected,
+        status,
+        isConnecting,
+        unavailable,
+        loadingRecord,
+        isChecking,
+        isBusy,
+        initialBotCheck,
+        refreshingPrior,
+        showFailed,
+        hasProblems,
+        isOk,
+        cooldownNote,
+        requestError,
+        detailsOpen,
+        problemsId,
+        detailsPresence,
+        shownProblems,
+        requestCheck,
+        toggleDetails,
+    }
+}
+
+type PermissionCheckModel = ReturnType<typeof usePermissionCheck>
+
+/** Presentational strip for the bot's permission check, rendering PermissionCheckSkeleton while loading so SSR and client match identically */
+function PermissionCheckStrip({ model }: { model: PermissionCheckModel }) {
+    const {
+        check,
+        connected,
+        status,
+        isConnecting,
+        unavailable,
+        loadingRecord,
+        isChecking,
+        isBusy,
+        initialBotCheck,
+        refreshingPrior,
+        showFailed,
+        hasProblems,
+        isOk,
+        cooldownNote,
+        requestError,
+        detailsOpen,
+        problemsId,
+        detailsPresence,
+        shownProblems,
+        requestCheck,
+        toggleDetails,
+    } = model
+    if (loadingRecord && status !== "offline") {
+        return <PermissionCheckSkeleton statusText="Loading permission status…" />
+    }
+    const stripClass = `health-strip${showFailed || unavailable ? " is-error" : hasProblems ? " is-warn" : isOk ? " is-ok" : ""}`
     return (
         <section className={stripClass} aria-labelledby="permission-check-title">
             <div className="health-strip-row">
                 <div className="health-strip-main">
-                    {hasProblems || isFailed || unavailable ? (
+                    {hasProblems || showFailed || unavailable ? (
                         <ArtEmblem src="/art/b-25-errors-beacon.webp" motion="swing" size={32} className="health-art" />
                     ) : (
                         <LiveObject name="testing-flask" size={32} className="health-art" />
@@ -156,15 +354,9 @@ function PermissionCheck({
                             Permission check is unavailable right now
                         </p>
                     ) : loadingRecord ? (
-                        status === "offline" ? (
-                            <p className="health-summary" role="status">
-                                Offline. Waiting to check permissions…
-                            </p>
-                        ) : (
-                            <p className="health-summary" role="status">
-                                Loading permission status…
-                            </p>
-                        )
+                        <p className="health-summary" role="status">
+                            Offline. Waiting to check permissions…
+                        </p>
                     ) : initialBotCheck ? (
                         <p className="health-summary" role="status">
                             Asking NeonFlux to check its permissions…
@@ -172,22 +364,32 @@ function PermissionCheck({
                     ) : check === null ? (
                         <p className="health-summary" role="status">
                             No check has run yet
+                            {cooldownNote && <span className="health-refreshing"> · {cooldownNote}</span>}
                         </p>
-                    ) : isFailed ? (
+                    ) : showFailed ? (
                         <p className="health-summary is-error" role="alert">
                             NeonFlux did not answer. Check that the bot is online, then check again
+                            {cooldownNote && <span className="health-refreshing"> · {cooldownNote}</span>}
                         </p>
                     ) : hasProblems && check ? (
                         <p className="health-summary is-warn" role="status">
                             {check.problems.length === 1
                                 ? "1 item needs attention"
                                 : `${check.problems.length} items need attention`}
-                            {refreshingPrior && <span className="health-refreshing"> · Refreshing…</span>}
+                            {refreshingPrior ? (
+                                <span className="health-refreshing"> · Checking…</span>
+                            ) : cooldownNote ? (
+                                <span className="health-refreshing"> · {cooldownNote}</span>
+                            ) : null}
                         </p>
                     ) : (
                         <p className="health-summary" role="status">
                             No problems found. Every enabled feature has the permissions and role position it needs
-                            {refreshingPrior && <span className="health-refreshing"> · Refreshing…</span>}
+                            {refreshingPrior ? (
+                                <span className="health-refreshing"> · Checking…</span>
+                            ) : cooldownNote ? (
+                                <span className="health-refreshing"> · {cooldownNote}</span>
+                            ) : null}
                         </p>
                     )}
                 </div>
@@ -198,7 +400,7 @@ function PermissionCheck({
                             className="ghost-action health-details-btn"
                             aria-expanded={detailsOpen}
                             aria-controls={detailsOpen ? problemsId : undefined}
-                            onClick={() => setDetailsOpen((current) => !current)}
+                            onClick={toggleDetails}
                         >
                             <span>{detailsOpen ? "Hide details" : "Show details"}</span>
                             <svg
@@ -222,14 +424,14 @@ function PermissionCheck({
                     <button
                         type="button"
                         className="ghost-action health-check-btn"
-                        data-refreshing={botChecking ? "true" : undefined}
+                        data-refreshing={isChecking ? "true" : undefined}
                         data-connecting={
-                            !botChecking && ((!connected && isConnecting) || (connected && loadingRecord))
+                            !isChecking && ((!connected && isConnecting) || (connected && loadingRecord))
                                 ? "true"
                                 : undefined
                         }
-                        disabled={loadingRecord || unavailable || botChecking || !connected}
-                        onClick={request}
+                        disabled={isBusy || !connected}
+                        onClick={requestCheck}
                     >
                         <svg
                             className="inline-refresh-icon"
@@ -247,13 +449,13 @@ function PermissionCheck({
                                 strokeLinejoin="round"
                             />
                         </svg>
-                        <span>Check again</span>
+                        <span>{isChecking ? "Checking…" : "Check again"}</span>
                     </button>
                 </div>
             </div>
-            {failed && (
+            {requestError && (
                 <p className="notice error health-notice" role="alert">
-                    The check could not be requested. Refresh your sign-in or try again
+                    {requestError}
                 </p>
             )}
             {detailsPresence.mounted && shownProblems.length > 0 && (
@@ -417,6 +619,7 @@ export function OverviewSection({
     openSection,
 }: SectionProps) {
     const { data, error } = useLiveQuery(client, dashboardApi.overview, { sessionToken, serverId })
+    const permissionCheck = usePermissionCheck({ client, sessionToken, serverId, connected, connectionStatus })
     const drafts = useDraftSections(userId, serverId)
     const [modeHint, setModeHint] = useState<"fresh" | null>(null)
     useIsomorphicLayoutEffect(() => {
@@ -632,6 +835,23 @@ export function OverviewSection({
     const onPercent = setup > 0 ? Math.min(rawOnPercent, 100 - setupPercent) : rawOnPercent
     const presetsLink = sectionLink("presets", sectionHref, openSection)
 
+    const permissionDock = <PermissionCheckStrip model={permissionCheck} />
+
+    if (!data && !error && !expectFresh) {
+        return (
+            <>
+                <OverviewLoadingShell dock={permissionDock} />
+                {drafts.size > 0 && (
+                    <p className="visually-hidden" role="status">
+                        Unsaved drafts in{" "}
+                        {[...drafts].map((id) => sectionNames[id as keyof typeof sectionNames] ?? id).join(", ")}. They
+                        stay in this tab until you save or discard them
+                    </p>
+                )}
+            </>
+        )
+    }
+
     return (
         <>
             {error && (
@@ -800,16 +1020,9 @@ export function OverviewSection({
                         stay in this tab until you save or discard them
                     </p>
                 )}
-                <div className="command-stage-dock">
-                    <PermissionCheck
-                        client={client}
-                        sessionToken={sessionToken}
-                        serverId={serverId}
-                        connected={connected}
-                        connectionStatus={connectionStatus}
-                    />
-                </div>
+                <div className="command-stage-dock">{permissionDock}</div>
             </section>
+            {!data && !error && <OverviewGridSkeleton />}
             {isFresh && (
                 <>
                     <section className="overview-section" aria-labelledby="overview-starters-title">

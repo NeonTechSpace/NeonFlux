@@ -7,6 +7,7 @@ import type { ConvexReactClient } from "convex/react"
 import type { DashboardOverview, DashboardSetupCheck } from "@neonflux/backend/dashboard-contracts"
 import type { ConnectionStatus } from "../src/live-client.ts"
 import { OverviewSection } from "../src/overview.tsx"
+import { OverviewLoadingShell } from "../src/section-skeleton.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -29,14 +30,18 @@ function mountOverview({
     setupCheckThrows = false,
     connected = true,
     connectionStatus,
+    onMutation,
 }: {
     overview?: DashboardOverview | undefined
     setupCheck?: DashboardSetupCheck | null | undefined
     setupCheckThrows?: boolean
     connected?: boolean
     connectionStatus?: ConnectionStatus | undefined
+    onMutation?: ((name: string) => Promise<unknown>) | undefined
 }) {
     const mutations: string[] = []
+    let currentSetupCheck = setupCheck
+    const setupListeners = new Set<() => void>()
     const client = {
         watchQuery: (ref: unknown) => {
             const name = getFunctionName(ref as never)
@@ -44,14 +49,23 @@ function mountOverview({
                 localQueryResult: () => {
                     if (name === "dashboardViews:overview") return overview
                     if (setupCheckThrows) throw new Error("setupCheck query failed")
-                    return setupCheck
+                    return currentSetupCheck
                 },
-                onUpdate: () => () => {},
+                onUpdate: (listener: () => void) => {
+                    if (name !== "dashboardViews:overview") {
+                        setupListeners.add(listener)
+                        return () => {
+                            setupListeners.delete(listener)
+                        }
+                    }
+                    return () => {}
+                },
             }
         },
         mutation: async (ref: unknown) => {
-            mutations.push(getFunctionName(ref as never))
-            return null
+            const name = getFunctionName(ref as never)
+            mutations.push(name)
+            return onMutation ? onMutation(name) : null
         },
     } as unknown as ConvexReactClient
     const ui = render(
@@ -70,14 +84,19 @@ function mountOverview({
             openSection: () => {},
         }),
     )
-    return { ui, mutations }
+    const setSetupCheck = (next: DashboardSetupCheck | null | undefined) => {
+        currentSetupCheck = next
+        for (const listener of [...setupListeners]) listener()
+    }
+    return { ui, mutations, setSetupCheck }
 }
 
 test("PermissionCheck separates loading, offline, initial queued check, and background refresh over prior results", () => {
-    // 1. Connecting with check=undefined shows calm loading status without Offline or spinning refresh
+    // 1. Connecting with check=undefined shows skeleton loading status without Offline or spinning refresh
     const connecting = mountOverview({ connected: false, connectionStatus: "connecting", setupCheck: undefined })
     const connectingDock = connecting.ui.container.querySelector(".command-stage-dock") as HTMLElement
     assert.ok(within(connectingDock).getByText("Loading permission status…"))
+    assert.ok(connectingDock.querySelector(".health-summary-bar"))
     assert.equal(within(connectingDock).queryByText(/Offline/), null)
     assert.equal(within(connectingDock).queryByText(/Asking NeonFlux/), null)
     const connectingBtn = within(connectingDock).getByRole("button", { name: "Check again" }) as HTMLButtonElement
@@ -95,7 +114,7 @@ test("PermissionCheck separates loading, offline, initial queued check, and back
     assert.equal(offlineBtn.getAttribute("data-connecting"), null)
     cleanup()
 
-    // 3. Initial queued check with no prior checkedAt shows Asking NeonFlux…
+    // 3. Initial queued check with no prior checkedAt shows Asking NeonFlux… and disabled Checking… button
     const initialQueued = mountOverview({
         connected: true,
         connectionStatus: "live",
@@ -103,13 +122,12 @@ test("PermissionCheck separates loading, offline, initial queued check, and back
     })
     const queuedDock = initialQueued.ui.container.querySelector(".command-stage-dock") as HTMLElement
     assert.ok(within(queuedDock).getByText("Asking NeonFlux to check its permissions…"))
-    assert.equal(
-        within(queuedDock).getByRole("button", { name: "Check again" }).getAttribute("data-refreshing"),
-        "true",
-    )
+    const queuedBtn = within(queuedDock).getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+    assert.equal(queuedBtn.disabled, true)
+    assert.equal(queuedBtn.getAttribute("data-refreshing"), "true")
     cleanup()
 
-    // 4. Queued check with prior checkedAt preserves prior warn status, problems list, and appends Refreshing…
+    // 4. Queued check with prior checkedAt preserves prior warn status, problems list, and appends Checking…
     const refreshingWarn = mountOverview({
         connected: true,
         connectionStatus: "live",
@@ -123,14 +141,17 @@ test("PermissionCheck separates loading, offline, initial queued check, and back
     })
     const warnStrip = refreshingWarn.ui.container.querySelector(".health-strip") as HTMLElement
     assert.ok(warnStrip.classList.contains("is-warn"))
-    assert.ok(within(warnStrip).getByText(/1 item needs attention/))
-    assert.ok(within(warnStrip).getByText(/Refreshing…/))
+    const warnSummary = warnStrip.querySelector(".health-summary") as HTMLElement
+    assert.match(warnSummary.textContent ?? "", /1 item needs attention/)
+    assert.match(warnSummary.textContent ?? "", /Checking…/)
     assert.ok(within(warnStrip).getByText("Moderation and safety: Grant Kick members to the NeonFlux role"))
     assert.equal(within(warnStrip).queryByText(/Asking NeonFlux/), null)
-    assert.equal(within(warnStrip).getByRole("button", { name: "Check again" }).getAttribute("data-refreshing"), "true")
+    const warnBtn = within(warnStrip).getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+    assert.equal(warnBtn.disabled, true)
+    assert.equal(warnBtn.getAttribute("data-refreshing"), "true")
     cleanup()
 
-    // 5. Queued check with prior healthy checkedAt preserves is-ok and summary with Refreshing…
+    // 5. Queued check with prior healthy checkedAt preserves is-ok and summary with Checking…
     const refreshingOk = mountOverview({
         connected: true,
         connectionStatus: "live",
@@ -138,25 +159,28 @@ test("PermissionCheck separates loading, offline, initial queued check, and back
     })
     const okStrip = refreshingOk.ui.container.querySelector(".health-strip") as HTMLElement
     assert.ok(okStrip.classList.contains("is-ok"))
-    assert.ok(within(okStrip).getByText(/No problems found/))
-    assert.ok(within(okStrip).getByText(/Refreshing…/))
+    const okSummary = okStrip.querySelector(".health-summary") as HTMLElement
+    assert.match(okSummary.textContent ?? "", /No problems found/)
+    assert.match(okSummary.textContent ?? "", /Checking…/)
+    const okBtn = within(okStrip).getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+    assert.equal(okBtn.disabled, true)
+    assert.equal(okBtn.getAttribute("data-refreshing"), "true")
 })
 
 test("Overview loading reserves compact bench geometry by default, honors fresh hint, and scopes catalog collapse animation to fresh servers", () => {
-    // Loading without hint renders compact bench telemetry skeleton + compact mascot + skeleton action pills
+    // Loading without hint renders compact bench telemetry skeleton + compact mascot + skeleton action pills + grid skeleton
     const loadingActive = mountOverview({ overview: undefined, setupCheck: null })
     const stage = loadingActive.ui.container.querySelector(".command-stage") as HTMLElement
     assert.ok(stage.querySelector(".bench-stage-right .bench-telemetry.is-loading"))
     assert.ok(stage.querySelector(".bench-stage-right .mascot-stage.mascot-compact"))
-    assert.deepEqual(
-        [...stage.querySelectorAll(".bench-metric-value")].map((node) => node.textContent),
-        ["--", "--", "--"],
-    )
+    assert.equal(stage.querySelectorAll(".bench-metric-skeleton").length, 3)
+    assert.ok(stage.querySelector(".bench-rail-skeleton"))
     assert.equal(stage.querySelectorAll(".command-cta-skeleton").length, 2)
     assert.equal(within(stage).queryByRole("link", { name: "Setup presets" }), null)
+    assert.ok(loadingActive.ui.container.querySelector(".overview-skeleton-section"))
     cleanup()
 
-    // Fresh server persists mode hint, so subsequent cold loading paints hero mascot directly
+    // Fresh server persists mode hint, so subsequent cold loading paints hero mascot directly with grid skeleton below
     const freshData: DashboardOverview = {
         serverId: "2",
         configured: false,
@@ -169,6 +193,7 @@ test("Overview loading reserves compact bench geometry by default, honors fresh 
     const loadingFresh = mountOverview({ overview: undefined, setupCheck: null })
     assert.ok(loadingFresh.ui.container.querySelector(".command-stage-main > .mascot-stage.mascot-hero"))
     assert.equal(loadingFresh.ui.container.querySelector(".bench-telemetry"), null)
+    assert.ok(loadingFresh.ui.container.querySelector(".overview-skeleton-section"))
     cleanup()
 
     // Active server clears fresh hint and omits data-interactive on overview-catalog-collapse
@@ -179,6 +204,7 @@ test("Overview loading reserves compact bench geometry by default, honors fresh 
     }
     const active = mountOverview({ overview: activeData, setupCheck: null })
     assert.equal(window.sessionStorage.getItem("neonflux.overview.mode:2"), null)
+    assert.equal(active.ui.container.querySelector(".overview-skeleton-section"), null)
     const collapse = active.ui.container.querySelector(".overview-catalog-collapse")
     assert.ok(collapse)
     assert.equal(collapse.getAttribute("data-interactive"), null)
@@ -235,4 +261,199 @@ test("PermissionCheck handles query errors, disables Check again while loading, 
     })
     await act(async () => {})
     assert.deepEqual(staleFailed.mutations, ["setupCheck:request"])
+})
+
+test("PermissionCheck gives synchronous Frame-0 optimistic feedback before setupCheck:request resolves, blocks double clicks, and handles errors", async () => {
+    const now = 500_000
+    mock.method(Date, "now", () => now)
+    let resolveRequest: ((value: unknown) => void) | undefined
+    let rejectRequest: ((reason?: unknown) => void) | undefined
+    const pending = mountOverview({
+        connected: true,
+        connectionStatus: "live",
+        setupCheck: { serverId: "2", state: "done", requestedAt: now - 20_000, checkedAt: now - 20_000, problems: [] },
+        onMutation: () =>
+            new Promise((resolve, reject) => {
+                resolveRequest = resolve
+                rejectRequest = reject
+            }),
+    })
+    const dock = pending.ui.container.querySelector(".command-stage-dock") as HTMLElement
+    const btn = within(dock).getByRole("button", { name: "Check again" }) as HTMLButtonElement
+    assert.equal(btn.disabled, false)
+    assert.deepEqual(pending.mutations, [])
+
+    // Click synchronously updates button and summary BEFORE the mutation promise resolves
+    fireEvent.click(btn)
+    const checkingBtn = within(dock).getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+    assert.equal(checkingBtn.disabled, true)
+    assert.equal(checkingBtn.getAttribute("data-refreshing"), "true")
+    assert.match(dock.querySelector(".health-summary")?.textContent ?? "", /No problems found.*Checking…/)
+    assert.deepEqual(pending.mutations, ["setupCheck:request"])
+
+    // Clicking again while in flight does not send a duplicate request
+    fireEvent.click(checkingBtn)
+    assert.deepEqual(pending.mutations, ["setupCheck:request"])
+
+    // Resolving as queued keeps Checking… until live query delivers queued and then done with newer checkedAt
+    await act(async () => {
+        resolveRequest?.({ status: "queued" })
+    })
+    assert.equal(
+        (within(dock).getByRole("button", { name: "Checking…" }) as HTMLButtonElement).getAttribute("data-refreshing"),
+        "true",
+    )
+
+    await act(async () => {
+        pending.setSetupCheck({
+            serverId: "2",
+            state: "queued",
+            requestedAt: now + 50,
+            checkedAt: now - 20_000,
+            problems: [],
+        })
+    })
+    assert.equal(
+        (within(dock).getByRole("button", { name: "Checking…" }) as HTMLButtonElement).getAttribute("data-refreshing"),
+        "true",
+    )
+
+    await act(async () => {
+        pending.setSetupCheck({
+            serverId: "2",
+            state: "done",
+            requestedAt: now + 50,
+            checkedAt: now + 300,
+            problems: [],
+        })
+    })
+    const doneBtn = within(dock).getByRole("button", { name: "Check again" }) as HTMLButtonElement
+    assert.equal(doneBtn.disabled, false)
+    assert.equal(doneBtn.getAttribute("data-refreshing"), null)
+
+    // Mutation rejection clears requesting, restores Check again, and shows an alert notice
+    fireEvent.click(doneBtn)
+    assert.equal(within(dock).getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+    await act(async () => {
+        rejectRequest?.(new Error("network down"))
+    })
+    const retryBtn = within(dock).getByRole("button", { name: "Check again" }) as HTMLButtonElement
+    assert.equal(retryBtn.disabled, false)
+    assert.equal(retryBtn.getAttribute("data-refreshing"), null)
+    assert.equal(
+        within(dock).getByRole("alert").textContent,
+        "Could not request a permission check right now. Try again",
+    )
+    cleanup()
+
+    // Clicking Check again on a failed check immediately switches summary to Asking NeonFlux… before resolve
+    const failedPending = mountOverview({
+        connected: true,
+        connectionStatus: "live",
+        setupCheck: { serverId: "2", state: "failed", requestedAt: now - 15_000, problems: [] },
+        onMutation: () => new Promise(() => {}),
+    })
+    const failedDock = failedPending.ui.container.querySelector(".command-stage-dock") as HTMLElement
+    fireEvent.click(within(failedDock).getByRole("button", { name: "Check again" }))
+    assert.ok(within(failedDock).getByText("Asking NeonFlux to check its permissions…"))
+    assert.equal(within(failedDock).getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+})
+
+test("PermissionCheck clears requesting and shows calm cooldown feedback when setupCheck:request returns cooldown", async () => {
+    const now = 500_000
+    mock.method(Date, "now", () => now)
+    let resolveRequest: ((value: unknown) => void) | undefined
+    const cooled = mountOverview({
+        connected: true,
+        connectionStatus: "live",
+        setupCheck: { serverId: "2", state: "done", requestedAt: now - 3_500, checkedAt: now - 3_500, problems: [] },
+        onMutation: () =>
+            new Promise((resolve) => {
+                resolveRequest = resolve
+            }),
+    })
+    const dock = cooled.ui.container.querySelector(".command-stage-dock") as HTMLElement
+    fireEvent.click(within(dock).getByRole("button", { name: "Check again" }))
+    assert.equal(within(dock).getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+
+    await act(async () => {
+        resolveRequest?.({ status: "cooldown", retryAfterMs: 6500 })
+    })
+    const btn = within(dock).getByRole("button", { name: "Check again" }) as HTMLButtonElement
+    assert.equal(btn.disabled, false)
+    assert.equal(btn.getAttribute("data-refreshing"), null)
+    assert.match(dock.querySelector(".health-summary")?.textContent ?? "", /Checked just now · available in 7s/)
+
+    // Sub-second / 1-second remaining cooldown shows concise Checked just now without a countdown
+    fireEvent.click(btn)
+    await act(async () => {
+        resolveRequest?.({ status: "cooldown", retryAfterMs: 800 })
+    })
+    const summaryText = dock.querySelector(".health-summary")?.textContent ?? ""
+    assert.match(summaryText, /Checked just now/)
+    assert.equal(summaryText.includes("available in"), false)
+})
+
+test("SSR OverviewLoadingShell renders the overview skeleton grid below the dock and hydrates into OverviewSection with zero mismatches", async () => {
+    const { renderToString } = await import("react-dom/server")
+    const { hydrateRoot } = await import("react-dom/client")
+    const ssrHtml = renderToString(createElement(OverviewLoadingShell))
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    container.innerHTML = ssrHtml
+    // Strip React 19 SSR image preload links hoisted into the fragment before hydrating into a div container
+    for (const link of [...container.querySelectorAll('link[rel="preload"]')]) link.remove()
+
+    assert.ok(container.querySelector(".command-stage"))
+    assert.ok(container.querySelector(".command-stage-dock .health-strip .health-summary-bar"))
+    assert.equal(container.querySelectorAll(".overview-skeleton-section .feature-card.is-skeleton").length, 6)
+
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => undefined,
+            onUpdate: () => () => {},
+        }),
+        mutation: async () => null,
+    } as unknown as ConvexReactClient
+    const recoverableErrors: unknown[] = []
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    try {
+        await act(async () => {
+            root = hydrateRoot(
+                container,
+                createElement(OverviewSection, {
+                    section: "overview",
+                    client,
+                    sessionToken: "synthetic-session",
+                    serverId: "2",
+                    userId: "1",
+                    connected: false,
+                    connectionStatus: "connecting",
+                    catalogLoading: false,
+                    catalogError: false,
+                    refreshCatalog: () => {},
+                    sectionHref: (id) => `/servers/2/${id}`,
+                    openSection: () => {},
+                }),
+                {
+                    onRecoverableError: (error) => {
+                        recoverableErrors.push(error)
+                    },
+                },
+            )
+        })
+        assert.deepEqual(
+            recoverableErrors,
+            [],
+            "OverviewSection hydrates over SSR OverviewLoadingShell with zero errors",
+        )
+        assert.ok(container.querySelector(".command-stage"))
+        assert.ok(container.querySelector(".command-stage-dock .health-strip .health-summary-bar"))
+        assert.equal(container.querySelectorAll(".overview-skeleton-section .feature-card.is-skeleton").length, 6)
+    } finally {
+        await act(async () => {
+            root?.unmount()
+        })
+        container.remove()
+    }
 })

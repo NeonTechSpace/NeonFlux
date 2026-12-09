@@ -261,7 +261,8 @@ test("A manager's read, closed threads and change notice run through the bot, wh
         args = await session(t),
         start = now
     assert.equal(await t.query(api.structure.view, args), null)
-    await t.mutation(api.structure.request, args)
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "queued" })
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "already_queued" })
     assert.deepEqual(await t.query(api.structure.view, args), {
         serverId: "10",
         state: "queued",
@@ -300,9 +301,9 @@ test("A manager's read, closed threads and change notice run through the bot, wh
     assert.equal(view?.state, "done")
     assert.deepEqual(view?.read, { readAt: start, ...read(base) })
 
-    // Reads wait for the interval, so the refresh button cannot keep the bot reading Fluxer
+    // Reads wait for the interval and return cooldown, so the refresh button cannot keep the bot reading Fluxer
     now += STRUCTURE_INTERVAL_MS - 1
-    await t.mutation(api.structure.request, args)
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "cooldown", retryAfterMs: 1 })
     assert.equal((await t.query(api.structure.view, args))?.state, "done")
 
     // A channel event marks the read out of date until the next read
@@ -557,4 +558,53 @@ test("Stage channels round-trip through reads, reject closed thread requests, an
         { itemNo: 1, type: "rename", channelId: "203", name: "keynote" },
         { itemNo: 2, type: "move", channelId: "203", parentId: "100", precedingSiblingId: "102" },
     ])
+})
+
+test("structure.request returns queued, already_queued while queued or applying, and cooldown with remaining milliseconds", async () => {
+    const t = backend(),
+        args = await session(t)
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "queued" })
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "already_queued" })
+    assert.deepEqual(await json(await answerRead(t, now)), { recorded: true })
+
+    now += 4200
+    assert.deepEqual(await t.mutation(api.structure.request, args), {
+        status: "cooldown",
+        retryAfterMs: STRUCTURE_INTERVAL_MS - 4200,
+    })
+
+    // While a save is applying, a read request reports already_queued
+    const saved = now
+    assert.deepEqual(await t.mutation(api.structure.save, { ...args, base, draft }), {
+        queued: true,
+        requestedAt: saved,
+    })
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "already_queued" })
+    await json(
+        await botCall(t, "/structure/claim", {
+            serverId: "10",
+            originServerId: "10",
+            userId: "20",
+            requestedAt: saved,
+            current: current(base),
+        }),
+    )
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "already_queued" })
+
+    // Once a read finishes and the interval elapses, request queues again
+    await json(
+        await botCall(t, "/structure/record", {
+            serverId: "10",
+            userId: "20",
+            requestedAt: saved,
+            results: [
+                { itemNo: 1, outcome: "applied" },
+                { itemNo: 2, outcome: "applied" },
+                { itemNo: 3, outcome: "applied" },
+            ],
+        }),
+    )
+    assert.deepEqual(await json(await answerRead(t, now)), { recorded: true })
+    now += STRUCTURE_INTERVAL_MS
+    assert.deepEqual(await t.mutation(api.structure.request, args), { status: "queued" })
 })

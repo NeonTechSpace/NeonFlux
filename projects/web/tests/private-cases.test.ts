@@ -644,3 +644,90 @@ test("Failed tab switch in PrivateCasesSection clears Updating status and stale 
     assert.equal(ui.container.querySelector(".private-view-stage")?.getAttribute("data-stale"), null)
     assert.match(ui.getByRole("alert").textContent ?? "", /This view could not be loaded/)
 })
+
+test("PrivateCasesSection Check again shows Frame-0 optimistic Checking state before mutation resolves and Checked just now on cooldown", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] })
+    let callCount = 0
+    let resolveRecheck: ((value: DashboardPrivateResult) => void) | undefined
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => ({
+                serverId: "2",
+                roleConfigured: true,
+                check: { state: "refused", requestedAt: 1, checkedAt: 2 },
+            }),
+            onUpdate: () => () => {},
+        }),
+        mutation: () => {
+            callCount++
+            if (callCount === 1) return Promise.resolve({ status: "refused" } satisfies DashboardPrivateResult)
+            return new Promise<DashboardPrivateResult>((resolve) => {
+                resolveRecheck = resolve
+            })
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(createElement(PrivateCasesSection, { client, sessionToken: "synthetic-session", serverId: "2" }))
+    await act(async () => {})
+    assert.equal(callCount, 1)
+
+    // Frame 0: clicking Check again immediately disables button, spins icon and shows Checking… before mutation resolves
+    fireEvent.click(ui.getByRole("button", { name: "Check again" }))
+    const checkingBtn = ui.getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+    assert.equal(checkingBtn.disabled, true)
+    assert.equal(checkingBtn.getAttribute("data-refreshing"), "true")
+    assert.ok(checkingBtn.querySelector("svg.inline-refresh-icon"))
+    // Double-click while checking is ignored
+    fireEvent.click(checkingBtn)
+    assert.equal(callCount, 2)
+
+    // When backend returns standing refused inside cooldown, Checking… clears and Checked just now notice appears
+    await act(async () => {
+        resolveRecheck?.({ status: "refused" })
+    })
+    const readyBtn = ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement
+    assert.equal(readyBtn.disabled, false)
+    assert.equal(readyBtn.getAttribute("data-refreshing"), null)
+    assert.equal(ui.getByText("Checked just now").getAttribute("role"), "status")
+
+    // Cooldown notice auto-clears after ~3.5s
+    await act(async () => {
+        context.mock.timers.tick(3800)
+    })
+    assert.equal(ui.queryByText("Checked just now"), null)
+})
+
+test("PrivateCasesSection Try again shows Frame-0 optimistic Checking state and transitions cleanly to live checking skeleton", async () => {
+    let callCount = 0
+    let resolveRetry: ((value: DashboardPrivateResult) => void) | undefined
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => ({
+                serverId: "2",
+                roleConfigured: true,
+                check: { state: "failed", requestedAt: 1 },
+            }),
+            onUpdate: () => () => {},
+        }),
+        mutation: () => {
+            callCount++
+            if (callCount === 1) return Promise.resolve({ status: "failed" } satisfies DashboardPrivateResult)
+            return new Promise<DashboardPrivateResult>((resolve) => {
+                resolveRetry = resolve
+            })
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(createElement(PrivateCasesSection, { client, sessionToken: "synthetic-session", serverId: "2" }))
+    await act(async () => {})
+
+    fireEvent.click(ui.getByRole("button", { name: "Try again" }))
+    const checkingBtn = ui.getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+    assert.equal(checkingBtn.disabled, true)
+    assert.equal(checkingBtn.getAttribute("data-refreshing"), "true")
+    assert.ok(checkingBtn.querySelector("svg.inline-refresh-icon"))
+
+    await act(async () => {
+        resolveRetry?.({ status: "checking" })
+    })
+    assert.equal(ui.queryByText("Checked just now"), null)
+    assert.equal(ui.getByRole("status").textContent, "Checking your access with NeonFlux…")
+})

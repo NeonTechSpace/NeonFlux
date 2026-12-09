@@ -1,7 +1,7 @@
 import { v } from "convex/values"
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
-import type { DashboardOverview, DashboardSetupCheck } from "../dashboard-contracts.js"
+import type { DashboardOverview, DashboardSetupCheck, DashboardWorkRequestResult } from "../dashboard-contracts.js"
 import {
     SetupReadyRequest,
     SetupRecordRequest,
@@ -698,18 +698,19 @@ export const view = query({
 /** Ask the bot for a fresh check. The bot reads Fluxer with its own token, never the manager's sign-in */
 export const request = mutation({
     args: viewArgs,
-    handler: async (ctx, { sessionToken, serverId }) => {
+    handler: async (ctx, { sessionToken, serverId }): Promise<DashboardWorkRequestResult> => {
         await dashboardSession(ctx, sessionToken, serverId)
         const row = await readCheck(ctx, serverId),
             now = Date.now()
-        if (row && ((row.state === "queued" && row.expiresAt > now) || row.createdAt > now - SETUP_CHECK_INTERVAL_MS))
-            return null
+        if (row && row.state === "queued" && row.expiresAt > now) return { status: "already_queued" }
+        if (row && row.createdAt > now - SETUP_CHECK_INTERVAL_MS)
+            return { status: "cooldown", retryAfterMs: Math.max(0, row.createdAt + SETUP_CHECK_INTERVAL_MS - now) }
         const next = { state: "queued" as const, createdAt: now, expiresAt: now + SETUP_CHECK_MS }
         if (row) await ctx.db.patch(row._id, next)
         else await ctx.db.insert("dashboardSetupJobs", { serverId, ...next, problems: [] })
         await ctx.scheduler.runAt(next.expiresAt, internal.setupCheck.expire, { serverId })
         await ringWork(ctx)
-        return null
+        return { status: "queued" }
     },
 })
 export const expire = internalMutation({

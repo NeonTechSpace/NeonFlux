@@ -668,7 +668,7 @@ export function AnalyticsSection({
                     Live analytics are unavailable. Refresh your sign-in or check your server permission
                 </p>
             )}
-            {!remote && !error && <SectionSkeleton variant="cards" label="Loading analytics…" />}
+            {!remote && !error && <SectionSkeleton variant="analytics" label="Loading analytics…" />}
             {remote && (
                 <>
                     <SettingsForm

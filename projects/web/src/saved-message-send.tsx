@@ -45,6 +45,10 @@ export function SavedMessageSend({
         [sent, setSent] = useState<{ key: string; jobId: string }>()
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
     const draft = drafts.find((value) => idOf(value) === selected)
+    const selectedChannelLabel = channel
+        ? (catalog?.channels.find((item) => item.id === channel)?.name ??
+          (isId(channel) ? `channel-${channel}` : undefined))
+        : undefined
     const key = JSON.stringify({ channel, draft: selected, content: draft?.content }),
         job = data?.jobs.find((value) => value.id === sent?.jobId),
         locked = sent?.key === key && job?.state !== "failed",
@@ -111,7 +115,13 @@ export function SavedMessageSend({
                             })),
                         ]}
                     />
-                    {draft && <MessagePreview message={draft.content} heading="Saved message" />}
+                    {draft && (
+                        <MessagePreview
+                            message={draft.content}
+                            heading="Saved message"
+                            channelLabel={selectedChannelLabel}
+                        />
+                    )}
                     <SearchPicker
                         catalog
                         label="Send to channel"

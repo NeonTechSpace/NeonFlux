@@ -8,6 +8,8 @@ import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
+import { FluxerChannelGlyph } from "./fluxer-glyphs"
+import { FluxerMessagePreview } from "./fluxer-preview"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
@@ -25,35 +27,79 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
     const channels = publicationChannels(props.catalog),
-        nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
-    const fields = (values: FormValues, edit: (key: string, value: string | boolean) => void, disabled: boolean) => (
-        <>
-            <label>
-                Sticky text
-                <textarea
-                    required
-                    maxLength={2000}
-                    rows={4}
-                    value={String(values.content)}
+        channelOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id),
+        nameOf = (id: string) => channelOf(id)?.name ?? `Channel ${id}`
+    const fields = (
+        values: FormValues,
+        edit: (key: string, value: string | boolean) => void,
+        disabled: boolean,
+        channelId: string,
+    ) => {
+        const channel = channelId ? channelOf(channelId) : undefined
+        const channelLabel = channel ? `#${channel.name}` : channelId ? `#channel-${channelId}` : "#channel"
+        const glyphKind = channel?.type === 5 ? "announcement" : "text"
+        const parsedInterval = Number(values.intervalSeconds)
+        const intervalLabel =
+            Number.isInteger(parsedInterval) &&
+            parsedInterval >= STICKY_MIN_INTERVAL &&
+            parsedInterval <= STICKY_MAX_INTERVAL
+                ? `Reposts at most every ${parsedInterval}s`
+                : "Pinned at channel bottom"
+        return (
+            <>
+                <label>
+                    Sticky text
+                    <textarea
+                        required
+                        maxLength={2000}
+                        rows={4}
+                        value={String(values.content)}
+                        disabled={disabled}
+                        onChange={(event) => edit("content", event.target.value)}
+                    />
+                </label>
+                <NumberField
+                    label="Repost interval in seconds"
+                    value={String(values.intervalSeconds)}
+                    min={STICKY_MIN_INTERVAL}
+                    max={STICKY_MAX_INTERVAL}
                     disabled={disabled}
-                    onChange={(event) => edit("content", event.target.value)}
+                    required={false}
+                    onChange={(value) => edit("intervalSeconds", value)}
                 />
-            </label>
-            <NumberField
-                label="Repost interval in seconds"
-                value={String(values.intervalSeconds)}
-                min={STICKY_MIN_INTERVAL}
-                max={STICKY_MAX_INTERVAL}
-                disabled={disabled}
-                required={false}
-                onChange={(value) => edit("intervalSeconds", value)}
-            />
-            <p className="field-help">
-                After members post, NeonFlux sends the text again and deletes its previous copy, at most once per
-                interval, so a busy channel stays readable. Mentions in the text do not notify anyone
-            </p>
-        </>
-    )
+                <p className="field-help">
+                    After members post, NeonFlux sends the text again and deletes its previous copy, at most once per
+                    interval, so a busy channel stays readable. Mentions in the text do not notify anyone
+                </p>
+                <div className="fx-sticky-preview">
+                    <div className="fx-sticky-banner">
+                        <span className="fx-sticky-banner-label">
+                            <FluxerChannelGlyph kind={glyphKind} size={14} className="fx-sticky-banner-glyph" />
+                            Pinned to bottom of {channelLabel}
+                        </span>
+                        <span className="fx-sticky-interval">{intervalLabel}</span>
+                    </div>
+                    <div className="fx-sticky-body">
+                        <FluxerMessagePreview
+                            message={{ content: String(values.content ?? "") }}
+                            heading="Sticky message"
+                            authorName="NeonFlux"
+                            authorBadge="BOT"
+                            channelLabel={channelLabel}
+                            hideChrome
+                            timestampLabel="Pinned at bottom"
+                            showDisclaimer={false}
+                            emptyText="Type sticky text above to preview the message kept at the bottom of the channel"
+                        />
+                    </div>
+                    <div className="fx-sticky-composer" aria-hidden="true">
+                        <span className="fx-sticky-composer-plus">+</span>
+                        <span>Message {channelLabel}</span>
+                    </div>
+                </div>
+            </>
+        )
+    }
     const saved = savedRows(data.stickies, props.removedDefinitions, (sticky) => `sticky:${sticky.channelId}`),
         used = new Set(saved.map((sticky) => sticky.channelId))
     return (
@@ -91,7 +137,7 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
                                     content: contentValue(values.content),
                                     intervalSeconds: intervalValue(values.intervalSeconds),
                                 })}
-                                fields={fields}
+                                fields={(values, edit, disabled) => fields(values, edit, disabled, sticky.channelId)}
                             />
                             <ConfigForm<"sticky">
                                 {...card}
@@ -152,7 +198,12 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
                                 disabled={disabled}
                                 onChange={(ids) => edit("channelId", ids[0] ?? "")}
                             />
-                            {fields(values, edit, disabled)}
+                            {fields(
+                                values,
+                                edit,
+                                disabled,
+                                typeof values.channelId === "string" ? values.channelId : "",
+                            )}
                         </>
                     )}
                 />

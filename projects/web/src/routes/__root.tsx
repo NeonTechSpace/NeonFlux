@@ -1,6 +1,6 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router"
 import { AmbientLava } from "../ambient-lava"
-import stylesheet from "../styles.css?url"
+import stylesheet from "../app.css?url"
 
 export const Route = createRootRoute({
     head: () => ({

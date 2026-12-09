@@ -7,10 +7,26 @@ import { AntiNukeIncidents } from "./antinuke-incidents"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
-import { useSlidingThumb } from "./neonflux-art"
+import { useAnimatedMount, useSlidingThumb } from "./neonflux-art"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
+
+const COOLDOWN_NOTICE_MS = 3_500
+
+function RefreshIcon() {
+    return (
+        <svg className="inline-refresh-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+            <path
+                d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5V6H10"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+        </svg>
+    )
+}
 
 function actionSummary(job: PrivateDataActionJob) {
     const op = job.operation
@@ -106,7 +122,24 @@ export function PrivateCasesSection({
         [loadingView, setLoadingView] = useState(false),
         [dimView, setDimView] = useState(false),
         [failure, setFailure] = useState(""),
-        [attempt, setAttempt] = useState(0)
+        [attempt, setAttempt] = useState(0),
+        [rechecking, setRechecking] = useState(false),
+        [recheckNotice, setRecheckNotice] = useState(0)
+    const recheckPendingRef = useRef(false)
+    const prevScopeRef = useRef(scopeKey)
+    const recheckNoticePresence = useAnimatedMount(recheckNotice > 0, 220)
+    useEffect(() => {
+        if (prevScopeRef.current === scopeKey) return
+        prevScopeRef.current = scopeKey
+        recheckPendingRef.current = false
+        setRechecking(false)
+        setRecheckNotice(0)
+    }, [scopeKey])
+    useEffect(() => {
+        if (recheckNotice === 0) return
+        const timer = setTimeout(() => setRecheckNotice(0), COOLDOWN_NOTICE_MS)
+        return () => clearTimeout(timer)
+    }, [recheckNotice])
     const [member, setMember] = useState("")
     const [actionError, setActionError] = useState(""),
         [submittingAction, setSubmittingAction] = useState(false),
@@ -160,19 +193,33 @@ export function PrivateCasesSection({
     // A view is asked for when it opens and again when the access check answers, so a passed check shows the view at once.
     // The check row is deleted a few minutes later, which must not ask again and record a view nobody made
     useEffect(() => {
-        if (!access.data) return
+        if (!access.data) {
+            recheckPendingRef.current = false
+            setRechecking(false)
+            return
+        }
         let active = true
         setFailure("")
         setLoadingView(true)
         client.mutation(dashboardApi.privateView, { sessionToken, serverId, view }).then(
             (value) => {
                 if (!active) return
+                const wasRecheck = recheckPendingRef.current
+                recheckPendingRef.current = false
                 setResultState({ scopeKey, viewKey, value })
                 setLoadingView(false)
+                setRechecking(false)
+                if (wasRecheck && (value.status === "refused" || value.status === "failed")) {
+                    setRecheckNotice((n) => n + 1)
+                } else if (value.status === "checking" || value.status === "ok") {
+                    setRecheckNotice(0)
+                }
             },
             (cause) => {
                 if (!active) return
+                recheckPendingRef.current = false
                 setLoadingView(false)
+                setRechecking(false)
                 setFailure(requestError(cause, "This view could not be loaded. Check your connection and try again"))
             },
         )
@@ -180,19 +227,33 @@ export function PrivateCasesSection({
             active = false
         }
     }, [Boolean(access.data), scopeKey, viewKey, answerKey, attempt])
+    const recheckAccess = () => {
+        if (!connected || rechecking || recheckPendingRef.current) return
+        recheckPendingRef.current = true
+        setRechecking(true)
+        setRecheckNotice(0)
+        setFailure("")
+        setAttempt((n) => n + 1)
+    }
     const open = (next: DashboardPrivateView) => {
         // The view already open has nothing to load and no step to go back to
         if (JSON.stringify(next) === viewKey) return
+        recheckPendingRef.current = false
+        setRecheckNotice(0)
         setDir("forward")
         setTrail([...trail, view])
         setView(next)
     }
     const back = () => {
+        recheckPendingRef.current = false
+        setRecheckNotice(0)
         setDir("back")
         setView(trail.at(-1)!)
         setTrail(trail.slice(0, -1))
     }
     const top = (next: DashboardPrivateView) => {
+        recheckPendingRef.current = false
+        setRecheckNotice(0)
         setDir("tab")
         setTrail([])
         // The same view again changes nothing the load follows, so it asks to load again
@@ -428,19 +489,48 @@ export function PrivateCasesSection({
                 ) : result.status === "checking" ? (
                     <SectionSkeleton inline variant="compact" label="Checking your access with NeonFlux…" />
                 ) : null)}
+            {recheckNoticePresence.mounted && (
+                <div
+                    className="notice-collapse"
+                    data-state={recheckNoticePresence.state}
+                    aria-hidden={recheckNoticePresence.isClosing || undefined}
+                    inert={recheckNoticePresence.isClosing ? true : undefined}
+                    onTransitionEnd={recheckNoticePresence.onTransitionEnd}
+                >
+                    <div className="notice-collapse-inner">
+                        <p className="notice" role="status">
+                            Checked just now
+                        </p>
+                    </div>
+                </div>
+            )}
             {result?.status === "refused" && (
                 <p className="notice error" role="alert">
                     {refused}{" "}
-                    <button type="button" className="secondary" onClick={() => setAttempt(attempt + 1)}>
-                        Check again
+                    <button
+                        type="button"
+                        className="secondary"
+                        data-refreshing={rechecking ? "true" : undefined}
+                        disabled={!connected || rechecking}
+                        onClick={recheckAccess}
+                    >
+                        <RefreshIcon />
+                        <span>{rechecking ? "Checking…" : "Check again"}</span>
                     </button>
                 </p>
             )}
             {result?.status === "failed" && (
                 <p className="notice error" role="alert">
                     NeonFlux could not check your access. The bot may be offline{" "}
-                    <button type="button" className="secondary" onClick={() => setAttempt(attempt + 1)}>
-                        Try again
+                    <button
+                        type="button"
+                        className="secondary"
+                        data-refreshing={rechecking ? "true" : undefined}
+                        disabled={!connected || rechecking}
+                        onClick={recheckAccess}
+                    >
+                        <RefreshIcon />
+                        <span>{rechecking ? "Checking…" : "Try again"}</span>
                     </button>
                 </p>
             )}

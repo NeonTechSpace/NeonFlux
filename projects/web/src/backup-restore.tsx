@@ -1,6 +1,6 @@
 import { type BackupChange, type BackupItemState, type BackupPreviewFailure } from "@neonflux/contracts/backup"
 import { overwriteText, permissionList, permissionNames } from "@neonflux/contracts/permission-names"
-import type { DashboardBackupChangedItem } from "@neonflux/backend/dashboard-contracts"
+import type { DashboardBackupChangedItem, DashboardBackupRestore } from "@neonflux/backend/dashboard-contracts"
 import type { ConvexReactClient } from "convex/react"
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
@@ -15,10 +15,26 @@ import { localTime } from "./time"
 import { capital, FieldChanges } from "./change-table"
 
 const AUTO_CHECK_COOLDOWN_MS = 60 * 1000
+const REQUEST_SAFETY_MS = 10_000
+const COOLDOWN_NOTICE_MS = 3_500
 const lastAutoCheckByClient = new WeakMap<ConvexReactClient, Map<string, number>>()
 registerLiveCacheCleaner((client) => {
     lastAutoCheckByClient.delete(client)
 })
+
+function RefreshIcon() {
+    return (
+        <svg className="inline-refresh-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+            <path
+                d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5V6H10"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+        </svg>
+    )
+}
 
 /** Why a check failed. The commands are the owner's DM commands, which name the server when the bot serves several */
 const failures = (dm: (command: string) => string): Record<BackupPreviewFailure, string> => ({
@@ -201,8 +217,14 @@ export function BackupSection({
     const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
     const isConnecting = status === "connecting" || status === "reconnecting"
     const sessionKey = sessionIdentity(sessionToken)
+    const scopeKey = `${sessionKey}:${serverId}`
     const [failed, setFailed] = useState(false),
-        [wait, setWait] = useState(false),
+        [wait, setWait] = useState(0),
+        [requesting, setRequesting] = useState<{
+            priorState: DashboardBackupRestore["state"] | undefined
+            priorCreatedAt: number | undefined
+            priorMatch: boolean | undefined
+        } | null>(null),
         [confirmFailed, setConfirmFailed] = useState(false),
         [confirming, setConfirming] = useState(false),
         [actionFailed, setActionFailed] = useState(""),
@@ -210,8 +232,30 @@ export function BackupSection({
         [reconcilingAction, setReconcilingAction] = useState(false),
         [identical, setIdentical] = useState(false),
         [cursors, setCursors] = useState<string[]>([]),
-        askedForRef = useRef<string | undefined>(undefined)
-    const waitPresence = useAnimatedMount(wait, 220)
+        askedForRef = useRef<string | undefined>(undefined),
+        requestTokenRef = useRef(0),
+        quietRequestTokenRef = useRef(0),
+        requestInFlightRef = useRef(false),
+        mountedRef = useRef(true),
+        prevScopeRef = useRef(scopeKey)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            requestInFlightRef.current = false
+        }
+    }, [])
+    useEffect(() => {
+        if (prevScopeRef.current === scopeKey) return
+        prevScopeRef.current = scopeKey
+        requestTokenRef.current++
+        quietRequestTokenRef.current++
+        requestInFlightRef.current = false
+        setRequesting(null)
+        setWait(0)
+        setFailed(false)
+    }, [scopeKey])
+    const waitPresence = useAnimatedMount(wait > 0, 220)
     const actionFailedPresence = useAnimatedMount(Boolean(actionFailed), 220)
     const lastActionFailedRef = useRef("")
     if (actionFailed) lastActionFailedRef.current = actionFailed
@@ -219,34 +263,91 @@ export function BackupSection({
     const confirmFailedPresence = useAnimatedMount(confirmFailed, 220)
     const plan = data?.plan ?? null,
         planId = plan?.planId
-    // The button and the checkbox say when a request is not taken, and opening the page asks quietly
+    const queued = data?.state === "queued"
+    const busy =
+        queued ||
+        data?.state === "running" ||
+        data?.state === "waiting" ||
+        (data?.plan?.building === true && data.state !== "failed")
+    const checking = requesting !== null || queued
+    const liveBusyRef = useRef(busy)
+    liveBusyRef.current = busy
+    const liveBaselineRef = useRef({
+        priorState: data?.state,
+        priorCreatedAt: plan?.createdAt,
+        priorMatch: plan?.match,
+    })
+    liveBaselineRef.current = {
+        priorState: data?.state,
+        priorCreatedAt: plan?.createdAt,
+        priorMatch: plan?.match,
+    }
+    useEffect(() => {
+        if (wait === 0) return
+        const timer = setTimeout(() => setWait(0), COOLDOWN_NOTICE_MS)
+        return () => clearTimeout(timer)
+    }, [wait])
+    useEffect(() => {
+        if (!requesting) return
+        if (
+            queued ||
+            data === null ||
+            (data !== undefined && data.state !== requesting.priorState) ||
+            (plan?.createdAt !== undefined && plan.createdAt !== requesting.priorCreatedAt) ||
+            (plan?.match !== undefined && plan.match !== requesting.priorMatch)
+        ) {
+            requestInFlightRef.current = false
+            setRequesting(null)
+        }
+    }, [requesting, queued, data, plan?.createdAt, plan?.match])
+    useEffect(() => {
+        if (!requesting) return
+        const timer = setTimeout(() => {
+            requestInFlightRef.current = false
+            setRequesting(null)
+        }, REQUEST_SAFETY_MS)
+        return () => clearTimeout(timer)
+    }, [requesting])
+    // Manual clicks show Checking on Frame 0 and calm cooldown feedback if skipped
     const request = useCallback(
-        (match?: boolean, quiet = false): Promise<boolean> => {
+        (match?: boolean): Promise<boolean> => {
+            if (!connected || liveBusyRef.current || requestInFlightRef.current) return Promise.resolve(false)
+            requestInFlightRef.current = true
+            setRequesting(liveBaselineRef.current)
+            setWait(0)
+            const token = ++requestTokenRef.current
             setFailed(false)
-            setWait(false)
             return client
                 .mutation(dashboardApi.requestBackupRestore, {
                     sessionToken,
                     serverId,
                     ...(match !== undefined ? { match } : {}),
                 })
-                .then((queued) => {
-                    setWait(!queued && !quiet)
-                    return Boolean(queued)
+                .then((result) => {
+                    if (!mountedRef.current || token !== requestTokenRef.current) return Boolean(result)
+                    if (result === false) {
+                        requestInFlightRef.current = false
+                        setRequesting(null)
+                        if (!liveBusyRef.current) setWait((n) => n + 1)
+                    }
+                    return Boolean(result)
                 })
                 .catch(() => {
+                    if (!mountedRef.current || token !== requestTokenRef.current) return false
+                    requestInFlightRef.current = false
+                    setRequesting(null)
                     setFailed(true)
                     return false
                 })
         },
-        [client, sessionToken, serverId],
+        [client, sessionToken, serverId, connected],
     )
-    // Opening the page asks for a fresh read, unless a check ran within the last minute or the plan shown is a restore that started
+    // Opening the page asks quietly for a fresh read, unless a check ran within the last minute or the plan shown is a restore that started
     useEffect(() => {
         if (!connected || !fresh || !data) return
-        const scopeKey = `${sessionKey}:${serverId}`
         if (askedForRef.current === scopeKey) return
         askedForRef.current = scopeKey
+        if (requestInFlightRef.current) return
         if (plan?.confirmedAt !== undefined) return
         if (
             data.state === "queued" ||
@@ -261,16 +362,30 @@ export function BackupSection({
             const seen = lastAutoCheckByClient.get(client)?.get(scopeKey)
             if (seen !== undefined && now - seen < AUTO_CHECK_COOLDOWN_MS) return
         }
-        void request(undefined, true).then((queued) => {
-            if (!queued) return
-            let clientMap = lastAutoCheckByClient.get(client)
-            if (!clientMap) {
-                clientMap = new Map()
-                lastAutoCheckByClient.set(client, clientMap)
-            }
-            clientMap.set(scopeKey, Date.now())
-        })
-    }, [connected, fresh, data, plan, client, sessionKey, serverId, request])
+        const quietToken = ++quietRequestTokenRef.current
+        const manualToken = requestTokenRef.current
+        setFailed(false)
+        void client
+            .mutation(dashboardApi.requestBackupRestore, { sessionToken, serverId })
+            .then((result) => {
+                if (!result) return
+                let clientMap = lastAutoCheckByClient.get(client)
+                if (!clientMap) {
+                    clientMap = new Map()
+                    lastAutoCheckByClient.set(client, clientMap)
+                }
+                clientMap.set(scopeKey, Date.now())
+            })
+            .catch(() => {
+                if (
+                    !mountedRef.current ||
+                    quietToken !== quietRequestTokenRef.current ||
+                    manualToken !== requestTokenRef.current
+                )
+                    return
+                setFailed(true)
+            })
+    }, [connected, fresh, data, plan, client, scopeKey, sessionToken, serverId])
     // A new check is a new list
     useEffect(() => setCursors([]), [planId, identical])
     // Nothing else shows the section again when a check reaches its confirmation cutoff, so a timer turns the button off then
@@ -322,7 +437,7 @@ export function BackupSection({
         if (!plan) return
         setReconcilingAction(true)
         setActionFailed("")
-        setWait(false)
+        setWait(0)
         client
             .mutation(dashboardApi.reconcileBackupRestore, {
                 sessionToken,
@@ -330,7 +445,9 @@ export function BackupSection({
                 planId: plan.planId,
                 planHash: plan.planHash,
             })
-            .then((queued) => setWait(!queued))
+            .then((result) => {
+                if (!result && !liveBusyRef.current) setWait((n) => n + 1)
+            })
             .catch(() => setActionFailed("Could not start reconciling unconfirmed channels. Check again"))
             .finally(() => setReconcilingAction(false))
     }
@@ -341,11 +458,6 @@ export function BackupSection({
         (plan?.states.reserved ?? 0) === 0 &&
         (plan?.states.claimed ?? 0) === 0 &&
         uncertainCount === 0
-    const busy =
-        data?.state === "queued" ||
-        data?.state === "running" ||
-        data?.state === "waiting" ||
-        (data?.plan?.building === true && data.state !== "failed")
     const counts = plan?.counts,
         changes = counts ? counts.create + counts.update : 0,
         deletes = counts?.delete ?? 0,
@@ -417,7 +529,7 @@ export function BackupSection({
                     >
                         <div className="notice-collapse-inner">
                             <p className="notice" role="status">
-                                A check was made a moment ago. Wait a few seconds, then try again
+                                Checked just now
                             </p>
                         </div>
                     </div>
@@ -482,7 +594,7 @@ export function BackupSection({
                                         <input
                                             type="checkbox"
                                             checked={plan.match}
-                                            disabled={busy || !connected}
+                                            disabled={busy || checking || !connected}
                                             onChange={(event) => void request(event.target.checked)}
                                         />
                                         <span>
@@ -496,10 +608,12 @@ export function BackupSection({
                                     <button
                                         type="button"
                                         className="secondary"
-                                        disabled={busy || !connected}
+                                        data-refreshing={checking ? "true" : undefined}
+                                        disabled={busy || checking || !connected}
                                         onClick={() => void request()}
                                     >
-                                        Check again
+                                        <RefreshIcon />
+                                        <span>{checking ? "Checking…" : "Check again"}</span>
                                     </button>
                                     {uncertainCount > 0 && (
                                         <button
@@ -546,10 +660,12 @@ export function BackupSection({
                                 <button
                                     type="button"
                                     className="secondary"
-                                    disabled={busy || !connected}
+                                    data-refreshing={checking ? "true" : undefined}
+                                    disabled={busy || checking || !connected}
                                     onClick={() => void request()}
                                 >
-                                    Check again
+                                    <RefreshIcon />
+                                    <span>{checking ? "Checking…" : "Check again"}</span>
                                 </button>
                             </div>
                         )}

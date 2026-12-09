@@ -56,7 +56,12 @@ import type { SectionId, SectionProps } from "./dashboard-sections"
 import { DraftScopeProvider, clearAllDrafts, clearServerDrafts, useDraftSections } from "./drafts"
 import { EditingPresenceProvider } from "./editing-presence"
 import { DashboardTour, useDashboardTour } from "./dashboard-tour"
-import { SectionSkeleton } from "./section-skeleton"
+import {
+    OverviewLoadingShell,
+    SectionSkeleton,
+    sectionSkeletonVariant,
+    type SectionSkeletonVariant,
+} from "./section-skeleton"
 
 const SIDEBAR_STORAGE_KEY = "neonflux:sidebar-collapsed"
 const SIDEBAR_GROUPS_STORAGE_KEY = "neonflux:sidebar-groups"
@@ -398,16 +403,22 @@ function SessionVerifyingCard({ message }: { message: string }) {
     return (
         <section className="panel status-card verifying-card" aria-busy="true">
             <div className="status-card-emblem">
-                <BrandMark size="md" />
+                <NeonFluxMascot size="compact" />
             </div>
             <p className="eyebrow">NeonFlux</p>
             <p role="status" className="verifying-label">
                 {message}
             </p>
             <div className="verifying-skeleton" aria-hidden="true">
-                <span className="skeleton-bar wide" />
-                <span className="skeleton-bar medium" />
-                <span className="skeleton-bar short" />
+                <span className="skeleton-bar wide" style={{ height: "4px" }} />
+                <div className="verifying-skeleton-row">
+                    <span className="skeleton-block" style={{ width: "36px", height: "36px", borderRadius: "10px" }} />
+                    <div className="verifying-skeleton-copy">
+                        <span className="skeleton-bar" style={{ width: "68%", height: "12px" }} />
+                        <span className="skeleton-bar" style={{ width: "44%", height: "10px" }} />
+                    </div>
+                    <span className="skeleton-pill" style={{ width: "60px" }} />
+                </div>
             </div>
         </section>
     )
@@ -764,46 +775,31 @@ function AppHeader({
         </header>
     )
 }
-const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
-    live: "Live sync",
+const CONNECTION_LABELS: Record<Exclude<ConnectionStatus, "live">, string> = {
     connecting: "Connecting…",
     reconnecting: "Reconnecting…",
     offline: "Offline",
     readonly: "Read only",
 }
 function ServerConnectionLine({ state }: { state: ConnectionStatus }) {
+    if (state === "live") return null
     return (
         <span className={`server-sync is-${state}`}>
-            {state === "live" ? (
-                <svg className="server-sync-wave" viewBox="-15 0 54 20" width="20" height="11" aria-hidden="true">
-                    <g className="server-sync-strip">
-                        <path
-                            className="server-sync-wave-a"
-                            d="M-15 7.5 C-11.25 2.5 -7.5 2.5 -3.75 7.5 C0 12.5 3.75 12.5 7.5 7.5 C11.25 2.5 15 2.5 18.75 7.5 C22.5 12.5 26.25 12.5 30 7.5 C33.75 2.5 37.5 2.5 41.25 7.5"
-                        />
-                        <path
-                            className="server-sync-wave-b"
-                            d="M-15 13 C-11.25 8 -7.5 8 -3.75 13 C0 18 3.75 18 7.5 13 C11.25 8 15 8 18.75 13 C22.5 18 26.25 18 30 13 C33.75 8 37.5 8 41.25 13"
-                        />
-                    </g>
-                </svg>
-            ) : (
-                <svg className="server-sync-wave" viewBox="0 0 20 11" width="20" height="11" aria-hidden="true">
-                    {state === "offline" ? (
-                        <>
-                            <path d="M2 5.5h4.5M13.5 5.5h4.5" />
-                            <path d="M8.4 2.9l3.2 5.2M11.6 2.9l-3.2 5.2" />
-                        </>
-                    ) : state === "readonly" ? (
-                        <>
-                            <path d="M2 3.7h16" />
-                            <path d="M2 7.3h16" />
-                        </>
-                    ) : (
-                        <path d="M2.5 5.5h2.5M8.75 5.5h2.5M15 5.5h2.5" />
-                    )}
-                </svg>
-            )}
+            <svg className="server-sync-wave" viewBox="0 0 20 11" width="20" height="11" aria-hidden="true">
+                {state === "offline" ? (
+                    <>
+                        <path d="M2 5.5h4.5M13.5 5.5h4.5" />
+                        <path d="M8.4 2.9l3.2 5.2M11.6 2.9l-3.2 5.2" />
+                    </>
+                ) : state === "readonly" ? (
+                    <>
+                        <path d="M2 3.7h16" />
+                        <path d="M2 7.3h16" />
+                    </>
+                ) : (
+                    <path d="M2.5 5.5h2.5M8.75 5.5h2.5M15 5.5h2.5" />
+                )}
+            </svg>
             <span className="server-sync-label">{CONNECTION_LABELS[state]}</span>
         </span>
     )
@@ -814,6 +810,13 @@ const memberFeatureNames: Record<DashboardMemberFeature, string> = {
     profile: "Your profile",
     voice: "Your voice room",
     private: "Private cases",
+}
+const memberFeatureSkeletons: Record<DashboardMemberFeature, SectionSkeletonVariant> = {
+    rolepicker: "cards",
+    showcase: "cards",
+    private: "table",
+    profile: "form",
+    voice: "form",
 }
 function MemberFeatureView({
     feature,
@@ -856,16 +859,7 @@ function MemberFeatureView({
             </section>
         )
     return (
-        <section className="panel loading-panel" aria-busy="true">
-            <p role="status" className="loading-label">
-                Loading {memberFeatureNames[feature].toLowerCase()}…
-            </p>
-            <div className="loading-skeleton" aria-hidden="true">
-                <span className="skeleton-bar wide" />
-                <span className="skeleton-bar medium" />
-                <span className="skeleton-bar short" />
-            </div>
-        </section>
+        <SectionSkeleton variant={memberFeatureSkeletons[feature]} label={`Loading ${memberFeatureNames[feature]}…`} />
     )
 }
 export function ManagedDashboard({
@@ -988,93 +982,9 @@ const ActiveSectionView = memo(function ActiveSectionView({
             </section>
         )
     } else if (section === "overview") {
-        body = (
-            <section className="command-stage" aria-labelledby="overview-title" aria-busy="true">
-                <div className="command-stage-main">
-                    <div className="command-stage-copy">
-                        <div className="command-stage-kicker">
-                            <span className="stage-eyebrow is-loading">Checking server</span>
-                        </div>
-                        <h2 id="overview-title" className="overview-title">
-                            Overview
-                        </h2>
-                        <p className="overview-subtitle" role="status">
-                            Loading setup progress…
-                        </p>
-                        <div className="command-stage-actions">
-                            <div className="command-stage-actions-skeleton" aria-hidden="true">
-                                <span className="skeleton-bar command-cta-skeleton" />
-                                <span className="skeleton-bar command-cta-skeleton is-secondary" />
-                            </div>
-                        </div>
-                    </div>
-                    <div className="bench-stage-right">
-                        <div className="bench-telemetry is-loading" aria-hidden="true">
-                            <div className="bench-metrics">
-                                <div className="bench-metric">
-                                    <span className="bench-metric-value is-muted">--</span>
-                                    <span className="bench-metric-label">Running</span>
-                                </div>
-                                <div className="bench-metric">
-                                    <span className="bench-metric-value is-muted">--</span>
-                                    <span className="bench-metric-label">Need setup</span>
-                                </div>
-                                <div className="bench-metric">
-                                    <span className="bench-metric-value is-muted">--</span>
-                                    <span className="bench-metric-label">Available</span>
-                                </div>
-                            </div>
-                            <div className="bench-rail" />
-                        </div>
-                        <NeonFluxMascot size="compact" interactive />
-                    </div>
-                </div>
-                <progress className="visually-hidden" max={1} value={0} aria-label="Features on">
-                    Loading
-                </progress>
-                <div className="command-stage-dock">
-                    <section className="health-strip" aria-labelledby="permission-check-title">
-                        <div className="health-strip-row">
-                            <div className="health-strip-main">
-                                <LiveObject name="testing-flask" size={32} className="health-art" />
-                                <h3 id="permission-check-title">Permission check</h3>
-                                <p className="health-summary" role="status">
-                                    Loading permission status…
-                                </p>
-                            </div>
-                            <div className="health-strip-actions">
-                                <button
-                                    type="button"
-                                    className="ghost-action health-check-btn"
-                                    data-connecting="true"
-                                    disabled
-                                >
-                                    <svg
-                                        className="inline-refresh-icon"
-                                        viewBox="0 0 16 16"
-                                        width="13"
-                                        height="13"
-                                        fill="none"
-                                        aria-hidden="true"
-                                    >
-                                        <path
-                                            d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5V6H10"
-                                            stroke="currentColor"
-                                            strokeWidth="1.7"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                        />
-                                    </svg>
-                                    <span>Check again</span>
-                                </button>
-                            </div>
-                        </div>
-                    </section>
-                </div>
-            </section>
-        )
+        body = <OverviewLoadingShell />
     } else {
-        body = <SectionSkeleton variant="form" label={`Loading ${sectionNames[section]}…`} />
+        body = <SectionSkeleton variant={sectionSkeletonVariant(section)} label={`Loading ${sectionNames[section]}…`} />
     }
 
     return (

@@ -34,15 +34,26 @@ afterEach(() => {
 /** Answers by function name, or by a function of the arguments. Mutations are recorded with their arguments */
 function client(answers: Record<string, unknown>, queued = true) {
     const calls: Array<{ name: string; args: unknown }> = []
+    const listeners = new Set<() => void>()
+    const current = { ...answers }
     return {
         calls,
+        publish: async (patch: Record<string, unknown>) => {
+            Object.assign(current, patch)
+            await act(async () => {
+                listeners.forEach((listener) => listener())
+            })
+        },
         client: {
             watchQuery: (ref: unknown, args: unknown) => ({
                 localQueryResult: () => {
-                    const answer = answers[getFunctionName(ref as never)]
+                    const answer = current[getFunctionName(ref as never)]
                     return typeof answer === "function" ? answer(args) : answer
                 },
-                onUpdate: () => () => {},
+                onUpdate: (listener: () => void) => {
+                    listeners.add(listener)
+                    return () => listeners.delete(listener)
+                },
             }),
             mutation: async (ref: unknown, args: unknown) => {
                 calls.push({ name: getFunctionName(ref as never), args })
@@ -346,7 +357,7 @@ const buttonLabel = (ui: ReturnType<typeof render>) =>
 
 test("The restore page leads with what needs attention, lists each change with text marks and confirms exactly the check shown", async () => {
     mock.method(Date, "now", () => CHECKED + 60000)
-    const { ui, calls } = open({
+    const { ui, calls, publish } = open({
         "backup:restoreView": restore("done"),
         "backup:restoreItems": items(listing),
     })
@@ -440,6 +451,7 @@ test("The restore page leads with what needs attention, lists each change with t
         name: "backup:restoreRequest",
         args: { sessionToken: "synthetic-session", serverId: "2", match: true },
     })
+    await publish({ "backup:restoreView": restore("done", { match: true }) })
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Check again" }))
     })
@@ -652,19 +664,16 @@ test("Each restore row names what it restores, with a channel by name and the or
     ])
 })
 
-test("A check the backend does not take says to wait, and opening the page asks quietly", async () => {
+test("A check the backend does not take says it was checked just now, and opening the page asks quietly", async () => {
     mock.method(Date, "now", () => CHECKED + 60000)
     const { ui, calls } = open({ "backup:restoreView": restore("done"), "backup:restoreItems": items(listing) }, false)
     await act(async () => {})
     assert.equal(calls.length, 1)
-    assert.equal(ui.queryByText(/A check was made a moment ago/) === null, true)
+    assert.equal(ui.queryByText("Checked just now") === null, true)
     await act(async () => {
         fireEvent.click(ui.getByRole("checkbox", { name: /Match fully/ }))
     })
-    assert.equal(
-        text(ui.getByText(/A check was made a moment ago/)),
-        "A check was made a moment ago. Wait a few seconds, then try again",
-    )
+    assert.equal(text(ui.getByText("Checked just now")), "Checked just now")
     assert.deepEqual(calls.at(-1)?.args, { sessionToken: "synthetic-session", serverId: "2", match: true })
 })
 
@@ -813,4 +822,79 @@ test("BackupSection auto-retries failed states including stale failed building p
     await act(async () => {})
     assert.equal(calls.length, 3)
     mount4.unmount()
+})
+
+test("BackupSection Check again shows Frame-0 optimistic Checking state before mutation resolves and calm cooldown feedback on false", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: CHECKED + 10_000 })
+    try {
+        let currentView: DashboardBackupRestore = restore("done")
+        const listeners = new Set<() => void>()
+        const calls: string[] = []
+        let resolveRequest: ((value: boolean) => void) | undefined
+        const convex = {
+            watchQuery: (ref: unknown) => ({
+                localQueryResult: () =>
+                    getFunctionName(ref as never) === "backup:restoreView" ? currentView : items(listing),
+                onUpdate: (listener: () => void) => {
+                    listeners.add(listener)
+                    return () => listeners.delete(listener)
+                },
+            }),
+            mutation: (ref: unknown) => {
+                calls.push(getFunctionName(ref as never))
+                return new Promise<boolean>((resolve) => {
+                    resolveRequest = resolve
+                })
+            },
+        } as unknown as ConvexReactClient
+        const publish = async (next: DashboardBackupRestore) => {
+            currentView = next
+            await act(async () => {
+                listeners.forEach((listener) => listener())
+            })
+        }
+
+        const ui = render(createElement(BackupSection, { ...props("backup", convex), catalog }))
+        await act(async () => {})
+        assert.deepEqual(calls, [])
+
+        // Frame 0: clicking Check again immediately disables button, spins icon and shows Checking… before mutation resolves
+        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
+        const checkingBtn = ui.getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+        assert.equal(checkingBtn.disabled, true)
+        assert.equal(checkingBtn.getAttribute("data-refreshing"), "true")
+        assert.ok(checkingBtn.querySelector("svg.inline-refresh-icon"))
+        // Double-click while checking is ignored
+        fireEvent.click(checkingBtn)
+        assert.equal(calls.length, 1)
+
+        // When restoreRequest returns false (cooldown) while not busy, Checking… clears and Checked just now appears
+        await act(async () => {
+            resolveRequest?.(false)
+        })
+        const readyBtn = ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement
+        assert.equal(readyBtn.disabled, false)
+        assert.equal(readyBtn.getAttribute("data-refreshing"), null)
+        assert.equal(text(ui.getByText("Checked just now")), "Checked just now")
+
+        // Cooldown notice auto-clears after ~3.5s
+        await act(async () => {
+            mock.timers.tick(3800)
+        })
+        assert.equal(ui.queryByText("Checked just now"), null)
+
+        // When restoreRequest returns true, Checking… stays active seamlessly across mutation resolve -> queued -> done
+        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
+        assert.equal(ui.getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+        await act(async () => {
+            resolveRequest?.(true)
+        })
+        assert.equal(ui.getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+        await publish(restore("queued"))
+        assert.equal(ui.getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+        await publish(restore("done", { createdAt: CHECKED + 20_000 }))
+        assert.equal((ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled, false)
+    } finally {
+        mock.timers.reset()
+    }
 })

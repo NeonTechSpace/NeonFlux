@@ -15,6 +15,38 @@ type VerificationPageView = VerificationView & { turnstileSiteKey?: string }
 const solveSeconds = VERIFICATION_SOLVE_TTL / 1000
 const attemptsText = (count: number) => count + (count === 1 ? " attempt" : " attempts")
 
+function VerificationCardSkeleton({ includeFooter = false }: { includeFooter?: boolean }) {
+    return (
+        <div className="verification-skeleton" aria-hidden="true">
+            <span className="skeleton-bar verification-skeleton-title" />
+            <div className="skeleton-text-lines">
+                <span className="skeleton-bar" style={{ width: "96%", height: "13px" }} />
+                <span className="skeleton-bar" style={{ width: "80%", height: "13px" }} />
+            </div>
+            <span className="skeleton-bar" style={{ width: "74%", height: "11px" }} />
+            <div className="verification-privacy verification-privacy-skeleton">
+                <span className="skeleton-bar" style={{ width: "92%", height: "11px" }} />
+                <span className="skeleton-bar" style={{ width: "78%", height: "11px" }} />
+            </div>
+            <div className="turnstile-slot">
+                <div className="skeleton-well verification-turnstile-skeleton">
+                    <span className="verification-turnstile-left">
+                        <span className="skeleton-block verification-turnstile-check" />
+                        <span className="skeleton-bar" style={{ width: "124px", height: "12px" }} />
+                    </span>
+                    <span className="skeleton-pill" style={{ width: "56px", height: "18px" }} />
+                </div>
+            </div>
+            <span className="skeleton-bar verification-action-skeleton" />
+            {includeFooter && (
+                <div className="verification-assistance verification-assistance-skeleton">
+                    <span className="skeleton-bar" style={{ width: "168px", height: "12px" }} />
+                </div>
+            )}
+        </div>
+    )
+}
+
 function CopyButton({ value, label }: { value: string; label: string }) {
     const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
     const timerRef = useRef<number | undefined>(undefined)
@@ -188,13 +220,7 @@ function VerificationSession({
                                     </p>
                                 </div>
                             </div>
-                            <div className="loading-block">
-                                <div className="loading-skeleton" aria-hidden="true">
-                                    <span className="skeleton-bar wide" />
-                                    <span className="skeleton-bar medium" />
-                                    <span className="skeleton-bar short" />
-                                </div>
-                            </div>
+                            <VerificationCardSkeleton includeFooter />
                         </section>
                     )}
                     {session.isError && (
@@ -359,15 +385,11 @@ export function VerificationChallenge({
                 </p>
             )}
             {!view && !error && !final && (
-                <div className="loading-block" aria-busy="true">
-                    <p role="status" className="loading-label">
+                <div aria-busy="true">
+                    <p role="status" className="visually-hidden">
                         Loading your verification request…
                     </p>
-                    <div className="loading-skeleton" aria-hidden="true">
-                        <span className="skeleton-bar wide" />
-                        <span className="skeleton-bar medium" />
-                        <span className="skeleton-bar short" />
-                    </div>
+                    <VerificationCardSkeleton />
                 </div>
             )}
             {view?.status === "issued" && !expired && !final && (

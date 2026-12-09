@@ -2,40 +2,163 @@ import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import {
     COUNTER_LIMIT,
     COUNTER_NAME_MAX,
+    COUNTER_PLACEHOLDER,
     counterCountProblemText,
     counterTemplate,
     isCounterTemplate,
+    renderCounter,
     type Counter,
+    type CounterKind,
 } from "@neonflux/contracts/counters"
 import { selectableRoles } from "./catalog-options"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField } from "./configuration-fields"
+import { FluxerChannelGlyph } from "./fluxer-glyphs"
+import type { FluxerChannelGlyphKind } from "./fluxer-glyphs"
 import { SearchPicker } from "./search-picker"
 import { DisclosureCollapse } from "./neonflux-art"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 
+type CatalogChannel = DashboardCatalog["channels"][number]
+
+const SAMPLE_MEMBER_COUNT = 1248
+const SAMPLE_ROLE_COUNT = 42
+
 // Voice, stage, text and announcement channels and categories
 const counterChannels = (catalog?: DashboardCatalog) =>
     catalog?.channels.filter((channel) => [0, 2, 4, 5, 13].includes(channel.type)) ?? []
+
+/** Maps a Fluxer catalog channel type to its sidebar glyph kind */
+export function counterChannelGlyphKind(type?: number): FluxerChannelGlyphKind {
+    switch (type) {
+        case 0:
+            return "text"
+        case 2:
+            return "voice"
+        case 4:
+            return "category"
+        case 5:
+            return "announcement"
+        case 13:
+            return "stage"
+        default:
+            return "voice"
+    }
+}
+
+function channelTypeLabel(type?: number): string {
+    switch (type) {
+        case 0:
+            return "Text"
+        case 2:
+            return "Voice"
+        case 4:
+            return "Category"
+        case 5:
+            return "Announcement"
+        case 13:
+            return "Stage"
+        default:
+            return "Channel"
+    }
+}
+
 function templateValue(values: FormValues) {
     const value = counterTemplate(String(values.template ?? ""))
     if (!isCounterTemplate(value))
         throw new FormInputError(`Write the name with {count} in it, in at most ${COUNTER_NAME_MAX} characters`)
     return value
 }
+
 const problems = {
     channel: "Off: Its channel is gone. Remove this counter and add one for another channel",
     permission:
         "Off: NeonFlux cannot rename its channel. Give NeonFlux View channel and Manage channels there, then save the name below to turn it back on",
 }
 
+function CounterSidebarPreview({
+    template,
+    channel,
+    categoryName,
+    kind,
+    roleName,
+}: {
+    template: string
+    channel?: CatalogChannel | undefined
+    categoryName?: string | undefined
+    kind: CounterKind
+    roleName?: string | undefined
+}) {
+    const sampleCount = kind === "role" ? SAMPLE_ROLE_COUNT : SAMPLE_MEMBER_COUNT
+    const normalized = counterTemplate(template)
+    const hasInput = normalized.length > 0
+    const hasPlaceholder = normalized.includes(COUNTER_PLACEHOLDER)
+    const fallbackName = kind === "role" ? `${roleName || "Role"}: ${sampleCount}` : `Members: ${sampleCount}`
+    const renderedName = hasInput ? renderCounter(normalized, sampleCount) : fallbackName
+    const glyphKind = counterChannelGlyphKind(channel?.type)
+    const typeLabel = channelTypeLabel(channel?.type)
+    const isCategory = channel?.type === 4
+
+    return (
+        <div className="fx-sidebar-snippet">
+            <div className="fx-sidebar-snippet-head">
+                <span className="fx-sidebar-snippet-caption">Fluxer sidebar preview</span>
+                {hasInput && !hasPlaceholder ? (
+                    <span className="fx-sidebar-chip fx-sidebar-chip--warn">Add {COUNTER_PLACEHOLDER}</span>
+                ) : (
+                    <span className="fx-sidebar-chip">
+                        {typeLabel} · Example count {sampleCount}
+                    </span>
+                )}
+            </div>
+            <div className="fx-sidebar-frame">
+                {isCategory ? (
+                    <div className="fx-sidebar-category fx-sidebar-category--active">
+                        <FluxerChannelGlyph kind="category" size={13} className="fx-sidebar-glyph" />
+                        <span
+                            className={`fx-sidebar-category-name${hasInput ? "" : " fx-sidebar-channel--placeholder"}`}
+                        >
+                            {renderedName}
+                        </span>
+                        <span className="fx-sidebar-badge">{typeLabel}</span>
+                    </div>
+                ) : (
+                    <>
+                        {categoryName && (
+                            <div className="fx-sidebar-category">
+                                <FluxerChannelGlyph kind="category" size={12} className="fx-sidebar-cat-glyph" />
+                                <span className="fx-sidebar-category-name">{categoryName}</span>
+                            </div>
+                        )}
+                        <div
+                            className={`fx-sidebar-channel fx-sidebar-channel--active${categoryName ? " fx-sidebar-channel--nested" : ""}`}
+                        >
+                            <FluxerChannelGlyph kind={glyphKind} size={16} className="fx-sidebar-glyph" />
+                            <span
+                                className={`fx-sidebar-channel-name${hasInput ? "" : " fx-sidebar-channel--placeholder"}`}
+                            >
+                                {renderedName}
+                            </span>
+                            <span className="fx-sidebar-badge">{typeLabel}</span>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    )
+}
+
 export function CounterSettings(props: ConfigSectionProps<"counters">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
-    const channelName = (id: string) =>
-        props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
+    const channelOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)
+    const categoryNameOf = (channel?: CatalogChannel) =>
+        channel?.parentId
+            ? props.catalog?.channels.find((item) => item.id === channel.parentId && item.type === 4)?.name
+            : undefined
+    const channelName = (id: string) => channelOf(id)?.name ?? `Channel ${id}`
     const roleName = (id: string) => props.catalog?.roles.find((role) => role.id === id)?.name ?? `Role ${id}`
     const counted = (row: Counter) => (row.roleId ? `Members of ${roleName(row.roleId)}` : "Server members")
     const saved = savedRows(data.counters, props.removedDefinitions, (row) => `counter:${row.channelId}`)
@@ -69,6 +192,9 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
             />
             {data.counters.map((row) => {
                 const { card } = rowCard(common, props.removedDefinitions, `counter:${row.channelId}`)
+                const channel = channelOf(row.channelId)
+                const parentCategory = categoryNameOf(channel)
+                const countedRole = row.roleId ? roleName(row.roleId) : undefined
                 return (
                     <details key={row.channelId}>
                         <summary>
@@ -112,6 +238,13 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
                                                 onChange={(event) => edit("template", event.target.value)}
                                             />
                                         </label>
+                                        <CounterSidebarPreview
+                                            template={String(values.template ?? "")}
+                                            channel={channel}
+                                            categoryName={parentCategory}
+                                            kind={row.kind}
+                                            roleName={countedRole}
+                                        />
                                         {help}
                                     </>
                                 )}
@@ -151,52 +284,70 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
                             template: templateValue(values),
                         }
                     }}
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <ChoiceField
-                                label="Count"
-                                value={String(values.kind)}
-                                disabled={disabled}
-                                onChange={(value) => edit("kind", value)}
-                                options={[
-                                    { value: "members", label: "Server members" },
-                                    { value: "role", label: "Members of a role" },
-                                ]}
-                            />
-                            <DisclosureCollapse open={values.kind === "role"}>
+                    fields={(values, edit, disabled) => {
+                        const selectedChannel =
+                            typeof values.channelId === "string" && values.channelId
+                                ? channelOf(values.channelId)
+                                : undefined
+                        const selectedKind: CounterKind = values.kind === "role" ? "role" : "members"
+                        const selectedRole =
+                            selectedKind === "role" && typeof values.roleId === "string" && values.roleId
+                                ? props.catalog?.roles.find((role) => role.id === values.roleId)?.name
+                                : undefined
+                        return (
+                            <>
+                                <ChoiceField
+                                    label="Count"
+                                    value={String(values.kind)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("kind", value)}
+                                    options={[
+                                        { value: "members", label: "Server members" },
+                                        { value: "role", label: "Members of a role" },
+                                    ]}
+                                />
+                                <DisclosureCollapse open={values.kind === "role"}>
+                                    <SearchPicker
+                                        catalog
+                                        label="Counted role"
+                                        options={selectableRoles(props.catalog)}
+                                        loading={props.catalogLoading}
+                                        allowManual={props.catalogError}
+                                        value={values.roleId ? [String(values.roleId)] : []}
+                                        disabled={disabled}
+                                        onChange={(ids) => edit("roleId", ids[0] ?? "")}
+                                    />
+                                </DisclosureCollapse>
                                 <SearchPicker
                                     catalog
-                                    label="Counted role"
-                                    options={selectableRoles(props.catalog)}
+                                    label="Channel to rename"
+                                    options={counterChannels(props.catalog)}
                                     loading={props.catalogLoading}
                                     allowManual={props.catalogError}
-                                    value={values.roleId ? [String(values.roleId)] : []}
+                                    value={values.channelId ? [String(values.channelId)] : []}
                                     disabled={disabled}
-                                    onChange={(ids) => edit("roleId", ids[0] ?? "")}
+                                    onChange={(ids) => edit("channelId", ids[0] ?? "")}
                                 />
-                            </DisclosureCollapse>
-                            <SearchPicker
-                                catalog
-                                label="Channel to rename"
-                                options={counterChannels(props.catalog)}
-                                loading={props.catalogLoading}
-                                allowManual={props.catalogError}
-                                value={values.channelId ? [String(values.channelId)] : []}
-                                disabled={disabled}
-                                onChange={(ids) => edit("channelId", ids[0] ?? "")}
-                            />
-                            <label>
-                                Channel name
-                                <input
-                                    value={String(values.template)}
-                                    maxLength={200}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("template", event.target.value)}
+                                <label>
+                                    Channel name
+                                    <input
+                                        value={String(values.template)}
+                                        maxLength={200}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("template", event.target.value)}
+                                    />
+                                </label>
+                                <CounterSidebarPreview
+                                    template={String(values.template ?? "")}
+                                    channel={selectedChannel}
+                                    categoryName={categoryNameOf(selectedChannel)}
+                                    kind={selectedKind}
+                                    roleName={selectedRole}
                                 />
-                            </label>
-                            {help}
-                        </>
-                    )}
+                                {help}
+                            </>
+                        )
+                    }}
                 />
             ) : (
                 <section className="panel">

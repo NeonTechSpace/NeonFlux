@@ -3,11 +3,35 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, NumberField, TemplatePicker } from "./configuration-fields"
 import { idValue, numberValue, templateValue } from "./configuration-values"
+import { FluxerMessagePreview } from "./fluxer-preview"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
 import type { FormValues } from "./settings-form"
 import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
 import type { FeaturePreset } from "./feature-presets"
+
+interface ParsedTemplateSource {
+    kind: string
+    name: string
+    revision: number
+}
+
+function parseTemplateSource(value: string | boolean | undefined): ParsedTemplateSource | undefined {
+    if (typeof value !== "string" || !value) return undefined
+    try {
+        const parsed = JSON.parse(value) as Partial<ParsedTemplateSource>
+        if (typeof parsed.name === "string" && typeof parsed.revision === "number") {
+            return {
+                kind: typeof parsed.kind === "string" ? parsed.kind : "template",
+                name: parsed.name,
+                revision: parsed.revision,
+            }
+        }
+        return undefined
+    } catch {
+        return undefined
+    }
+}
 
 const GREETING_LIMIT_PRESETS: readonly FeaturePreset<FormValues>[] = [
     {
@@ -30,6 +54,7 @@ const GREETING_LIMIT_PRESETS: readonly FeaturePreset<FormValues>[] = [
     },
 ]
 const routeLabels = { welcome: "Channel welcome", dm: "Direct-message welcome", goodbye: "Goodbye" }
+
 export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
     const { data, configRevision: revision, jobs } = props.remote,
         { settings } = data,
@@ -40,6 +65,18 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
         error: props.templatesError,
         loadMore: props.loadTemplatesPage,
         hasMore: props.templatesHasMore,
+    }
+    const channelLabelOf = (route: GreetingsRoute, channelId: string | boolean | undefined) => {
+        if (route === "dm") return "Direct message"
+        if (typeof channelId === "string" && channelId) {
+            const match = props.catalog?.channels.find((channel) => channel.id === channelId)
+            return match ? `#${match.name}` : `#channel-${channelId}`
+        }
+        return route === "welcome" ? "#welcome" : "#goodbye"
+    }
+    const timingLabelOf = (route: GreetingsRoute, timing: string | boolean | undefined) => {
+        if (route === "goodbye") return "On leave"
+        return timing === "verified" ? "After verification" : "On join"
     }
     return (
         <div className="role-section">
@@ -159,47 +196,104 @@ export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
                                             : { timing: values.timing as "join" | "verified" }),
                                     }
                                 }}
-                                fields={(values, edit, disabled) => (
-                                    <>
-                                        <TemplatePicker
-                                            {...templates}
-                                            follows
-                                            label={`${title} template`}
-                                            value={String(values.source)}
-                                            onChange={(value) => edit("source", value)}
-                                            disabled={disabled}
-                                        />
-                                        {route !== "dm" && (
-                                            <SearchPicker
-                                                catalog
-                                                label={`${title} channel`}
-                                                options={publicationChannels(props.catalog)}
-                                                loading={props.catalogLoading}
-                                                allowManual={props.catalogError}
-                                                value={values.channelId ? [String(values.channelId)] : []}
-                                                onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                                fields={(values, edit, disabled) => {
+                                    const selectedTemplate = parseTemplateSource(values.source)
+                                    const channelLabel = channelLabelOf(route, values.channelId)
+                                    const timingLabel = timingLabelOf(route, values.timing)
+                                    const isDifferentTemplate = Boolean(
+                                        selectedTemplate && selectedTemplate.name !== current.templateName,
+                                    )
+                                    const isDifferentRevision = Boolean(
+                                        selectedTemplate &&
+                                        selectedTemplate.name === current.templateName &&
+                                        selectedTemplate.revision !== current.templateRevision,
+                                    )
+                                    const matchingContent =
+                                        selectedTemplate &&
+                                        !isDifferentTemplate &&
+                                        !isDifferentRevision &&
+                                        current.content
+                                            ? current.content
+                                            : undefined
+                                    const emptyPreviewText = selectedTemplate
+                                        ? isDifferentTemplate
+                                            ? `Template "${selectedTemplate.name}" (version ${selectedTemplate.revision}) is selected. Save this route to preview its message here`
+                                            : isDifferentRevision
+                                              ? current.templateRevision !== undefined
+                                                  ? `Template "${selectedTemplate.name}" version ${selectedTemplate.revision} is selected (saved: version ${current.templateRevision}). Save this route to preview the updated message here`
+                                                  : `Template "${selectedTemplate.name}" (version ${selectedTemplate.revision}) is selected. Save this route to preview its message here`
+                                              : `Template "${selectedTemplate.name}" (version ${selectedTemplate.revision}) is linked to this route`
+                                        : undefined
+                                    return (
+                                        <>
+                                            <TemplatePicker
+                                                {...templates}
+                                                follows
+                                                label={`${title} template`}
+                                                value={String(values.source)}
+                                                onChange={(value) => edit("source", value)}
                                                 disabled={disabled}
                                             />
-                                        )}
-                                        {route !== "goodbye" && (
-                                            <ChoiceField
-                                                label={`${title} timing`}
-                                                value={String(values.timing)}
-                                                onChange={(value) => edit("timing", value)}
-                                                disabled={disabled}
-                                                options={[
-                                                    { value: "join", label: "On join" },
-                                                    { value: "verified", label: "After verification" },
-                                                ]}
-                                            />
-                                        )}
-                                        <p className="field-help">
-                                            Greeting text placeholders:{" "}
-                                            {"{user.name}, {user.mention}, {user.id}, {server.name}, {server.id}"}
-                                            {route !== "dm" && ", {channel.id}"}
-                                        </p>
-                                    </>
-                                )}
+                                            {route !== "dm" && (
+                                                <SearchPicker
+                                                    catalog
+                                                    label={`${title} channel`}
+                                                    options={publicationChannels(props.catalog)}
+                                                    loading={props.catalogLoading}
+                                                    allowManual={props.catalogError}
+                                                    value={values.channelId ? [String(values.channelId)] : []}
+                                                    onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                                                    disabled={disabled}
+                                                />
+                                            )}
+                                            {route !== "goodbye" && (
+                                                <ChoiceField
+                                                    label={`${title} timing`}
+                                                    value={String(values.timing)}
+                                                    onChange={(value) => edit("timing", value)}
+                                                    disabled={disabled}
+                                                    options={[
+                                                        { value: "join", label: "On join" },
+                                                        { value: "verified", label: "After verification" },
+                                                    ]}
+                                                />
+                                            )}
+                                            <p className="field-help">
+                                                Greeting text placeholders:{" "}
+                                                {"{user.name}, {user.mention}, {user.id}, {server.name}, {server.id}"}
+                                                {route !== "dm" && ", {channel.id}"}
+                                            </p>
+                                            {selectedTemplate && (
+                                                <div className="fx-greeting-preview">
+                                                    <div className="fx-greeting-preview-meta">
+                                                        <span className="fx-greeting-preview-route">
+                                                            {channelLabel} · {timingLabel}
+                                                        </span>
+                                                        <span className="fx-greeting-preview-note">
+                                                            Template: {selectedTemplate.name} v
+                                                            {selectedTemplate.revision}
+                                                            {isDifferentRevision &&
+                                                            current.templateRevision !== undefined
+                                                                ? ` (saved v${current.templateRevision})`
+                                                                : ""}
+                                                        </span>
+                                                    </div>
+                                                    <FluxerMessagePreview
+                                                        message={matchingContent ?? { content: "" }}
+                                                        heading={`${title} preview`}
+                                                        authorName="NeonFlux"
+                                                        authorBadge="BOT"
+                                                        channelLabel={channelLabel}
+                                                        channelPrefix={route === "dm" ? "" : undefined}
+                                                        timestampLabel={timingLabel}
+                                                        showDisclaimer={false}
+                                                        emptyText={emptyPreviewText}
+                                                    />
+                                                </div>
+                                            )}
+                                        </>
+                                    )
+                                }}
                             />
                             <ConfigForm<"greetings">
                                 {...common}

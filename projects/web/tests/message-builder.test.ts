@@ -6,7 +6,8 @@ import { createElement, useState } from "react"
 import type { ConvexReactClient } from "convex/react"
 import type { PublishingDraft } from "@neonflux/contracts/publishing"
 import type { DashboardMessageJob } from "@neonflux/backend/dashboard-contracts"
-import { MessageBuilder, MessagePreview } from "../src/message-builder.tsx"
+import { MessageBuilder, MessagePreview, safeHttpsUrl } from "../src/message-builder.tsx"
+import { FluxerMarkdown, FluxerMessagePreview, hasVisibleEmbed } from "../src/fluxer-preview.tsx"
 import { Messages, MessagesSection } from "../src/messages.tsx"
 import { SavedMessageSend } from "../src/saved-message-send.tsx"
 import { DraftScopeProvider } from "../src/drafts.ts"
@@ -683,4 +684,310 @@ test("Message preview allows only HTTPS image, thumbnail and author icon URLs wi
         assert.equal(unsafe.container.querySelectorAll("img").length, 0, `rejects ${unsafeUrl}`)
         cleanup()
     }
+})
+
+test("Fluxer preview renders chat header, bot badge, channel chrome, empty state, and SavedMessageSend channel label", () => {
+    assert.equal(safeHttpsUrl("https://neonflux.example/pic.png"), "https://neonflux.example/pic.png")
+    assert.equal(safeHttpsUrl("http://neonflux.example/pic.png"), undefined)
+
+    const empty = render(
+        createElement(FluxerMessagePreview, {
+            message: { content: "" },
+            channelLabel: "#announcements",
+            heading: "Saved message",
+        }),
+    )
+    const emptyRegion = within(empty.getByRole("region", { name: "Message preview" }))
+    assert.ok(emptyRegion.getByRole("heading", { name: "announcements" }))
+    assert.ok(emptyRegion.getByText("Add text or an embed to see how it looks in Fluxer"))
+    cleanup()
+
+    const chat = render(
+        createElement(FluxerMessagePreview, {
+            message: { content: "Status nominal" },
+            channelLabel: "alerts",
+            authorName: "StatusBot",
+            authorBadge: "APP",
+            timestampLabel: "Today at 09:45",
+            warning: "Custom warning",
+        }),
+    )
+    const chatRegion = within(chat.getByRole("region", { name: "Message preview" }))
+    assert.ok(chatRegion.getByRole("heading", { name: "alerts" }))
+    assert.ok(chatRegion.getByText("StatusBot"))
+    assert.ok(chatRegion.getByText("APP"))
+    assert.ok(chatRegion.getByText("Today at 09:45"))
+    assert.equal(chatRegion.getByRole("status").textContent, "Custom warning")
+    assert.equal(chat.container.querySelectorAll("img").length, 0)
+    cleanup()
+
+    const noBadge = render(
+        createElement(FluxerMessagePreview, {
+            message: { content: "Human note" },
+            authorName: "Moderator",
+            authorBadge: null,
+            showDisclaimer: false,
+        }),
+    )
+    assert.equal(noBadge.container.querySelector(".fx-bot-badge"), null)
+    assert.equal(noBadge.container.querySelector(".fx-preview-badge"), null)
+    cleanup()
+
+    const { client } = sendClient()
+    const ui = render(sender(client, [saved("news", { content: "Hello all" })]))
+    choose(ui, "draft:news")
+    const preview = within(ui.getByRole("region", { name: "Message preview" }))
+    assert.ok(preview.getByRole("heading", { name: "Saved message" }))
+    pickChannel(ui)
+    assert.ok(preview.getByRole("heading", { name: "Announcements" }))
+})
+
+test("FluxerMarkdown renders formatting, code blocks, quotes, interactive spoilers, and safe links", () => {
+    const text = [
+        "**Bold**, *italic*, _em_, __under__, ~~strike~~, `inline **code**`, and my_var_name",
+        "||top secret|| and [Docs](https://neonflux.example/docs) plus https://neonflux.example/help.",
+        "> Quoted line one",
+        "> Quoted **line two**",
+        "```ts",
+        "const ok = **not bold**",
+        "```",
+    ].join("\n")
+    const ui = render(createElement(FluxerMarkdown, { text }))
+    assert.equal(ui.container.querySelector("strong")?.textContent, "Bold")
+    const italics = [...ui.container.querySelectorAll("em")].map((node) => node.textContent)
+    assert.deepEqual(italics, ["italic", "em"])
+    assert.equal(ui.container.querySelector("u")?.textContent, "under")
+    assert.equal(ui.container.querySelector("s")?.textContent, "strike")
+    assert.equal(ui.container.querySelector(".fx-inline-code")?.textContent, "inline **code**")
+    assert.ok(ui.container.textContent?.includes("my_var_name"))
+
+    const spoiler = ui.getByRole("button", { name: "Reveal spoiler" })
+    assert.equal(spoiler.getAttribute("aria-pressed"), "false")
+    fireEvent.click(spoiler)
+    assert.equal(spoiler.getAttribute("aria-pressed"), "true")
+    assert.ok(spoiler.classList.contains("is-revealed"))
+    fireEvent.keyDown(spoiler, { key: "Enter" })
+    assert.equal(spoiler.getAttribute("aria-pressed"), "false")
+
+    const links = [...ui.container.querySelectorAll("a")]
+    assert.deepEqual(
+        links.map((link) => [
+            link.textContent,
+            link.getAttribute("href"),
+            link.getAttribute("target"),
+            link.getAttribute("rel"),
+        ]),
+        [
+            ["Docs", "https://neonflux.example/docs", "_blank", "noopener noreferrer"],
+            ["https://neonflux.example/help", "https://neonflux.example/help", "_blank", "noopener noreferrer"],
+        ],
+    )
+
+    const quote = ui.container.querySelector("blockquote.fx-quote")
+    assert.ok(quote)
+    assert.equal(quote.querySelector("strong")?.textContent, "line two")
+
+    const codeBlock = ui.container.querySelector("pre.fx-code-block code")
+    assert.equal(codeBlock?.textContent, "const ok = **not bold**")
+    assert.equal(ui.container.querySelector(".fx-code-lang")?.textContent, "ts")
+    cleanup()
+
+    // Markdown link whose label contains a bare URL must never create nested anchors
+    const nested = render(createElement(FluxerMarkdown, { text: "[https://a.example](https://b.example)" }))
+    const nestedLinks = nested.container.querySelectorAll("a")
+    assert.equal(nestedLinks.length, 1)
+    assert.equal(nestedLinks[0]?.getAttribute("href"), "https://b.example/")
+})
+
+test("FluxerMarkdown highlights Fluxer mention pills and NeonFlux placeholders cleanly", () => {
+    const ui = render(
+        createElement(FluxerMarkdown, {
+            text: "Hi <@123456> in <#999888> with <@&777666>, @everyone, @here, {user}, {member}, {server}, {count}, {channel}, {user.mention}, and {unknown}",
+        }),
+    )
+    const mentions = [...ui.container.querySelectorAll(".fx-mention")].map((node) => node.textContent)
+    assert.deepEqual(mentions, ["@123456", "#999888", "@role 777666", "@everyone", "@here"])
+    const placeholders = [...ui.container.querySelectorAll(".fx-placeholder")].map((node) => node.textContent)
+    assert.deepEqual(placeholders, ["{user}", "{member}", "{server}", "{count}", "{channel}", "{user.mention}"])
+    assert.ok(ui.container.textContent?.includes("{unknown}"))
+})
+
+test("Fluxer embed preview formats ISO timestamps deterministically, links valid HTTPS URLs, and falls back on non-ISO strings", () => {
+    const valid = render(
+        createElement(MessagePreview, {
+            message: {
+                content: "",
+                embed: {
+                    title: "Release notes",
+                    url: "https://neonflux.example/releases",
+                    description: "See **details** in <#123456>",
+                    color: 0x5865f2,
+                    timestamp: "2026-10-05T16:30:00+02:00",
+                    author: { name: "Release Team", url: "https://neonflux.example/team" },
+                    footer: { text: "NeonFlux" },
+                    fields: [
+                        { name: "Version", value: "`v2.0`", inline: true },
+                        { name: "Status", value: "**Live**", inline: false },
+                    ],
+                },
+            },
+        }),
+    )
+    const time = valid.container.querySelector("time.fx-embed-timestamp")
+    assert.equal(time?.textContent, "Oct 5, 2026, 14:30 UTC")
+    assert.equal(time?.getAttribute("datetime"), "2026-10-05T14:30:00.000Z")
+    assert.ok(valid.container.querySelector(".fx-footer-sep"))
+
+    const titleLink = valid.container.querySelector("a.fx-embed-title-link")
+    assert.equal(titleLink?.getAttribute("href"), "https://neonflux.example/releases")
+    assert.equal(titleLink?.getAttribute("rel"), "noopener noreferrer")
+    const authorLink = valid.container.querySelector("a.fx-embed-author-link")
+    assert.equal(authorLink?.getAttribute("href"), "https://neonflux.example/team")
+
+    const fields = [...valid.container.querySelectorAll(".preview-field")]
+    assert.equal(fields.length, 2)
+    assert.equal(fields[0]?.classList.contains("inline"), true)
+    assert.equal(fields[1]?.classList.contains("inline"), false)
+    assert.equal(fields[0]?.querySelector(".fx-inline-code")?.textContent, "v2.0")
+    cleanup()
+
+    const fallback = render(
+        createElement(MessagePreview, {
+            message: {
+                content: "",
+                embed: {
+                    title: "Invalid dates",
+                    timestamp: "2026-02-30T10:00:00Z",
+                },
+            },
+        }),
+    )
+    const rawTime = fallback.container.querySelector("time.fx-embed-timestamp")
+    assert.equal(rawTime?.textContent, "2026-02-30T10:00:00Z")
+    assert.equal(rawTime?.getAttribute("datetime"), null)
+})
+
+test("Fluxer preview blocks XSS payloads and unsafe URL schemes in markdown and embed links", () => {
+    const ui = render(
+        createElement(MessagePreview, {
+            message: {
+                content:
+                    "<script>alert(1)</script> <img src=x onerror=alert(1)> [bad1](javascript:alert(1)) [bad2](data:text/html,<svg>) [bad3](http://insecure.example) [bad4](https://user:pass@example.com)",
+                embed: {
+                    title: "Unsafe title",
+                    url: "javascript:alert(1)",
+                    description: "[click](javascript:void(0))",
+                    author: { name: "Unsafe author", url: "data:text/html,<script>alert(1)</script>" },
+                },
+            },
+        }),
+    )
+    assert.equal(ui.container.querySelectorAll("script").length, 0)
+    assert.equal(ui.container.querySelectorAll("img").length, 0)
+    assert.equal(ui.container.querySelectorAll("a").length, 0)
+    assert.ok(ui.container.textContent?.includes("<script>alert(1)</script>"))
+    assert.ok(ui.container.textContent?.includes("Unsafe title"))
+    assert.ok(ui.container.textContent?.includes("Unsafe author"))
+})
+
+test("FluxerMarkdown parses bold-italic, balanced parentheses in link URLs, and clean blank lines around blocks", () => {
+    const ui = render(
+        createElement(FluxerMarkdown, {
+            text: [
+                "# Release notes",
+                "",
+                "***Bold italic*** and **bold *nested*** plus [Wiki](https://en.wikipedia.org/wiki/Flux_(software))",
+                "",
+                "> Quoted summary",
+                "",
+                "Trailing paragraph",
+            ].join("\n"),
+        }),
+    )
+    const boldItalic = ui.container.querySelector("strong > em")
+    assert.equal(boldItalic?.textContent, "Bold italic")
+    const strongNodes = [...ui.container.querySelectorAll("strong")]
+    assert.equal(strongNodes[1]?.textContent, "bold nested")
+    assert.equal(strongNodes[1]?.querySelector("em")?.textContent, "nested")
+
+    const link = ui.container.querySelector("a.fx-link")
+    assert.equal(link?.textContent, "Wiki")
+    assert.equal(link?.getAttribute("href"), "https://en.wikipedia.org/wiki/Flux_(software)")
+    assert.equal(ui.container.textContent?.includes("software))"), false)
+
+    const paras = [...ui.container.querySelectorAll(".fx-md-para")].map((node) => node.textContent)
+    assert.equal(paras.length, 2)
+    assert.equal(paras[0]?.startsWith("\n"), false)
+    assert.equal(paras[0]?.endsWith("\n"), false)
+    assert.equal(paras[1], "Trailing paragraph")
+})
+
+test("Fluxer preview skips hollow empty embeds, empty author anchors, and renders embed fields full-width in grid", () => {
+    assert.equal(hasVisibleEmbed(undefined), false)
+    assert.equal(hasVisibleEmbed({ color: 0x648ccc }), false)
+    assert.equal(hasVisibleEmbed({ author: { name: "", url: "https://neonflux.example" } }), false)
+    assert.equal(hasVisibleEmbed({ image: { url: "javascript:alert(1)" } }), false)
+    assert.equal(hasVisibleEmbed({ title: "Ready" }), true)
+    assert.equal(hasVisibleEmbed({ fields: [{ name: "Environment", value: "Prod", inline: true }] }), true)
+
+    const hollow = render(
+        createElement(FluxerMessagePreview, {
+            message: { content: "", embed: { color: 0x648ccc } },
+        }),
+    )
+    assert.equal(hollow.container.querySelector(".fx-embed"), null)
+    assert.ok(hollow.container.querySelector(".fx-empty"))
+    cleanup()
+
+    const rich = render(
+        createElement(FluxerMessagePreview, {
+            message: {
+                content: "",
+                embed: {
+                    title: "Deploy",
+                    author: {
+                        name: "",
+                        iconUrl: "https://cdn.example.test/icon.png",
+                        url: "https://neonflux.example/team",
+                    },
+                    thumbnail: { url: "https://cdn.example.test/thumb.png" },
+                    fields: [
+                        { name: "Environment", value: "Production", inline: true },
+                        { name: "Region", value: "eu-central", inline: true },
+                        { name: "Shard", value: "0", inline: true },
+                    ],
+                },
+            },
+        }),
+    )
+    assert.equal(rich.container.querySelector("a.fx-embed-author-link"), null)
+    assert.ok(rich.container.querySelector("img.preview-author-icon"))
+    const fields = rich.container.querySelector(".preview-fields")
+    assert.ok(fields)
+    assert.equal(fields.parentElement?.classList.contains("fx-embed-grid"), true)
+    assert.equal(rich.container.querySelector(".fx-embed-main .preview-fields"), null)
+    cleanup()
+
+    const embedded = render(
+        createElement(FluxerMessagePreview, {
+            message: { content: "Embedded chat" },
+            channelLabel: "#general",
+            hideChrome: true,
+        }),
+    )
+    const sectionEl = embedded.getByRole("region", { name: "Message preview" })
+    assert.equal(sectionEl.classList.contains("is-embedded"), true)
+    assert.equal(sectionEl.querySelector(".fx-preview-chrome"), null)
+    cleanup()
+
+    const dm = render(
+        createElement(FluxerMessagePreview, {
+            message: { content: "" },
+            channelLabel: "Direct message",
+            channelPrefix: "",
+        }),
+    )
+    assert.equal(dm.container.querySelector(".fx-channel-hash"), null)
+    assert.equal(dm.container.querySelector(".fx-preview-channel")?.textContent, "Direct message")
+    assert.equal(dm.container.querySelector(".fx-empty-hash")?.textContent, "")
 })

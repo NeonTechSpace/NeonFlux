@@ -20,7 +20,12 @@ import {
     type StructureReadyResult,
     type StructureRecordResult,
 } from "@neonflux/contracts/structure"
-import type { DashboardStructure, DashboardStructurePreview, StructureResult } from "../dashboard-contracts.js"
+import type {
+    DashboardStructure,
+    DashboardStructurePreview,
+    DashboardWorkRequestResult,
+    StructureResult,
+} from "../dashboard-contracts.js"
 import { recordAudit } from "./auditLog.ts"
 import { dashboardSession } from "./dashboard.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
@@ -125,15 +130,16 @@ export const view = query({
 /** Ask the bot to read the server again for this manager */
 export const request = mutation({
     args: sessionArgs,
-    handler: async (ctx, { sessionToken, serverId }) => {
+    handler: async (ctx, { sessionToken, serverId }): Promise<DashboardWorkRequestResult> => {
         const session = await dashboardSession(ctx, sessionToken, serverId),
             row = await rowOf(ctx, serverId, session.userId),
             now = Date.now()
-        if (row && (busy(row, now) || (row.work.type === "read" && row.createdAt > now - STRUCTURE_INTERVAL_MS)))
-            return null
+        if (row && busy(row, now)) return { status: "already_queued" }
+        if (row && row.work.type === "read" && row.createdAt > now - STRUCTURE_INTERVAL_MS)
+            return { status: "cooldown", retryAfterMs: Math.max(0, row.createdAt + STRUCTURE_INTERVAL_MS - now) }
         await queue(ctx, row, { serverId, userId: session.userId, userName: session.userName }, { type: "read" }, now)
         await ringWork(ctx)
-        return null
+        return { status: "queued" }
     },
 })
 /** Ask the bot for the closed threads of one channel from the latest read */

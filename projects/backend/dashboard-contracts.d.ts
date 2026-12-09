@@ -163,6 +163,9 @@ export interface DashboardSetupCheck {
     checkedAt?: number
     problems: SetupProblem[]
 }
+/** Outcome of asking the bot for a fresh dashboard check or read. cooldown gives the remaining milliseconds before another request can queue */
+export type DashboardWorkRequestResult =
+    { status: "queued" } | { status: "already_queued" } | { status: "cooldown"; retryAfterMs: number }
 /** One item of the latest restore plan as the owner sees it, without the hashes and the plan binding */
 export type DashboardBackupItem = Omit<BackupItem, "planId" | "revision" | "planHash" | "archiveDigest">
 /** One item of the latest restore plan with what it changes, as the owner sees it */
