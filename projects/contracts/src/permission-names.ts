@@ -45,6 +45,7 @@ const permissions: readonly (readonly [key: string, bit: number, title: string])
     ["BypassSlowmode", 52, "Bypass slowmode"],
     ["UpdateRtcRegion", 53, "Set voice region"],
     ["ViewChannelMembers", 54, "View channel members"],
+    ["ModerateStage", 55, "Moderate stage"],
 ]
 /** The title of each permission bit */
 export const permissionTitles: Readonly<Record<number, string>> = Object.fromEntries(

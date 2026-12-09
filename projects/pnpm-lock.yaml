@@ -244,8 +244,8 @@ importers:
         specifier: workspace:*
         version: link:../contracts
       '@neontechspace/fluxerly':
-        specifier: 1006.0.0
-        version: 1006.0.0(effect@4.1.5)
+        specifier: 1007.0.0
+        version: 1007.0.0(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.51.0(react@19.3.1)
@@ -1156,8 +1156,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
-  '@neontechspace/fluxerly@1006.0.0':
-    resolution: {integrity: sha512-Deg9A4dKhZ+lqpXdenKbB1UjV1dsEgyMYaMfxbIdAEPEzY0YcnTIH5haMpfF9eCaY6UhzBw00etDci8/z7FMqg==}
+  '@neontechspace/fluxerly@1007.0.0':
+    resolution: {integrity: sha512-GdEaf+ngf1eEkSdJoFS05rpKm1Im5lQ631ccGNnQyMMpKDv2Hh2Xq7fkm/RH39nKMk3uX/WkY//k2RdMDP5lbg==}
     engines: {node: '>=26.13.0'}
     hasBin: true
     peerDependencies:
@@ -3496,8 +3496,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4214,11 +4214,11 @@ snapshots:
       '@tybys/wasm-util': 0.10.4
     optional: true
 
-  '@neontechspace/fluxerly@1006.0.0(effect@4.1.5)':
+  '@neontechspace/fluxerly@1007.0.0(effect@4.1.5)':
     dependencies:
       effect: 4.1.5
       neverthrow: 8.2.0
-      ws: 8.23.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -6811,7 +6811,7 @@ snapshots:
 
   ws@8.21.0: {}
 
-  ws@8.23.0: {}
+  ws@8.23.1: {}
 
   xml-name-validator@5.0.0: {}
 

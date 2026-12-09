@@ -20,7 +20,7 @@
     },
     "dependencies": {
         "@neonflux/contracts": "workspace:*",
-        "@neontechspace/fluxerly": "1006.0.0",
+        "@neontechspace/fluxerly": "1007.0.0",
         "convex": "catalog:",
         "effect": "catalog:"
     }
