@@ -77,7 +77,7 @@ const publicStructure = (row: Row): DashboardStructure => ({
 async function queue(
     ctx: MutationCtx,
     row: Row | null,
-    owner: { serverId: string; userId: string; userName: string },
+    owner: { serverId: string; userId: string; userName: string; source?: "dashboard" | "mcp" | undefined },
     work: Row["work"],
     now: number,
 ) {
@@ -88,6 +88,7 @@ async function queue(
         expiresAt: now + STRUCTURE_MS,
         cleanupAt: now + STRUCTURE_KEEP_MS,
         userName: owner.userName,
+        ...(work.type === "save" ? { source: owner.source ?? ("dashboard" as const) } : {}),
     }
     if (row)
         await ctx.db.patch(row._id, {
@@ -95,7 +96,13 @@ async function queue(
             failure: undefined,
             ...(work.type === "save" ? { save: undefined } : {}),
         })
-    else await ctx.db.insert("dashboardStructureJobs", { ...owner, ...fields, archived: [] })
+    else
+        await ctx.db.insert("dashboardStructureJobs", {
+            serverId: owner.serverId,
+            userId: owner.userId,
+            ...fields,
+            archived: [],
+        })
     await ctx.scheduler.runAt(fields.expiresAt, internal.structure.expire, {
         serverId: owner.serverId,
         userId: owner.userId,
@@ -112,34 +119,91 @@ async function audit(ctx: MutationCtx, row: Row, results: readonly StructureResu
             await recordAudit(
                 ctx,
                 row.serverId,
-                { userId: row.userId, name: row.userName, source: "dashboard" },
+                { userId: row.userId, name: row.userName, source: row.source ?? "dashboard" },
                 { kind: "setting", feature: "structure", ...structureAudit(result.change, result.outcome) },
             )
         }
+}
+
+export async function viewStructureForActor(
+    ctx: QueryCtx,
+    serverId: string,
+    userId: string,
+): Promise<DashboardStructure | null> {
+    const row = await rowOf(ctx, serverId, userId)
+    return row ? publicStructure(row) : null
+}
+
+export async function requestStructureForActor(
+    ctx: MutationCtx,
+    serverId: string,
+    userId: string,
+    userName: string,
+): Promise<DashboardWorkRequestResult> {
+    const row = await rowOf(ctx, serverId, userId),
+        now = Date.now()
+    if (row && busy(row, now)) return { status: "already_queued" }
+    if (row && row.work.type === "read" && row.createdAt > now - STRUCTURE_INTERVAL_MS)
+        return { status: "cooldown", retryAfterMs: Math.max(0, row.createdAt + STRUCTURE_INTERVAL_MS - now) }
+    await queue(ctx, row, { serverId, userId, userName }, { type: "read" }, now)
+    await ringWork(ctx)
+    return { status: "queued" }
+}
+
+export async function previewStructureForActor(
+    ctx: QueryCtx,
+    serverId: string,
+    userId: string,
+    base: unknown,
+    draft: unknown,
+): Promise<DashboardStructurePreview | null> {
+    const layouts = structureDraft(base, draft),
+        row = await rowOf(ctx, serverId, userId)
+    if (!row?.read) return null
+    return {
+        readAt: row.read.readAt,
+        items: structureMerge(layouts.base, layouts.draft, row.read.channels as StructureChannel[]).map(
+            ({ apply: _apply, ...item }) => item,
+        ),
+    }
+}
+
+export async function saveStructureForActor(
+    ctx: MutationCtx,
+    serverId: string,
+    userId: string,
+    userName: string,
+    base: unknown,
+    draft: unknown,
+    source: "dashboard" | "mcp" = "dashboard",
+): Promise<{ queued: boolean; requestedAt?: number }> {
+    const layouts = structureDraft(base, draft),
+        row = await rowOf(ctx, serverId, userId),
+        now = Date.now()
+    const count = structureChanges(layouts.base, layouts.draft).length
+    if (!count) fail(400, "The draft changes nothing")
+    if (count > STRUCTURE_CHANGES) fail(413, `Save at most ${STRUCTURE_CHANGES} changes at once`)
+    if (!row?.read) fail(409, "Load the structure first")
+    if (busy(row, now)) return { queued: false }
+    await queue(ctx, row, { serverId, userId, userName, source }, { type: "save", ...layouts }, now)
+    await ringWork(ctx)
+    return { queued: true, requestedAt: now }
 }
 
 const sessionArgs = { sessionToken: v.string(), serverId: v.string() }
 export const view = query({
     args: sessionArgs,
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardStructure | null> => {
-        const session = await dashboardSession(ctx, sessionToken, serverId),
-            row = await rowOf(ctx, serverId, session.userId)
-        return row ? publicStructure(row) : null
+        const session = await dashboardSession(ctx, sessionToken, serverId)
+        return viewStructureForActor(ctx, serverId, session.userId)
     },
 })
 /** Ask the bot to read the server again for this manager */
 export const request = mutation({
     args: sessionArgs,
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardWorkRequestResult> => {
-        const session = await dashboardSession(ctx, sessionToken, serverId),
-            row = await rowOf(ctx, serverId, session.userId),
-            now = Date.now()
-        if (row && busy(row, now)) return { status: "already_queued" }
-        if (row && row.work.type === "read" && row.createdAt > now - STRUCTURE_INTERVAL_MS)
-            return { status: "cooldown", retryAfterMs: Math.max(0, row.createdAt + STRUCTURE_INTERVAL_MS - now) }
-        await queue(ctx, row, { serverId, userId: session.userId, userName: session.userName }, { type: "read" }, now)
-        await ringWork(ctx)
-        return { status: "queued" }
+        const session = await dashboardSession(ctx, sessionToken, serverId)
+        return requestStructureForActor(ctx, serverId, session.userId, session.userName)
     },
 })
 /** Ask the bot for the closed threads of one channel from the latest read */
@@ -168,40 +232,16 @@ const layoutArgs = { ...sessionArgs, base: v.array(structureEntry), draft: v.arr
 export const preview = query({
     args: layoutArgs,
     handler: async (ctx, { sessionToken, serverId, base, draft }): Promise<DashboardStructurePreview | null> => {
-        const session = await dashboardSession(ctx, sessionToken, serverId),
-            layouts = structureDraft(base, draft),
-            row = await rowOf(ctx, serverId, session.userId)
-        if (!row?.read) return null
-        return {
-            readAt: row.read.readAt,
-            items: structureMerge(layouts.base, layouts.draft, row.read.channels as StructureChannel[]).map(
-                ({ apply: _apply, ...item }) => item,
-            ),
-        }
+        const session = await dashboardSession(ctx, sessionToken, serverId)
+        return previewStructureForActor(ctx, serverId, session.userId, base, draft)
     },
 })
 /** Queue the draft for the bot, which reads the server again and merges the draft with it before it writes anything. requestedAt names the save in its results */
 export const save = mutation({
     args: layoutArgs,
     handler: async (ctx, { sessionToken, serverId, base, draft }) => {
-        const session = await dashboardSession(ctx, sessionToken, serverId),
-            layouts = structureDraft(base, draft),
-            row = await rowOf(ctx, serverId, session.userId),
-            now = Date.now()
-        const count = structureChanges(layouts.base, layouts.draft).length
-        if (!count) fail(400, "The draft changes nothing")
-        if (count > STRUCTURE_CHANGES) fail(413, `Save at most ${STRUCTURE_CHANGES} changes at once`)
-        if (!row?.read) fail(409, "Load the structure first")
-        if (busy(row, now)) return { queued: false }
-        await queue(
-            ctx,
-            row,
-            { serverId, userId: session.userId, userName: session.userName },
-            { type: "save", ...layouts },
-            now,
-        )
-        await ringWork(ctx)
-        return { queued: true, requestedAt: now }
+        const session = await dashboardSession(ctx, sessionToken, serverId)
+        return saveStructureForActor(ctx, serverId, session.userId, session.userName, base, draft, "dashboard")
     },
 })
 

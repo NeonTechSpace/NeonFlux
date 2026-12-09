@@ -16,7 +16,7 @@ import { config as moderationConfig, readSettings as readModeration } from "./mo
 import { readHelpDesk } from "./helpDesk.ts"
 import { TEMPORARY_ROLE_KEY } from "./temporaryRolesStore.ts"
 import { ONBOARDING_ROLE_KEY } from "./onboardingDomain.ts"
-import { decode } from "./validation.ts"
+import { decode, fail } from "./validation.ts"
 import { youtubeSource, youtubeSubscriptions } from "./youtubeStore.ts"
 import { twitchSource, twitchSubscriptions } from "./twitchStore.ts"
 import { lockdownChannelsIn, readLockdown } from "./lockdownStore.ts"
@@ -979,11 +979,20 @@ export const list = serviceQuery({
         return readRecoveryInbox(ctx, input.serverId, input.removalsBefore)
     },
 })
+export async function readRecoveryInboxForServer(
+    ctx: QueryCtx,
+    serverId: string,
+    removalsBefore?: number,
+): Promise<RecoveryInbox> {
+    if (removalsBefore !== undefined && !Number.isFinite(removalsBefore)) fail(400, "Invalid removals cursor")
+    return readRecoveryInbox(ctx, serverId, removalsBefore)
+}
+
 /** The dashboard's recovery inbox, for server managers */
 export const inbox = query({
     args: { sessionToken: v.string(), serverId: v.string(), removalsBefore: v.optional(v.number()) },
     handler: async (ctx, { sessionToken, serverId, removalsBefore }): Promise<RecoveryInbox> => {
         await dashboardSession(ctx, sessionToken, serverId)
-        return readRecoveryInbox(ctx, serverId, removalsBefore)
+        return readRecoveryInboxForServer(ctx, serverId, removalsBefore)
     },
 })

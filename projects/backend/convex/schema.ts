@@ -459,7 +459,8 @@ export default defineSchema({
     dashboardMessageJobs: defineTable({
         serverId: v.string(),
         actorId: v.string(),
-        sessionId: v.id("dashboardSessions"),
+        sessionId: v.optional(v.id("dashboardSessions")),
+        mcpTokenId: v.optional(v.id("dashboardMcpTokens")),
         requestId: v.string(),
         channelId: v.string(),
         content: publishingContent,
@@ -478,13 +479,15 @@ export default defineSchema({
         attemptId: v.optional(v.id("publishingAttempts")),
     })
         .index("by_request", ["sessionId", "serverId", "requestId"])
+        .index("by_mcp_request", ["mcpTokenId", "serverId", "requestId"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_server", ["serverId", "createdAt"])
         .index("by_state", ["state", "createdAt"]),
     dashboardRoleJobs: defineTable({
         serverId: v.string(),
         actorId: v.string(),
-        sessionId: v.id("dashboardSessions"),
+        sessionId: v.optional(v.id("dashboardSessions")),
+        mcpTokenId: v.optional(v.id("dashboardMcpTokens")),
         requestId: v.optional(v.string()),
         section: v.union(v.literal("reaction"), v.literal("autorole"), v.literal("verification")),
         expectedRevision: v.number(),
@@ -513,6 +516,7 @@ export default defineSchema({
         ),
     })
         .index("by_request", ["sessionId", "serverId", "requestId"])
+        .index("by_mcp_request", ["mcpTokenId", "serverId", "requestId"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_server", ["serverId", "createdAt"])
         .index("by_state", ["state", "createdAt"]),
@@ -604,7 +608,8 @@ export default defineSchema({
     dashboardMetadataJobs: defineTable({
         serverId: v.string(),
         actorId: v.string(),
-        sessionId: v.id("dashboardSessions"),
+        sessionId: v.optional(v.id("dashboardSessions")),
+        mcpTokenId: v.optional(v.id("dashboardMcpTokens")),
         requestId: v.string(),
         expectedConfigRevision: v.number(),
         operation: v.any(),
@@ -619,6 +624,7 @@ export default defineSchema({
         conflictKeys: v.optional(v.array(v.string())),
     })
         .index("by_request", ["sessionId", "serverId", "requestId"])
+        .index("by_mcp_request", ["mcpTokenId", "serverId", "requestId"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_server", ["serverId", "createdAt"])
         .index("by_state", ["state", "createdAt"]),
@@ -689,6 +695,7 @@ export default defineSchema({
         serverId: v.string(),
         userId: v.string(),
         userName: v.string(),
+        source: v.optional(v.union(v.literal("dashboard"), v.literal("mcp"))),
         state: v.union(v.literal("queued"), v.literal("applying"), v.literal("done"), v.literal("failed")),
         work: structureWork,
         createdAt: v.number(),

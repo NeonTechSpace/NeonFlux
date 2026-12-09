@@ -1,6 +1,6 @@
 import { cutText } from "@neonflux/contracts/common"
 import { v } from "convex/values"
-import { query, type MutationCtx } from "./_generated/server.js"
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
 import type {
     DashboardAuditDetail,
@@ -770,24 +770,36 @@ export const timeline = query({
     },
 })
 
+export async function readAuditEntryForServer(
+    ctx: QueryCtx,
+    serverId: string,
+    entryId: string,
+    options?: { excludePrivate?: boolean | undefined },
+): Promise<DashboardAuditDetail | null> {
+    const id = ctx.db.normalizeId("auditLogEntries", entryId),
+        found = id ? await ctx.db.get(id) : null
+    if (!found || found.serverId !== serverId) return null
+    if (options?.excludePrivate && (found.kind === "private-data-viewed" || found.feature === "private-data"))
+        fail(403, "That audit entry is blocked over MCP")
+    if (!found.detail) return null
+    const detail = await ctx.db
+        .query("auditLogChanges")
+        .withIndex("by_entry", (q) => q.eq("entryId", found._id))
+        .unique()
+    return detail
+        ? {
+              changes: redactAuditChanges(found.feature as DashboardAuditFeature, found.setting, detail.changes),
+              more: detail.more ?? 0,
+          }
+        : null
+}
+
 // The before and after values of one entry, for the managers who read the log
 export const entry = query({
     args: { sessionToken: v.string(), serverId: v.string(), entryId: v.string() },
     handler: async (ctx, { sessionToken, serverId, entryId }): Promise<DashboardAuditDetail | null> => {
         await dashboardSession(ctx, sessionToken, serverId)
-        const id = ctx.db.normalizeId("auditLogEntries", entryId),
-            found = id ? await ctx.db.get(id) : null
-        if (!found || found.serverId !== serverId || !found.detail) return null
-        const detail = await ctx.db
-            .query("auditLogChanges")
-            .withIndex("by_entry", (q) => q.eq("entryId", found._id))
-            .unique()
-        return detail
-            ? {
-                  changes: redactAuditChanges(found.feature as DashboardAuditFeature, found.setting, detail.changes),
-                  more: detail.more ?? 0,
-              }
-            : null
+        return readAuditEntryForServer(ctx, serverId, entryId)
     },
 })
 

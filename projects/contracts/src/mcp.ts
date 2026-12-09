@@ -20,29 +20,17 @@ export const MCP_MAX_MESSAGE_LIMIT = 50
 export const MCP_DEFAULT_MESSAGE_LIMIT = 20
 
 /**
- * Security-sensitive configuration families that MCP tokens can never read or modify,
- * preventing untrusted chat input or prompt injection from disabling anti-nuke, staff rights,
- * lockdowns, jail controls, moderation policies, security alerts or security presets
+ * Configuration families blocked over MCP. Currently empty so every dashboard configuration family
+ * can be managed over MCP while live Fluxer permission checks, revision fencing and DEFCON guards still apply
  */
-export const MCP_BLOCKED_FAMILIES = [
-    "antinuke",
-    "rights",
-    "lockdown",
-    "jail",
-    "moderation",
-    "alerts",
-    "presets",
-] as const satisfies readonly DashboardConfigurationFamily[]
+export const MCP_BLOCKED_FAMILIES = [] as const satisfies readonly DashboardConfigurationFamily[]
 
 export type McpBlockedFamily = (typeof MCP_BLOCKED_FAMILIES)[number]
-export type McpAllowedFamily = Exclude<DashboardConfigurationFamily, McpBlockedFamily>
+export type McpAllowedFamily = DashboardConfigurationFamily
+
+export const MCP_ALLOWED_FAMILIES: readonly McpAllowedFamily[] = [...DashboardConfigurationFamily.literals]
 
 const blockedFamilySet = new Set<string>(MCP_BLOCKED_FAMILIES)
-
-export const MCP_ALLOWED_FAMILIES: readonly McpAllowedFamily[] = DashboardConfigurationFamily.literals.filter(
-    (family): family is McpAllowedFamily => !blockedFamilySet.has(family),
-)
-
 const allowedFamilySet = new Set<string>(MCP_ALLOWED_FAMILIES)
 
 export function isMcpBlockedFamily(family: string): family is McpBlockedFamily {
@@ -95,12 +83,16 @@ export interface DashboardMcpView {
     readonly blockedFamilies: readonly McpBlockedFamily[]
 }
 
-// --- Bot-backed live channel & message reading contracts ---
+// --- Bot-backed live channel, role & message reading contracts ---
 
 export const McpChannelFilterModeSchema = Schema.Literals(["allowlist", "denylist"])
 
 export const McpReadJobWork = Schema.Union([
-    Schema.Struct({ type: Schema.Literal("channels") }),
+    Schema.Struct({
+        type: Schema.Literal("channels"),
+        catalogOnly: Schema.optionalKey(Schema.Boolean),
+    }),
+    Schema.Struct({ type: Schema.Literal("roles") }),
     Schema.Struct({
         type: Schema.Literal("messages"),
         channelId: Id,
@@ -112,12 +104,23 @@ export type McpReadJobWork = typeof McpReadJobWork.Type
 
 export const McpReadChannel = Schema.Struct({
     id: Id,
-    type: Schema.Literals(["category", "text", "announcement", "forum", "media"]),
+    type: Schema.Literals(["category", "text", "voice", "stage", "announcement", "forum", "media", "link"]),
     name: Str(100),
     parentId: Schema.NullOr(Id),
     topic: Schema.optionalKey(Str(300)),
 })
 export type McpReadChannel = typeof McpReadChannel.Type
+
+export const McpReadRole = Schema.Struct({
+    id: Id,
+    name: Str(100),
+    position: Int(0, 10000),
+    color: Int(0, 0xffffff),
+    hoist: Schema.Boolean,
+    managed: Schema.Boolean,
+    mentionable: Schema.Boolean,
+})
+export type McpReadRole = typeof McpReadRole.Type
 
 export const McpReadThread = Schema.Struct({
     id: Id,
@@ -155,6 +158,10 @@ export const McpReadResult = Schema.Union([
         channels: List(McpReadChannel, 500),
         threads: List(McpReadThread, 200),
         threadsTruncated: Schema.Boolean,
+    }),
+    Schema.Struct({
+        type: Schema.Literal("roles"),
+        roles: List(McpReadRole, 500),
     }),
     Schema.Struct({
         type: Schema.Literal("messages"),

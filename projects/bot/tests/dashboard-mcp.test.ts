@@ -1,6 +1,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ChannelType, Permissions, type Client, type GuildChannel, type Message } from "@neontechspace/fluxerly/effect"
+import {
+    ChannelType,
+    Permissions,
+    type Client,
+    type GuildChannel,
+    type GuildRole,
+    type Message,
+} from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import type { McpReadReadyJob } from "@neonflux/contracts/mcp"
 import { processDashboardMcpPass } from "../src/dashboard-mcp.ts"
@@ -10,12 +17,25 @@ const READ_BITS = Permissions.ViewChannel | Permissions.ReadMessageHistory
 
 function fakeClient(options: {
     channels: GuildChannel[]
+    roles?: GuildRole[]
     actorBitsByChannel: Record<string, bigint>
     botBitsByChannel: Record<string, bigint>
     messages?: Message[]
+    onThreadsFetch?: () => void
 }): Client {
     const guild = { id: "10", ownerId: "99", name: "NeonSpace" }
-    const roles = [{ id: "10", guildId: "10", name: "@everyone", position: 0, permissions: 0n }]
+    const roles: GuildRole[] = options.roles ?? [
+        {
+            id: "10",
+            guildId: "10",
+            name: "@everyone",
+            color: 0,
+            position: 0,
+            permissions: 0n,
+            hoist: false,
+            mentionable: false,
+        },
+    ]
     const member = ({ userId }: { userId: string }) =>
         Effect.succeed({ guildId: "10", userId, roleIds: [], user: { id: userId, bot: userId === "999" } })
     return {
@@ -45,8 +65,9 @@ function fakeClient(options: {
             getOrFetch: () => Effect.fail("not found"),
         },
         threads: {
-            fetchActive: () =>
-                Effect.succeed([
+            fetchActive: () => {
+                options.onThreadsFetch?.()
+                return Effect.succeed([
                     {
                         id: "301",
                         guildId: "10",
@@ -55,7 +76,8 @@ function fakeClient(options: {
                         name: "Fix setup",
                         archived: false,
                     },
-                ]),
+                ])
+            },
         },
         permissions: {
             calculate: ({ member, channel }: { member: { userId: string }; channel?: { id: string } }) =>
@@ -83,21 +105,53 @@ function makeChannels(): GuildChannel[] {
             position: 1,
         } as GuildChannel,
         {
+            id: "102",
+            guildId: "10",
+            parentId: "100",
+            type: ChannelType.Voice,
+            name: "voice-lobby",
+            position: 2,
+        } as GuildChannel,
+        {
+            id: "103",
+            guildId: "10",
+            parentId: "100",
+            type: ChannelType.Stage,
+            name: "town-hall",
+            position: 3,
+        } as GuildChannel,
+        {
+            id: "104",
+            guildId: "10",
+            parentId: "100",
+            type: ChannelType.Link,
+            name: "handbook",
+            position: 4,
+        } as GuildChannel,
+        {
             id: "200",
             guildId: "10",
             parentId: "100",
             type: ChannelType.Forum,
             name: "dev-help",
-            position: 2,
+            position: 5,
         } as GuildChannel,
-        { id: "500", guildId: "10", type: ChannelType.Category, name: "Staff", position: 3 } as GuildChannel,
+        {
+            id: "201",
+            guildId: "10",
+            parentId: "100",
+            type: ChannelType.Media,
+            name: "showcase",
+            position: 6,
+        } as GuildChannel,
+        { id: "500", guildId: "10", type: ChannelType.Category, name: "Staff", position: 7 } as GuildChannel,
         {
             id: "501",
             guildId: "10",
             parentId: "500",
             type: ChannelType.Text,
             name: "staff-chat",
-            position: 4,
+            position: 8,
         } as GuildChannel,
     ]
 }
@@ -159,11 +213,28 @@ test("processDashboardMcpPass enforces dual bot/actor permissions and category d
                 parentId: "500",
                 type: ChannelType.Text,
                 name: "admin-only",
-                position: 5,
+                position: 9,
             } as GuildChannel,
         ],
-        actorBitsByChannel: { "101": READ_BITS, "200": READ_BITS, "501": READ_BITS },
-        botBitsByChannel: { "101": READ_BITS, "200": READ_BITS, "501": READ_BITS, "502": READ_BITS },
+        actorBitsByChannel: {
+            "101": READ_BITS,
+            "102": READ_BITS,
+            "103": READ_BITS,
+            "104": READ_BITS,
+            "200": READ_BITS,
+            "201": READ_BITS,
+            "501": READ_BITS,
+        },
+        botBitsByChannel: {
+            "101": READ_BITS,
+            "102": READ_BITS,
+            "103": READ_BITS,
+            "104": READ_BITS,
+            "200": READ_BITS,
+            "201": READ_BITS,
+            "501": READ_BITS,
+            "502": READ_BITS,
+        },
         messages: [
             {
                 id: "900",
@@ -181,13 +252,18 @@ test("processDashboardMcpPass enforces dual bot/actor permissions and category d
     await Effect.runPromise(processDashboardMcpPass(store, "10", client))
     assert.equal(answers.length, 4)
 
-    // Blacklisted Staff category (500) and its child staff-chat (501) are omitted from channels list
+    // Message-readable mode omits blacklisted Staff category (500) and non-message channels (voice/stage/link)
     const chAns = answers[0]!.answer
     assert.equal(chAns.ok, true)
     if (chAns.ok && chAns.result.type === "channels") {
         assert.deepEqual(
-            chAns.result.channels.map((c) => c.id),
-            ["100", "101", "200"],
+            chAns.result.channels.map((c) => [c.id, c.type]),
+            [
+                ["100", "category"],
+                ["101", "text"],
+                ["200", "forum"],
+                ["201", "media"],
+            ],
         )
         assert.deepEqual(
             chAns.result.threads.map((t) => t.id),
@@ -212,4 +288,240 @@ test("processDashboardMcpPass enforces dual bot/actor permissions and category d
     const noPermAns = answers[3]!.answer
     assert.equal(noPermAns.ok, false)
     if (!noPermAns.ok) assert.match(noPermAns.error, /token cannot read message history/)
+})
+
+test("processDashboardMcpPass handles catalogOnly channel discovery with dual ViewChannel and zero threads", async () => {
+    const answers: Array<{ jobId: string; answer: DashboardMcpAnswer }> = []
+    let threadsFetched = 0
+    const jobs: McpReadReadyJob[] = [
+        {
+            id: "job-catalog",
+            actorId: "20",
+            work: { type: "channels", catalogOnly: true },
+            filterMode: "allowlist",
+            channelIds: [],
+            createdAt: 1000,
+            expiresAt: 31000,
+        },
+    ]
+    const store: DashboardMcpStore = {
+        ready: () => Effect.succeed({ jobs }),
+        answer: (_serverId, jobId, answer) =>
+            Effect.sync(() => {
+                answers.push({ jobId, answer })
+                return { recorded: true }
+            }),
+    }
+    const VIEW = Permissions.ViewChannel
+    const client = fakeClient({
+        channels: [
+            ...makeChannels(),
+            {
+                id: "105",
+                guildId: "10",
+                parentId: "100",
+                type: ChannelType.Announcement,
+                name: "news",
+                position: 6,
+            } as GuildChannel,
+            {
+                id: "600",
+                guildId: "10",
+                type: ChannelType.Category,
+                name: "Empty Visible",
+                position: 9,
+            } as GuildChannel,
+            {
+                id: "700",
+                guildId: "10",
+                type: ChannelType.Category,
+                name: "Hidden Empty",
+                position: 10,
+            } as GuildChannel,
+            {
+                id: "502",
+                guildId: "10",
+                parentId: "500",
+                type: ChannelType.Text,
+                name: "actor-hidden",
+                position: 11,
+            } as GuildChannel,
+            {
+                id: "503",
+                guildId: "10",
+                parentId: "500",
+                type: ChannelType.Voice,
+                name: "bot-hidden",
+                position: 12,
+            } as GuildChannel,
+        ],
+        actorBitsByChannel: {
+            "101": VIEW,
+            "102": VIEW,
+            "103": VIEW,
+            "104": VIEW,
+            "105": VIEW,
+            "200": VIEW,
+            "201": VIEW,
+            "501": VIEW,
+            "503": VIEW,
+            "600": VIEW,
+        },
+        botBitsByChannel: {
+            "101": VIEW,
+            "102": VIEW,
+            "103": VIEW,
+            "104": VIEW,
+            "105": VIEW,
+            "200": VIEW,
+            "201": VIEW,
+            "501": VIEW,
+            "502": VIEW,
+            "600": VIEW,
+        },
+        onThreadsFetch: () => {
+            threadsFetched++
+        },
+    })
+
+    await Effect.runPromise(processDashboardMcpPass(store, "10", client))
+    assert.equal(answers.length, 1)
+    assert.equal(threadsFetched, 0)
+    const ans = answers[0]!.answer
+    assert.equal(ans.ok, true)
+    if (ans.ok && ans.result.type === "channels") {
+        assert.deepEqual(
+            ans.result.channels.map((c) => [c.id, c.type, c.parentId]),
+            [
+                ["100", "category", null],
+                ["101", "text", "100"],
+                ["102", "voice", "100"],
+                ["103", "stage", "100"],
+                ["104", "link", "100"],
+                ["200", "forum", "100"],
+                ["105", "announcement", "100"],
+                ["201", "media", "100"],
+                ["500", "category", null],
+                ["501", "text", "500"],
+                ["600", "category", null],
+            ],
+        )
+        assert.deepEqual(ans.result.threads, [])
+        assert.equal(ans.result.threadsTruncated, false)
+    }
+})
+
+test("processDashboardMcpPass lists server roles sorted by position descending with numeric ID tie-breaking", async () => {
+    const answers: Array<{ jobId: string; answer: DashboardMcpAnswer }> = []
+    const jobs: McpReadReadyJob[] = [
+        {
+            id: "job-roles",
+            actorId: "20",
+            work: { type: "roles" },
+            filterMode: "allowlist",
+            channelIds: [],
+            createdAt: 1000,
+            expiresAt: 31000,
+        },
+    ]
+    const store: DashboardMcpStore = {
+        ready: () => Effect.succeed({ jobs }),
+        answer: (_serverId, jobId, answer) =>
+            Effect.sync(() => {
+                answers.push({ jobId, answer })
+                return { recorded: true }
+            }),
+    }
+    const client = fakeClient({
+        channels: [],
+        roles: [
+            {
+                id: "10",
+                guildId: "10",
+                name: "@everyone",
+                color: 0,
+                position: 0,
+                permissions: 0n,
+                hoist: false,
+                mentionable: false,
+            },
+            {
+                id: "100",
+                guildId: "10",
+                name: "Helper",
+                color: 0x22c55e,
+                position: 5,
+                permissions: 0n,
+                hoist: false,
+                mentionable: true,
+            },
+            {
+                id: "90",
+                guildId: "10",
+                name: "VIP",
+                color: 0xf59e0b,
+                position: 5,
+                permissions: 0n,
+                hoist: true,
+                mentionable: false,
+            },
+            {
+                id: "40",
+                guildId: "10",
+                name: "Admin",
+                color: 0xef4444,
+                position: 10,
+                permissions: Permissions.Administrator,
+                hoist: true,
+                mentionable: false,
+            },
+        ],
+        actorBitsByChannel: {},
+        botBitsByChannel: {},
+    })
+
+    await Effect.runPromise(processDashboardMcpPass(store, "10", client))
+    assert.equal(answers.length, 1)
+    const ans = answers[0]!.answer
+    assert.equal(ans.ok, true)
+    if (ans.ok && ans.result.type === "roles") {
+        assert.deepEqual(ans.result.roles, [
+            {
+                id: "40",
+                name: "Admin",
+                position: 10,
+                color: 0xef4444,
+                hoist: true,
+                managed: false,
+                mentionable: false,
+            },
+            {
+                id: "90",
+                name: "VIP",
+                position: 5,
+                color: 0xf59e0b,
+                hoist: true,
+                managed: false,
+                mentionable: false,
+            },
+            {
+                id: "100",
+                name: "Helper",
+                position: 5,
+                color: 0x22c55e,
+                hoist: false,
+                managed: false,
+                mentionable: true,
+            },
+            {
+                id: "10",
+                name: "@everyone",
+                position: 0,
+                color: 0,
+                hoist: false,
+                managed: false,
+                mentionable: false,
+            },
+        ])
+    }
 })

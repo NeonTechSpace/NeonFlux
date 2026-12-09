@@ -7,6 +7,7 @@ import {
     MCP_TOKEN_PREFIX,
     mcpChannelAllowed,
 } from "@neonflux/contracts/mcp"
+import type { StructureEntry } from "@neonflux/contracts/structure"
 import { cleanupMcpTokens } from "../convex/dashboardMcp.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
@@ -23,9 +24,19 @@ const modules = Object.fromEntries(
         "generalSettings",
         "setupCheck",
         "auditLog",
+        "analytics",
+        "recovery",
+        "structure",
+        "roles",
+        "publishing",
         "leveling",
         "suggestions",
         "metadataLogs",
+        "presets",
+        "tickets",
+        "temporaryRoles",
+        "antiNuke",
+        "installations",
         "botService",
         "_generated/api",
         "_generated/server",
@@ -137,7 +148,10 @@ test("mints hashed per-server MCP tokens, records audit logs, and enforces activ
     )
 })
 
-test("enforces read-only scope and blocks all security-sensitive families even for read-write tokens", async () => {
+test("enforces read-only scope across all write endpoints and allows reading all 37 configuration families and sections", async () => {
+    assert.equal(MCP_BLOCKED_FAMILIES.length, 0)
+    assert.equal(MCP_ALLOWED_FAMILIES.length, 37)
+
     const { backend, sessionToken } = await setupSession()
     const readOnly = await backend.action(api.dashboardMcp.create, {
         sessionToken,
@@ -157,7 +171,10 @@ test("enforces read-only scope and blocks all security-sensitive families even f
     const overview = await backend.query(api.dashboardMcp.readOverview, { bearerToken: readOnly.token })
     assert.equal(overview.serverId, "10")
     assert.equal(overview.scope, "read")
+    assert.equal(overview.allowedFamilies.length, 37)
+    assert.equal(overview.blockedFamilies.length, 0)
 
+    // Read-only tokens are refused on every write mutation
     await assert.rejects(
         () =>
             backend.mutation(api.dashboardMcp.updateGeneral, {
@@ -178,25 +195,69 @@ test("enforces read-only scope and blocks all security-sensitive families even f
             }),
         /read-only/,
     )
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.queueRoles, {
+                bearerToken: readOnly.token,
+                section: "autorole",
+                requestId: "11111111-1111-4111-8111-111111111112",
+                expectedRevision: 0,
+                operation: { type: "settings", patch: { autoroleEnabled: true } },
+            }),
+        /read-only/,
+    )
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.queueMessage, {
+                bearerToken: readOnly.token,
+                requestId: "11111111-1111-4111-8111-111111111113",
+                channelId: "50",
+                content: { content: "Blocked read-only send" },
+            }),
+        /read-only/,
+    )
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.queueLogs, {
+                bearerToken: readOnly.token,
+                requestId: "11111111-1111-4111-8111-111111111114",
+                expectedConfigRevision: 0,
+                operation: { type: "module", expectedRevision: 1, enabled: true },
+            }),
+        /read-only/,
+    )
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.updateAnalytics, {
+                bearerToken: readOnly.token,
+                expectedRevision: 0,
+                enabled: true,
+            }),
+        /read-only/,
+    )
+    await assert.rejects(
+        () =>
+            backend.mutation(api.dashboardMcp.saveStructure, {
+                bearerToken: readOnly.token,
+                base: [],
+                draft: [],
+            }),
+        /read-only/,
+    )
 
-    // Every blocked security family is rejected on both reads and writes
-    for (const family of MCP_BLOCKED_FAMILIES) {
-        await assert.rejects(
-            () => backend.query(api.dashboardMcp.readConfig, { bearerToken: readWrite.token, family }),
-            /blocked over MCP/,
-        )
-        await assert.rejects(
-            () =>
-                backend.mutation(api.dashboardMcp.queueConfig, {
-                    bearerToken: readWrite.token,
-                    family,
-                    requestId: "22222222-2222-4222-8222-222222222222",
-                    expectedConfigRevision: 0,
-                    operation: { type: "off" },
-                }),
-            /blocked over MCP/,
-        )
+    // All 37 configuration families and special sections are readable over MCP
+    for (const family of MCP_ALLOWED_FAMILIES) {
+        const snapshot = await backend.query(api.dashboardMcp.readConfig, { bearerToken: readWrite.token, family })
+        assert.equal(snapshot.serverId, "10")
     }
+    for (const section of ["general", "roles", "messages", "logs", "analytics", "recovery"]) {
+        const view = await backend.query(api.dashboardMcp.readConfig, { bearerToken: readOnly.token, family: section })
+        assert.equal(view.serverId, "10")
+    }
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readConfig, { bearerToken: readOnly.token, family: "not-a-family" }),
+        /Unknown configuration family/,
+    )
 })
 
 test("executes MCP queued configuration jobs through liveGrant and invalidates immediately on revoke", async () => {
@@ -341,7 +402,7 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
         /must be read-only/,
     )
 
-    // Plain read token without readMessages cannot request channel/message reads
+    // Plain read and read-write tokens can read channel catalog and roles, but never messages
     const plainRead = await backend.action(api.dashboardMcp.create, {
         sessionToken,
         serverId: "10",
@@ -349,10 +410,167 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
         scope: "read",
         ttlDays: 30,
     })
-    await assert.rejects(
-        () => backend.mutation(api.dashboardMcp.requestChannelRead, { bearerToken: plainRead.token }),
-        /does not allow reading channel messages/,
+    const readWrite = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Setup Agent",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+    for (const nonMessageToken of [plainRead, readWrite]) {
+        await assert.rejects(
+            () =>
+                backend.mutation(api.dashboardMcp.requestMessageRead, {
+                    bearerToken: nonMessageToken.token,
+                    channelId: "100",
+                    limit: 10,
+                }),
+            /does not allow reading channel messages/,
+        )
+    }
+
+    const catalogChJob = await backend.mutation(api.dashboardMcp.requestChannelRead, {
+        bearerToken: plainRead.token,
+    })
+    const rwChJob = await backend.mutation(api.dashboardMcp.requestChannelRead, {
+        bearerToken: readWrite.token,
+    })
+    const rwRoleJob = await backend.mutation(api.dashboardMcp.requestRoleRead, {
+        bearerToken: readWrite.token,
+    })
+    const catalogReadyRes = await botCall(backend, "/dashboard-mcp/read-ready", { serverId: "10" })
+    const catalogReady = (await catalogReadyRes.json()) as {
+        jobs: Array<{
+            id: string
+            work: { type: string; catalogOnly?: boolean }
+        }>
+    }
+    assert.equal(catalogReadyRes.status, 200)
+    assert.deepEqual(
+        catalogReady.jobs.map((job) => [job.id, job.work]),
+        [
+            [catalogChJob.jobId, { type: "channels", catalogOnly: true }],
+            [rwChJob.jobId, { type: "channels", catalogOnly: true }],
+            [rwRoleJob.jobId, { type: "roles" }],
+        ],
     )
+
+    const catalogChAnswer = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: catalogChJob.jobId,
+        ok: true,
+        result: {
+            type: "channels",
+            channels: [
+                { id: "100", type: "category", name: "Community", parentId: null },
+                { id: "101", type: "voice", name: "Voice Lounge", parentId: "100" },
+                { id: "102", type: "stage", name: "Town Hall", parentId: "100" },
+                { id: "103", type: "link", name: "Docs", parentId: "100" },
+            ],
+            threads: [],
+            threadsTruncated: false,
+        },
+    })
+    assert.equal(catalogChAnswer.status, 200)
+    const catalogChView = await backend.query(api.dashboardMcp.readReadJob, {
+        bearerToken: plainRead.token,
+        jobId: catalogChJob.jobId,
+    })
+    assert.equal(catalogChView?.state, "done")
+    assert.equal(catalogChView?.result?.type, "channels")
+    if (catalogChView?.result?.type === "channels") {
+        assert.deepEqual(
+            catalogChView.result.channels.map((c) => c.type),
+            ["category", "voice", "stage", "link"],
+        )
+        assert.deepEqual(catalogChView.result.threads, [])
+    }
+
+    const rwRoleAnswer = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: rwRoleJob.jobId,
+        ok: true,
+        result: {
+            type: "roles",
+            roles: [
+                {
+                    id: "40",
+                    name: "Moderator",
+                    position: 5,
+                    color: 0x3b82f6,
+                    hoist: true,
+                    managed: false,
+                    mentionable: false,
+                },
+                {
+                    id: "10",
+                    name: "@everyone",
+                    position: 0,
+                    color: 0,
+                    hoist: false,
+                    managed: false,
+                    mentionable: false,
+                },
+            ],
+        },
+    })
+    assert.equal(rwRoleAnswer.status, 200)
+    const rwRoleView = await backend.query(api.dashboardMcp.readReadJob, {
+        bearerToken: readWrite.token,
+        jobId: rwRoleJob.jobId,
+    })
+    assert.equal(rwRoleView?.state, "done")
+    assert.equal(rwRoleView?.result?.type, "roles")
+    if (rwRoleView?.result?.type === "roles") {
+        assert.equal(rwRoleView.result.roles.length, 2)
+        assert.equal(rwRoleView.result.roles[0]!.name, "Moderator")
+    }
+
+    // Revoking a read-write token immediately hides its queued catalog job and rejects late bot answers
+    await backend.action(api.dashboardMcp.revoke, {
+        sessionToken,
+        serverId: "10",
+        tokenId: readWrite.record.id,
+    })
+    const readyAfterRevokeRes = await botCall(backend, "/dashboard-mcp/read-ready", { serverId: "10" })
+    const readyAfterRevoke = (await readyAfterRevokeRes.json()) as { jobs: Array<{ id: string }> }
+    assert.equal(readyAfterRevokeRes.status, 200)
+    assert.equal(readyAfterRevoke.jobs.length, 0)
+    const answerAfterRevokeRes = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: rwChJob.jobId,
+        ok: true,
+        result: { type: "channels", channels: [], threads: [], threadsTruncated: false },
+    })
+    const answerAfterRevoke = (await answerAfterRevokeRes.json()) as { recorded: boolean }
+    assert.equal(answerAfterRevokeRes.status, 200)
+    assert.equal(answerAfterRevoke.recorded, false)
+
+    // Expiring a token immediately hides its queued role job and rejects late bot answers
+    const shortLived = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Short Role Reader",
+        scope: "read",
+        ttlDays: 1,
+    })
+    const expiringRoleJob = await backend.mutation(api.dashboardMcp.requestRoleRead, {
+        bearerToken: shortLived.token,
+    })
+    now += 86400000
+    const readyAfterExpiryRes = await botCall(backend, "/dashboard-mcp/read-ready", { serverId: "10" })
+    const readyAfterExpiry = (await readyAfterExpiryRes.json()) as { jobs: Array<{ id: string }> }
+    assert.equal(readyAfterExpiryRes.status, 200)
+    assert.equal(readyAfterExpiry.jobs.length, 0)
+    const answerAfterExpiryRes = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: expiringRoleJob.jobId,
+        ok: true,
+        result: { type: "roles", roles: [] },
+    })
+    const answerAfterExpiry = (await answerAfterExpiryRes.json()) as { recorded: boolean }
+    assert.equal(answerAfterExpiryRes.status, 200)
+    assert.equal(answerAfterExpiry.recorded, false)
 
     // Message-reading token with blacklist
     const msgToken = await backend.action(api.dashboardMcp.create, {
@@ -369,6 +587,9 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
     assert.equal(msgToken.record.channelFilterMode, "denylist")
     assert.deepEqual(msgToken.record.channelIds, ["500"])
 
+    const msgChannelsJob = await backend.mutation(api.dashboardMcp.requestChannelRead, {
+        bearerToken: msgToken.token,
+    })
     const queued = await backend.mutation(api.dashboardMcp.requestMessageRead, {
         bearerToken: msgToken.token,
         channelId: "100",
@@ -380,14 +601,16 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
             id: string
             filterMode: string
             channelIds: string[]
-            work: { type: string; channelId?: string }
+            work: { type: string; catalogOnly?: boolean; channelId?: string }
         }>
     }
     assert.equal(readyRes.status, 200)
-    assert.equal(ready.jobs.length, 1)
-    assert.equal(ready.jobs[0]!.id, queued.jobId)
-    assert.equal(ready.jobs[0]!.filterMode, "denylist")
-    assert.deepEqual(ready.jobs[0]!.channelIds, ["500"])
+    assert.equal(ready.jobs.length, 2)
+    assert.equal(ready.jobs[0]!.id, msgChannelsJob.jobId)
+    assert.deepEqual(ready.jobs[0]!.work, { type: "channels" })
+    assert.equal(ready.jobs[1]!.id, queued.jobId)
+    assert.equal(ready.jobs[1]!.filterMode, "denylist")
+    assert.deepEqual(ready.jobs[1]!.channelIds, ["500"])
 
     const answerRes = await botCall(backend, "/dashboard-mcp/read-answer", {
         serverId: "10",
@@ -423,7 +646,7 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
     assert.equal(jobView?.result?.type, "messages")
 })
 
-test("MCP readAuditLog blocks sensitive families and private-data, filters them from unfiltered reads, and normalizes sources", async () => {
+test("MCP readAuditLog and readAuditEntry allow all non-private features, block private-data, and normalize sources", async () => {
     const backend = convexBackend(modules)
     const { sessionToken } = await backend.action(api.dashboard.admit, {
         accessToken: "synthetic-mcp-provider-token",
@@ -435,17 +658,24 @@ test("MCP readAuditLog blocks sensitive families and private-data, filters them 
         scope: "read",
         ttlDays: 30,
     })
-    await backend.run(async (ctx) => {
+    const seeded = await backend.run(async (ctx) => {
         const base = { serverId: "10", actorId: "20", createdAt: Date.now(), expiresAt: Date.now() + 86400000 }
-        await ctx.db.insert("auditLogEntries", {
+        const levelingEntryId = await ctx.db.insert("auditLogEntries", {
             ...base,
             kind: "setting",
             source: "website",
             feature: "leveling",
             setting: "settings",
             summary: "xpPerMessage: 15 → 20",
+            detail: true,
         })
-        await ctx.db.insert("auditLogEntries", {
+        await ctx.db.insert("auditLogChanges", {
+            serverId: "10",
+            entryId: levelingEntryId,
+            changes: [{ path: "xpPerMessage", before: 15, after: 20 }],
+            expiresAt: base.expiresAt,
+        })
+        const modEntryId = await ctx.db.insert("auditLogEntries", {
             ...base,
             kind: "setting",
             source: "command",
@@ -453,7 +683,7 @@ test("MCP readAuditLog blocks sensitive families and private-data, filters them 
             setting: "watchlist-add 77",
             summary: "watchlist: added 1 entry (reason redacted)",
         })
-        await ctx.db.insert("auditLogEntries", {
+        const privateCaseViewId = await ctx.db.insert("auditLogEntries", {
             ...base,
             kind: "private-data-viewed",
             source: "dashboard",
@@ -496,13 +726,47 @@ test("MCP readAuditLog blocks sensitive families and private-data, filters them 
             setting: "settings",
             summary: "enabled: off → on",
         })
+        const foreignEntryId = await ctx.db.insert("auditLogEntries", {
+            ...base,
+            serverId: "99",
+            kind: "setting",
+            source: "dashboard",
+            feature: "leveling",
+            setting: "settings",
+            summary: "Other server entry",
+            detail: true,
+        })
+        await ctx.db.insert("auditLogChanges", {
+            serverId: "99",
+            entryId: foreignEntryId,
+            changes: [{ path: "xpPerMessage", before: 10, after: 25 }],
+            expiresAt: base.expiresAt,
+        })
+        return { levelingEntryId, modEntryId, privateCaseViewId, foreignEntryId }
     })
-    for (const blocked of [...MCP_BLOCKED_FAMILIES, "private-data"]) {
-        await assert.rejects(
-            () => backend.query(api.dashboardMcp.readAuditLog, { bearerToken: created.token, feature: blocked }),
-            /blocked over MCP/,
-        )
-    }
+
+    // private-data remains strictly blocked on both readAuditLog and readAuditEntry
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readAuditLog, { bearerToken: created.token, feature: "private-data" }),
+        /blocked over MCP/,
+    )
+    await assert.rejects(
+        () =>
+            backend.query(api.dashboardMcp.readAuditEntry, {
+                bearerToken: created.token,
+                entryId: seeded.privateCaseViewId,
+            }),
+        /blocked over MCP/,
+    )
+
+    // Non-private features including antinuke and moderation are readable
+    const antinukeAudit = await backend.query(api.dashboardMcp.readAuditLog, {
+        bearerToken: created.token,
+        feature: "antinuke",
+    })
+    assert.equal(antinukeAudit.entries.length, 1)
+    assert.equal(antinukeAudit.entries[0]!.feature, "antinuke")
+
     const auditPage = await backend.query(api.dashboardMcp.readAuditLog, {
         bearerToken: created.token,
         limit: 20,
@@ -510,15 +774,41 @@ test("MCP readAuditLog blocks sensitive families and private-data, filters them 
     assert.deepEqual(
         auditPage.entries.map((e) => [e.feature, e.source, e.kind]),
         [
+            ["antinuke", "dashboard", "setting"],
+            ["moderation", "chat", "setting"],
             ["leveling", "dashboard", "setting"],
             ["mcp", "dashboard", "setting"],
         ],
     )
     assert.ok(!JSON.stringify(auditPage).includes("Private moderation text"))
     assert.ok(!JSON.stringify(auditPage).includes("Timeline unmask"))
+
+    // readAuditEntry returns redacted changes for same-server detail entries and null for missing/other-server rows
+    const detail = await backend.query(api.dashboardMcp.readAuditEntry, {
+        bearerToken: created.token,
+        entryId: seeded.levelingEntryId,
+    })
+    assert.deepEqual(detail, {
+        changes: [{ path: "xpPerMessage", before: 15, after: 20 }],
+        more: 0,
+    })
+    assert.equal(
+        await backend.query(api.dashboardMcp.readAuditEntry, {
+            bearerToken: created.token,
+            entryId: seeded.modEntryId,
+        }),
+        null,
+    )
+    assert.equal(
+        await backend.query(api.dashboardMcp.readAuditEntry, {
+            bearerToken: created.token,
+            entryId: seeded.foreignEntryId,
+        }),
+        null,
+    )
 })
 
-test("MCP queueConfig blocks temproles grants, leveling XP/resets, tickets panel-post and publishing edit, and readJob blocks private-action", async () => {
+test("MCP queueConfig, readConfig and readJob support all config families and operations while blocking internal families", async () => {
     const backend = convexBackend(modules)
     const { sessionToken } = await backend.action(api.dashboard.admit, {
         accessToken: "synthetic-mcp-provider-token",
@@ -530,13 +820,13 @@ test("MCP queueConfig blocks temproles grants, leveling XP/resets, tickets panel
         scope: "read-write",
         ttlDays: 30,
     })
-    const blockedCases: Array<[string, Record<string, unknown>]> = [
+
+    // Previously blocked families and operations now queue cleanly on read-write tokens
+    const allowedCases: Array<[string, Record<string, unknown>]> = [
+        ["antinuke", { type: "module", enabled: true }],
+        ["presets", { type: "apply", name: "gaming", token: "a".repeat(32) }],
         ["temproles", { type: "add", userId: "55", roleId: "40", durationSeconds: 3600 }],
-        ["temproles", { type: "set", userId: "55", roleId: "40", durationSeconds: 3600 }],
-        ["temproles", { type: "remove", userId: "55", roleId: "40" }],
-        ["leveling", { type: "adjust", userId: "55", xp: 100, reason: "MCP attempt" }],
-        ["leveling", { type: "reset-member", userId: "55", confirm: "reset-member", reason: "MCP attempt" }],
-        ["leveling", { type: "reset-server", confirm: "reset-server", reason: "MCP attempt" }],
+        ["leveling", { type: "adjust", userId: "55", xp: 100, reason: "MCP bonus" }],
         ["tickets", { type: "panel-post", categoryName: "support", channelId: "50" }],
         [
             "publishing",
@@ -544,210 +834,644 @@ test("MCP queueConfig blocks temproles grants, leveling XP/resets, tickets panel
         ],
     ]
     let idx = 1
-    for (const [family, operation] of blockedCases) {
+    const queuedIds = new Map<string, string>()
+    for (const [family, operation] of allowedCases) {
         const requestId = `00000000-0000-4000-8000-0000000003${String(idx++).padStart(2, "0")}`
+        const queued = await backend.mutation(api.dashboardMcp.queueConfig, {
+            bearerToken: rw.token,
+            family,
+            requestId,
+            expectedConfigRevision: 0,
+            operation,
+        })
+        assert.equal(queued.queued, true, `expected ${family} operation to queue`)
+        assert.ok(queued.jobId)
+        queuedIds.set(family, queued.jobId)
+
+        const readBack = await backend.query(api.dashboardMcp.readJob, {
+            bearerToken: rw.token,
+            jobId: queued.jobId,
+        })
+        assert.equal(readBack?.id, queued.jobId)
+        assert.equal(readBack?.family, family)
+    }
+
+    // readConfig exposes queued jobs across leveling, temproles and presets
+    for (const family of ["leveling", "temproles", "presets"] as const) {
+        const cfg = await backend.query(api.dashboardMcp.readConfig, { bearerToken: rw.token, family })
+        assert.ok("jobs" in cfg)
+        assert.equal(cfg.jobs[0]?.id, queuedIds.get(family))
+    }
+
+    // readJob still refuses internal member and private-action jobs on dashboardConfigurationJobs
+    const internalJobIds = await backend.run(async (ctx) => {
+        const session = await ctx.db.query("dashboardSessions").first()
+        const ids: string[] = []
+        for (const [offset, family] of (
+            ["private-action", "member", "member-showcase", "member-profile", "member-voice"] as const
+        ).entries()) {
+            const id = await ctx.db.insert("dashboardConfigurationJobs", {
+                serverId: "10",
+                family,
+                actorId: "20",
+                sessionId: session!._id,
+                requestId: `00000000-0000-4000-8000-00000000009${offset}`,
+                expectedConfigRevision: 0,
+                operation: { type: "case-void", caseNo: 1 },
+                state: "queued",
+                createdAt: Date.now(),
+                expiresAt: Date.now() + 60000,
+                cleanupAt: Date.now() + 86400000,
+            })
+            ids.push(id)
+        }
+        return ids
+    })
+    for (const internalJobId of internalJobIds) {
         await assert.rejects(
-            () =>
-                backend.mutation(api.dashboardMcp.queueConfig, {
-                    bearerToken: rw.token,
-                    family,
-                    requestId,
-                    expectedConfigRevision: 0,
-                    operation,
-                }),
+            () => backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: internalJobId }),
             /blocked over MCP/,
         )
     }
-    // temproles role default operation stays allowed over MCP
-    const allowedTempRole = await backend.mutation(api.dashboardMcp.queueConfig, {
-        bearerToken: rw.token,
-        family: "temproles",
-        requestId: "00000000-0000-4000-8000-000000000399",
-        expectedConfigRevision: 0,
-        operation: { type: "role", roleId: "40", defaultSeconds: 3600, maxSeconds: null },
-    })
-    assert.equal(allowedTempRole.queued, true)
-
-    // readJob refuses private-action jobs on dashboardConfigurationJobs
-    const privateJobId = await backend.run(async (ctx) => {
-        const session = await ctx.db.query("dashboardSessions").first()
-        return ctx.db.insert("dashboardConfigurationJobs", {
-            serverId: "10",
-            family: "private-action",
-            actorId: "20",
-            sessionId: session!._id,
-            requestId: "00000000-0000-4000-8000-000000000099",
-            expectedConfigRevision: 0,
-            operation: { type: "case-void", caseNo: 1 },
-            state: "queued",
-            createdAt: Date.now(),
-            expiresAt: Date.now() + 60000,
-            cleanupAt: Date.now() + 86400000,
-        })
-    })
-    await assert.rejects(
-        () => backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: privateJobId }),
-        /blocked over MCP/,
-    )
 })
 
-test("MCP readConfig and readJob isolate blocked leveling adjust and temproles add operations queued from the dashboard", async () => {
-    const backend = convexBackend(modules)
-    const { sessionToken } = await backend.action(api.dashboard.admit, {
-        accessToken: "synthetic-mcp-provider-token",
-    })
-    const ro = await backend.action(api.dashboardMcp.create, {
-        sessionToken,
-        serverId: "10",
-        name: "Read Agent",
-        scope: "read",
-        ttlDays: 30,
-    })
-    // Queue blocked operations (leveling adjust with member ID + reason, temproles add) and allowed operations via dashboard
-    const [adjustJob, tempAddJob, tempRoleJob] = await backend.run(async (ctx) => {
-        const session = await ctx.db.query("dashboardSessions").first()
-        const now = Date.now()
-        const adjustId = await ctx.db.insert("dashboardConfigurationJobs", {
-            serverId: "10",
-            family: "leveling",
-            actorId: "20",
-            sessionId: session!._id,
-            requestId: "00000000-0000-4000-8000-000000000501",
-            expectedConfigRevision: 0,
-            operation: { type: "adjust", userId: "777", xp: 500, reason: "Confidential bonus note" },
-            state: "queued",
-            createdAt: now,
-            expiresAt: now + 60000,
-            cleanupAt: now + 86400000,
-        })
-        const addId = await ctx.db.insert("dashboardConfigurationJobs", {
-            serverId: "10",
-            family: "temproles",
-            actorId: "20",
-            sessionId: session!._id,
-            requestId: "00000000-0000-4000-8000-000000000502",
-            expectedConfigRevision: 0,
-            operation: { type: "add", userId: "888", roleId: "40", durationSeconds: 3600 },
-            state: "queued",
-            createdAt: now + 1,
-            expiresAt: now + 60000,
-            cleanupAt: now + 86400000,
-        })
-        const roleId = await ctx.db.insert("dashboardConfigurationJobs", {
-            serverId: "10",
-            family: "temproles",
-            actorId: "20",
-            sessionId: session!._id,
-            requestId: "00000000-0000-4000-8000-000000000503",
-            expectedConfigRevision: 0,
-            operation: { type: "role", roleId: "40", defaultSeconds: 3600, maxSeconds: null },
-            state: "queued",
-            createdAt: now + 2,
-            expiresAt: now + 60000,
-            cleanupAt: now + 86400000,
-        })
-        return [adjustId, addId, roleId] as const
-    })
-
-    // readConfig omits blocked operations while keeping allowed ones
-    const levelingCfg = await backend.query(api.dashboardMcp.readConfig, {
-        bearerToken: ro.token,
-        family: "leveling",
-    })
-    assert.ok("jobs" in levelingCfg)
-    assert.equal(levelingCfg.jobs.length, 0)
-    assert.ok(!JSON.stringify(levelingCfg).includes("Confidential bonus note"))
-
-    const temprolesCfg = await backend.query(api.dashboardMcp.readConfig, {
-        bearerToken: ro.token,
-        family: "temproles",
-    })
-    assert.ok("jobs" in temprolesCfg)
-    assert.deepEqual(
-        temprolesCfg.jobs.map((j) => j.id),
-        [tempRoleJob],
-    )
-    assert.ok(!JSON.stringify(temprolesCfg).includes("888"))
-
-    // readJob rejects both blocked operations with 403 while permitting allowed temproles role job
-    await assert.rejects(
-        () => backend.query(api.dashboardMcp.readJob, { bearerToken: ro.token, jobId: adjustJob }),
-        /blocked over MCP/,
-    )
-    await assert.rejects(
-        () => backend.query(api.dashboardMcp.readJob, { bearerToken: ro.token, jobId: tempAddJob }),
-        /blocked over MCP/,
-    )
-    const allowed = await backend.query(api.dashboardMcp.readJob, { bearerToken: ro.token, jobId: tempRoleJob })
-    assert.equal(allowed?.id, tempRoleJob)
-})
-
-test("presets family is blocked over MCP for read, queue, audit and readJob", async () => {
-    assert.ok(MCP_BLOCKED_FAMILIES.includes("presets"))
-    assert.ok(!MCP_ALLOWED_FAMILIES.includes("presets" as never))
-
+test("MCP queueRoles executes panel creation with publication, attributes mcp audit logs, and invalidates on revoke", async () => {
     const { backend, sessionToken } = await setupSession()
     const rw = await backend.action(api.dashboardMcp.create, {
         sessionToken,
         serverId: "10",
-        name: "Preset Guard",
+        name: "Roles Agent",
         scope: "read-write",
         ttlDays: 30,
     })
 
-    await assert.rejects(
-        () => backend.query(api.dashboardMcp.readConfig, { bearerToken: rw.token, family: "presets" }),
-        /blocked over MCP/,
-    )
+    const roleInput = {
+        bearerToken: rw.token,
+        section: "verification" as const,
+        requestId: "55555555-5555-4555-8555-555555555551",
+        expectedRevision: 0,
+        operation: {
+            type: "panel-create",
+            name: "rules",
+            kind: "verification",
+            exclusive: false,
+            mappings: [{ emoji: "✅", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+        },
+        publication: {
+            channelId: "50",
+            content: {
+                content: "Read and accept the rules",
+                embed: { title: "Rules", fields: [{ name: "Accept", value: "Use the reaction" }] },
+            },
+        },
+    }
+    const queued = await backend.mutation(api.dashboardMcp.queueRoles, roleInput)
+    assert.equal(queued.queued, true)
+    assert.ok(queued.jobId)
+
+    // Same requestId + payload is idempotent, differing payload conflicts
+    assert.equal((await backend.mutation(api.dashboardMcp.queueRoles, roleInput)).jobId, queued.jobId)
     await assert.rejects(
         () =>
-            backend.mutation(api.dashboardMcp.queueConfig, {
-                bearerToken: rw.token,
-                family: "presets",
-                requestId: "00000000-0000-4000-8000-000000000701",
-                expectedConfigRevision: 0,
-                operation: { type: "apply", name: "gaming", token: "a".repeat(32) },
+            backend.mutation(api.dashboardMcp.queueRoles, {
+                ...roleInput,
+                expectedRevision: 1,
             }),
-        /blocked over MCP/,
-    )
-    await assert.rejects(
-        () => backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, feature: "presets" }),
-        /blocked over MCP/,
+        /already used/,
     )
 
-    const presetJobId = await backend.run(async (ctx) => {
-        const session = await ctx.db.query("dashboardSessions").first()
-        await ctx.db.insert("auditLogEntries", {
+    const initialJob = await backend.query(api.dashboardMcp.readRoleJob, {
+        bearerToken: rw.token,
+        jobId: queued.jobId,
+    })
+    assert.equal(initialJob?.state, "queued")
+    assert.equal(
+        await backend.query(api.dashboardMcp.readRoleJob, { bearerToken: rw.token, jobId: "nonexistent" }),
+        null,
+    )
+
+    const post = async (route: string, body: object) => {
+        const res = await botCall(backend, route, { serverId: "10", ...body })
+        assert.equal(res.status, 200, JSON.stringify(await res.clone().json()))
+        return res.json() as Promise<Record<string, any>>
+    }
+
+    const ready = await post("/dashboard-roles/ready", {})
+    assert.equal(ready.jobs[0]!.id, queued.jobId)
+
+    const executed = await post("/dashboard-roles/execute", {
+        originServerId: "10",
+        jobId: queued.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        roles: [{ originServerId: "10", roleId: "40", permissions: "0", botCanManage: true, actorCanManage: true }],
+    })
+    assert.equal(executed.job.state, "configured")
+
+    const context = {
+        originServerId: "10",
+        jobId: queued.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        botId: "60",
+        channelId: "50",
+    }
+    const reserved = await post("/dashboard-roles/reserve", context)
+    const grant = reserved.grant as {
+        postNo: number
+        attemptId: string
+        generation: number
+        sourceId: string
+        source: { type: string }
+    }
+    assert.equal(grant.source.type, "dashboard-role")
+
+    const binding = {
+        postNo: grant.postNo,
+        attemptId: grant.attemptId,
+        generation: grant.generation,
+        sourceId: grant.sourceId,
+    }
+    const claimed = await post("/publishing/dispatch", {
+        ...binding,
+        claimToken: "a".repeat(32),
+        dashboardContext: context,
+    })
+    assert.equal(claimed.claimed, true)
+    await post("/publishing/outcome", {
+        ...binding,
+        claimToken: "a".repeat(32),
+        outcome: "sent",
+        messageId: "70",
+    })
+    const completed = await post("/dashboard-roles/complete", { jobId: queued.jobId })
+    assert.equal(completed.job.state, "applied")
+
+    const doneJob = await backend.query(api.dashboardMcp.readRoleJob, {
+        bearerToken: rw.token,
+        jobId: queued.jobId,
+    })
+    assert.equal(doneJob?.state, "applied")
+
+    const rolesView = await backend.query(api.dashboardMcp.readConfig, { bearerToken: rw.token, family: "roles" })
+    assert.ok("roles" in rolesView)
+    assert.equal(rolesView.roles.panels[0]!.published?.messageId, "70")
+
+    const audit = await backend.query(api.dashboardMcp.readAuditLog, {
+        bearerToken: rw.token,
+        feature: "roles",
+    })
+    assert.ok(audit.entries.some((entry) => entry.source === "mcp" && entry.actorName === "Manager (MCP: Roles Agent)"))
+
+    // Queue a second role job, revoke the token, and confirm bot execution fails immediately
+    const queued2 = await backend.mutation(api.dashboardMcp.queueRoles, {
+        bearerToken: rw.token,
+        section: "autorole",
+        requestId: "55555555-5555-4555-8555-555555555552",
+        expectedRevision: rolesView.roles.revision,
+        operation: { type: "settings", patch: { autoroleEnabled: true } },
+    })
+    assert.equal(queued2.queued, true)
+    await backend.action(api.dashboardMcp.revoke, {
+        sessionToken,
+        serverId: "10",
+        tokenId: rw.record.id,
+    })
+    const afterRevoke = await post("/dashboard-roles/execute", {
+        originServerId: "10",
+        jobId: queued2.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        roles: [],
+    })
+    assert.equal(afterRevoke.job.state, "failed")
+})
+
+test("MCP queueMessage sends messages through publishing fence, records mcp audit logs, and rejects revoked tokens", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Message Agent",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+
+    const msgInput = {
+        bearerToken: rw.token,
+        requestId: "66666666-6666-4666-8666-666666666661",
+        channelId: "50",
+        content: { content: "Scheduled maintenance tonight", embed: { title: "Notice" } },
+    }
+    const queued = await backend.mutation(api.dashboardMcp.queueMessage, msgInput)
+    assert.ok(queued.jobId)
+    assert.equal((await backend.mutation(api.dashboardMcp.queueMessage, msgInput)).jobId, queued.jobId)
+
+    const initialJob = await backend.query(api.dashboardMcp.readMessageJob, {
+        bearerToken: rw.token,
+        jobId: queued.jobId,
+    })
+    assert.equal(initialJob?.state, "queued")
+    assert.equal(
+        await backend.query(api.dashboardMcp.readMessageJob, { bearerToken: rw.token, jobId: "nonexistent" }),
+        null,
+    )
+
+    const messagesView = await backend.query(api.dashboardMcp.readConfig, {
+        bearerToken: rw.token,
+        family: "messages",
+    })
+    assert.ok("jobs" in messagesView)
+    assert.equal(messagesView.jobs[0]?.id, queued.jobId)
+
+    const post = async (route: string, body: object) => {
+        const res = await botCall(backend, route, { serverId: "10", ...body })
+        assert.equal(res.status, 200, JSON.stringify(await res.clone().json()))
+        return res.json() as Promise<Record<string, any>>
+    }
+
+    const ready = await post("/dashboard-messages/ready", {})
+    assert.equal(ready.jobs[0]!.id, queued.jobId)
+
+    const context = {
+        originServerId: "10",
+        jobId: queued.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+        botId: "60",
+        channelId: "50",
+    }
+    const reserved = await post("/dashboard-messages/reserve", context)
+    const grant = reserved.grant as {
+        postNo: number
+        attemptId: string
+        generation: number
+        sourceId: string
+        source: { type: string }
+    }
+    assert.equal(grant.source.type, "dashboard-message")
+
+    const binding = {
+        postNo: grant.postNo,
+        attemptId: grant.attemptId,
+        generation: grant.generation,
+        sourceId: grant.sourceId,
+    }
+    const dispatched = await post("/publishing/dispatch", {
+        ...binding,
+        claimToken: "b".repeat(32),
+        dashboardContext: context,
+    })
+    assert.equal(dispatched.claimed, true)
+    await post("/publishing/outcome", {
+        ...binding,
+        claimToken: "b".repeat(32),
+        outcome: "sent",
+        messageId: "71",
+    })
+    const completed = await post("/dashboard-messages/complete", { jobId: queued.jobId })
+    assert.equal(completed.job.state, "sent")
+    assert.equal(completed.job.messageId, "71")
+
+    const doneJob = await backend.query(api.dashboardMcp.readMessageJob, {
+        bearerToken: rw.token,
+        jobId: queued.jobId,
+    })
+    assert.equal(doneJob?.state, "sent")
+    assert.equal(doneJob?.messageId, "71")
+
+    const audit = await backend.query(api.dashboardMcp.readAuditLog, {
+        bearerToken: rw.token,
+        feature: "publishing",
+    })
+    assert.ok(
+        audit.entries.some(
+            (entry) =>
+                entry.source === "mcp" &&
+                entry.actorName === "Manager (MCP: Message Agent)" &&
+                entry.summary === "Sent MCP message to <#50>",
+        ),
+    )
+
+    // Revoking the token immediately blocks reserving a queued message job
+    const queued2 = await backend.mutation(api.dashboardMcp.queueMessage, {
+        bearerToken: rw.token,
+        requestId: "66666666-6666-4666-8666-666666666662",
+        channelId: "50",
+        content: { content: "After revoke" },
+    })
+    await backend.action(api.dashboardMcp.revoke, {
+        sessionToken,
+        serverId: "10",
+        tokenId: rw.record.id,
+    })
+    const reserveAfterRevoke = await botCall(backend, "/dashboard-messages/reserve", {
+        serverId: "10",
+        ...context,
+        jobId: queued2.jobId,
+    })
+    assert.equal(reserveAfterRevoke.status, 403)
+})
+
+test("MCP queueLogs executes metadata log updates, supports readConfig logs, and invalidates on revoke", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Logs Agent",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+
+    const initial = await backend.query(api.dashboardMcp.readConfig, { bearerToken: rw.token, family: "logs" })
+    assert.ok("settings" in initial && "configRevision" in initial.settings)
+    assert.equal(initial.settings.configRevision, 0)
+    assert.equal(initial.settings.enabled, false)
+
+    const queued = await backend.mutation(api.dashboardMcp.queueLogs, {
+        bearerToken: rw.token,
+        requestId: "77777777-7777-4777-8777-777777777771",
+        expectedConfigRevision: 0,
+        operation: { type: "module", expectedRevision: 1, enabled: true },
+    })
+    assert.equal(queued.queued, true)
+    assert.ok(queued.jobId)
+
+    const queuedJob = await backend.query(api.dashboardMcp.readLogsJob, {
+        bearerToken: rw.token,
+        jobId: queued.jobId,
+    })
+    assert.equal(queuedJob?.state, "queued")
+    assert.equal(
+        await backend.query(api.dashboardMcp.readLogsJob, { bearerToken: rw.token, jobId: "nonexistent" }),
+        null,
+    )
+
+    const readyRes = await botCall(backend, "/dashboard-metadata/ready", { serverId: "10" })
+    assert.equal(readyRes.status, 200)
+    const ready = (await readyRes.json()) as { jobs: Array<{ id: string }> }
+    assert.equal(ready.jobs[0]!.id, queued.jobId)
+
+    const execRes = await botCall(backend, "/dashboard-metadata/execute", {
+        serverId: "10",
+        originServerId: "10",
+        jobId: queued.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+    })
+    assert.equal(execRes.status, 200)
+    const executed = (await execRes.json()) as { job: { state: string }; settings: { enabled: boolean } }
+    assert.equal(executed.job.state, "applied")
+    assert.equal(executed.settings.enabled, true)
+
+    const doneJob = await backend.query(api.dashboardMcp.readLogsJob, {
+        bearerToken: rw.token,
+        jobId: queued.jobId,
+    })
+    assert.equal(doneJob?.state, "applied")
+
+    const updated = await backend.query(api.dashboardMcp.readConfig, { bearerToken: rw.token, family: "logs" })
+    assert.ok("settings" in updated && "configRevision" in updated.settings)
+    assert.equal(updated.settings.enabled, true)
+    assert.equal(updated.settings.configRevision, 1)
+
+    // Stale expectedConfigRevision returns a conflict without queuing
+    const conflict = await backend.mutation(api.dashboardMcp.queueLogs, {
+        bearerToken: rw.token,
+        requestId: "77777777-7777-4777-8777-777777777772",
+        expectedConfigRevision: 0,
+        operation: { type: "webhook-posts", expectedRevision: 2, enabled: true },
+    })
+    assert.deepEqual(conflict, { queued: false, conflict: true, revision: 1 })
+
+    const audit = await backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, feature: "logs" })
+    assert.ok(audit.entries.some((entry) => entry.source === "mcp" && entry.actorName === "Manager (MCP: Logs Agent)"))
+
+    // Revoking the token fails any queued metadata job on execute
+    const queued2 = await backend.mutation(api.dashboardMcp.queueLogs, {
+        bearerToken: rw.token,
+        requestId: "77777777-7777-4777-8777-777777777773",
+        expectedConfigRevision: 1,
+        operation: { type: "webhook-posts", expectedRevision: 2, enabled: true },
+    })
+    await backend.action(api.dashboardMcp.revoke, {
+        sessionToken,
+        serverId: "10",
+        tokenId: rw.record.id,
+    })
+    const execAfterRevoke = await botCall(backend, "/dashboard-metadata/execute", {
+        serverId: "10",
+        originServerId: "10",
+        jobId: queued2.jobId,
+        actorId: "20",
+        managerAuthorized: true,
+        observedAt: now,
+    })
+    const failed = (await execAfterRevoke.json()) as { job: { state: string } }
+    assert.equal(failed.job.state, "failed")
+})
+
+test("MCP updateAnalytics, readConfig analytics and readConfig recovery work end to end", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Analytics Agent",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+
+    const initialAnalytics = await backend.query(api.dashboardMcp.readConfig, {
+        bearerToken: rw.token,
+        family: "analytics",
+    })
+    assert.ok("enabled" in initialAnalytics && "topChannels" in initialAnalytics)
+    assert.equal(initialAnalytics.enabled, false)
+    assert.equal(initialAnalytics.revision, 0)
+    assert.equal(initialAnalytics.range, 7)
+    assert.equal(initialAnalytics.channelId, null)
+
+    const saved = await backend.mutation(api.dashboardMcp.updateAnalytics, {
+        bearerToken: rw.token,
+        expectedRevision: 0,
+        enabled: true,
+    })
+    assert.equal(saved.saved, true)
+    assert.equal(saved.revision, 1)
+
+    const stale = await backend.mutation(api.dashboardMcp.updateAnalytics, {
+        bearerToken: rw.token,
+        expectedRevision: 0,
+        enabled: false,
+    })
+    assert.equal(stale.saved, false)
+    if (!stale.saved) assert.equal(stale.conflict, true)
+
+    const filteredAnalytics = await backend.query(api.dashboardMcp.readConfig, {
+        bearerToken: rw.token,
+        family: "analytics",
+        range: 30,
+        channelId: "50",
+    })
+    assert.ok("enabled" in filteredAnalytics && "topChannels" in filteredAnalytics)
+    assert.equal(filteredAnalytics.enabled, true)
+    assert.equal(filteredAnalytics.revision, 1)
+    assert.equal(filteredAnalytics.range, 30)
+    assert.equal(filteredAnalytics.channelId, "50")
+    assert.equal(filteredAnalytics.fieldMeta?.enabled?.source, "mcp")
+
+    const audit = await backend.query(api.dashboardMcp.readAuditLog, {
+        bearerToken: rw.token,
+        feature: "analytics",
+    })
+    assert.equal(audit.entries.length, 1)
+    assert.equal(audit.entries[0]!.source, "mcp")
+    assert.equal(audit.entries[0]!.actorName, "Manager (MCP: Analytics Agent)")
+    assert.equal(audit.entries[0]!.detail, true)
+
+    const detail = await backend.query(api.dashboardMcp.readAuditEntry, {
+        bearerToken: rw.token,
+        entryId: audit.entries[0]!.id,
+    })
+    assert.deepEqual(detail, {
+        changes: [{ path: "enabled", before: false, after: true }],
+        more: 0,
+    })
+
+    // Seed a stopped role withdrawal and verify readConfig("recovery") returns it
+    await backend.run(async (ctx) => {
+        await ctx.db.insert("roleWithdrawals", {
             serverId: "10",
-            actorId: "20",
-            kind: "setting",
-            source: "dashboard",
-            feature: "presets",
-            setting: "apply",
-            summary: "Applied security preset",
-            createdAt: now,
-            expiresAt: now + 86400000,
-        })
-        return ctx.db.insert("dashboardConfigurationJobs", {
-            serverId: "10",
-            family: "presets",
-            actorId: "20",
-            sessionId: session!._id,
-            requestId: "00000000-0000-4000-8000-000000000702",
-            expectedConfigRevision: 0,
-            operation: { type: "apply", name: "gaming", token: "a".repeat(32) },
-            state: "queued",
-            createdAt: now,
-            expiresAt: now + 60000,
-            cleanupAt: now + 86400000,
+            consumerKey: "autorole:1",
+            deletePanel: false,
+            status: "blocked",
+            step: 1,
+            createdAt: now - 1000,
         })
     })
-    const audit = await backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, limit: 20 })
-    assert.ok(!audit.entries.some((entry) => entry.feature === "presets"))
-    await assert.rejects(
-        () => backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: presetJobId }),
-        /blocked over MCP/,
-    )
+    const inbox = await backend.query(api.dashboardMcp.readConfig, {
+        bearerToken: rw.token,
+        family: "recovery",
+    })
+    assert.ok("entries" in inbox && "truncated" in inbox)
+    assert.ok(inbox.entries.some((entry) => entry.kind === "work" && entry.source === "removals"))
+
+    const olderPage = await backend.query(api.dashboardMcp.readConfig, {
+        bearerToken: rw.token,
+        family: "recovery",
+        removalsBefore: now - 5000,
+    })
+    assert.ok("entries" in olderPage && "truncated" in olderPage)
+    assert.equal(olderPage.entries.length, 0)
+})
+
+test("MCP structure endpoints read, preview, and save channel changes with mcp audit attribution", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const readOnly = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Structure Reader",
+        scope: "read",
+        ttlDays: 30,
+    })
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Structure Agent",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+
+    assert.equal(await backend.query(api.dashboardMcp.readStructure, { bearerToken: readOnly.token }), null)
+    assert.deepEqual(await backend.mutation(api.dashboardMcp.requestStructure, { bearerToken: readOnly.token }), {
+        status: "queued",
+    })
+    assert.deepEqual(await backend.mutation(api.dashboardMcp.requestStructure, { bearerToken: readOnly.token }), {
+        status: "already_queued",
+    })
+
+    const base: StructureEntry[] = [
+        { id: "100", type: "category", name: "Info", parentId: null },
+        { id: "101", type: "text", name: "rules", parentId: "100" },
+        { id: "200", type: "category", name: "Chat", parentId: null },
+        { id: "201", type: "text", name: "general", parentId: "200" },
+    ]
+    const draft: StructureEntry[] = base.map((entry) => (entry.id === "201" ? { ...entry, name: "chat" } : entry))
+
+    const readyReadRes = await botCall(backend, "/structure/ready", { serverId: "10" })
+    const readyRead = (await readyReadRes.json()) as { jobs: Array<{ userId: string; requestedAt: number }> }
+    assert.equal(readyRead.jobs[0]!.userId, "20")
+
+    const answerRes = await botCall(backend, "/structure/answer", {
+        serverId: "10",
+        originServerId: "10",
+        userId: "20",
+        requestedAt: now,
+        work: "read",
+        read: {
+            channels: base.map((entry) => ({ ...entry, manage: true })),
+            threads: [],
+            threadsTruncated: false,
+        },
+    })
+    assert.equal(answerRes.status, 200)
+
+    const view = await backend.query(api.dashboardMcp.readStructure, { bearerToken: readOnly.token })
+    assert.equal(view?.state, "done")
+    assert.equal(view?.read?.channels.length, 4)
+
+    const preview = await backend.query(api.dashboardMcp.previewStructure, {
+        bearerToken: readOnly.token,
+        base,
+        draft,
+    })
+    assert.equal(preview?.items.length, 1)
+    assert.equal(preview?.items[0]!.change.type, "rename")
+    assert.equal(preview?.items[0]!.disposition, "apply")
+
+    now += 1000
+    const savedAt = now
+    const queuedSave = await backend.mutation(api.dashboardMcp.saveStructure, {
+        bearerToken: rw.token,
+        base,
+        draft,
+    })
+    assert.deepEqual(queuedSave, { queued: true, requestedAt: savedAt })
+
+    const claimRes = await botCall(backend, "/structure/claim", {
+        serverId: "10",
+        originServerId: "10",
+        userId: "20",
+        requestedAt: savedAt,
+        current: base.map((entry) => ({ ...entry, manage: true })),
+    })
+    const claimed = (await claimRes.json()) as { claimed: boolean; apply: Array<{ itemNo: number }> }
+    assert.equal(claimed.claimed, true)
+    assert.equal(claimed.apply.length, 1)
+
+    const recordRes = await botCall(backend, "/structure/record", {
+        serverId: "10",
+        userId: "20",
+        requestedAt: savedAt,
+        results: [{ itemNo: 1, outcome: "applied" }],
+    })
+    assert.equal(recordRes.status, 200)
+
+    const afterSave = await backend.query(api.dashboardMcp.readStructure, { bearerToken: rw.token })
+    assert.equal(afterSave?.save?.results[0]?.outcome, "applied")
+
+    const audit = await backend.query(api.dashboardMcp.readAuditLog, {
+        bearerToken: rw.token,
+        feature: "structure",
+    })
+    assert.equal(audit.entries.length, 1)
+    assert.equal(audit.entries[0]!.source, "mcp")
+    assert.equal(audit.entries[0]!.actorName, "Manager (MCP: Structure Agent)")
 })
 
 test("revoked MCP tokens clean up after 30 days from revokedAt, stay behind active tokens in list, and never bypass active mint cap", async () => {

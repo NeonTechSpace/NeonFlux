@@ -1,5 +1,5 @@
 import { v } from "convex/values"
-import { action, query, internalMutation } from "./_generated/server.js"
+import { action, query, internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { internal } from "./_generated/api.js"
 import type { Doc } from "./_generated/dataModel.js"
@@ -57,25 +57,102 @@ const args = {
     expectedBase: v.optional(v.any()),
     expectedFieldRevs: v.optional(v.any()),
 }
+export async function readMetadataSnapshotForServer(
+    ctx: QueryCtx,
+    serverId: string,
+): Promise<DashboardMetadataSnapshot> {
+    const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "metadata", "settings")
+    return {
+        serverId,
+        settings: publicMetadataSettings(await readMetadataSettings(ctx, serverId)),
+        ...(fieldMeta ? { fieldMeta } : {}),
+        jobs: (
+            await ctx.db
+                .query("dashboardMetadataJobs")
+                .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                .order("desc")
+                .take(10)
+        ).map(publicDashboardMetadataJob),
+    }
+}
+
 export const snapshot = query({
     args: { sessionToken: v.string(), serverId: v.string() },
     handler: async (ctx, input): Promise<DashboardMetadataSnapshot> => {
         await dashboardSession(ctx, input.sessionToken, input.serverId)
-        const fieldMeta = await readScopeFieldRevisions(ctx, input.serverId, "metadata", "settings")
-        return {
-            serverId: input.serverId,
-            settings: publicMetadataSettings(await readMetadataSettings(ctx, input.serverId)),
-            ...(fieldMeta ? { fieldMeta } : {}),
-            jobs: (
-                await ctx.db
-                    .query("dashboardMetadataJobs")
-                    .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
-                    .order("desc")
-                    .take(10)
-            ).map(publicDashboardMetadataJob),
-        }
+        return readMetadataSnapshotForServer(ctx, input.serverId)
     },
 })
+
+export async function queueMetadataJobForMcp(
+    ctx: MutationCtx,
+    input: {
+        serverId: string
+        actorId: string
+        mcpTokenId: Doc<"dashboardMcpTokens">["_id"]
+        tokenExpiresAt: number
+        requestId: string
+        expectedConfigRevision: number
+        operation: unknown
+    },
+): Promise<DashboardMetadataQueueResult> {
+    const operation = metadataConfigurationOperation(input.operation)
+    integer(input.expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))
+        fail(400, "Invalid configuration request")
+    const existing = await ctx.db
+        .query("dashboardMetadataJobs")
+        .withIndex("by_mcp_request", (q) =>
+            q.eq("mcpTokenId", input.mcpTokenId).eq("serverId", input.serverId).eq("requestId", input.requestId),
+        )
+        .unique()
+    const settings = publicMetadataSettings(await readMetadataSettings(ctx, input.serverId)),
+        revision = settings.configRevision
+    if (existing) {
+        if (
+            existing.expectedConfigRevision !== input.expectedConfigRevision ||
+            canonicalJson(existing.operation) !== canonicalJson(operation)
+        )
+            fail(409, "Configuration request already used")
+        return { queued: true, conflict: false, revision, jobId: existing._id }
+    }
+    if (revision !== input.expectedConfigRevision) return { queued: false, conflict: true, revision }
+    const retained = await ctx.db
+        .query("dashboardMetadataJobs")
+        .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
+        .take(201)
+    if (retained.length >= 200)
+        fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
+    const createdAt = Date.now(),
+        scopeKeys = configurationScopes("metadata", operation)
+    if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "metadata", scopeKeys, createdAt))
+        fail(409, "A logging configuration change is still pending")
+    if ((await activeDashboardJobCount(ctx, input.serverId, "metadata", createdAt)) >= MAX_ACTIVE_DASHBOARD_JOBS)
+        fail(429, "Too many pending configuration changes")
+    const expiresAt = Math.min(createdAt + METADATA_JOB_EXPIRY_MS, input.tokenExpiresAt)
+    const id = await ctx.db.insert("dashboardMetadataJobs", {
+        serverId: input.serverId,
+        actorId: input.actorId,
+        mcpTokenId: input.mcpTokenId,
+        requestId: input.requestId,
+        expectedConfigRevision: input.expectedConfigRevision,
+        operation,
+        scopeKeys,
+        state: "queued",
+        createdAt,
+        expiresAt,
+        cleanupAt: createdAt + 86400000,
+    })
+    await ctx.scheduler.runAt(expiresAt, internal.dashboardMetadata.expire, { id })
+    await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardMetadata.cleanup, { id })
+    await ringWork(ctx)
+    return {
+        queued: true,
+        conflict: false,
+        revision,
+        jobId: id,
+    }
+}
 
 export const queue = action({
     args,
@@ -305,7 +382,7 @@ export const execute = serviceMutation({
         const result = await applyMetadataConfiguration(
             ctx,
             job.serverId,
-            { userId: job.actorId, name: session.userName, source: "dashboard" },
+            { userId: job.actorId, name: session.userName, source: job.mcpTokenId ? "mcp" : "dashboard" },
             operation,
             input.recipientOwner,
             {

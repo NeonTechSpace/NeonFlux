@@ -24,27 +24,42 @@ import {
     type McpTokenScope,
     type McpTokenSummary,
 } from "@neonflux/contracts/mcp"
-import type { DashboardConfigurationFamily, DashboardConfigurationJob } from "@neonflux/contracts/dashboard"
-import type { SetupProblem } from "@neonflux/contracts/setup"
+import type {
+    DashboardConfigurationFamily,
+    DashboardConfigurationJob,
+    DashboardMessageJob,
+    DashboardMetadataJob,
+    DashboardRoleJob,
+} from "@neonflux/contracts/dashboard"
+import type { RecoveryInbox, SetupProblem } from "@neonflux/contracts/setup"
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
 import type { Doc } from "./_generated/dataModel.js"
 import type {
+    DashboardAnalyticsSnapshot,
+    DashboardAuditDetail,
     DashboardAuditEntry,
     DashboardAuditFeature,
     DashboardConfigurationCursors,
     DashboardConfigurationQueueResult,
     DashboardConfigurationSnapshot,
     DashboardGeneralView,
+    DashboardMessagesView,
+    DashboardMetadataQueueResult,
+    DashboardMetadataSnapshot,
     DashboardOverview,
     DashboardRolesView,
     DashboardSaveResult,
     DashboardSetupCheck,
+    DashboardStructure,
+    DashboardStructurePreview,
+    DashboardWorkRequestResult,
 } from "../dashboard-contracts.js"
 import { dashboardSession, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
-import { normalizeAuditSource, recordAudit } from "./auditLog.ts"
+import { normalizeAuditSource, readAuditEntryForServer, recordAudit } from "./auditLog.ts"
+import { redactSecretString } from "./auditRedactor.ts"
 import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
 import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
 import { configurationData } from "./configurationSnapshot.ts"
@@ -59,7 +74,21 @@ import { configurationOperation } from "./configurationDomain.ts"
 import { publicConfigurationJob } from "./dashboardConfiguration.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
 import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
-import { publicDashboardRoleJob } from "./dashboardRoles.ts"
+import { publicDashboardRoleJob, queueRoleJobForMcp, type DashboardRoleQueueResult } from "./dashboardRoles.ts"
+import { publicDashboardMessageJob, queueMessageJobForMcp } from "./dashboardMessages.ts"
+import {
+    publicDashboardMetadataJob,
+    queueMetadataJobForMcp,
+    readMetadataSnapshotForServer,
+} from "./dashboardMetadata.ts"
+import { readAnalyticsDashboardForServer, writeAnalyticsEnabled } from "./analytics.ts"
+import { readRecoveryInboxForServer } from "./recovery.ts"
+import {
+    previewStructureForActor,
+    requestStructureForActor,
+    saveStructureForActor,
+    viewStructureForActor,
+} from "./structure.ts"
 import { ringWork } from "./workSignal.ts"
 import { canonicalJson, decode, fail, integer, requireId } from "./validation.ts"
 
@@ -154,10 +183,11 @@ function requireMessageReadToken(token: Doc<"dashboardMcpTokens">) {
 }
 
 function requireAllowedFamily(family: string): DashboardConfigurationFamily {
+    const requested = family
     if (isMcpBlockedFamily(family))
         fail(
             403,
-            `The ${family} family is blocked over MCP to protect server security (${MCP_BLOCKED_FAMILIES.join(", ")} require the dashboard or chat)`,
+            `The ${requested} family is blocked over MCP to protect server security (${MCP_BLOCKED_FAMILIES.join(", ")} require the dashboard or chat)`,
         )
     if (!isMcpAllowedFamily(family)) fail(400, "Unknown configuration family")
     return family
@@ -433,16 +463,28 @@ export const requestHealth = mutation({
     },
 })
 
+export type McpConfigResult =
+    | DashboardConfigurationSnapshot
+    | DashboardGeneralView
+    | DashboardRolesView
+    | DashboardMessagesView
+    | DashboardMetadataSnapshot
+    | DashboardAnalyticsSnapshot
+    | RecoveryInbox
+
 export const readConfig = query({
     args: {
         bearerToken: v.string(),
         family: v.string(),
         cursors: v.optional(v.any()),
+        range: v.optional(v.number()),
+        channelId: v.optional(v.string()),
+        removalsBefore: v.optional(v.number()),
     },
     handler: async (
         ctx,
-        { bearerToken, family: rawFamily, cursors },
-    ): Promise<DashboardConfigurationSnapshot | DashboardGeneralView | DashboardRolesView> => {
+        { bearerToken, family: rawFamily, cursors, range, channelId, removalsBefore },
+    ): Promise<McpConfigResult> => {
         const token = await resolveMcpToken(ctx, bearerToken, "read")
         if (rawFamily === "general") {
             const row = await readGeneral(ctx, token.serverId)
@@ -471,6 +513,21 @@ export const readConfig = query({
                 },
             }
         }
+        if (rawFamily === "messages") {
+            return {
+                serverId: token.serverId,
+                jobs: (
+                    await ctx.db
+                        .query("dashboardMessageJobs")
+                        .withIndex("by_server", (q) => q.eq("serverId", token.serverId))
+                        .order("desc")
+                        .take(10)
+                ).map(publicDashboardMessageJob),
+            }
+        }
+        if (rawFamily === "logs") return readMetadataSnapshotForServer(ctx, token.serverId)
+        if (rawFamily === "analytics") return readAnalyticsDashboardForServer(ctx, token.serverId, range, channelId)
+        if (rawFamily === "recovery") return readRecoveryInboxForServer(ctx, token.serverId, removalsBefore)
         const family = requireAllowedFamily(rawFamily)
         const data = await configurationData(
             ctx,
@@ -488,11 +545,8 @@ export const readConfig = query({
                     .query("dashboardConfigurationJobs")
                     .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
                     .order("desc")
-                    .take(25)
-            )
-                .filter((row) => !isMcpBlockedOperation(family, row.operation))
-                .slice(0, 10)
-                .map(publicConfigurationJob),
+                    .take(10)
+            ).map(publicConfigurationJob),
         } as DashboardConfigurationSnapshot
     },
 })
@@ -520,7 +574,7 @@ export const readAuditLog = query({
                 : ctx.db
                       .query("auditLogEntries")
                       .withIndex("by_server_feature", (q) => q.eq("serverId", token.serverId).eq("feature", feature))
-        // Filter out private-data and MCP-blocked security/moderation audit records so MCP stays strictly isolated
+        // Filter out private-data audit records so MCP stays strictly isolated from private moderation views
         const rows = (await source.order("desc").take(Math.min(limit + 25, 50)))
             .filter(
                 (row) =>
@@ -538,12 +592,20 @@ export const readAuditLog = query({
                 actorId: row.actorId,
                 ...(row.actorName ? { actorName: row.actorName } : {}),
                 feature: row.feature as DashboardAuditFeature,
-                setting: row.setting,
-                summary: row.summary,
+                setting: redactSecretString(row.setting),
+                summary: redactSecretString(row.summary),
                 ...(row.detail ? { detail: true as const } : {}),
                 createdAt: row.createdAt,
             })),
         }
+    },
+})
+
+export const readAuditEntry = query({
+    args: { bearerToken: v.string(), entryId: v.string() },
+    handler: async (ctx, { bearerToken, entryId }): Promise<DashboardAuditDetail | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        return readAuditEntryForServer(ctx, token.serverId, entryId, { excludePrivate: true })
     },
 })
 
@@ -589,18 +651,6 @@ export const readBackups = query({
 
 const MCP_INTERNAL_FAMILIES = new Set(["member", "member-showcase", "member-profile", "member-voice", "private-action"])
 
-function isMcpBlockedOperation(family: DashboardConfigurationFamily, operation: unknown): boolean {
-    const type =
-        operation && typeof operation === "object" && "type" in operation
-            ? String((operation as { type?: unknown }).type)
-            : ""
-    if (family === "temproles" && type !== "role") return true
-    if (family === "leveling" && (type === "reset-server" || type === "reset-member" || type === "adjust")) return true
-    if (family === "tickets" && type === "panel-post") return true
-    if (family === "publishing" && type === "edit") return true
-    return false
-}
-
 export const readJob = query({
     args: { bearerToken: v.string(), jobId: v.string() },
     handler: async (ctx, { bearerToken, jobId }): Promise<DashboardConfigurationJob | null> => {
@@ -610,8 +660,6 @@ export const readJob = query({
         if (!row || row.serverId !== token.serverId) return null
         if (MCP_INTERNAL_FAMILIES.has(row.family) || isMcpBlockedFamily(row.family))
             fail(403, "That configuration family is blocked over MCP")
-        if (isMcpBlockedOperation(row.family as DashboardConfigurationFamily, row.operation))
-            fail(403, "That configuration operation is blocked over MCP")
         return publicConfigurationJob(row)
     },
 })
@@ -657,7 +705,6 @@ export const queueConfig = mutation({
         const token = await resolveMcpToken(ctx, bearerToken, "read-write")
         const family = requireAllowedFamily(rawFamily)
         const operation = configurationOperation(family, rawOperation)
-        if (isMcpBlockedOperation(family, operation)) fail(403, "That operation is blocked over MCP")
         integer(expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
         if (!UUID_PATTERN.test(requestId)) fail(400, "Invalid requestId (expected lowercase UUID v4)")
         const now = Date.now()
@@ -712,10 +759,186 @@ export const queueConfig = mutation({
     },
 })
 
-// --- Bot-backed live channel & message read queue ---
+export const queueRoles = mutation({
+    args: {
+        bearerToken: v.string(),
+        section: v.union(v.literal("reaction"), v.literal("autorole"), v.literal("verification")),
+        requestId: v.string(),
+        expectedRevision: v.number(),
+        operation: v.any(),
+        publication: v.optional(
+            v.object({ channelId: v.string(), content: v.any(), edit: v.optional(v.literal(true)) }),
+        ),
+    },
+    handler: async (
+        ctx,
+        { bearerToken, section, requestId, expectedRevision, operation, publication },
+    ): Promise<DashboardRoleQueueResult> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read-write")
+        await touchLastUsed(ctx, token, Date.now())
+        return queueRoleJobForMcp(ctx, {
+            serverId: token.serverId,
+            actorId: token.createdByUserId,
+            mcpTokenId: token._id,
+            tokenExpiresAt: token.expiresAt,
+            section,
+            requestId,
+            expectedRevision,
+            operation,
+            ...(publication ? { publication } : {}),
+        })
+    },
+})
+
+export const readRoleJob = query({
+    args: { bearerToken: v.string(), jobId: v.string() },
+    handler: async (ctx, { bearerToken, jobId }): Promise<DashboardRoleJob | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const id = ctx.db.normalizeId("dashboardRoleJobs", jobId)
+        const row = id ? await ctx.db.get(id) : null
+        if (!row || row.serverId !== token.serverId) return null
+        return publicDashboardRoleJob(row)
+    },
+})
+
+export const queueMessage = mutation({
+    args: {
+        bearerToken: v.string(),
+        requestId: v.string(),
+        channelId: v.string(),
+        content: v.any(),
+    },
+    handler: async (ctx, { bearerToken, requestId, channelId, content }): Promise<{ jobId: string }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read-write")
+        await touchLastUsed(ctx, token, Date.now())
+        return queueMessageJobForMcp(ctx, {
+            serverId: token.serverId,
+            actorId: token.createdByUserId,
+            mcpTokenId: token._id,
+            tokenExpiresAt: token.expiresAt,
+            requestId,
+            channelId,
+            content,
+        })
+    },
+})
+
+export const readMessageJob = query({
+    args: { bearerToken: v.string(), jobId: v.string() },
+    handler: async (ctx, { bearerToken, jobId }): Promise<DashboardMessageJob | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const id = ctx.db.normalizeId("dashboardMessageJobs", jobId)
+        const row = id ? await ctx.db.get(id) : null
+        if (!row || row.serverId !== token.serverId) return null
+        return publicDashboardMessageJob(row)
+    },
+})
+
+export const queueLogs = mutation({
+    args: {
+        bearerToken: v.string(),
+        requestId: v.string(),
+        expectedConfigRevision: v.number(),
+        operation: v.any(),
+    },
+    handler: async (
+        ctx,
+        { bearerToken, requestId, expectedConfigRevision, operation },
+    ): Promise<DashboardMetadataQueueResult> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read-write")
+        await touchLastUsed(ctx, token, Date.now())
+        return queueMetadataJobForMcp(ctx, {
+            serverId: token.serverId,
+            actorId: token.createdByUserId,
+            mcpTokenId: token._id,
+            tokenExpiresAt: token.expiresAt,
+            requestId,
+            expectedConfigRevision,
+            operation,
+        })
+    },
+})
+
+export const readLogsJob = query({
+    args: { bearerToken: v.string(), jobId: v.string() },
+    handler: async (ctx, { bearerToken, jobId }): Promise<DashboardMetadataJob | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        const id = ctx.db.normalizeId("dashboardMetadataJobs", jobId)
+        const row = id ? await ctx.db.get(id) : null
+        if (!row || row.serverId !== token.serverId) return null
+        return publicDashboardMetadataJob(row)
+    },
+})
+
+export const updateAnalytics = mutation({
+    args: {
+        bearerToken: v.string(),
+        expectedRevision: v.number(),
+        enabled: v.boolean(),
+    },
+    handler: async (ctx, { bearerToken, expectedRevision, enabled }): Promise<DashboardSaveResult> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read-write")
+        integer(expectedRevision, 0, Number.MAX_SAFE_INTEGER)
+        await touchLastUsed(ctx, token, Date.now())
+        return writeAnalyticsEnabled(
+            ctx,
+            token.serverId,
+            { userId: token.createdByUserId, name: mcpActorName(token), source: "mcp" },
+            enabled,
+            expectedRevision,
+            undefined,
+            undefined,
+            "mcp",
+        )
+    },
+})
+
+export const readStructure = query({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<DashboardStructure | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        return viewStructureForActor(ctx, token.serverId, token.createdByUserId)
+    },
+})
+
+export const requestStructure = mutation({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<DashboardWorkRequestResult> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        await touchLastUsed(ctx, token, Date.now())
+        return requestStructureForActor(ctx, token.serverId, token.createdByUserId, mcpActorName(token))
+    },
+})
+
+export const previewStructure = query({
+    args: { bearerToken: v.string(), base: v.any(), draft: v.any() },
+    handler: async (ctx, { bearerToken, base, draft }): Promise<DashboardStructurePreview | null> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        return previewStructureForActor(ctx, token.serverId, token.createdByUserId, base, draft)
+    },
+})
+
+export const saveStructure = mutation({
+    args: { bearerToken: v.string(), base: v.any(), draft: v.any() },
+    handler: async (ctx, { bearerToken, base, draft }): Promise<{ queued: boolean; requestedAt?: number }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read-write")
+        await touchLastUsed(ctx, token, Date.now())
+        return saveStructureForActor(
+            ctx,
+            token.serverId,
+            token.createdByUserId,
+            mcpActorName(token),
+            base,
+            draft,
+            "mcp",
+        )
+    },
+})
+
+// --- Bot-backed live channel, role & message read queue ---
 
 async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">, work: McpReadJobWork) {
-    requireMessageReadToken(token)
+    if (work.type === "messages") requireMessageReadToken(token)
     const now = Date.now()
     await touchLastUsed(ctx, token, now)
     const pending = await ctx.db
@@ -723,7 +946,7 @@ async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">
         .withIndex("by_work", (q) => q.eq("serverId", token.serverId).eq("state", "queued"))
         .take(MCP_MAX_PENDING_READ_JOBS + 1)
     if (pending.filter((row) => row.expiresAt > now).length >= MCP_MAX_PENDING_READ_JOBS)
-        fail(429, "Too many live MCP message reads in flight. Try again in a moment")
+        fail(429, "Too many live MCP reads in flight. Try again in a moment")
     const expiresAt = Math.min(now + MCP_READ_JOB_EXPIRY_MS, token.expiresAt)
     const cleanupAt = now + MCP_READ_JOB_RETENTION_MS
     const id = await ctx.db.insert("dashboardMcpReadJobs", {
@@ -748,7 +971,18 @@ export const requestChannelRead = mutation({
     args: { bearerToken: v.string() },
     handler: async (ctx, { bearerToken }): Promise<{ jobId: string }> => {
         const token = await resolveMcpToken(ctx, bearerToken, "read")
-        return enqueueReadJob(ctx, token, { type: "channels" })
+        return enqueueReadJob(ctx, token, {
+            type: "channels",
+            ...(token.readMessages === true ? {} : { catalogOnly: true }),
+        })
+    },
+})
+
+export const requestRoleRead = mutation({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<{ jobId: string }> => {
+        const token = await resolveMcpToken(ctx, bearerToken, "read")
+        return enqueueReadJob(ctx, token, { type: "roles" })
     },
 })
 
@@ -806,7 +1040,7 @@ export const expireReadJob = internalMutation({
         if (row?.state === "queued" && row.expiresAt <= Date.now())
             await ctx.db.patch(id, {
                 state: "failed",
-                error: "Bot did not answer this channel read in time. Check that NeonFlux is online",
+                error: "Bot did not answer this live read in time. Check that NeonFlux is online",
             })
     },
 })
@@ -822,11 +1056,12 @@ export const cleanupReadJob = internalMutation({
 async function activeReadToken(ctx: QueryCtx | MutationCtx, job: Doc<"dashboardMcpReadJobs">, now: number) {
     if (job.expiresAt <= now) return false
     const token = await ctx.db.get(job.mcpTokenId)
+    const work = job.work as McpReadJobWork
     return Boolean(
         token &&
         token.revokedAt === undefined &&
         token.expiresAt > now &&
-        token.readMessages === true &&
+        (work.type !== "messages" || token.readMessages === true) &&
         token.serverId === job.serverId &&
         token.createdByUserId === job.actorId,
     )

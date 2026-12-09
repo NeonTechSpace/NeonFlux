@@ -514,6 +514,7 @@ button,
             .tour-close,
             .tour-step-seg,
             .mcp-mode-btn,
+            .mcp-mode-card,
             .overview-browse-btn
         )
     )::before {
@@ -563,6 +564,7 @@ button,
                 .tour-close,
                 .tour-step-seg,
                 .mcp-mode-btn,
+                .mcp-mode-card,
                 .overview-browse-btn
             )
         ):hover:not(:disabled):not([aria-disabled="true"])::before {
@@ -607,6 +609,7 @@ button:active:not(:disabled),
             .tour-close,
             .tour-step-seg,
             .mcp-mode-btn,
+            .mcp-mode-card,
             .overview-browse-btn,
             .feature-preset-btn
         )
@@ -10979,6 +10982,237 @@ button.secondary.copy-button.is-failed {
     font-family: var(--font-mono);
     font-size: 12.5px;
 }
+.mcp-capabilities-details {
+    margin: 14px 0;
+}
+.mcp-capabilities-list {
+    display: grid;
+    gap: 8px;
+    margin: 12px 0 2px;
+    padding: 0;
+    list-style: none;
+}
+.mcp-capabilities-list li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgb(157 188 255 / 12%);
+    background: var(--well);
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--muted);
+}
+.mcp-capabilities-list li strong {
+    color: var(--bright);
+    font-size: 13px;
+    font-weight: 600;
+}
+.mcp-revealed-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+.mcp-mode-fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.mcp-mode-label {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+}
+.mcp-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+button.mcp-mode-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 14px 15px;
+    border: 1px solid rgb(157 188 255 / 16%);
+    border-radius: 12px;
+    background-color: var(--well);
+    background-image: linear-gradient(180deg, rgb(22 25 54 / 52%) 0%, rgb(10 12 28 / 78%) 100%);
+    box-shadow: var(--well-shadow);
+    color: var(--text);
+    text-align: left;
+    text-shadow: none;
+    font-weight: 400;
+    cursor: pointer;
+    transition:
+        border-color 180ms var(--ease-out),
+        background-color 180ms var(--ease-out),
+        box-shadow 180ms var(--ease-out),
+        color 180ms var(--ease-out);
+}
+button.mcp-mode-card::before {
+    content: none;
+}
+@media (hover: hover) {
+    button.mcp-mode-card:hover:not(:disabled) {
+        border-color: rgb(157 188 255 / 36%);
+        background-color: #11142d;
+        color: var(--bright);
+        box-shadow:
+            inset 0 1px 0 rgb(206 226 255 / 10%),
+            0 6px 18px -10px rgb(0 0 0 / 62%);
+    }
+}
+button.mcp-mode-card:active:not(:disabled) {
+    transform: none;
+    border-color: rgb(157 188 255 / 42%);
+    background-color: #0e1127;
+    color: var(--bright);
+    box-shadow: inset 0 1px 4px rgb(0 0 0 / 48%);
+}
+button.mcp-mode-card.is-selected,
+button.mcp-mode-card.is-selected:hover:not(:disabled),
+button.mcp-mode-card.is-selected:active:not(:disabled) {
+    transform: none;
+    border-color: var(--blue);
+    background-color: #14183a;
+    background-image:
+        radial-gradient(120% 90% at 15% 0%, rgb(110 160 255 / 18%), transparent 68%),
+        linear-gradient(180deg, rgb(28 33 74 / 78%) 0%, rgb(14 17 42 / 90%) 100%);
+    color: var(--bright);
+    box-shadow:
+        inset 0 1px 0 rgb(206 226 255 / 18%),
+        0 0 0 1px rgb(110 160 255 / 26%),
+        0 8px 22px -12px rgb(110 160 255 / 32%);
+}
+button.mcp-mode-card:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+}
+button.mcp-mode-card:disabled {
+    opacity: 0.54;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+.mcp-mode-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 8px;
+    width: 100%;
+}
+.mcp-mode-card-title-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.mcp-mode-radio {
+    position: relative;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1.5px solid rgb(157 188 255 / 38%);
+    background: var(--bg);
+    transition:
+        border-color 160ms var(--ease),
+        background-color 160ms var(--ease);
+}
+.mcp-mode-radio::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    background: var(--blue);
+    opacity: 0;
+    transform: scale(0.4);
+    transition:
+        opacity 150ms var(--ease),
+        transform 180ms var(--ease-spring);
+}
+button.mcp-mode-card.is-selected .mcp-mode-radio {
+    border-color: var(--blue);
+    background: rgb(110 160 255 / 14%);
+}
+button.mcp-mode-card.is-selected .mcp-mode-radio::after {
+    opacity: 1;
+    transform: scale(1);
+}
+.mcp-mode-title {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--bright);
+    line-height: 1.25;
+}
+.mcp-mode-tag {
+    flex: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgb(157 188 255 / 18%);
+    background: rgb(110 160 255 / 8%);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+button.mcp-mode-card.is-selected .mcp-mode-tag {
+    border-color: rgb(110 160 255 / 44%);
+    background: rgb(110 160 255 / 18%);
+    color: var(--link);
+}
+.mcp-mode-desc {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+}
+button.mcp-mode-card.is-selected .mcp-mode-desc {
+    color: var(--text);
+}
+.mcp-mode-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: auto;
+    padding-top: 2px;
+}
+.mcp-mode-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 6px;
+    border: 1px solid rgb(157 188 255 / 14%);
+    background: rgb(8 10 24 / 70%);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.35;
+}
+button.mcp-mode-card.is-selected .mcp-mode-chip {
+    border-color: rgb(110 160 255 / 28%);
+    background: rgb(110 160 255 / 10%);
+    color: var(--text);
+}
+.mcp-mode-tip {
+    margin: 2px 0 0;
+    padding: 9px 12px;
+    border-radius: 9px;
+    border: 1px solid rgb(110 160 255 / 22%);
+    background: rgb(110 160 255 / 7%);
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
 .mcp-message-box {
     display: flex;
     flex-direction: column;
@@ -10993,8 +11227,6 @@ button.secondary.copy-button.is-failed {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
 }
 .mcp-filter-header {
     display: flex;
@@ -11124,6 +11356,16 @@ button.mcp-mode-btn.is-deny.is-active:active:not(:disabled) {
     border-color: transparent;
     box-shadow: none;
 }
+@container workspace (max-width: 720px) {
+    .mcp-mode-grid {
+        grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 720px) {
+    .mcp-mode-grid {
+        grid-template-columns: 1fr;
+    }
+}
 @media (max-width: 380px) {
     .mcp-filter-switch,
     .mcp-mode-switch {
@@ -11133,6 +11375,24 @@ button.mcp-mode-btn.is-deny.is-active:active:not(:disabled) {
     button.mcp-mode-btn {
         min-width: 0;
         padding: 0 8px;
+    }
+}
+html[data-still] button.mcp-mode-card,
+html[data-still] button.mcp-mode-card:hover:not(:disabled),
+html[data-still] button.mcp-mode-card:active:not(:disabled),
+html[data-still] .mcp-mode-radio,
+html[data-still] .mcp-mode-radio::after {
+    transition: none;
+    transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    html:not([data-motion="on"]) button.mcp-mode-card,
+    html:not([data-motion="on"]) .mcp-mode-radio,
+    html:not([data-motion="on"]) .mcp-mode-radio::after {
+        transition: none;
+    }
+    html:not([data-motion="on"]) button.mcp-mode-card:active:not(:disabled) {
+        transform: none;
     }
 }
 

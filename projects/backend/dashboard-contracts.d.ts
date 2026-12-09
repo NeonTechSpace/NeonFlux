@@ -662,9 +662,11 @@ export type {
     McpReadChannel,
     McpReadMessage,
     McpReadResult,
+    McpReadRole,
     McpReadThread,
     McpTokenCreateResult,
     McpTokenScope,
     McpTokenSummary,
 } from "@neonflux/contracts/mcp"
-export type { McpBackupPlanSummary, McpOverviewResult, McpReadJobView } from "./convex/dashboardMcp.ts"
+export type { McpBackupPlanSummary, McpConfigResult, McpOverviewResult, McpReadJobView } from "./convex/dashboardMcp.ts"
+export type { DashboardRoleQueueResult } from "./convex/dashboardRoles.ts"

@@ -303,6 +303,47 @@ export const summary = serviceQuery({
 })
 
 // At most 30 server day rows, 30 message day rows and, for one channel's hours, 30 channel day rows
+export async function readAnalyticsDashboardForServer(
+    ctx: QueryCtx,
+    serverId: string,
+    range: number = 7,
+    channelId?: string,
+): Promise<DashboardAnalyticsSnapshot> {
+    if (range !== 7 && range !== 30) fail(400, "Range must be 7 or 30")
+    const validRange: 7 | 30 = range
+    if (channelId !== undefined && !isId(channelId)) fail(400, "Invalid channel")
+    const today = dayStart(Date.now()),
+        rangeStart = today - (validRange - 1) * DAY_MS,
+        settings = await readAnalyticsSettings(ctx, serverId)
+    const members = new Map((await serverDays(ctx, serverId, today - 29 * DAY_MS, today)).map((row) => [row.day, row]))
+    const messageRows = await messageDays(ctx, serverId, today - (Math.max(validRange, 14) - 1) * DAY_MS, today)
+    const messages = new Map(messageRows.map((row) => [row.day, row.count])),
+        inRange = messageRows.filter((row) => row.day >= rangeStart)
+    const hourRows = channelId === undefined ? inRange : await channelDays(ctx, serverId, channelId, rangeStart, today)
+    const hours = new Map(hourRows.map((row) => [row.day, row.hours]))
+    const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "analytics", "settings")
+    // Oldest first and zero-filled, ending today
+    const series = (length: number) => Array.from({ length }, (_, index) => today - (length - 1 - index) * DAY_MS)
+    return {
+        serverId,
+        enabled: settings?.enabled ?? false,
+        revision: settings?.revision ?? 0,
+        ...(fieldMeta ? { fieldMeta } : {}),
+        members: series(30).map((day) => {
+            const row = members.get(day)
+            return { day, joins: row?.joins ?? 0, leaves: row?.leaves ?? 0, onboarded: row?.onboarded ?? 0 }
+        }),
+        messages: series(14).map((day) => ({ day, count: messages.get(day) ?? 0 })),
+        range: validRange,
+        topChannels: topChannels(
+            inRange.flatMap((row) => row.channels),
+            10,
+        ),
+        channelId: channelId ?? null,
+        hours: series(validRange).map((day) => ({ day, counts: storedHours(hours.get(day)) })),
+    }
+}
+
 export const dashboard = query({
     args: {
         sessionToken: v.string(),
@@ -312,47 +353,7 @@ export const dashboard = query({
     },
     handler: async (ctx, input): Promise<DashboardAnalyticsSnapshot> => {
         await dashboardSession(ctx, input.sessionToken, input.serverId)
-        if (input.channelId !== undefined && !isId(input.channelId)) fail(400, "Invalid channel")
-        const today = dayStart(Date.now()),
-            rangeStart = today - (input.range - 1) * DAY_MS,
-            settings = await readAnalyticsSettings(ctx, input.serverId)
-        const members = new Map(
-            (await serverDays(ctx, input.serverId, today - 29 * DAY_MS, today)).map((row) => [row.day, row]),
-        )
-        const messageRows = await messageDays(
-            ctx,
-            input.serverId,
-            today - (Math.max(input.range, 14) - 1) * DAY_MS,
-            today,
-        )
-        const messages = new Map(messageRows.map((row) => [row.day, row.count])),
-            inRange = messageRows.filter((row) => row.day >= rangeStart)
-        const hourRows =
-            input.channelId === undefined
-                ? inRange
-                : await channelDays(ctx, input.serverId, input.channelId, rangeStart, today)
-        const hours = new Map(hourRows.map((row) => [row.day, row.hours]))
-        const fieldMeta = await readScopeFieldRevisions(ctx, input.serverId, "analytics", "settings")
-        // Oldest first and zero-filled, ending today
-        const series = (length: number) => Array.from({ length }, (_, index) => today - (length - 1 - index) * DAY_MS)
-        return {
-            serverId: input.serverId,
-            enabled: settings?.enabled ?? false,
-            revision: settings?.revision ?? 0,
-            ...(fieldMeta ? { fieldMeta } : {}),
-            members: series(30).map((day) => {
-                const row = members.get(day)
-                return { day, joins: row?.joins ?? 0, leaves: row?.leaves ?? 0, onboarded: row?.onboarded ?? 0 }
-            }),
-            messages: series(14).map((day) => ({ day, count: messages.get(day) ?? 0 })),
-            range: input.range,
-            topChannels: topChannels(
-                inRange.flatMap((row) => row.channels),
-                10,
-            ),
-            channelId: input.channelId ?? null,
-            hours: series(input.range).map((day) => ({ day, counts: storedHours(hours.get(day)) })),
-        }
+        return readAnalyticsDashboardForServer(ctx, input.serverId, input.range, input.channelId)
     },
 })
 

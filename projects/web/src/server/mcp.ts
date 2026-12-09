@@ -4,23 +4,40 @@ import {
     MCP_DEFAULT_MESSAGE_LIMIT,
     MCP_MAX_MESSAGE_LIMIT,
     MCP_TOKEN_PREFIX,
-    isMcpBlockedFamily,
 } from "@neonflux/contracts/mcp"
-import type { DashboardConfigurationJob } from "@neonflux/contracts/dashboard"
 import type {
+    DashboardConfigurationJob,
+    DashboardMessageJob,
+    DashboardMetadataJob,
+    DashboardRoleJob,
+} from "@neonflux/contracts/dashboard"
+import type {
+    DashboardAnalyticsSnapshot,
+    DashboardAuditDetail,
     DashboardAuditEntry,
     DashboardConfigurationQueueResult,
     DashboardConfigurationSnapshot,
     DashboardGeneralView,
+    DashboardMessagesView,
+    DashboardMetadataQueueResult,
+    DashboardMetadataSnapshot,
     DashboardRolesView,
     DashboardSaveResult,
     DashboardSetupCheck,
+    DashboardStructure,
+    DashboardStructurePreview,
+    DashboardWorkRequestResult,
+    FieldConflictDetail,
     McpBackupPlanSummary,
     McpOverviewResult,
     McpReadJobView,
+    RecoveryInbox,
+    StructureChannelType,
+    StructureEntry,
 } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "../dashboard-api.ts"
 import { securityHeaderContext, webRuntime } from "./auth-runtime.ts"
+import { MCP_DESCRIBABLE_FAMILIES, describeMcpFamily } from "./mcp-guide.ts"
 import {
     clientIpKey,
     createSlidingWindowRateLimiter,
@@ -43,23 +60,59 @@ const MAX_WAIT_MS = 8000
 const DEFAULT_WAIT_MS = 5000
 const POLL_INTERVAL_MS = 500
 const TOKEN_FORMAT = new RegExp(`^${MCP_TOKEN_PREFIX}[a-f0-9]{64}$`)
+const MCP_SPECIAL_FAMILIES = ["general", "roles", "messages", "logs", "analytics", "structure", "recovery"] as const
+const MCP_READABLE_SPECIAL_FAMILIES = ["general", "roles", "messages", "logs", "analytics", "recovery"] as const
+const ROLE_SECTIONS = new Set(["reaction", "autorole", "verification"])
+const JOB_KINDS = new Set(["config", "roles", "message", "logs"])
+const STRUCTURE_CHANNEL_TYPES = new Set<StructureChannelType>([
+    "category",
+    "text",
+    "voice",
+    "stage",
+    "announcement",
+    "forum",
+    "media",
+    "link",
+])
 
 const ipLimiter = createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
 const tokenLimiter = createSlidingWindowRateLimiter({ limit: 120, windowMs: 60_000 })
+
+export interface McpReadConfigOptions {
+    cursors?: Record<string, string>
+    range?: 7 | 30
+    channelId?: string
+    removalsBefore?: number
+}
+
+export type McpReadConfigResult =
+    | DashboardConfigurationSnapshot
+    | DashboardGeneralView
+    | DashboardRolesView
+    | DashboardMessagesView
+    | DashboardMetadataSnapshot
+    | DashboardAnalyticsSnapshot
+    | RecoveryInbox
+
+export interface McpRoleQueueResult {
+    queued: boolean
+    conflict: boolean
+    revision: number
+    jobId?: string
+    mergedFromRevision?: number
+    conflicts?: FieldConflictDetail[]
+}
 
 export interface McpBackendClient {
     readOverview(bearerToken: string): Promise<McpOverviewResult>
     readHealth(bearerToken: string): Promise<DashboardSetupCheck | null>
     requestHealth(bearerToken: string): Promise<{ requested: boolean; state: string }>
-    readConfig(
-        bearerToken: string,
-        family: string,
-        cursors?: Record<string, string>,
-    ): Promise<DashboardConfigurationSnapshot | DashboardGeneralView | DashboardRolesView>
+    readConfig(bearerToken: string, family: string, options?: McpReadConfigOptions): Promise<McpReadConfigResult>
     readAuditLog(
         bearerToken: string,
         options: { feature?: string; limit?: number },
     ): Promise<{ serverId: string; entries: DashboardAuditEntry[] }>
+    readAuditEntry(bearerToken: string, entryId: string): Promise<DashboardAuditDetail | null>
     readBackups(bearerToken: string): Promise<{ serverId: string; plans: McpBackupPlanSummary[] }>
     readJob(bearerToken: string, jobId: string): Promise<DashboardConfigurationJob | null>
     updateGeneral(
@@ -70,7 +123,43 @@ export interface McpBackendClient {
         bearerToken: string,
         input: { family: string; requestId: string; expectedConfigRevision: number; operation: unknown },
     ): Promise<DashboardConfigurationQueueResult>
+    queueRoles(
+        bearerToken: string,
+        input: {
+            section: "reaction" | "autorole" | "verification"
+            requestId: string
+            expectedRevision: number
+            operation: unknown
+            publication?: { channelId: string; content: unknown; edit?: true }
+        },
+    ): Promise<McpRoleQueueResult>
+    readRoleJob(bearerToken: string, jobId: string): Promise<DashboardRoleJob | null>
+    queueMessage(
+        bearerToken: string,
+        input: { requestId: string; channelId: string; content: unknown },
+    ): Promise<{ jobId: string }>
+    readMessageJob(bearerToken: string, jobId: string): Promise<DashboardMessageJob | null>
+    queueLogs(
+        bearerToken: string,
+        input: { requestId: string; expectedConfigRevision: number; operation: unknown },
+    ): Promise<DashboardMetadataQueueResult>
+    readLogsJob(bearerToken: string, jobId: string): Promise<DashboardMetadataJob | null>
+    updateAnalytics(
+        bearerToken: string,
+        input: { expectedRevision: number; enabled: boolean },
+    ): Promise<DashboardSaveResult>
+    readStructure(bearerToken: string): Promise<DashboardStructure | null>
+    requestStructure(bearerToken: string): Promise<DashboardWorkRequestResult>
+    previewStructure(
+        bearerToken: string,
+        input: { base: StructureEntry[]; draft: StructureEntry[] },
+    ): Promise<DashboardStructurePreview | null>
+    saveStructure(
+        bearerToken: string,
+        input: { base: StructureEntry[]; draft: StructureEntry[] },
+    ): Promise<{ queued: boolean; requestedAt?: number }>
     requestChannelRead(bearerToken: string): Promise<{ jobId: string }>
+    requestRoleRead(bearerToken: string): Promise<{ jobId: string }>
     requestMessageRead(
         bearerToken: string,
         input: { channelId: string; limit?: number; before?: string },
@@ -90,11 +179,26 @@ interface McpToolDefinition {
     }
 }
 
+const STRUCTURE_ENTRY_SCHEMA = {
+    type: "object",
+    properties: {
+        id: { type: "string", description: "Channel or category ID" },
+        type: {
+            type: "string",
+            enum: ["category", "text", "voice", "stage", "announcement", "forum", "media", "link"],
+        },
+        name: { type: "string", description: "Channel or category name (1 to 100 characters)" },
+        parentId: { type: ["string", "null"], description: "Parent category ID or null at top level" },
+    },
+    required: ["id", "type", "name", "parentId"],
+    additionalProperties: false,
+}
+
 const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
     {
         name: "neonflux_get_overview",
         description:
-            "Read the server overview: feature setup states (on, setup, off), general settings, token scope, and the lists of allowed and blocked configuration families",
+            "Read the server overview: feature setup states (on, setup, off), general settings, token scope, and available configuration families",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -114,25 +218,55 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
     {
         name: "neonflux_list_families",
         description:
-            "List every configuration family accessible over MCP and every security-sensitive family blocked over MCP",
+            "List every configuration family and special dashboard section accessible over MCP. Use neonflux_describe_family to inspect exact operation payloads",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     {
-        name: "neonflux_read_config",
+        name: "neonflux_describe_family",
         description:
-            "Read the live configuration snapshot, revision number, and recent jobs for general, roles, or any MCP-allowed configuration family. Always read before writing to obtain the current revision",
+            "Return exact valid operation schemas, examples, revision notes, and limits for any configuration family or special section (general, roles, messages, logs, analytics, structure, recovery)",
         inputSchema: {
             type: "object",
             properties: {
                 family: {
                     type: "string",
-                    description: `One of "general", "roles", or an allowed family: ${MCP_ALLOWED_FAMILIES.join(", ")}`,
+                    description: `Target family or special section: ${MCP_DESCRIBABLE_FAMILIES.join(", ")}`,
+                },
+            },
+            required: ["family"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    {
+        name: "neonflux_read_config",
+        description:
+            "Read live settings, revisions, and recent jobs for any of the 37 configuration families or special sections (general, roles, messages, logs, analytics, recovery). Always read before writing to obtain the current revision",
+        inputSchema: {
+            type: "object",
+            properties: {
+                family: {
+                    type: "string",
+                    description: `One of ${MCP_READABLE_SPECIAL_FAMILIES.map((f) => `"${f}"`).join(", ")}, or a config family: ${MCP_ALLOWED_FAMILIES.join(", ")}`,
                 },
                 cursors: {
                     type: "object",
-                    description: "Optional pagination cursors returned by a previous read",
+                    description: "Optional pagination cursors returned by a previous config read",
                     additionalProperties: { type: "string" },
+                },
+                range: {
+                    type: "integer",
+                    enum: [7, 30],
+                    description: "Optional day range (7 or 30, default 7) when reading analytics",
+                },
+                channelId: {
+                    type: "string",
+                    description: "Optional channel ID filter for hourly counts when reading analytics",
+                },
+                removalsBefore: {
+                    type: "number",
+                    description: "Optional timestamp cursor for older stopped role removals when reading recovery",
                 },
             },
             required: ["family"],
@@ -143,16 +277,20 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
     {
         name: "neonflux_get_audit_log",
         description:
-            "Read recent dashboard and bot audit log entries for this server (newest first, up to 25 entries). Moderation, security and private-data entries are excluded",
+            "Read recent server audit log entries (newest first, up to 25 entries) or pass entryId to inspect the full before-and-after change table for one entry. Private moderation case views are excluded",
         inputSchema: {
             type: "object",
             properties: {
-                feature: { type: "string", description: "Optional feature filter, such as leveling or suggestions" },
+                entryId: {
+                    type: "string",
+                    description: "Optional audit entry ID to fetch its detailed before-and-after change table",
+                },
+                feature: { type: "string", description: "Optional feature filter, such as leveling or moderation" },
                 limit: {
                     type: "integer",
                     minimum: 1,
                     maximum: 25,
-                    description: "Number of entries to return (1 to 25)",
+                    description: "Number of entries to return when listing (1 to 25)",
                 },
             },
             additionalProperties: false,
@@ -167,11 +305,21 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
     },
     {
         name: "neonflux_get_job_status",
-        description: "Check the state (queued, applied, failed, conflict) of a queued configuration job by its jobId",
+        description:
+            "Check the status of a queued configuration, role, message, or channel logs job by its jobId and optional kind",
         inputSchema: {
             type: "object",
             properties: {
-                jobId: { type: "string", description: "Job ID returned by neonflux_apply_config" },
+                jobId: {
+                    type: "string",
+                    description:
+                        "Job ID returned by neonflux_apply_config, neonflux_apply_roles, neonflux_send_message, or neonflux_apply_logs",
+                },
+                kind: {
+                    type: "string",
+                    enum: ["config", "roles", "message", "logs"],
+                    description: 'Optional job kind (default "config")',
+                },
             },
             required: ["jobId"],
             additionalProperties: false,
@@ -181,7 +329,14 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
     {
         name: "neonflux_list_channels",
         description:
-            "List every readable channel and active thread or forum post this MCP token is allowed to read (respecting both bot and manager Fluxer permissions and the token's whitelist or blacklist). Requires a token with Read messages enabled",
+            "List server channels with their IDs, types, names, and parent categories. Works with any active MCP token: returns the full visible server channel catalog (categories, text, voice, stage, announcement, forum, media, link) for read and read-write setup tokens, and filtered message-readable channels plus active threads and forum posts when Read messages is enabled",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    {
+        name: "neonflux_list_roles",
+        description:
+            "List server roles with their IDs, names, positions, colors, and flags (hoisted, managed, mentionable). Works with any active MCP token so you can look up role IDs before configuring features",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -210,6 +365,61 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     {
+        name: "neonflux_read_structure",
+        description:
+            "Read the server structure (categories, channels, active threads, and last save results). Set refresh to true to ask the bot for a fresh Fluxer read",
+        inputSchema: {
+            type: "object",
+            properties: {
+                refresh: {
+                    type: "boolean",
+                    description: "Ask the bot to read a fresh server structure snapshot from Fluxer",
+                },
+                waitMs: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: MAX_WAIT_MS,
+                    description: "Milliseconds to wait for a refreshed structure read (0 to 8000, default 5000)",
+                },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    {
+        name: "neonflux_save_structure",
+        description:
+            "Preview (previewOnly: true) or save server structure renames and category/channel reorders using base and draft arrays from neonflux_read_structure. Saving requires a read-write MCP token",
+        inputSchema: {
+            type: "object",
+            properties: {
+                base: {
+                    type: "array",
+                    items: STRUCTURE_ENTRY_SCHEMA,
+                    description: "Baseline channel layout from the latest structure read",
+                },
+                draft: {
+                    type: "array",
+                    items: STRUCTURE_ENTRY_SCHEMA,
+                    description: "Updated channel layout with renamed or reordered entries",
+                },
+                previewOnly: {
+                    type: "boolean",
+                    description: "When true, compute per-item dispositions without changing Fluxer",
+                },
+                waitMs: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: MAX_WAIT_MS,
+                    description: "Milliseconds to wait for the bot to apply the save (0 to 8000, default 5000)",
+                },
+            },
+            required: ["base", "draft"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    {
         name: "neonflux_update_general",
         description:
             "Update the server command prefix and optional reply style (embed or text). Requires a read-write MCP token and the current revision from neonflux_read_config",
@@ -226,8 +436,24 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     {
+        name: "neonflux_update_analytics",
+        description:
+            "Turn aggregated server analytics collection on or off using the current revision from neonflux_read_config. Requires a read-write MCP token",
+        inputSchema: {
+            type: "object",
+            properties: {
+                expectedRevision: { type: "integer", minimum: 0, description: "Current analytics revision" },
+                enabled: { type: "boolean", description: "Whether aggregated analytics counting is enabled" },
+            },
+            required: ["expectedRevision", "enabled"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    {
         name: "neonflux_apply_config",
-        description: `Queue a validated, revision-checked configuration operation for any MCP-allowed family. Security families (${MCP_BLOCKED_FAMILIES.join(", ")}) are always blocked. Requires a read-write MCP token`,
+        description:
+            "Queue a validated, revision-checked configuration operation for any of the 37 server configuration families. Call neonflux_describe_family first to inspect exact operation shapes. Requires a read-write MCP token",
         inputSchema: {
             type: "object",
             properties: {
@@ -257,6 +483,124 @@ const RAW_MCP_TOOLS: readonly McpToolDefinition[] = [
                 },
             },
             required: ["family", "expectedConfigRevision", "operation"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    {
+        name: "neonflux_apply_roles",
+        description:
+            'Queue a reaction role panel, autorole, or verification operation (and optional panel message publication) using roles.revision from neonflux_read_config({ family: "roles" }). Requires a read-write MCP token',
+        inputSchema: {
+            type: "object",
+            properties: {
+                section: {
+                    type: "string",
+                    enum: ["reaction", "autorole", "verification"],
+                    description: "Target roles section",
+                },
+                expectedRevision: {
+                    type: "integer",
+                    minimum: 0,
+                    description: 'Current roles.revision from neonflux_read_config({ family: "roles" })',
+                },
+                operation: {
+                    type: "object",
+                    description: 'Role operation payload (see neonflux_describe_family({ family: "roles" }))',
+                },
+                publication: {
+                    type: "object",
+                    description:
+                        "Optional panel message to post or edit in place alongside panel-create or panel-update",
+                    properties: {
+                        channelId: { type: "string", description: "Target Fluxer channel ID" },
+                        content: {
+                            type: "object",
+                            description: "PublishingContent payload ({ content, embed? })",
+                        },
+                        edit: {
+                            type: "boolean",
+                            enum: [true],
+                            description: "Set true to edit an existing reaction panel message in place",
+                        },
+                    },
+                    required: ["channelId", "content"],
+                    additionalProperties: false,
+                },
+                requestId: {
+                    type: "string",
+                    description: "Optional lowercase UUID v4 for idempotent retries",
+                },
+                waitMs: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: MAX_WAIT_MS,
+                    description: "Milliseconds to wait for the bot to finish the role change (0 to 8000, default 5000)",
+                },
+            },
+            required: ["section", "expectedRevision", "operation"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    {
+        name: "neonflux_apply_logs",
+        description:
+            'Queue a channel logging operation (module switch, category routes, event overrides, message filters, or webhook posts) using settings.configRevision from neonflux_read_config({ family: "logs" }). Requires a read-write MCP token',
+        inputSchema: {
+            type: "object",
+            properties: {
+                expectedConfigRevision: {
+                    type: "integer",
+                    minimum: 0,
+                    description: 'Current settings.configRevision from neonflux_read_config({ family: "logs" })',
+                },
+                operation: {
+                    type: "object",
+                    description: 'Channel logging operation payload (see neonflux_describe_family({ family: "logs" }))',
+                },
+                requestId: {
+                    type: "string",
+                    description: "Optional lowercase UUID v4 for idempotent retries",
+                },
+                waitMs: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: MAX_WAIT_MS,
+                    description:
+                        "Milliseconds to wait for the bot to apply the logging change (0 to 8000, default 5000)",
+                },
+            },
+            required: ["expectedConfigRevision", "operation"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    {
+        name: "neonflux_send_message",
+        description:
+            "Send a one-off text or rich embed message through NeonFlux to a Fluxer channel and optionally wait for delivery confirmation. Requires a read-write MCP token",
+        inputSchema: {
+            type: "object",
+            properties: {
+                channelId: { type: "string", description: "Target Fluxer channel ID from neonflux_list_channels" },
+                content: {
+                    type: "object",
+                    description: "PublishingContent payload ({ content, embed? })",
+                },
+                requestId: {
+                    type: "string",
+                    description: "Optional lowercase UUID v4 for idempotent retries",
+                },
+                waitMs: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: MAX_WAIT_MS,
+                    description:
+                        "Milliseconds to wait for delivery status sent, failed, or uncertain (0 to 8000, default 5000)",
+                },
+            },
+            required: ["channelId", "content"],
             additionalProperties: false,
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -383,12 +727,66 @@ function parseBearerToken(request: Request): string | undefined {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+async function waitForReadJob(
+    backend: McpBackendClient,
+    bearerToken: string,
+    jobId: string,
+    sleep: (ms: number) => Promise<void>,
+    now: () => number,
+    messages: { timeout: string; failed: string; empty: string },
+): Promise<NonNullable<McpReadJobView["result"]>> {
+    const deadline = now() + MAX_WAIT_MS
+    let latest: McpReadJobView | null = null
+    while (now() < deadline) {
+        latest = await backend.readReadJob(bearerToken, jobId)
+        if (latest && latest.state !== "queued") break
+        await sleep(Math.min(350, Math.max(50, deadline - now())))
+    }
+    if (!latest || latest.state === "queued") throw { status: 504, message: messages.timeout }
+    if (latest.state === "failed") throw { status: 403, message: latest.error ?? messages.failed }
+    if (!latest.result) throw { status: 500, message: messages.empty }
+    return latest.result
+}
+
+function parseRequestId(value: unknown): string {
+    return typeof value === "string" && value.trim() ? value.trim() : crypto.randomUUID()
+}
+
+function parseWaitMs(value: unknown): number {
+    return typeof value === "number" && Number.isFinite(value)
+        ? Math.max(0, Math.min(MAX_WAIT_MS, Math.floor(value)))
+        : DEFAULT_WAIT_MS
+}
+
+function parseStructureLayout(value: unknown, field: string): StructureEntry[] {
+    if (!Array.isArray(value)) throw { status: 400, message: `${field} must be an array of structure entries` }
+    return value.map((item, index) => {
+        const entry = asRecord(item)
+        if (!entry) throw { status: 400, message: `${field}[${index}] must be a JSON object` }
+        if (typeof entry.id !== "string" || !entry.id.trim())
+            throw { status: 400, message: `${field}[${index}].id must be a non-empty string` }
+        if (typeof entry.type !== "string" || !STRUCTURE_CHANNEL_TYPES.has(entry.type as StructureChannelType))
+            throw { status: 400, message: `${field}[${index}].type must be a valid structure channel type` }
+        if (typeof entry.name !== "string" || !entry.name.trim())
+            throw { status: 400, message: `${field}[${index}].name must be a non-empty string` }
+        if (entry.parentId !== null && (typeof entry.parentId !== "string" || !entry.parentId.trim()))
+            throw { status: 400, message: `${field}[${index}].parentId must be a channel ID string or null` }
+        return {
+            id: entry.id.trim(),
+            type: entry.type as StructureChannelType,
+            name: entry.name,
+            parentId: entry.parentId === null ? null : entry.parentId.trim(),
+        }
+    })
+}
+
 async function invokeTool(
     backend: McpBackendClient,
     bearerToken: string,
     name: string,
     rawArgs: unknown,
     sleep: (ms: number) => Promise<void>,
+    now: () => number,
 ): Promise<unknown> {
     const args = rawArgs === undefined ? {} : asRecord(rawArgs)
     if (!args) throw { status: 400, message: "Tool arguments must be a JSON object" }
@@ -407,25 +805,73 @@ async function invokeTool(
         case "neonflux_list_families":
             return {
                 allowedFamilies: MCP_ALLOWED_FAMILIES,
-                readOnlySpecialFamilies: ["general", "roles"],
+                specialFamilies: MCP_SPECIAL_FAMILIES,
                 blockedFamilies: MCP_BLOCKED_FAMILIES,
-                note: "Blocked families manage security boundaries and require the web dashboard or chat commands",
+                note: "Call neonflux_describe_family with any family name to inspect exact operation shapes and examples before writing",
             }
+
+        case "neonflux_describe_family": {
+            if (typeof args.family !== "string" || !args.family.trim())
+                throw { status: 400, message: "family must be a non-empty string" }
+            const guide = describeMcpFamily(args.family)
+            if (!guide)
+                throw {
+                    status: 400,
+                    message: `Unknown family "${args.family.trim()}". Describable families: ${MCP_DESCRIBABLE_FAMILIES.join(", ")}`,
+                }
+            return guide
+        }
 
         case "neonflux_read_config": {
             if (typeof args.family !== "string" || !args.family.trim())
                 throw { status: 400, message: "family must be a non-empty string" }
             const family = args.family.trim()
-            if (isMcpBlockedFamily(family))
+            if (family === "structure")
                 throw {
-                    status: 403,
-                    message: `The ${family} family is blocked over MCP (${MCP_BLOCKED_FAMILIES.join(", ")} require the dashboard or chat)`,
+                    status: 400,
+                    message: "Use neonflux_read_structure to read server categories, channels, and threads",
                 }
-            const cursors = asRecord(args.cursors) as Record<string, string> | undefined
-            return backend.readConfig(bearerToken, family, cursors)
+            let cursors: Record<string, string> | undefined
+            if (args.cursors !== undefined) {
+                const rawCursors = asRecord(args.cursors)
+                if (!rawCursors || Object.values(rawCursors).some((value) => typeof value !== "string"))
+                    throw { status: 400, message: "cursors must be an object mapping collection names to strings" }
+                cursors = rawCursors as Record<string, string>
+            }
+            let range: 7 | 30 | undefined
+            if (args.range !== undefined) {
+                if (args.range !== 7 && args.range !== 30) throw { status: 400, message: "range must be 7 or 30" }
+                range = args.range
+            }
+            let channelId: string | undefined
+            if (args.channelId !== undefined) {
+                if (typeof args.channelId !== "string" || !args.channelId.trim())
+                    throw { status: 400, message: "channelId must be a non-empty string" }
+                channelId = args.channelId.trim()
+            }
+            let removalsBefore: number | undefined
+            if (args.removalsBefore !== undefined) {
+                if (typeof args.removalsBefore !== "number" || !Number.isFinite(args.removalsBefore))
+                    throw { status: 400, message: "removalsBefore must be a finite number" }
+                removalsBefore = args.removalsBefore
+            }
+            const options: McpReadConfigOptions = {
+                ...(cursors ? { cursors } : {}),
+                ...(range !== undefined ? { range } : {}),
+                ...(channelId !== undefined ? { channelId } : {}),
+                ...(removalsBefore !== undefined ? { removalsBefore } : {}),
+            }
+            return backend.readConfig(bearerToken, family, Object.keys(options).length ? options : undefined)
         }
 
         case "neonflux_get_audit_log": {
+            if (args.entryId !== undefined) {
+                if (typeof args.entryId !== "string" || !args.entryId.trim())
+                    throw { status: 400, message: "entryId must be a non-empty string" }
+                const entryId = args.entryId.trim()
+                const detail = await backend.readAuditEntry(bearerToken, entryId)
+                return { entryId, found: detail !== null, detail }
+            }
             const feature = typeof args.feature === "string" ? args.feature.trim() : undefined
             const limit = typeof args.limit === "number" ? args.limit : undefined
             return backend.readAuditLog(bearerToken, {
@@ -440,24 +886,37 @@ async function invokeTool(
         case "neonflux_get_job_status": {
             if (typeof args.jobId !== "string" || !args.jobId.trim())
                 throw { status: 400, message: "jobId must be a non-empty string" }
-            const job = await backend.readJob(bearerToken, args.jobId.trim())
-            return { found: job !== null, job }
+            const kind = args.kind === undefined ? "config" : args.kind
+            if (typeof kind !== "string" || !JOB_KINDS.has(kind))
+                throw { status: 400, message: 'kind must be one of "config", "roles", "message", or "logs"' }
+            const jobId = args.jobId.trim()
+            const job =
+                kind === "roles"
+                    ? await backend.readRoleJob(bearerToken, jobId)
+                    : kind === "message"
+                      ? await backend.readMessageJob(bearerToken, jobId)
+                      : kind === "logs"
+                        ? await backend.readLogsJob(bearerToken, jobId)
+                        : await backend.readJob(bearerToken, jobId)
+            return { found: job !== null, kind, job }
         }
 
         case "neonflux_list_channels": {
             const { jobId } = await backend.requestChannelRead(bearerToken)
-            const deadline = Date.now() + MAX_WAIT_MS
-            let latest: McpReadJobView | null = null
-            while (Date.now() < deadline) {
-                latest = await backend.readReadJob(bearerToken, jobId)
-                if (latest && latest.state !== "queued") break
-                await sleep(Math.min(350, Math.max(50, deadline - Date.now())))
-            }
-            if (!latest || latest.state === "queued")
-                throw { status: 504, message: "Bot did not answer channel list in time. Check that NeonFlux is online" }
-            if (latest.state === "failed")
-                throw { status: 403, message: latest.error ?? "Channel list could not be read" }
-            return latest.result
+            return waitForReadJob(backend, bearerToken, jobId, sleep, now, {
+                timeout: "Bot did not answer channel list in time. Check that NeonFlux is online",
+                failed: "Channel list could not be read",
+                empty: "Channel list returned no data",
+            })
+        }
+
+        case "neonflux_list_roles": {
+            const { jobId } = await backend.requestRoleRead(bearerToken)
+            return waitForReadJob(backend, bearerToken, jobId, sleep, now, {
+                timeout: "Bot did not answer role list in time. Check that NeonFlux is online",
+                failed: "Role list could not be read",
+                empty: "Role list returned no data",
+            })
         }
 
         case "neonflux_read_messages": {
@@ -477,22 +936,62 @@ async function invokeTool(
                 limit,
                 ...(before ? { before } : {}),
             })
-            const deadline = Date.now() + MAX_WAIT_MS
-            let latest: McpReadJobView | null = null
-            while (Date.now() < deadline) {
-                latest = await backend.readReadJob(bearerToken, jobId)
-                if (latest && latest.state !== "queued") break
-                await sleep(Math.min(350, Math.max(50, deadline - Date.now())))
-            }
-            if (!latest || latest.state === "queued")
-                throw { status: 504, message: "Bot did not answer message read in time. Check that NeonFlux is online" }
-            if (latest.state === "failed")
-                throw { status: 403, message: latest.error ?? "Channel messages could not be read" }
-            if (!latest.result) throw { status: 500, message: "Channel read returned no data" }
+            const result = await waitForReadJob(backend, bearerToken, jobId, sleep, now, {
+                timeout: "Bot did not answer message read in time. Check that NeonFlux is online",
+                failed: "Channel messages could not be read",
+                empty: "Channel read returned no data",
+            })
             return {
                 untrustedChatData: true,
-                ...latest.result,
+                ...result,
             }
+        }
+
+        case "neonflux_read_structure": {
+            const refresh = args.refresh === true
+            if (!refresh) {
+                const structure = await backend.readStructure(bearerToken)
+                return { structure }
+            }
+            const waitMs = parseWaitMs(args.waitMs)
+            const trigger = await backend.requestStructure(bearerToken)
+            let structure: DashboardStructure | null = null
+            if ((trigger.status === "queued" || trigger.status === "already_queued") && waitMs > 0) {
+                const deadline = now() + waitMs
+                while (now() < deadline) {
+                    await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                    structure = await backend.readStructure(bearerToken)
+                    if (structure && (structure.state === "done" || structure.state === "failed")) break
+                }
+            }
+            if (structure === null) structure = await backend.readStructure(bearerToken)
+            return { refresh: trigger, structure }
+        }
+
+        case "neonflux_save_structure": {
+            const base = parseStructureLayout(args.base, "base")
+            const draft = parseStructureLayout(args.draft, "draft")
+            if (args.previewOnly === true) {
+                const preview = await backend.previewStructure(bearerToken, { base, draft })
+                return { previewOnly: true, preview }
+            }
+            const waitMs = parseWaitMs(args.waitMs)
+            const queued = await backend.saveStructure(bearerToken, { base, draft })
+            if (!queued.queued || waitMs === 0) return queued
+            const deadline = now() + waitMs
+            let structure: DashboardStructure | null = null
+            while (now() < deadline) {
+                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                structure = await backend.readStructure(bearerToken)
+                const settled =
+                    structure !== null &&
+                    (structure.state === "failed" ||
+                        (structure.save !== null &&
+                            (queued.requestedAt === undefined || structure.save.requestedAt === queued.requestedAt)) ||
+                        (structure.state === "done" && structure.work === "save"))
+                if (settled) break
+            }
+            return { ...queued, ...(structure ? { structure } : {}) }
         }
 
         case "neonflux_update_general": {
@@ -509,26 +1008,33 @@ async function invokeTool(
             })
         }
 
+        case "neonflux_update_analytics": {
+            if (
+                typeof args.expectedRevision !== "number" ||
+                !Number.isSafeInteger(args.expectedRevision) ||
+                args.expectedRevision < 0
+            )
+                throw { status: 400, message: "expectedRevision must be a non-negative integer" }
+            if (typeof args.enabled !== "boolean") throw { status: 400, message: "enabled must be a boolean" }
+            return backend.updateAnalytics(bearerToken, {
+                expectedRevision: args.expectedRevision,
+                enabled: args.enabled,
+            })
+        }
+
         case "neonflux_apply_config": {
             if (typeof args.family !== "string" || !args.family.trim())
                 throw { status: 400, message: "family must be a non-empty string" }
             const family = args.family.trim()
-            if (isMcpBlockedFamily(family))
-                throw {
-                    status: 403,
-                    message: `The ${family} family is blocked over MCP (${MCP_BLOCKED_FAMILIES.join(", ")} require the dashboard or chat)`,
-                }
-            if (typeof args.expectedConfigRevision !== "number" || !Number.isSafeInteger(args.expectedConfigRevision))
-                throw { status: 400, message: "expectedConfigRevision must be an integer" }
+            if (
+                typeof args.expectedConfigRevision !== "number" ||
+                !Number.isSafeInteger(args.expectedConfigRevision) ||
+                args.expectedConfigRevision < 0
+            )
+                throw { status: 400, message: "expectedConfigRevision must be a non-negative integer" }
             if (!asRecord(args.operation)) throw { status: 400, message: "operation must be a JSON object" }
-            const requestId =
-                typeof args.requestId === "string" && args.requestId.trim()
-                    ? args.requestId.trim()
-                    : crypto.randomUUID()
-            const waitMs =
-                typeof args.waitMs === "number" && Number.isFinite(args.waitMs)
-                    ? Math.max(0, Math.min(MAX_WAIT_MS, Math.floor(args.waitMs)))
-                    : DEFAULT_WAIT_MS
+            const requestId = parseRequestId(args.requestId)
+            const waitMs = parseWaitMs(args.waitMs)
             const queued = await backend.queueConfig(bearerToken, {
                 family,
                 requestId,
@@ -536,14 +1042,108 @@ async function invokeTool(
                 operation: args.operation,
             })
             if (!queued.queued || !queued.jobId || waitMs === 0) return queued
-            const deadline = Date.now() + waitMs
+            const deadline = now() + waitMs
             let latest: DashboardConfigurationJob | null = null
-            while (Date.now() < deadline) {
-                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - Date.now())))
+            while (now() < deadline) {
+                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
                 latest = await backend.readJob(bearerToken, queued.jobId)
                 if (latest && latest.state !== "queued") break
             }
             return { ...queued, ...(latest ? { job: latest } : {}) }
+        }
+
+        case "neonflux_apply_roles": {
+            if (typeof args.section !== "string" || !ROLE_SECTIONS.has(args.section))
+                throw { status: 400, message: 'section must be "reaction", "autorole", or "verification"' }
+            if (
+                typeof args.expectedRevision !== "number" ||
+                !Number.isSafeInteger(args.expectedRevision) ||
+                args.expectedRevision < 0
+            )
+                throw { status: 400, message: "expectedRevision must be a non-negative integer" }
+            if (!asRecord(args.operation)) throw { status: 400, message: "operation must be a JSON object" }
+            let publication: { channelId: string; content: unknown; edit?: true } | undefined
+            if (args.publication !== undefined) {
+                const rawPub = asRecord(args.publication)
+                if (!rawPub) throw { status: 400, message: "publication must be a JSON object" }
+                if (typeof rawPub.channelId !== "string" || !rawPub.channelId.trim())
+                    throw { status: 400, message: "publication.channelId must be a non-empty string" }
+                if (!asRecord(rawPub.content))
+                    throw { status: 400, message: "publication.content must be a JSON object" }
+                if (rawPub.edit !== undefined && rawPub.edit !== true)
+                    throw { status: 400, message: "publication.edit must be true when provided" }
+                publication = {
+                    channelId: rawPub.channelId.trim(),
+                    content: rawPub.content,
+                    ...(rawPub.edit === true ? { edit: true as const } : {}),
+                }
+            }
+            const requestId = parseRequestId(args.requestId)
+            const waitMs = parseWaitMs(args.waitMs)
+            const queued = await backend.queueRoles(bearerToken, {
+                section: args.section as "reaction" | "autorole" | "verification",
+                requestId,
+                expectedRevision: args.expectedRevision,
+                operation: args.operation,
+                ...(publication ? { publication } : {}),
+            })
+            if (!queued.queued || !queued.jobId || waitMs === 0) return queued
+            const deadline = now() + waitMs
+            let latest: DashboardRoleJob | null = null
+            while (now() < deadline) {
+                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                latest = await backend.readRoleJob(bearerToken, queued.jobId)
+                if (latest && latest.state !== "queued" && latest.state !== "configured") break
+            }
+            return { ...queued, ...(latest ? { job: latest } : {}) }
+        }
+
+        case "neonflux_apply_logs": {
+            if (
+                typeof args.expectedConfigRevision !== "number" ||
+                !Number.isSafeInteger(args.expectedConfigRevision) ||
+                args.expectedConfigRevision < 0
+            )
+                throw { status: 400, message: "expectedConfigRevision must be a non-negative integer" }
+            if (!asRecord(args.operation)) throw { status: 400, message: "operation must be a JSON object" }
+            const requestId = parseRequestId(args.requestId)
+            const waitMs = parseWaitMs(args.waitMs)
+            const queued = await backend.queueLogs(bearerToken, {
+                requestId,
+                expectedConfigRevision: args.expectedConfigRevision,
+                operation: args.operation,
+            })
+            if (!queued.queued || !queued.jobId || waitMs === 0) return queued
+            const deadline = now() + waitMs
+            let latest: DashboardMetadataJob | null = null
+            while (now() < deadline) {
+                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                latest = await backend.readLogsJob(bearerToken, queued.jobId)
+                if (latest && latest.state !== "queued") break
+            }
+            return { ...queued, ...(latest ? { job: latest } : {}) }
+        }
+
+        case "neonflux_send_message": {
+            if (typeof args.channelId !== "string" || !args.channelId.trim())
+                throw { status: 400, message: "channelId must be a non-empty string" }
+            if (!asRecord(args.content)) throw { status: 400, message: "content must be a JSON object" }
+            const requestId = parseRequestId(args.requestId)
+            const waitMs = parseWaitMs(args.waitMs)
+            const queued = await backend.queueMessage(bearerToken, {
+                requestId,
+                channelId: args.channelId.trim(),
+                content: args.content,
+            })
+            if (waitMs === 0) return { queued: true, jobId: queued.jobId }
+            const deadline = now() + waitMs
+            let latest: DashboardMessageJob | null = null
+            while (now() < deadline) {
+                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                latest = await backend.readMessageJob(bearerToken, queued.jobId)
+                if (latest && latest.state !== "queued" && latest.state !== "reserved") break
+            }
+            return { queued: true, jobId: queued.jobId, ...(latest ? { job: latest } : {}) }
         }
 
         default:
@@ -744,7 +1344,8 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                         resultType: "complete",
                         supportedVersions: [...MCP_SUPPORTED_VERSIONS],
                         capabilities: { tools: {} },
-                        instructions: `Always call neonflux_get_overview or neonflux_read_config before writing so you pass the latest revision. Security-sensitive families (${MCP_BLOCKED_FAMILIES.join(", ")}) are blocked over MCP`,
+                        instructions:
+                            "Call neonflux_get_overview, neonflux_list_channels, neonflux_list_roles, neonflux_read_config, and neonflux_describe_family before calling write tools so you pass the latest revision, real server IDs, and valid operation payloads",
                         ttlMs: MCP_DISCOVER_TTL_MS,
                         cacheScope: "private",
                         _meta: {
@@ -779,7 +1380,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                     return jsonRpcError(id, -32602, `Unknown tool: ${toolName || "(empty)"}`, 200, headers)
                 }
                 try {
-                    const data = await invokeTool(deps.backend, bearerToken, toolName, params?.arguments, sleep)
+                    const data = await invokeTool(deps.backend, bearerToken, toolName, params?.arguments, sleep, now)
                     return jsonRpcSuccess(id, toolResult(data), headers)
                 } catch (error) {
                     const detail =
@@ -823,19 +1424,39 @@ export async function mcpRoute(request: Request): Promise<Response> {
         readOverview: (bearerToken) => client.query(dashboardApi.mcpReadOverview, { bearerToken }),
         readHealth: (bearerToken) => client.query(dashboardApi.mcpReadHealth, { bearerToken }),
         requestHealth: (bearerToken) => client.mutation(dashboardApi.mcpRequestHealth, { bearerToken }),
-        readConfig: (bearerToken, family, cursors) =>
+        readConfig: (bearerToken, family, options) =>
             client.query(dashboardApi.mcpReadConfig, {
                 bearerToken,
                 family,
-                ...(cursors ? { cursors } : {}),
+                ...(options?.cursors ? { cursors: options.cursors } : {}),
+                ...(options?.range !== undefined ? { range: options.range } : {}),
+                ...(options?.channelId !== undefined ? { channelId: options.channelId } : {}),
+                ...(options?.removalsBefore !== undefined ? { removalsBefore: options.removalsBefore } : {}),
             }),
         readAuditLog: (bearerToken, options) => client.query(dashboardApi.mcpReadAuditLog, { bearerToken, ...options }),
+        readAuditEntry: (bearerToken, entryId) =>
+            client.query(dashboardApi.mcpReadAuditEntry, { bearerToken, entryId }),
         readBackups: (bearerToken) => client.query(dashboardApi.mcpReadBackups, { bearerToken }),
         readJob: (bearerToken, jobId) => client.query(dashboardApi.mcpReadJob, { bearerToken, jobId }),
         updateGeneral: (bearerToken, input) =>
             client.mutation(dashboardApi.mcpUpdateGeneral, { bearerToken, ...input }),
         queueConfig: (bearerToken, input) => client.mutation(dashboardApi.mcpQueueConfig, { bearerToken, ...input }),
+        queueRoles: (bearerToken, input) => client.mutation(dashboardApi.mcpQueueRoles, { bearerToken, ...input }),
+        readRoleJob: (bearerToken, jobId) => client.query(dashboardApi.mcpReadRoleJob, { bearerToken, jobId }),
+        queueMessage: (bearerToken, input) => client.mutation(dashboardApi.mcpQueueMessage, { bearerToken, ...input }),
+        readMessageJob: (bearerToken, jobId) => client.query(dashboardApi.mcpReadMessageJob, { bearerToken, jobId }),
+        queueLogs: (bearerToken, input) => client.mutation(dashboardApi.mcpQueueLogs, { bearerToken, ...input }),
+        readLogsJob: (bearerToken, jobId) => client.query(dashboardApi.mcpReadLogsJob, { bearerToken, jobId }),
+        updateAnalytics: (bearerToken, input) =>
+            client.mutation(dashboardApi.mcpUpdateAnalytics, { bearerToken, ...input }),
+        readStructure: (bearerToken) => client.query(dashboardApi.mcpReadStructure, { bearerToken }),
+        requestStructure: (bearerToken) => client.mutation(dashboardApi.mcpRequestStructure, { bearerToken }),
+        previewStructure: (bearerToken, input) =>
+            client.query(dashboardApi.mcpPreviewStructure, { bearerToken, ...input }),
+        saveStructure: (bearerToken, input) =>
+            client.mutation(dashboardApi.mcpSaveStructure, { bearerToken, ...input }),
         requestChannelRead: (bearerToken) => client.mutation(dashboardApi.mcpRequestChannelRead, { bearerToken }),
+        requestRoleRead: (bearerToken) => client.mutation(dashboardApi.mcpRequestRoleRead, { bearerToken }),
         requestMessageRead: (bearerToken, input) =>
             client.mutation(dashboardApi.mcpRequestMessageRead, { bearerToken, ...input }),
         readReadJob: (bearerToken, jobId) => client.query(dashboardApi.mcpReadReadJob, { bearerToken, jobId }),

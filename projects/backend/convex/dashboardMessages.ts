@@ -53,54 +53,113 @@ export const queue = action({
         })
     },
 })
+type MessageJobGrant =
+    | { kind: "session"; sessionId: Doc<"dashboardSessions">["_id"]; actorId: string; expiresAt: number }
+    | { kind: "mcp"; mcpTokenId: Doc<"dashboardMcpTokens">["_id"]; actorId: string; expiresAt: number }
+
+async function queueMessageJob(
+    ctx: MutationCtx,
+    grant: MessageJobGrant,
+    input: { serverId: string; requestId: string; channelId: string; content: unknown },
+): Promise<{ jobId: string }> {
+    const content = publishingContent(input.content, true),
+        channelId = requireId(input.channelId)
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))
+        fail(400, "Invalid message request")
+    const previous =
+        grant.kind === "session"
+            ? await ctx.db
+                  .query("dashboardMessageJobs")
+                  .withIndex("by_request", (q) =>
+                      q
+                          .eq("sessionId", grant.sessionId)
+                          .eq("serverId", input.serverId)
+                          .eq("requestId", input.requestId),
+                  )
+                  .unique()
+            : await ctx.db
+                  .query("dashboardMessageJobs")
+                  .withIndex("by_mcp_request", (q) =>
+                      q
+                          .eq("mcpTokenId", grant.mcpTokenId)
+                          .eq("serverId", input.serverId)
+                          .eq("requestId", input.requestId),
+                  )
+                  .unique()
+    if (previous) {
+        if (previous.channelId !== channelId || canonicalJson(previous.content) !== canonicalJson(content))
+            fail(409, "Message request already used")
+        return { jobId: previous._id }
+    }
+    await policy(ctx, input.serverId)
+    const pending = await ctx.db
+        .query("dashboardMessageJobs")
+        .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "queued"))
+        .take(4)
+    const reserved = await ctx.db
+        .query("dashboardMessageJobs")
+        .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "reserved"))
+        .take(4)
+    if (pending.length + reserved.length >= 4)
+        fail(429, "Four messages are already waiting to send. Try again when they finish")
+    const now = Date.now(),
+        expiresAt = Math.min(now + 120000, grant.expiresAt)
+    const id = await ctx.db.insert("dashboardMessageJobs", {
+        serverId: input.serverId,
+        actorId: grant.actorId,
+        ...(grant.kind === "session" ? { sessionId: grant.sessionId } : { mcpTokenId: grant.mcpTokenId }),
+        requestId: input.requestId,
+        channelId,
+        content,
+        state: "queued",
+        createdAt: now,
+        expiresAt,
+        cleanupAt: now + 86400000,
+    })
+    await ctx.scheduler.runAt(expiresAt + 10000, internal.dashboardMessages.expire, { id })
+    await ctx.scheduler.runAt(now + 86400000, internal.dashboardMessages.cleanup, { id })
+    await ringWork(ctx)
+    return { jobId: id }
+}
+
+export async function queueMessageJobForMcp(
+    ctx: MutationCtx,
+    input: {
+        serverId: string
+        actorId: string
+        mcpTokenId: Doc<"dashboardMcpTokens">["_id"]
+        tokenExpiresAt: number
+        requestId: string
+        channelId: string
+        content: unknown
+    },
+): Promise<{ jobId: string }> {
+    return queueMessageJob(
+        ctx,
+        {
+            kind: "mcp",
+            mcpTokenId: input.mcpTokenId,
+            actorId: input.actorId,
+            expiresAt: input.tokenExpiresAt,
+        },
+        input,
+    )
+}
+
 export const enqueue = internalMutation({
     args: { ...args, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<{ jobId: string }> => {
-        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity),
-            content = publishingContent(input.content, true),
-            channelId = requireId(input.channelId)
-        if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))
-            fail(400, "Invalid message request")
-        const previous = await ctx.db
-            .query("dashboardMessageJobs")
-            .withIndex("by_request", (q) =>
-                q.eq("sessionId", session._id).eq("serverId", input.serverId).eq("requestId", input.requestId),
-            )
-            .unique()
-        if (previous) {
-            if (previous.channelId !== channelId || canonicalJson(previous.content) !== canonicalJson(content))
-                fail(409, "Message request already used")
-            return { jobId: previous._id }
-        }
-        await policy(ctx, input.serverId)
-        const pending = await ctx.db
-            .query("dashboardMessageJobs")
-            .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "queued"))
-            .take(4)
-        const reserved = await ctx.db
-            .query("dashboardMessageJobs")
-            .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "reserved"))
-            .take(4)
-        if (pending.length + reserved.length >= 4)
-            fail(429, "Four messages are already waiting to send. Try again when they finish")
-        const now = Date.now(),
-            expiresAt = Math.min(now + 120000, session.expiresAt)
-        const id = await ctx.db.insert("dashboardMessageJobs", {
-            serverId: input.serverId,
-            actorId: session.userId,
-            sessionId: session._id,
-            requestId: input.requestId,
-            channelId,
-            content,
-            state: "queued",
-            createdAt: now,
-            expiresAt,
-            cleanupAt: now + 86400000,
-        })
-        await ctx.scheduler.runAt(expiresAt + 10000, internal.dashboardMessages.expire, { id })
-        await ctx.scheduler.runAt(now + 86400000, internal.dashboardMessages.cleanup, { id })
-        await ringWork(ctx)
-        return { jobId: id }
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
+        return queueMessageJob(
+            ctx,
+            {
+                kind: "session",
+                sessionId: session._id,
+                actorId: session.userId,
+                expiresAt: session.expiresAt,
+            },
+            input,
+        )
     },
 })
 async function policy(ctx: MutationCtx, serverId: string) {
@@ -229,20 +288,27 @@ async function completeJob(
                       }),
             })
             if (attempt.outcome === "sent") {
-                const session = await ctx.db.get(job.sessionId)
+                let actorName: string | undefined
+                if (job.mcpTokenId) {
+                    const token = await ctx.db.get(job.mcpTokenId)
+                    if (token) actorName = `${token.createdByUserName} (MCP: ${token.name})`
+                } else if (job.sessionId) {
+                    const session = await ctx.db.get(job.sessionId)
+                    actorName = session?.userName
+                }
                 await recordAudit(
                     ctx,
                     job.serverId,
                     {
                         userId: job.actorId,
-                        ...(session?.userName ? { name: session.userName } : {}),
-                        source: "dashboard",
+                        ...(actorName ? { name: actorName } : {}),
+                        source: job.mcpTokenId ? "mcp" : "dashboard",
                     },
                     {
                         kind: "setting",
                         feature: "publishing",
                         setting: "dashboard-message",
-                        summary: `Sent dashboard message to <#${job.channelId}>`,
+                        summary: `Sent ${job.mcpTokenId ? "MCP" : "dashboard"} message to <#${job.channelId}>`,
                     },
                 )
             }

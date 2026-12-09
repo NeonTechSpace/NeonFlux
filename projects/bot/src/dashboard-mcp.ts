@@ -4,6 +4,7 @@ import {
     type McpReadMessage,
     type McpReadReadyJob,
     type McpReadResult,
+    type McpReadRole,
     type McpReadThread,
 } from "@neonflux/contracts/mcp"
 import {
@@ -21,6 +22,8 @@ import { readSafetyAuthority } from "./safety-permissions.ts"
 import { sorted } from "./structure.ts"
 
 const READ_REQUIRED = Permissions.ViewChannel | Permissions.ReadMessageHistory
+const MAX_CHANNELS = 500
+const MAX_ROLES = 500
 const MAX_THREADS = 200
 
 function channelKind(type: GuildChannel["type"]): McpReadChannel["type"] | undefined {
@@ -29,12 +32,18 @@ function channelKind(type: GuildChannel["type"]): McpReadChannel["type"] | undef
             return "category"
         case ChannelType.Text:
             return "text"
+        case ChannelType.Voice:
+            return "voice"
+        case ChannelType.Stage:
+            return "stage"
         case ChannelType.Announcement:
             return "announcement"
         case ChannelType.Forum:
             return "forum"
         case ChannelType.Media:
             return "media"
+        case ChannelType.Link:
+            return "link"
         default:
             return undefined
     }
@@ -43,6 +52,8 @@ function channelKind(type: GuildChannel["type"]): McpReadChannel["type"] | undef
 const threadParentKinds = new Set<McpReadChannel["type"]>(["text", "announcement", "forum", "media"])
 const has = (bits: bigint, perm: bigint) => (bits & perm) === perm
 const label = (name: string | undefined, id: string) => clip(name?.trim() ? name : id, 100, "")
+const clampInt = (value: number | undefined, min: number, max: number) =>
+    Math.max(min, Math.min(max, Number.isFinite(value) ? Math.trunc(value!) : min))
 
 function mapMessage(message: Message): McpReadMessage {
     const embeds = message.embeds
@@ -69,15 +80,65 @@ function mapMessage(message: Message): McpReadMessage {
     }
 }
 
-function readReadableChannels(client: Client, serverId: string, job: McpReadReadyJob) {
+function readReadableChannels(
+    client: Client,
+    serverId: string,
+    job: McpReadReadyJob,
+    work: Extract<McpReadReadyJob["work"], { type: "channels" }>,
+) {
     return Effect.gen(function* () {
         const { guild, roles, actor, bot } = yield* readSafetyAuthority(client, serverId, job.actorId)
         const all = (yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 })).filter(
             (channel) => channel.guildId === serverId && channelKind(channel.type) !== undefined,
         )
         const byId = new Map(all.map((channel) => [channel.id, channel]))
+        const mapChannels = (shown: readonly GuildChannel[]): McpReadChannel[] =>
+            sorted(shown)
+                .slice(0, MAX_CHANNELS)
+                .map(({ channel, parentId }) => ({
+                    id: channel.id,
+                    type: channelKind(channel.type)!,
+                    name: label(channel.name, channel.id),
+                    parentId,
+                    ...("topic" in channel && typeof channel.topic === "string" && channel.topic.trim()
+                        ? { topic: clip(channel.topic.trim(), 300, "") }
+                        : {}),
+                }))
+
+        if (work.catalogOnly) {
+            const canView = (channel: GuildChannel) => {
+                const actorBits = client.permissions.calculate({ guild, member: actor, roles, channel })
+                const botBits = client.permissions.calculate({ guild, member: bot, roles, channel })
+                return has(actorBits, Permissions.ViewChannel) && has(botBits, Permissions.ViewChannel)
+            }
+            const visibleNonCategories = all.filter(
+                (channel) => channel.type !== ChannelType.Category && canView(channel),
+            )
+            const visibleIds = new Set(visibleNonCategories.map((channel) => channel.id))
+            const neededCategoryIds = new Set(
+                visibleNonCategories
+                    .map((channel) => channel.parentId)
+                    .filter(
+                        (id): id is string => typeof id === "string" && byId.get(id)?.type === ChannelType.Category,
+                    ),
+            )
+            const shown = all.filter(
+                (channel) =>
+                    visibleIds.has(channel.id) ||
+                    neededCategoryIds.has(channel.id) ||
+                    (channel.type === ChannelType.Category && canView(channel)),
+            )
+            return {
+                type: "channels" as const,
+                channels: mapChannels(shown),
+                threads: [],
+                threadsTruncated: false,
+            } satisfies McpReadResult
+        }
+
         const hasBaseRead = (channel: GuildChannel) => {
-            if (channel.type === ChannelType.Category) return false
+            const kind = channelKind(channel.type)
+            if (!kind || !threadParentKinds.has(kind)) return false
             const actorBits = client.permissions.calculate({ guild, member: actor, roles, channel })
             const botBits = client.permissions.calculate({ guild, member: bot, roles, channel })
             return has(actorBits, READ_REQUIRED) && has(botBits, READ_REQUIRED)
@@ -90,18 +151,10 @@ function readReadableChannels(client: Client, serverId: string, job: McpReadRead
         const neededCategoryIds = new Set(
             readableNonCategories
                 .map((channel) => channel.parentId)
-                .filter((id): id is string => typeof id === "string" && byId.has(id)),
+                .filter((id): id is string => typeof id === "string" && byId.get(id)?.type === ChannelType.Category),
         )
         const shown = all.filter((channel) => readableIds.has(channel.id) || neededCategoryIds.has(channel.id))
-        const channels: McpReadChannel[] = sorted(shown).map(({ channel, parentId }) => ({
-            id: channel.id,
-            type: channelKind(channel.type)!,
-            name: label(channel.name, channel.id),
-            parentId,
-            ...("topic" in channel && typeof channel.topic === "string" && channel.topic.trim()
-                ? { topic: clip(channel.topic.trim(), 300, "") }
-                : {}),
-        }))
+        const channels = mapChannels(shown)
 
         const parentCanPrivate = new Map<string, boolean>()
         for (const channel of permittedNonCategories) {
@@ -137,6 +190,28 @@ function readReadableChannels(client: Client, serverId: string, job: McpReadRead
             channels,
             threads,
             threadsTruncated: activeThreads.length > MAX_THREADS,
+        } satisfies McpReadResult
+    })
+}
+
+function readServerRoles(client: Client, serverId: string, job: McpReadReadyJob) {
+    return Effect.gen(function* () {
+        const { roles } = yield* readSafetyAuthority(client, serverId, job.actorId)
+        const mapped: McpReadRole[] = [...roles]
+            .sort((a, b) => b.position - a.position || (a.id === b.id ? 0 : BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+            .slice(0, MAX_ROLES)
+            .map((role) => ({
+                id: role.id,
+                name: label(role.name, role.id),
+                position: clampInt(role.position, 0, 10000),
+                color: clampInt(role.color, 0, 0xffffff),
+                hoist: role.hoist === true,
+                managed: "managed" in role && (role as { managed?: unknown }).managed === true,
+                mentionable: role.mentionable === true,
+            }))
+        return {
+            type: "roles" as const,
+            roles: mapped,
         } satisfies McpReadResult
     })
 }
@@ -238,11 +313,12 @@ function readChannelMessages(
 }
 
 function runReadJob(client: Client, serverId: string, job: McpReadReadyJob): Effect.Effect<McpReadResult, unknown> {
-    if (job.work.type === "channels") return readReadableChannels(client, serverId, job)
+    if (job.work.type === "channels") return readReadableChannels(client, serverId, job, job.work)
+    if (job.work.type === "roles") return readServerRoles(client, serverId, job)
     return readChannelMessages(client, serverId, job, job.work)
 }
 
-/** Handles queued live MCP channel and message read jobs for one server */
+/** Handles queued live MCP channel, role and message read jobs for one server */
 export function processDashboardMcpPass(store: DashboardMcpStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
         const { jobs } = yield* store.ready(serverId)
@@ -255,7 +331,7 @@ export function processDashboardMcpPass(store: DashboardMcpStore, serverId: stri
                         error:
                             typeof error === "string"
                                 ? clip(error, 500, "")
-                                : "Could not read channel data from Fluxer. Check bot permissions and try again",
+                                : "Could not read server data from Fluxer. Check bot permissions and try again",
                     }),
                 ),
             )
