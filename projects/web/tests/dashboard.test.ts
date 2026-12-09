@@ -34,7 +34,7 @@ for (const [name, value] of Object.entries({
     HTMLElement: dom.window.HTMLElement,
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
-const { render, fireEvent, cleanup, act, within } = await import("@testing-library/react")
+const { render, fireEvent, cleanup, act, within, waitFor } = await import("@testing-library/react")
 // Section code loads on first use. Loading it up front lets each render show its section at once
 await preloadSections()
 afterEach(() => {
@@ -1087,12 +1087,11 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
                 navigate: () => {},
             }),
         )
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 10))
+        await waitFor(() => {
+            assert.equal(clientCreates, 1)
+            assert.equal(catalogCalls.length, 1)
         })
-        assert.equal(clientCreates, 1)
         assert.equal(clientCloses, 0)
-        assert.equal(catalogCalls.length, 1)
         assert.equal(catalogCalls[0]!.sessionToken, "tab-tok-a")
         await act(async () => {
             catalogCalls[0]!.resolve({
@@ -1132,16 +1131,17 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         assert.ok(resolveFresh)
         await act(async () => {
             resolveFresh(Response.json(activeSession))
-            await new Promise((resolve) => setTimeout(resolve, 10))
+        })
+        await waitFor(() => {
+            assert.equal(window.sessionStorage.getItem(keysAfterA[0]!), null)
+            assert.equal(catalogCalls.length, 2)
+            assert.ok(ui.getByText("Account B"))
+            assert.ok(ui.getByText("Live sync"))
         })
         // Account A's cached catalog is gone and Account B's catalog call started after the clear with the same WebSocket
-        assert.equal(window.sessionStorage.getItem(keysAfterA[0]!), null)
         assert.equal(clientCreates, 1)
         assert.equal(clientCloses, 0)
-        assert.equal(catalogCalls.length, 2)
         assert.equal(catalogCalls[1]!.sessionToken, "tab-tok-b")
-        assert.ok(ui.getByText("Account B"))
-        assert.ok(ui.getByText("Live sync"))
         await act(async () => {
             catalogCalls[1]!.resolve({
                 serverId: "2",
@@ -1167,11 +1167,12 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         assert.ok(resolveStale)
         await act(async () => {
             resolveStale(Response.json(activeSession))
-            await new Promise((resolve) => setTimeout(resolve, 10))
         })
-        assert.equal(ui.queryByText("Checking your sign-in…"), null)
+        await waitFor(() => {
+            assert.equal(ui.queryByText("Checking your sign-in…"), null)
+            assert.ok(ui.getByText("Live sync"))
+        })
         assert.equal(ui.queryByText(/Offline/), null)
-        assert.ok(ui.getByText("Live sync"))
         assert.equal(clientCreates, 1)
         assert.equal(clientCloses, 0)
         // Account B's cached catalog aged past CATALOG_FRESH_MS during the >5m absence; resolve the background SWR refresh cleanly
