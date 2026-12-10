@@ -1103,12 +1103,29 @@ test("Hosted discovery redirects are bounded and never forward bearer credential
             assert.equal(init?.redirect, "manual")
             return Response.json(fluxerDiscovery("https://api.fluxer.app"))
         }
-        assert.equal(init?.redirect, "error")
+        assert.equal(init?.redirect, "manual")
         return defaultFetch(input, init)
     }
     assert.equal(
         (await backend().action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })).servers[0]!.id,
         "10",
+    )
+    // Authenticated provider requests use manual redirects and reject 3xx responses without following them
+    activeFetch = async (input, init) => {
+        const url = String(input)
+        if (url.endsWith("/v1/oauth2/@me")) {
+            assert.equal(init?.redirect, "manual")
+            return new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } })
+        }
+        if (url.endsWith("/v1/users/@me/guilds?limit=100")) {
+            assert.equal(init?.redirect, "manual")
+            return defaultFetch(input, init)
+        }
+        throw new Error(`Unexpected redirect follow to ${url}`)
+    }
+    await assert.rejects(
+        backend().action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
+        status(503),
     )
     // A second redirect hop exceeds the maxRedirects: 1 bound and fails with 503 without following it
     clearFluxerApiCache()

@@ -89,9 +89,7 @@ const boardMessageKind = (message: Pick<Message, "type">) =>
     message.type === undefined || message.type === MessageType.Default || message.type === MessageType.Reply
 /** A board's emoji on a message, as Fluxer holds it */
 const reactionRow = (message: Pick<Message, "reactions">, board: Board) =>
-    message.reactions?.find((row) =>
-        reactions.matches(row.emoji.id ? { id: row.emoji.id, name: row.emoji.name } : row.emoji.name, board.emoji),
-    )
+    message.reactions?.find((row) => reactions.matches(row.emoji, board.emoji))
 const rawCount = (message: Pick<Message, "reactions">, board: Board) => reactionRow(message, board)?.count ?? 0
 
 /**
@@ -185,11 +183,10 @@ export function createBoardRuntime(
         Effect.gen(function* () {
             const row = reactionRow(message, board)
             if (!row) return 0
-            // Fluxerly 1008.0.0 normalizes U+FE0F variation selectors natively on reaction routes, and the read still uses the
-            // message's own custom emoji name and ID
+            // Fluxerly 1008.1.0 accepts nullable MessageReactionEmoji directly and normalizes U+FE0F variation selectors natively
             const page = yield* client.messages.fetchReactionUsers(
                 { channelId: message.channelId, id: message.id },
-                row.emoji.id ? { name: row.emoji.name, id: row.emoji.id } : row.emoji.name,
+                row.emoji,
                 { limit: 100 },
                 { timeoutMs: 5000 },
             )

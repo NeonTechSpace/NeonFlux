@@ -620,16 +620,14 @@ export function createAuthHandlers(deps: AuthDependencies) {
     async function revoke(refreshToken: string): Promise<void> {
         try {
             const api = await discoverProvider(fetcher, deps.now)
-            const credentials = bytesToBase64(encoder.encode(`${config.clientId}:${config.clientSecret}`))
-            await fetchNoRedirect(fetcher, `${api}/v1/oauth2/token/revoke`, {
-                method: "POST",
-                signal: AbortSignal.timeout(5000),
-                headers: {
-                    Authorization: `Basic ${credentials}`,
-                    "Content-Type": "application/x-www-form-urlencoded",
-                },
-                body: new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token" }),
+            const oauth = createEdgeOAuthClient({
+                clientId: config.clientId,
+                clientSecret: config.clientSecret,
+                apiBaseUrl: `${api}/v1`,
+                timeoutMs: 5000,
+                fetch: (url, init) => fetcher(url, init),
             })
+            await oauth.revokeToken({ token: refreshToken, tokenTypeHint: "refresh_token" })
         } catch {}
     }
     async function sharedRenewal(sessionToken: string, state: RefreshState): Promise<RefreshOutcome> {

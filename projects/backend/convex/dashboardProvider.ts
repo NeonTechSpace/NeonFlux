@@ -1,10 +1,9 @@
-import { assets, permissionBits } from "@neontechspace/fluxerly/core"
+import { permissionBits, tryAssets } from "@neontechspace/fluxerly/core"
 import {
     createEdgeOAuthClient,
     createEdgeRestClient,
     discoverEdgeInstance,
     type EdgeErrorResult,
-    type EdgeFetch,
     type EdgeGuildSummary,
     type OAuthAuthorization,
 } from "@neontechspace/fluxerly/edge"
@@ -24,7 +23,6 @@ const ALLOWED_DISCOVERY_ORIGINS = ["https://fluxer.com", "https://api.fluxer.app
 const FLUXER_API_TTL_MS = 15 * 60 * 1000
 const PROVIDER_TIMEOUT_MS = 5000
 const MAX_PROVIDER_RESPONSE_BYTES = 2097152
-const MAX_ASSET_HASH_LENGTH = 128
 const DASHBOARD_ASSET_OPTIONS = { size: 128, animated: false } as const
 const MAX_PERMISSION_BITS = (1n << 64n) - 1n
 
@@ -56,45 +54,20 @@ async function fluxerApi(): Promise<string> {
     const cached = fluxerApiCache.get(fetcher)
     if (cached && now >= cached.cachedAt && now < cached.expiresAt) return cached.api
     const cache = fluxerApiCache
-    let rawDiscoveryResponse: Response | undefined
-    const observedFetch: EdgeFetch = async (url, init) => {
-        const response = await fetcher(url, init)
-        if (response.ok) {
-            if (rawDiscoveryResponse) {
-                void rawDiscoveryResponse.body?.cancel().catch(() => undefined)
-            }
-            rawDiscoveryResponse = response.clone()
-        }
-        return response
+    const discovered = await discoverEdgeInstance(HOSTED_DISCOVERY_ORIGIN, {
+        timeoutMs: PROVIDER_TIMEOUT_MS,
+        maxRedirects: 1,
+        allowedRedirectOrigins: ALLOWED_DISCOVERY_ORIGINS,
+        fetch: fetcher,
+    })
+    if (!discovered.ok) throw unavailable()
+    const api = validatedFluxerApi(discovered.data.endpoints.apiPublic)
+    if (!api) throw unavailable()
+    const resolvedAt = Date.now()
+    if (cache === fluxerApiCache) {
+        cache.set(fetcher, { api, cachedAt: resolvedAt, expiresAt: resolvedAt + FLUXER_API_TTL_MS })
     }
-    try {
-        const discovered = await discoverEdgeInstance(HOSTED_DISCOVERY_ORIGIN, {
-            timeoutMs: PROVIDER_TIMEOUT_MS,
-            maxRedirects: 1,
-            allowedRedirectOrigins: ALLOWED_DISCOVERY_ORIGINS,
-            fetch: observedFetch,
-        })
-        if (!discovered.ok) throw unavailable()
-        const api = validatedFluxerApi(discovered.data.endpoints.apiPublic)
-        if (!api) throw unavailable()
-        // Reject unnormalized path-traversal forms before URL resolution collapses dot segments
-        if (rawDiscoveryResponse) {
-            const rawPayload = row(await rawDiscoveryResponse.json().catch(() => undefined))
-            const rawEndpoints = row(rawPayload.endpoints)
-            rawDiscoveryResponse = undefined
-            if (typeof rawEndpoints.api_public !== "string" || validatedFluxerApi(rawEndpoints.api_public) !== api)
-                throw unavailable()
-        }
-        const resolvedAt = Date.now()
-        if (cache === fluxerApiCache) {
-            cache.set(fetcher, { api, cachedAt: resolvedAt, expiresAt: resolvedAt + FLUXER_API_TTL_MS })
-        }
-        return api
-    } finally {
-        if (rawDiscoveryResponse) {
-            void rawDiscoveryResponse.body?.cancel().catch(() => undefined)
-        }
-    }
+    return api
 }
 /** The part of a verified identity that a website save hands its enqueue mutation, which renews the session with it */
 export const renewalIdentity = v.object({
@@ -115,22 +88,16 @@ export interface ProviderIdentity {
 }
 // Static WebP guild icon at dashboard tile size via the SDK asset helper
 const iconUrl = (serverId: string, hash: unknown): string | null => {
-    if (typeof hash !== "string" || hash.length > MAX_ASSET_HASH_LENGTH) return null
-    try {
-        return assets.guildIcon({ id: serverId, icon: hash }, DASHBOARD_ASSET_OPTIONS) ?? null
-    } catch {
-        return null
-    }
+    if (typeof hash !== "string") return null
+    const result = tryAssets.guildIcon({ id: serverId, icon: hash }, DASHBOARD_ASSET_OPTIONS)
+    return result.ok ? (result.value ?? null) : null
 }
 // Static WebP user avatar at dashboard size, or Fluxer's static default avatar when null, via the SDK asset helper
 const avatarUrl = (userId: string, hash: unknown): string | null | undefined => {
     if (hash === undefined) return undefined
-    if (hash !== null && (typeof hash !== "string" || hash.length > MAX_ASSET_HASH_LENGTH)) return null
-    try {
-        return assets.displayAvatar({ id: userId, avatar: hash }, DASHBOARD_ASSET_OPTIONS)
-    } catch {
-        return null
-    }
+    if (hash !== null && typeof hash !== "string") return null
+    const result = tryAssets.displayAvatar({ id: userId, avatar: hash }, DASHBOARD_ASSET_OPTIONS)
+    return result.ok ? result.value : null
 }
 const parseRolePermissions = (value: unknown): string => {
     if (typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value)) {
@@ -165,6 +132,7 @@ async function readProviderGuild(api: string, accessToken: string, serverId: str
         authScheme: "Bearer",
         timeoutMs: PROVIDER_TIMEOUT_MS,
         maxResponseBytes: MAX_PROVIDER_RESPONSE_BYTES,
+        responseType: "json",
         fetch: globalThis.fetch,
     })
     const result = await rest.request<unknown>("GET", `/guilds/${serverId}`)
@@ -359,11 +327,10 @@ export async function verifyProvider(accessToken: string): Promise<ProviderIdent
     for (const guild of guilds) {
         // Multi mode keeps every listed server here. Session storage then keeps only active installations
         if ((scope.mode === "single" && guild.id !== scope.serverIds[0]) || guild.name.length > 100) continue
-        const permissions = guild.permissions <= MAX_PERMISSION_BITS ? guild.permissions : 0n
         const server = { id: guild.id, name: guild.name, icon: iconUrl(guild.id, guild.icon) }
         const isOwner = guild.ownerId === user.id
         if (isOwner) ownedServerIds.push(guild.id)
-        if (isOwner || permissionBits.hasAny(permissions, ["Administrator", "ManageGuild"])) servers.push(server)
+        if (isOwner || permissionBits.hasAny(guild.permissions, ["Administrator", "ManageGuild"])) servers.push(server)
         else memberServers.push(server)
     }
     return {

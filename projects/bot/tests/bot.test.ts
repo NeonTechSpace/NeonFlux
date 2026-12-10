@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ChannelType, MessageType, runBot, type Client } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect, Fiber, Logger, Queue, Redacted } from "effect"
+import { Effect, Logger, Queue, Redacted } from "effect"
 import { createBotOptions, readBotHealth } from "../src/bot.ts"
 import { botMetrics } from "../src/costs.ts"
 import { parseServerScope } from "@neonflux/contracts/service"
@@ -551,16 +551,13 @@ test("readBotHealth, loopback healthProbe and botMetrics track liveness, readine
                 assert.equal(readyRes.status, 200)
                 assert.equal((JSON.parse(readyBody) as { ready: boolean }).ready, true)
 
-                // Handle a command while waiting with bot.waitForHandled and verify botMetrics records REST + diagnostics
-                const handled = yield* Effect.forkScoped(
-                    bot.waitForHandled("messageCreate", {
-                        filter: (message) => message.content === "!ping",
-                        timeoutMs: 5000,
-                    }),
-                )
-                yield* Effect.yieldNow
+                // Handle a command while waiting with eager bot.waitForHandled and verify botMetrics records REST + diagnostics
+                const handled = bot.waitForHandled("messageCreate", {
+                    filter: (message) => message.content === "!ping",
+                    timeoutMs: 5000,
+                })
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!ping" }))
-                const observed = yield* Fiber.join(handled)
+                const observed = yield* handled
                 assert.equal(observed.content, "!ping")
 
                 const snapshot = botMetrics.snapshot()

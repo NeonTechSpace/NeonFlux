@@ -17,6 +17,7 @@ import {
     type MessageReference,
     type ReactionEmoji,
 } from "@neontechspace/fluxerly/effect"
+import { syncReactionsEffect } from "@neontechspace/fluxerly/panels"
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Scope } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { moderationActor } from "./moderation.ts"
@@ -693,10 +694,15 @@ export function syncPanelReactions(client: Client, panel: RolesPanel) {
             yield* client.messages.clearReaction(message, emoji, { timeoutMs: 5000 })
             cleared.push(emoji)
         }
-        for (const mapping of published.mappings)
-            yield* client.messages
-                .addReaction(message, mapping.emoji, { timeoutMs: 5000 })
-                .pipe(Effect.catch(() => Effect.void))
+        if (published.mappings.length > 0) {
+            yield* syncReactionsEffect(
+                client,
+                published.channelId,
+                published.messageId,
+                published.mappings.map((mapping) => mapping.emoji),
+                { existing: [], continueOnError: true, timeoutMs: 5000 },
+            ).pipe(Effect.catch(() => Effect.void))
+        }
         return cleared
     })
 }

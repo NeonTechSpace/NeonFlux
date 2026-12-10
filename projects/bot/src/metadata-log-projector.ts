@@ -354,6 +354,7 @@ export function auditChanges(entry: Record<string, unknown>) {
     ) {
         const parsed = auditLogChanges.overwriteTarget(
             entry as Pick<AuditLogEntry, "actionType" | "options" | "targetId" | "changes">,
+            { defaultType: "role" },
         )
         const target = parsed?.id ?? (id(options?.id) ? options.id : id(entry.targetId) ? entry.targetId : undefined)
         const isMember = parsed ? parsed.type === "member" : options?.type === 1

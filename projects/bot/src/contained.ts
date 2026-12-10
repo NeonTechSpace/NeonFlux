@@ -33,7 +33,7 @@ export function causeSummary(failure: unknown): Record<string, string | number |
         const cause = Cause.isCause(failure) ? failure : Cause.fail(failure),
             error = Cause.squash(cause)
         const defect = !Cause.hasFails(cause) && Cause.hasDies(cause)
-        const inspected = errors.inspect(error)
+        const inspected = errors.inspect(cause)
         if (inspected.tag !== undefined) {
             // An SDK error keeps its tag, status, reason and outcome, but not which SDK method it came from
             const summary: Record<string, string | number | boolean> = {

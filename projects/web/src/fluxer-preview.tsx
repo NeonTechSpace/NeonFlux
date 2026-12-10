@@ -101,14 +101,6 @@ function FluxerSpoiler({ children }: { children: ReactNode }): JSX.Element {
     )
 }
 
-type PreviewNode =
-    | Exclude<FluxerMarkdownNode, { readonly type: "bold" | "italic" | "underline" | "strikethrough" | "spoiler" }>
-    | {
-          readonly type: "bold" | "italic" | "underline" | "strikethrough" | "spoiler"
-          readonly children: readonly PreviewNode[]
-      }
-    | { readonly type: "maskedLink"; readonly href: string; readonly children: readonly PreviewNode[] }
-
 function formatUtcTimestamp(
     unixSeconds: number,
     style: FluxerMarkdownTimestampNode["style"],
@@ -138,121 +130,6 @@ function formatUtcTimestamp(
         case "R":
             return { label: `${month} ${day}, ${year}, ${hours}:${minutes} UTC`, iso }
     }
-}
-
-// Re-pairs `**bold *nested***` where parseFluxerMarkdown closes `**` on the first two stars of `***`
-function repairBoldTrailingItalic(nodes: readonly FluxerMarkdownNode[]): FluxerMarkdownNode[] {
-    const out: FluxerMarkdownNode[] = []
-    for (let i = 0; i < nodes.length; i += 1) {
-        const current = nodes[i]!
-        const next = nodes[i + 1]
-        if (current.type === "bold" && next?.type === "text" && next.value.startsWith("*")) {
-            const lastChild = current.children.at(-1)
-            if (lastChild?.type === "text" && lastChild.value.includes("*")) {
-                const reparsed = parseFluxerMarkdown(`${lastChild.value}*`)
-                if (reparsed.some((node) => node.type === "italic")) {
-                    out.push({
-                        type: "bold",
-                        children: [...current.children.slice(0, -1), ...reparsed],
-                    })
-                    const rest = next.value.slice(1)
-                    if (rest) {
-                        return [
-                            ...out,
-                            ...repairBoldTrailingItalic([{ type: "text", value: rest }, ...nodes.slice(i + 2)]),
-                        ]
-                    }
-                    i += 1
-                    continue
-                }
-            }
-        }
-        out.push(current)
-    }
-    return out
-}
-
-function findMaskedLinkOpen(
-    out: readonly PreviewNode[],
-    lastTextBeforeClose: string,
-): { nodeIndex: number; charIndex: number } | undefined {
-    let bracketDepth = 0
-    for (let j = out.length - 1; j >= 0; j -= 1) {
-        const candidate = out[j]!
-        if (candidate.type === "codeBlock") return undefined
-        if (candidate.type !== "text") continue
-        const slice = j === out.length - 1 ? lastTextBeforeClose : candidate.value
-        for (let pos = slice.length - 1; pos >= 0; pos -= 1) {
-            const ch = slice[pos]!
-            if (ch === "\n") return undefined
-            if (ch === "]") {
-                bracketDepth += 1
-                continue
-            }
-            if (ch === "[") {
-                if (bracketDepth === 0) return { nodeIndex: j, charIndex: pos }
-                bracketDepth -= 1
-            }
-        }
-    }
-    return undefined
-}
-
-function normalizeAstNodes(rawNodes: readonly FluxerMarkdownNode[]): PreviewNode[] {
-    const work: PreviewNode[] = repairBoldTrailingItalic(rawNodes).map((node) => {
-        switch (node.type) {
-            case "bold":
-            case "italic":
-            case "underline":
-            case "strikethrough":
-            case "spoiler":
-                return { type: node.type, children: normalizeAstNodes(node.children) }
-            default:
-                return node
-        }
-    })
-    const out: PreviewNode[] = []
-    for (let i = 0; i < work.length; i += 1) {
-        const current = work[i]!
-        const next = work[i + 1]
-        const prev = out.at(-1)
-        if (
-            current.type === "link" &&
-            prev?.type === "text" &&
-            prev.value.endsWith("](") &&
-            next?.type === "text" &&
-            next.value.startsWith(")")
-        ) {
-            const lastBeforeClose = prev.value.slice(0, -2)
-            const open = findMaskedLinkOpen(out, lastBeforeClose)
-            if (open) {
-                const openNode = out[open.nodeIndex]! as { readonly type: "text"; readonly value: string }
-                const isSameNode = open.nodeIndex === out.length - 1
-                const hasLabel = !isSameNode || open.charIndex + 1 < lastBeforeClose.length
-                if (hasLabel) {
-                    const labelNodes: PreviewNode[] = []
-                    if (isSameNode) {
-                        labelNodes.push({ type: "text", value: lastBeforeClose.slice(open.charIndex + 1) })
-                    } else {
-                        const afterOpen = openNode.value.slice(open.charIndex + 1)
-                        if (afterOpen) labelNodes.push({ type: "text", value: afterOpen })
-                        labelNodes.push(...out.slice(open.nodeIndex + 1, out.length - 1))
-                        if (lastBeforeClose) labelNodes.push({ type: "text", value: lastBeforeClose })
-                    }
-                    const beforeOpen = openNode.value.slice(0, open.charIndex)
-                    out.length = open.nodeIndex
-                    if (beforeOpen) out.push({ type: "text", value: beforeOpen })
-                    out.push({ type: "maskedLink", href: current.href, children: labelNodes })
-                    const rest = next.value.slice(1)
-                    if (rest) work[i + 1] = { type: "text", value: rest }
-                    else i += 1
-                    continue
-                }
-            }
-        }
-        out.push(current)
-    }
-    return out
 }
 
 function renderPlainDecorations(source: string, keyPrefix: string): ReactNode[] {
@@ -303,7 +180,7 @@ function renderPlainDecorations(source: string, keyPrefix: string): ReactNode[] 
     return out
 }
 
-function renderAstNodes(nodes: readonly PreviewNode[], keyPrefix: string, inLink = false): ReactNode[] {
+function renderAstNodes(nodes: readonly FluxerMarkdownNode[], keyPrefix: string, inLink = false): ReactNode[] {
     const out: ReactNode[] = []
     for (let index = 0; index < nodes.length; index += 1) {
         const node = nodes[index]!
@@ -356,28 +233,20 @@ function renderAstNodes(nodes: readonly PreviewNode[], keyPrefix: string, inLink
                     </div>,
                 )
                 break
-            case "link":
+            case "link": {
+                const labelContent = node.children ? renderAstNodes(node.children, key, true) : node.label
                 if (inLink) {
-                    out.push(node.label)
+                    if (Array.isArray(labelContent)) out.push(...labelContent)
+                    else out.push(labelContent)
                 } else {
                     out.push(
                         <a key={key} className="fx-link" href={node.href} target="_blank" rel="noopener noreferrer">
-                            {node.label}
+                            {labelContent}
                         </a>,
                     )
                 }
                 break
-            case "maskedLink":
-                if (inLink) {
-                    out.push(...renderAstNodes(node.children, key, true))
-                } else {
-                    out.push(
-                        <a key={key} className="fx-link" href={node.href} target="_blank" rel="noopener noreferrer">
-                            {renderAstNodes(node.children, key, true)}
-                        </a>,
-                    )
-                }
-                break
+            }
             case "mention":
                 if (node.kind === "channel") {
                     out.push(
@@ -443,7 +312,7 @@ function renderAstNodes(nodes: readonly PreviewNode[], keyPrefix: string, inLink
 
 function parseInline(source: string, keyPrefix: string): ReactNode[] {
     if (!source) return []
-    return renderAstNodes(normalizeAstNodes(parseFluxerMarkdown(source)), keyPrefix)
+    return renderAstNodes(parseFluxerMarkdown(source), keyPrefix)
 }
 
 function findFenceClose(lines: string[], from: number): number {
