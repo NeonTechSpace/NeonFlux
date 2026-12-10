@@ -1,149 +1,12 @@
-import type * as F from "@neontechspace/fluxerly/effect"
 import { backendRoutes } from "./backend-routes.ts"
 
-// The only values a warning's cause summary shows, field by field. Each one is a fixed name the bot, its backend, the SDK or
-// Effect chose, so a value outside these lists, such as a backend's refusal sentence, message text, a member name or a secret,
-// never reaches a log even when it sits in a known field. tests/cause-fields.test.ts checks that every error class of the bot
-// and every value of its stage, reason and operation fields is listed here. The SDK's operation names are not listed: a summary
-// leaves out the operation of an SDK error
+// The only values a warning's cause summary shows for non-SDK failures, field by field. Each one is a fixed name the bot, its
+// backend or Effect chose, so a value outside these lists, such as a backend's refusal sentence, message text, a member name or
+// a secret, never reaches a log even when it sits in a known field. SDK errors are summarized directly through Fluxerly's
+// PII-free errors.inspect helper. tests/cause-fields.test.ts checks that every error class of the bot and every value of its
+// stage, reason and operation fields is listed here
 
-type SdkError =
-    | F.ApplicationError
-    | F.AssetUrlError
-    | F.AttachmentDownloadError
-    | F.AttachmentRefreshError
-    | F.AuthenticationError
-    | F.BotApplicationOperationError
-    | F.ChannelOperationError
-    | F.ClientBusyError
-    | F.ClientClosedError
-    | F.CollectorError
-    | F.ConfigurationError
-    | F.ConnectionError
-    | F.ConnectionTimeoutError
-    | F.CountOperationError
-    | F.CriticalWorkerStoppedError
-    | F.EventOverflowError
-    | F.EventReadBusyError
-    | F.EventWaitError
-    | F.GatewayOperationError
-    | F.GatewaySendError
-    | F.GuildOperationError
-    | F.HelperError
-    | F.MemberChunkError
-    | F.MessageCleanupError
-    | F.MessageError
-    | F.MessageOperationError
-    | F.OAuthOperationError
-    | F.PaginationError
-    | F.PresenceError
-    | F.RateLimitError
-    | F.RestRequestError
-    | F.ShardConnectionError
-    | F.SupervisorChildError
-    | F.SupervisorError
-    | F.SupervisorIpcError
-    | F.UserOperationError
-    | F.VoiceError
-    | F.WebhookOperationError
-type SdkField<K extends string> = SdkError extends infer E
-    ? E extends { readonly [key in K]: infer V }
-        ? Extract<V, string>
-        : never
-    : never
-// Keyed by the SDK's own types, so the typecheck fails when an SDK update adds, renames or removes a value
-const sdkTags: Record<SdkField<"_tag">, true> = {
-    ApplicationError: true,
-    AssetUrlError: true,
-    AttachmentDownloadError: true,
-    AttachmentRefreshError: true,
-    AuthenticationError: true,
-    BotApplicationOperationError: true,
-    ChannelOperationError: true,
-    ClientBusyError: true,
-    ClientClosedError: true,
-    CollectorError: true,
-    ConfigurationError: true,
-    ConnectionError: true,
-    ConnectionTimeoutError: true,
-    CountOperationError: true,
-    CriticalWorkerStoppedError: true,
-    EventOverflowError: true,
-    EventReadBusyError: true,
-    EventWaitError: true,
-    GatewayOperationError: true,
-    GatewaySendError: true,
-    GuildOperationError: true,
-    HelperError: true,
-    MemberChunkError: true,
-    MessageCleanupError: true,
-    MessageError: true,
-    MessageOperationError: true,
-    OAuthOperationError: true,
-    PaginationError: true,
-    PresenceError: true,
-    RateLimitError: true,
-    RestRequestError: true,
-    ShardConnectionError: true,
-    SupervisorChildError: true,
-    SupervisorError: true,
-    SupervisorIpcError: true,
-    UserOperationError: true,
-    VoiceError: true,
-    WebhookOperationError: true,
-}
-const sdkReasons: Record<SdkField<"reason">, true> = {
-    audio: true,
-    busy: true,
-    closed: true,
-    color: true,
-    connectionLost: true,
-    cursorStalled: true,
-    disconnected: true,
-    filter: true,
-    handler: true,
-    handlerFailed: true,
-    hash: true,
-    id: true,
-    indexing: true,
-    input: true,
-    limit: true,
-    link: true,
-    markup: true,
-    network: true,
-    notConnected: true,
-    notFound: true,
-    notOwned: true,
-    notReady: true,
-    options: true,
-    overflow: true,
-    pageLimit: true,
-    payloadTooLarge: true,
-    permissionBits: true,
-    protocol: true,
-    rateLimit: true,
-    refused: true,
-    rejected: true,
-    reserved: true,
-    resource: true,
-    response: true,
-    restartLimit: true,
-    shardCount: true,
-    spawn: true,
-    startupTimeout: true,
-    target: true,
-    text: true,
-    time: true,
-    timeout: true,
-    tooLarge: true,
-    untrustedUrl: true,
-}
-const sdkOutcomes: Record<F.OperationOutcome, true> = { notDispatched: true, rejected: true, unknown: true }
-
-/** The SDK's error tags. Their operation names are left out of a summary, which keeps the tag, reason and outcome */
-export const sdkErrorTags: ReadonlySet<string> = new Set(Object.keys(sdkTags))
-
-/** Error classes and tags that may name a failure: the bot's, the SDK's, Effect's and JavaScript's built-in errors */
+/** Error classes and tags that may name a non-SDK failure: the bot's, Effect's and JavaScript's built-in errors */
 export const errorTags: ReadonlySet<string> = new Set([
     ...[
         "ActionExecutionError",
@@ -247,10 +110,6 @@ export const errorTags: ReadonlySet<string> = new Set([
         "GiveawayStoreError",
         "GiveawayHandlingError",
     ],
-    ...sdkErrorTags,
-    // SDK errors the Effect entry point does not export by name
-    "CancelledError",
-    "SdkDefect",
     ...[
         "AsyncFiberError",
         "ExceededCapacityError",
@@ -414,7 +273,4 @@ export const reasons: ReadonlySet<string> = new Set([
         "transport",
         "version",
     ],
-    ...Object.keys(sdkReasons),
 ])
-
-export const outcomes: ReadonlySet<string> = new Set(Object.keys(sdkOutcomes))

@@ -20,7 +20,14 @@ import {
     type TicketSource,
     type TicketState,
 } from "@neonflux/contracts/tickets"
-import { errors, format, Permissions, type BotEventContext, type Client } from "@neontechspace/fluxerly/effect"
+import {
+    AllowedMentions,
+    errors,
+    format,
+    Permissions,
+    type BotEventContext,
+    type Client,
+} from "@neontechspace/fluxerly/effect"
 import { Effect, type Types } from "effect"
 import type { BotConfig } from "./config.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
@@ -274,7 +281,6 @@ function audience(category: TicketIntakeCategory) {
 export const TICKET_PANEL_EMOJI = "🎫"
 export const ticketPanelContent = (name: string, description: string) =>
     `**${capital(name)} tickets**\n${description ? `${description}\n` : ""}React with ${TICKET_PANEL_EMOJI} to open a ticket. NeonFlux sends the questions in a DM, so allow direct messages from this server`
-const noMentions = { users: [], roles: [], everyone: false, repliedUser: false }
 /** The member's DM, checked to be theirs alone with NeonFlux, or undefined when Fluxer refused it */
 export const memberDm = (client: Client, actorId: string) =>
     client.directMessages.open(actorId, { timeoutMs: 5000 }).pipe(
@@ -738,7 +744,7 @@ export function handleTicketCommand(
                     createdAt,
                 )
                 const sent = yield* client.messages
-                    .send(dmId, { content: text, allowedMentions: noMentions }, { timeoutMs: 5000 })
+                    .send(dmId, { content: text, allowedMentions: AllowedMentions.none }, { timeoutMs: 5000 })
                     .pipe(
                         Effect.as(true),
                         Effect.catch(() => Effect.succeed(false)),
@@ -815,7 +821,7 @@ export function handleTicketCommand(
                     command.channelId,
                     {
                         content: ticketPanelContent(name, description),
-                        allowedMentions: noMentions,
+                        allowedMentions: AllowedMentions.none,
                     },
                     { timeoutMs: 5000 },
                 )

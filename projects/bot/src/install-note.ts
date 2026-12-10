@@ -1,4 +1,4 @@
-import { ChannelType, Permissions, type Client, type GuildChannel } from "@neontechspace/fluxerly/effect"
+import { ChannelType, Permissions, sortChannels, type Client, type GuildChannel } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import { code } from "./reply-style.ts"
 import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
@@ -48,14 +48,7 @@ export function postServerNote(client: Client, serverId: string, content: string
             channel.type === ChannelType.Text &&
             (client.permissions.calculate({ guild, member: bot, roles, channel }) & needed) === needed
         const system = channels.find((channel) => channel.id === guild.systemChannelId)
-        const target =
-            system && writable(system)
-                ? system
-                : channels
-                      .filter(writable)
-                      .sort(
-                          (a, b) => (a.position ?? 0) - (b.position ?? 0) || (BigInt(a.id) < BigInt(b.id) ? -1 : 1),
-                      )[0]
+        const target = system && writable(system) ? system : sortChannels(channels.filter(writable))[0]
         if (target) yield* client.messages.send(target.id, { content }, { timeoutMs: 5000 })
     })
 }

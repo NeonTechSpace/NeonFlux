@@ -8,7 +8,7 @@ import {
     type GiveawayDeliveryContext,
     type GiveawayDue,
 } from "@neonflux/contracts/giveaways"
-import { ChannelType, errors, Permissions, type Client } from "@neontechspace/fluxerly/effect"
+import { AllowedMentions, ChannelType, errors, Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, Stream } from "effect"
 import { randomInt } from "node:crypto"
 import type { GiveawayStore } from "./giveaway-store.ts"
@@ -23,7 +23,6 @@ import { startSignalledWorker } from "./signalled-worker.ts"
 export class GiveawayHandlingError extends Data.TaggedError("GiveawayHandlingError")<{
     readonly stage: "destination" | "response" | "grant"
 }> {}
-const noMentions = { users: [], roles: [], everyone: false, repliedUser: false }
 /** Cards go to text and announcement channels, where members can react to one message */
 export const giveawayChannel = (channel: { type: unknown } | undefined) =>
     channel?.type === ChannelType.Text || channel?.type === ChannelType.Announcement
@@ -84,16 +83,15 @@ function editCard(client: Client, giveaway: Giveaway) {
         const edited = yield* Effect.exit(
             client.messages.edit(
                 { channelId: giveaway.channelId, id: giveaway.messageId! },
-                { content: giveawayCard(giveaway), allowedMentions: noMentions },
+                { content: giveawayCard(giveaway), allowedMentions: AllowedMentions.none },
                 { timeoutMs: 5000 },
             ),
         )
         if (Exit.isSuccess(edited)) return "sent" satisfies GiveawayCardOutcome
         if (Cause.hasInterrupts(edited.cause)) return yield* Effect.failCause(edited.cause)
         if (errors.isNotFound(Cause.squash(edited.cause))) return "gone" satisfies GiveawayCardOutcome
-        const outcome = errors.outcome(edited.cause)
         return (
-            outcome === "notDispatched" || outcome === "rejected" ? "failed" : "uncertain"
+            errors.classifyWrite(edited.cause) === "uncertain" ? "uncertain" : "failed"
         ) satisfies GiveawayCardOutcome
     })
 }
@@ -252,7 +250,7 @@ function announce(store: GiveawayStore, serverId: string, client: Client, giveaw
                     userId,
                     {
                         content: `You won ${giveaway.prize} in ${name}`,
-                        allowedMentions: noMentions,
+                        allowedMentions: AllowedMentions.none,
                     },
                     { timeoutMs: 5000 },
                 ),

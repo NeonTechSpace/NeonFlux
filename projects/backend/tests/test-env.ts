@@ -93,6 +93,76 @@ export function withTestEnv(t: TestContext, values: EnvValues): void {
     })
 }
 
+/** Builds a realistic Fluxer `/.well-known/fluxer` discovery document for provider tests */
+export function fluxerDiscovery(apiPublic = "https://fluxer.com/api") {
+    return {
+        api_code_version: 1,
+        endpoints: {
+            api_public: apiPublic,
+            gateway: "wss://gateway.fluxer.app",
+            media: "https://fluxerusercontent.com",
+            static_cdn: "https://fluxerstatic.com",
+            webapp: "https://fluxer.com",
+            invite: "https://fluxer.gg",
+        },
+        features: { presigned_attachment_uploads: false },
+    }
+}
+
+/** Builds a realistic Fluxer `GET /v1/oauth2/@me` wire response for provider tests */
+export function fluxerOAuthMe(options: {
+    readonly clientId: string
+    readonly scopes?: readonly string[]
+    readonly user: {
+        readonly id: string
+        readonly username: string
+        readonly global_name?: string | null
+        readonly avatar?: unknown
+        readonly omitAvatar?: boolean
+        readonly bot?: boolean
+        readonly system?: boolean
+    }
+}) {
+    const { omitAvatar, ...userFields } = options.user
+    return {
+        application: {
+            id: options.clientId,
+            name: "NeonFlux",
+            icon: null,
+            description: null,
+            bot_public: true,
+            bot_require_code_grant: false,
+        },
+        scopes: options.scopes ?? ["identify", "guilds"],
+        expires: "2030-01-01T00:00:00.000Z",
+        user: {
+            discriminator: "0001",
+            global_name: null,
+            avatar_color: null,
+            bot: false,
+            system: false,
+            ...(omitAvatar ? {} : { avatar: null }),
+            ...userFields,
+        },
+    }
+}
+
+/** Builds a realistic Fluxer `GET /v1/users/@me/guilds` guild summary for provider tests */
+export function fluxerGuild(guild: {
+    readonly id: string
+    readonly name: string
+    readonly icon?: string | null
+    readonly owner_id?: string | null
+    readonly permissions?: string
+    readonly features?: readonly string[]
+}) {
+    return {
+        icon: null,
+        features: [],
+        ...guild,
+    }
+}
+
 /** Creates a file-local test() wrapper that isolates process.env, mocks and fake timers per test */
 export function scopedTest(config: ScopedTestConfig = {}): ScopedTestFn {
     const sourceFile = callerFile()

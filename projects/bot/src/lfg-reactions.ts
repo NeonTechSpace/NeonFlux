@@ -2,10 +2,12 @@ import type { ChannelMemberContext } from "@neonflux/contracts/shared"
 import {
     permissionBits,
     Permissions,
+    reactions,
     type Client,
     type MessageReference,
     type ReactionEmoji,
 } from "@neontechspace/fluxerly/effect"
+import { createEchoSuppressor, reactionEchoKey, type EchoSuppressor } from "@neontechspace/fluxerly/panels"
 import { Clock, Effect } from "effect"
 import { warnFailure } from "./contained.ts"
 import { isConfined } from "./jail-memory.ts"
@@ -45,35 +47,29 @@ export {
     type LfgCardEntry,
 }
 
-const isJoinEmoji = (emoji: ReactionEmoji) => emoji.id === undefined && emoji.name === lfgJoinEmoji
+const isJoinEmoji = (emoji: ReactionEmoji) => reactions.matches(emoji, lfgJoinEmoji)
 
 // Remembers refused ✅ reactions the bot itself just removed, so the resulting MESSAGE_REACTION_REMOVE gateway event
 // does not trigger a spurious leave (for example when a member who already joined by command clicks ✅)
 const SUPPRESS_TTL_MS = 15000
-const suppressedRemovals = new WeakMap<Client, Map<string, { count: number; expiresAt: number }>>()
-function suppressionMap(client: Client) {
-    let map = suppressedRemovals.get(client)
-    if (!map) suppressedRemovals.set(client, (map = new Map()))
-    return map
-}
-function suppressRemoval(client: Client, key: string, now: number) {
-    const map = suppressionMap(client),
-        current = map.get(key)
-    map.set(key, {
-        count: current && current.expiresAt > now ? current.count + 1 : 1,
-        expiresAt: now + SUPPRESS_TTL_MS,
-    })
-}
-function releaseSuppressedRemoval(client: Client, key: string, now: number) {
-    const map = suppressionMap(client),
-        current = map.get(key)
-    if (!current || current.expiresAt <= now) {
-        map.delete(key)
-        return false
+const suppressedRemovals = new WeakMap<
+    Client,
+    { readonly suppressor: EchoSuppressor; readonly setNow: (now: number) => void }
+>()
+function suppressorFor(client: Client, now: number) {
+    let entry = suppressedRemovals.get(client)
+    if (!entry) {
+        let currentNow = now
+        entry = {
+            suppressor: createEchoSuppressor({ ttlMs: SUPPRESS_TTL_MS, now: () => currentNow }),
+            setNow: (next) => {
+                currentNow = next
+            },
+        }
+        suppressedRemovals.set(client, entry)
     }
-    if (current.count <= 1) map.delete(key)
-    else map.set(key, { ...current, count: current.count - 1 })
-    return true
+    entry.setNow(now)
+    return entry.suppressor
 }
 
 /**
@@ -98,10 +94,12 @@ export function handleLfgCardReaction(
             event.userId,
             Effect.gen(function* () {
                 const now = yield* Clock.currentTimeMillis
-                const key = `${serverId}:${event.id}:${event.userId}`
+                const key =
+                    reactionEchoKey(card.channelId, event.id, event.userId, lfgJoinEmoji) ??
+                    `${serverId}:${event.id}:${event.userId}`
                 const message = { id: event.id, channelId: card.channelId }
                 if (!added) {
-                    if (releaseSuppressedRemoval(client, key, now)) return
+                    if (suppressorFor(client, now).consume(key)) return
                     const native = yield* readNativeMember(client, serverId, event.userId, {
                         cached: true,
                         allowAbsent: true,
@@ -125,14 +123,14 @@ export function handleLfgCardReaction(
                 }
                 const refuseReaction = () =>
                     Effect.gen(function* () {
-                        suppressRemoval(client, key, now)
+                        suppressorFor(client, now).expect(key)
                         const removed = yield* client.messages
                             .removeUserReaction(message, lfgJoinEmoji, event.userId, { timeoutMs: 5000 })
                             .pipe(
                                 Effect.as(true),
                                 Effect.catch(() => Effect.succeed(false)),
                             )
-                        if (!removed) releaseSuppressedRemoval(client, key, now)
+                        if (!removed) suppressorFor(client, yield* Clock.currentTimeMillis).consume(key)
                     })
                 const authority = yield* readSafetyAuthority(client, serverId, event.userId, {
                     channelId: card.channelId,

@@ -81,6 +81,15 @@
                             {
                                 "group": ["@neonflux/bot", "@neonflux/bot/*", "**/bot/**"],
                                 "message": "The website never loads bot code"
+                            },
+                            {
+                                "group": [
+                                    "@neontechspace/fluxerly",
+                                    "@neontechspace/fluxerly/*",
+                                    "!@neontechspace/fluxerly/core",
+                                    "!@neontechspace/fluxerly/edge"
+                                ],
+                                "message": "The website imports only the edge-safe @neontechspace/fluxerly/core and /edge subpaths"
                             }
                         ]
                     }
@@ -104,6 +113,15 @@
                                     "**/web/**"
                                 ],
                                 "message": "Convex functions never load bot or website code"
+                            },
+                            {
+                                "group": [
+                                    "@neontechspace/fluxerly",
+                                    "@neontechspace/fluxerly/*",
+                                    "!@neontechspace/fluxerly/core",
+                                    "!@neontechspace/fluxerly/edge"
+                                ],
+                                "message": "Convex functions import only the edge-safe @neontechspace/fluxerly/core and /edge subpaths"
                             }
                         ]
                     }
@@ -120,8 +138,8 @@
                     {
                         "patterns": [
                             {
-                                "group": ["*", "!effect", "!effect/*", "!./*"],
-                                "message": "Contracts import only Effect and their own modules, so the bot, backend and website can all load them"
+                                "group": ["*", "!effect", "!effect/*", "!@neontechspace/fluxerly/core", "!./*"],
+                                "message": "Contracts import only Effect, @neontechspace/fluxerly/core and their own modules, so the bot, backend and website can all load them"
                             }
                         ]
                     }

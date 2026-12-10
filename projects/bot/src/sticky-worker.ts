@@ -1,5 +1,5 @@
 import type { StickyMessage } from "@neonflux/contracts/sticky"
-import { errors, type Client } from "@neontechspace/fluxerly/effect"
+import { ignoreNotFound, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Context, Effect, Scope, Semaphore } from "effect"
 import { contained, forkContained, warnFailure } from "./contained.ts"
 import type { StickyStore } from "./sticky-store.ts"
@@ -47,10 +47,7 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
     // A message that is already gone counts as deleted
     const deleteCopy = (channelId: string, messageId: string) =>
         client!.messages.delete({ channelId, id: messageId }, { timeoutMs: 5000 }).pipe(
-            Effect.catchIf(
-                (error) => errors.isNotFound(error),
-                () => Effect.void,
-            ),
+            ignoreNotFound(),
             Effect.andThen(
                 Effect.sync(() => {
                     kept.get(channelId)?.delete(messageId)

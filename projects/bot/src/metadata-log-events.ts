@@ -8,6 +8,7 @@ import type {
     Client,
     GuildAuditLogEntryCreate,
     Message,
+    PreviousSnapshots,
     StageInstance,
     VoiceState,
     VoiceStateSnapshot,
@@ -434,7 +435,12 @@ export function createMetadataGatewayAdmission(
             }
         })
 
-    const voiceState = (state: VoiceState, client: Client, receipt = Number.POSITIVE_INFINITY) =>
+    const voiceState = (
+        state: VoiceState,
+        client: Client,
+        receipt = Number.POSITIVE_INFINITY,
+        cachedPrevious?: PreviousSnapshots["voiceStateUpdate"],
+    ) =>
         Effect.gen(function* () {
             known = client
             if (state.guildId !== serverId) return
@@ -453,7 +459,15 @@ export function createMetadataGatewayAdmission(
             if (receipt < voiceResetReceipt) return
             if (Number.isFinite(receipt) && receipt <= (voiceReceipts.get(state.userId) ?? 0)) return
             if (Number.isFinite(receipt)) rememberVoiceReceipt(state.userId, receipt)
-            const previous = voiceStates.get(state.userId)
+            const previous =
+                voiceStates.get(state.userId) ??
+                (cachedPrevious?.channelId
+                    ? {
+                          channelId: cachedPrevious.channelId,
+                          isMuted: cachedPrevious.isMuted,
+                          isDeafened: cachedPrevious.isDeafened,
+                      }
+                    : undefined)
             if (state.channelId === null) voiceStates.delete(state.userId)
             else
                 voiceStates.set(state.userId, {

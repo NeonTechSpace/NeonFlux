@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { isId } from "@neonflux/contracts/common"
+import { format } from "@neontechspace/fluxerly/core"
 import { LEVELING_LIMITS as limits, LEVELING_XP_CAP, levelingRewardMode } from "@neonflux/contracts/leveling"
 import type { LevelingMapping, LevelingRewardMode } from "@neonflux/contracts/leveling"
 import type { MilestonesKind } from "@neonflux/contracts/publishing-base"
@@ -496,9 +497,11 @@ function PasteRewards({
             left: string[] = []
         for (const entry of text.split(/[,\r\n]+/).map((line) => line.trim())) {
             if (!entry) continue
-            const match = /^(\d{1,4})\s+(?:<@&)?(\d+)>?$/.exec(entry),
+            const match = /^(\d{1,4})\s+(\S+)$/.exec(entry),
                 level = Number(match?.[1]),
-                roleId = match?.[2] ?? ""
+                rawRole = match?.[2] ?? "",
+                parsedRole = format.tryParseMention(rawRole),
+                roleId = parsedRole.ok && parsedRole.value.kind === "role" ? parsedRole.value.id : rawRole
             if (
                 !match ||
                 level < 1 ||

@@ -10,16 +10,14 @@ export const argument = {
     id: { type: "id" },
     positive: { type: "integer", min: 1 },
 } as const
-/** A whole number in a range. The SDK reads -0 as -0, which would show as "-0" in replies and stored records */
-export const wholeNumber = (token: string | undefined, min: number, max: number) => {
-    const value = commands.parseArgument(token, { type: "integer", min, max })
-    return value === undefined ? undefined : value + 0
-}
+/** A whole number in a range */
+export const wholeNumber = (token: string | undefined, min: number, max: number) =>
+    commands.parseArgument(token, { type: "integer", min, max })
 /** Text at the end of a command, such as a reason, which needs no quotes. A quoted part counts as one word */
 export const freeText = (args: readonly string[], from: number) => args.slice(from).join(" ")
 /** A duration in whole seconds from min through max, written in the units the SDK reads, in either case */
 export function durationSeconds(value: string | undefined, min: number, max: number) {
-    const ms = commands.parseArgument(value?.toLowerCase(), {
+    const ms = commands.parseArgument(value, {
         type: "duration",
         wholeSeconds: true,
         min: min * 1000,

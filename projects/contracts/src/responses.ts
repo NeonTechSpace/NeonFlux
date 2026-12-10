@@ -1,3 +1,4 @@
+import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Ids, Int, List, Millis, Name, Str, Text, hasText, isName, origin } from "./common.ts"
 
@@ -92,7 +93,11 @@ export const ResponseReply = Schema.Union([
     Schema.Struct({ type: Schema.Literal("text"), text: Text(2000) }),
     Schema.Struct({
         type: Schema.Literal("embed"),
-        embed: Schema.Struct({ title: Str(256), description: Text(4000), color: Schema.optionalKey(Int(0, 0xffffff)) }),
+        embed: Schema.Struct({
+            title: Str(EmbedLimits.title),
+            description: Text(4000),
+            color: Schema.optionalKey(Int(0, EmbedLimits.colorMax)),
+        }),
     }),
 ])
 export type ResponseReply = typeof ResponseReply.Type

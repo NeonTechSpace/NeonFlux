@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { api } from "../convex/_generated/api.js"
 import { convexBackend } from "./convex-backend.ts"
-import { scopedTest } from "./test-env.ts"
+import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest } from "./test-env.ts"
 
 const modules = {
     "../convex/dashboard.ts": () => import("../convex/dashboard.ts"),
@@ -26,18 +26,13 @@ const test = scopedTest({
         permission = "32"
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input)
-            if (url === "https://fluxer.com/.well-known/fluxer")
-                return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
             assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
             if (url.endsWith("/v1/oauth2/@me"))
-                return Response.json({
-                    application: { id: "30" },
-                    scopes: ["identify", "guilds"],
-                    user: { id: "20", username: "Test member", bot: false, system: false },
-                })
+                return Response.json(fluxerOAuthMe({ clientId: "30", user: { id: "20", username: "Test member" } }))
             if (url.endsWith("/v1/users/@me/guilds?limit=100"))
                 return Response.json([
-                    { id: "10", name: "Test server", icon: null, owner_id: "99", permissions: permission },
+                    fluxerGuild({ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: permission }),
                 ])
             throw new Error("Unexpected synthetic provider route")
         })

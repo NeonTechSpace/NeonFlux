@@ -601,9 +601,7 @@ function executeBackupNativeItem(
                 }
             // A create that Fluxer refused made no channel, so a new preview may try it again
             const notCreated =
-                Exit.isFailure(result) &&
-                nativeStage &&
-                ["notDispatched", "rejected"].includes(errors.outcome(result.cause) ?? "")
+                Exit.isFailure(result) && nativeStage && errors.classifyWrite(result.cause) !== "uncertain"
             const noDispatch = settled?.noDispatch ?? (Exit.isFailure(result) && (!invoked || notCreated))
             const outcome = settled
                 ? settled.outcome

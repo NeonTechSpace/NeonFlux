@@ -135,9 +135,8 @@ export function handleRemindCommand(
             )
             if (Exit.isFailure(sent) && Cause.hasInterrupts(sent.cause)) return yield* Effect.failCause(sent.cause)
             if (Exit.isFailure(sent)) {
-                const outcome = errors.outcome(sent.cause)
                 yield* reply(
-                    outcome === "notDispatched" || outcome === "rejected"
+                    errors.classifyWrite(sent.cause) !== "uncertain"
                         ? "NeonFlux could not DM you. Open your DMs for this server and send !remind list again"
                         : "NeonFlux could not confirm your DM. Check it before you ask again",
                 )

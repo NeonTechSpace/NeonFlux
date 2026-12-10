@@ -5,9 +5,13 @@ import type {
     LockdownWorkRow,
 } from "@neonflux/contracts/lockdown"
 import {
+    calculatePermissionsForRoles,
     ChannelType,
     errors,
-    GuildFeatureToggles,
+    guildFeatures,
+    hierarchy,
+    ignoreNotFound,
+    isThreadChannel,
     permissionBits,
     Permissions,
     type Client,
@@ -38,10 +42,9 @@ const writeOutcome = (operation: Effect.Effect<unknown, unknown>) =>
         const result = yield* Effect.exit(operation)
         if (Exit.isSuccess(result)) return "done" as const
         if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
-        const outcome = errors.outcome(result.cause)
-        if (outcome === "notDispatched" || (outcome === "rejected" && errors.retryAfterMs(result.cause) !== undefined))
-            return "retry" as const
-        return outcome === "rejected" ? ("failed" as const) : ("uncertain" as const)
+        const write = errors.classifyWrite(result.cause)
+        if (write === "retry" || errors.outcome(result.cause) === "notDispatched") return "retry" as const
+        return write === "rejected" ? ("failed" as const) : ("uncertain" as const)
     })
 /** The channels whose chat a lockdown stops. Threads follow their parent, and a category holds no chat */
 const lockableTypes: readonly unknown[] = [
@@ -73,19 +76,24 @@ const staffPermissions =
  * everyone alone does not make a channel private. A member overwrite, as a ticket has, shows it to one person, not to a role
  */
 export function privateChannel(channel: GuildChannel, serverId: string, roles: readonly GuildRole[]) {
-    const base = roles.find((role) => role.id === serverId)?.permissions ?? 0n,
-        everyone = roleOverwrite(channel, serverId)
-    const views = (role?: GuildRole) => {
-        let bits = base | (role?.permissions ?? 0n)
-        if (permissionBits.has(bits, "Administrator")) return true
-        if (everyone) bits = (bits & ~everyone.deny) | everyone.allow
-        const own = role && roleOverwrite(channel, role.id)
-        if (own) bits = (bits & ~own.deny) | own.allow
-        return (bits & Permissions.ViewChannel) !== 0n
-    }
+    const views = (roleIds: readonly string[]) =>
+        permissionBits.has(
+            calculatePermissionsForRoles({
+                guild: { id: serverId },
+                roles,
+                roleIds,
+                ...(isThreadChannel(channel) || channel.permissionOverwrites === undefined ? {} : { channel }),
+            }),
+            "ViewChannel",
+        )
     return (
-        !views() &&
-        !roles.some((role) => role.id !== serverId && (role.permissions & staffPermissions) === 0n && views(role))
+        !views([]) &&
+        !roles.some(
+            (role) =>
+                !hierarchy.isEveryoneRole(role, serverId) &&
+                (role.permissions & staffPermissions) === 0n &&
+                views([role.id]),
+        )
     )
 }
 /**
@@ -124,7 +132,8 @@ export function lockdownPlanRow(
     if (!bits) return { ...row, skip: "held", bits: "0" }
     // The lockdown denies these for the bot too, so it first allows them for itself, as a channel lock does
     const botSet =
-        !permissionBits.has(botServerPermissions, "Administrator") && ((own?.allow ?? 0n) & bits) !== bits
+        !permissionBits.has(botServerPermissions, "Administrator") &&
+        !permissionBits.overwriteSatisfies(own, { allow: bits, deny: 0n })
             ? { allow: ((own?.allow ?? 0n) | bits).toString(), deny: ((own?.deny ?? 0n) & ~bits).toString() }
             : undefined
     return { ...row, bits: bits.toString(), ...(botSet ? { botSet } : {}) }
@@ -178,12 +187,7 @@ export function readLockdownPlan(client: Client, serverId: string) {
 /** Ends a live stage in a locked stage channel, disconnecting everyone. A 404 (no live stage) is a no-op, and any other failure only logs a warning */
 export function endLockdownStage(client: Client, channelId: string) {
     return contained(
-        client.stages.delete(channelId, { ...options, disconnectAll: true }).pipe(
-            Effect.catchIf(
-                (error) => errors.isNotFound(error),
-                () => Effect.void,
-            ),
-        ),
+        client.stages.delete(channelId, { ...options, disconnectAll: true }).pipe(ignoreNotFound()),
         "A live stage could not be ended during the lockdown",
     )
 }
@@ -214,12 +218,12 @@ export function lockChannel(
                 Effect.andThen(
                     client.channels.setPermissionOverwrite(
                         channel.id,
-                        {
+                        permissionBits.overwrite({
                             id: serverId,
                             type: "role",
                             allow: (current?.allow ?? 0n) & ~bits,
                             deny: (current?.deny ?? 0n) | bits,
-                        },
+                        }),
                         options,
                     ),
                 ),
@@ -246,16 +250,16 @@ export function restoreChannel(
         still = BigInt(row.bits) & (current?.deny ?? 0n)
     const writes: Effect.Effect<unknown, unknown>[] = []
     if (current && still) {
-        const allow = (current.allow & ~still) | (BigInt(row.everyone.allow) & still),
-            deny = (current.deny & ~still) | (BigInt(row.everyone.deny) & still)
+        const next = permissionBits.overwrite({
+            id: serverId,
+            type: "role",
+            allow: (current.allow & ~still) | (BigInt(row.everyone.allow) & still),
+            deny: (current.deny & ~still) | (BigInt(row.everyone.deny) & still),
+        })
         writes.push(
-            !row.everyone.exists && allow === 0n && deny === 0n
+            !row.everyone.exists && permissionBits.isEmptyOverwrite(next)
                 ? client.channels.removePermissionOverwrite(channel.id, serverId, options)
-                : client.channels.setPermissionOverwrite(
-                      channel.id,
-                      { id: serverId, type: "role", allow, deny },
-                      options,
-                  ),
+                : client.channels.setPermissionOverwrite(channel.id, next, options),
         )
     }
     const own = memberOverwrite(channel, botId)
@@ -264,12 +268,12 @@ export function restoreChannel(
             row.botBefore.exists
                 ? client.channels.setPermissionOverwrite(
                       channel.id,
-                      {
+                      permissionBits.overwrite({
                           id: botId,
                           type: "member",
                           allow: BigInt(row.botBefore.allow),
                           deny: BigInt(row.botBefore.deny),
-                      },
+                      }),
                       options,
                   )
                 : client.channels.removePermissionOverwrite(channel.id, botId, options),
@@ -281,24 +285,18 @@ export function restoreChannel(
  * them counts as done only once NeonFlux's own allow is gone too
  */
 export function lockdownSettled(row: LockdownWorkRow, channel: GuildChannel, serverId: string, botId: string) {
-    const denied = roleOverwrite(channel, serverId)?.deny ?? 0n,
+    const current = roleOverwrite(channel, serverId),
         bits = BigInt(row.bits)
-    if (row.phase === "lock") return (denied & bits) === bits
+    if (row.phase === "lock") return permissionBits.overwriteSatisfies(current, { allow: 0n, deny: bits })
     const own = memberOverwrite(channel, botId)
     const allowLeft =
         row.botSet && own?.allow.toString() === row.botSet.allow && own.deny.toString() === row.botSet.deny
-    return (denied & bits) === 0n && !allowLeft
+    return ((current?.deny ?? 0n) & bits) === 0n && !allowLeft
 }
-
-const validFeatureToggles = new Set<string>(Object.values(GuildFeatureToggles))
 
 /** Filters a guild's features to the toggleable values Fluxer accepts in guild edits */
 export function guildFeatureToggles(features: readonly string[]): GuildFeatureToggle[] {
-    const kept: GuildFeatureToggle[] = []
-    for (const feature of features)
-        if (validFeatureToggles.has(feature) && !kept.includes(feature as GuildFeatureToggle))
-            kept.push(feature as GuildFeatureToggle)
-    return kept
+    return [...guildFeatures.toggles(features)]
 }
 
 /**
@@ -316,7 +314,7 @@ export function applyLockdownToggles(
         const authority = yield* readSafetyAuthority(client, serverId, botId, {
             permission: Permissions.ManageGuild,
         })
-        const current = guildFeatureToggles(authority.guild.features)
+        const current = guildFeatures.toggles(authority.guild.features)
         if (phase === "lock") {
             const toAdd = toggles.filter((toggle) => !current.includes(toggle))
             if (!toAdd.length) return []
@@ -324,7 +322,11 @@ export function applyLockdownToggles(
                 yield* Effect.logWarning("Lockdown server toggles were skipped because NeonFlux lacks Manage server")
                 return []
             }
-            yield* client.guilds.edit(serverId, { featureToggles: [...current, ...toAdd] }, options)
+            yield* client.guilds.edit(
+                serverId,
+                { featureToggles: guildFeatures.patch(authority.guild.features, { enable: toAdd }) },
+                options,
+            )
             return toAdd
         }
         const alreadyClear = toggles.filter((toggle) => !current.includes(toggle))
@@ -336,10 +338,9 @@ export function applyLockdownToggles(
             )
             return alreadyClear
         }
-        const removeSet = new Set<GuildFeatureToggle>(toRemove)
         yield* client.guilds.edit(
             serverId,
-            { featureToggles: current.filter((toggle) => !removeSet.has(toggle)) },
+            { featureToggles: guildFeatures.patch(authority.guild.features, { disable: toRemove }) },
             options,
         )
         return [...toggles]

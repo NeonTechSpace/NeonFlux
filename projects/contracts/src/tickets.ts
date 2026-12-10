@@ -1,3 +1,4 @@
+import { EmbedLimits, Permissions, permissionBits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Ids, Int, IsoTime, List, Millis, NameInput, PermissionBits, Str, Text, origin } from "./common.ts"
 import { PublishingContent, PublishingName } from "./publishing-base.ts"
@@ -6,10 +7,15 @@ import { ModerationActor, ModerationSource, RolesRoleSnapshot } from "./shared.t
 // Tickets, see docs/BOT.md#tickets
 
 /** SendMessages. Closing also stops posting in the ticket's threads and starting new ones: CreatePublicThreads, CreatePrivateThreads and SendMessagesInThreads */
-export const TICKET_SEND = 2048n,
-    TICKET_CLOSE_PERMISSIONS = TICKET_SEND | (1n << 35n) | (1n << 36n) | (1n << 38n)
+export const TICKET_SEND = Permissions.SendMessages,
+    TICKET_CLOSE_PERMISSIONS = permissionBits.from([
+        "SendMessages",
+        "CreatePublicThreads",
+        "CreatePrivateThreads",
+        "SendMessagesInThreads",
+    ])
 /** ViewChannel */
-export const TICKET_VIEW = 1024n
+export const TICKET_VIEW = Permissions.ViewChannel
 const optional = Schema.optionalKey
 /** A name the backend trims and lowercases before matching */
 const nameInput = NameInput
@@ -337,7 +343,7 @@ export const TicketTranscriptMessage = Schema.Struct({
     createdAt: optional(IsoTime),
     content: Str(8000),
     attachments: optional(List(Schema.Struct({ filename: Str(1000), size: Int(0), url: optional(Str(4000)) }), 100)),
-    embeds: optional(List(Str(6000), 100)),
+    embeds: optional(List(Str(EmbedLimits.totalCharacters), 100)),
     stickers: optional(List(Str(100), 100)),
 })
 export type TicketTranscriptMessage = typeof TicketTranscriptMessage.Type

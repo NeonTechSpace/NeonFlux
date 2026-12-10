@@ -8,7 +8,7 @@ import { motionChallenge, sparkRoute, MOTION_CAPTCHA_INSTRUCTION } from "../conv
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { turnstileHostnames } from "../convex/turnstile.ts"
-import { readTestEnv, scopedTest, setTestEnv } from "./test-env.ts"
+import { fluxerDiscovery, fluxerOAuthMe, readTestEnv, scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-verification-service-secret-not-real-000"
 const test = scopedTest({
@@ -70,13 +70,9 @@ async function fixture(test: TestContext) {
         }
         if (url.includes("/users/@me/guilds")) guildCalls++
         const body = url.includes(".well-known")
-            ? { endpoints: { api_public: "https://fluxer.com/api" } }
+            ? fluxerDiscovery()
             : url.includes("oauth2/@me")
-              ? {
-                    application: { id: "123" },
-                    user: { id: providerUser, username: "Synthetic member", bot: false },
-                    scopes: ["identify", "guilds"],
-                }
+              ? fluxerOAuthMe({ clientId: "123", user: { id: providerUser, username: "Synthetic member" } })
               : []
         return new Response(JSON.stringify(body), { status: 200 })
     })

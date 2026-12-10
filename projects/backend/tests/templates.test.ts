@@ -14,7 +14,7 @@ import { api } from "../convex/_generated/api.js"
 import { backupWriteConfig } from "../convex/backupWrites.ts"
 import { templateRoleSnapshots } from "../convex/templatesDomain.ts"
 import { convexBackend, type Backend } from "./convex-backend.ts"
-import { scopedTest } from "./test-env.ts"
+import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest } from "./test-env.ts"
 
 const modules = {
     "../convex/dashboard.ts": () => import("../convex/dashboard.ts"),
@@ -163,27 +163,24 @@ const tokenUsers: Record<string, { id: string; username: string; permissions: st
 
 const providerFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input)
-    if (url === "https://fluxer.com/.well-known/fluxer")
-        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+    if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
     const auth = new Headers(init?.headers).get("Authorization") ?? ""
     const token = auth.replace(/^Bearer\s+/, "")
     const user = tokenUsers[token]
     if (!user) return new Response("Unauthorized", { status: 401 })
     if (url.endsWith("/v1/oauth2/@me"))
-        return Response.json({
-            application: { id: CLIENT_ID },
-            scopes: ["identify", "guilds"],
-            user: { id: user.id, username: user.username, bot: false, system: false },
-        })
+        return Response.json(fluxerOAuthMe({ clientId: CLIENT_ID, user: { id: user.id, username: user.username } }))
     if (url.endsWith("/v1/users/@me/guilds?limit=100"))
         return Response.json(
-            Object.values(guilds).map((guild) => ({
-                id: guild.id,
-                name: guild.name,
-                icon: null,
-                owner_id: guild.owner_id,
-                permissions: user.permissions,
-            })),
+            Object.values(guilds).map((guild) =>
+                fluxerGuild({
+                    id: guild.id,
+                    name: guild.name,
+                    icon: null,
+                    owner_id: guild.owner_id,
+                    permissions: user.permissions,
+                }),
+            ),
         )
     const match = url.match(/\/v1\/guilds\/(\d+)$/)
     if (match && guilds[match[1]!]) return Response.json(guilds[match[1]!])

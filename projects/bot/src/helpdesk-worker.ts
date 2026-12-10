@@ -2,6 +2,7 @@ import type { HelpDeskSettings, HelpDeskWorkResult } from "@neonflux/contracts/h
 import {
     format,
     errors,
+    ignoreNotFound,
     ChannelFlags,
     ChannelType,
     ThreadAutoArchiveMinutes,
@@ -201,12 +202,7 @@ function remind(client: Client, serverId: string, threadId: string) {
             },
             { timeoutMs: 5000 },
         )
-    }).pipe(
-        Effect.catchIf(
-            (error) => errors.isNotFound(error),
-            () => Effect.void,
-        ),
-    )
+    }).pipe(ignoreNotFound())
 }
 const isOpenThread = (channel: GuildChannel): channel is GuildThreadChannel =>
     (channel.type === ChannelType.PublicThread ||

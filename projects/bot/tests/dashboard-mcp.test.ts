@@ -54,10 +54,12 @@ function fakeClient(options: {
             getSelf: () => Effect.succeed(undefined),
             fetch: member,
             getOrFetch: member,
+            getOrFetchSelf: () => member({ userId: "999" }),
         },
         users: {
             getSelf: () => Effect.succeed({ id: "999", username: "NeonFlux", bot: true }),
             fetchSelf: () => Effect.succeed({ id: "999", username: "NeonFlux", bot: true }),
+            getOrFetchSelf: () => Effect.succeed({ id: "999", username: "NeonFlux", bot: true }),
         },
         channels: {
             fetchAll: () => Effect.succeed(options.channels),

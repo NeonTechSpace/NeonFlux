@@ -9,7 +9,14 @@ import {
 } from "@neonflux/contracts/roles"
 import { ROLE_PICKER_MENU_ROLES } from "@neonflux/contracts/role-picker"
 import type { ModerationActor, RolesMemberContext, RolesRoleSnapshot } from "@neonflux/contracts/shared"
-import { errors, format, type Client, type MessageReference, type ReactionEmoji } from "@neontechspace/fluxerly/effect"
+import {
+    errors,
+    format,
+    reactions,
+    type Client,
+    type MessageReference,
+    type ReactionEmoji,
+} from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Scope } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { moderationActor } from "./moderation.ts"
@@ -669,8 +676,7 @@ export function evaluateRoleRequest(
 }
 
 /** Whether a reaction event's emoji is the emoji a panel maps, written as Unicode text or custom emoji markup */
-export const sameEmoji = (mapped: string, emoji: ReactionEmoji) =>
-    emoji.id ? /^<a?:[\w-]+:(\d+)>$/.exec(mapped)?.[1] === emoji.id : mapped === emoji.name
+export const sameEmoji = (mapped: string, emoji: ReactionEmoji) => reactions.matches(mapped, emoji)
 
 /**
  * Clears every reaction of an emoji whose meaning changed on a posted panel, then adds the bot's own reaction for each

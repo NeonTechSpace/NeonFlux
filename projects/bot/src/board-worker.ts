@@ -3,7 +3,6 @@ import {
     BOARD_LIMIT,
     BOARD_SOURCE_TEXT_MAX,
     BOARD_WORK_BATCH,
-    boardEmojiKey,
     type Board,
     type BoardCard,
     type BoardDelivery,
@@ -18,7 +17,10 @@ import {
     errors,
     format,
     isThreadChannel,
+    MessageAttachmentFlags,
     MessageType,
+    notFoundToUndefined,
+    reactions,
     type Client,
     type Message,
     type ReactionEmoji,
@@ -51,7 +53,6 @@ export const BOARD_WAITING_MAX = 200,
     BOARD_REMEMBERED_MAX = BOARD_LIMIT * BOARD_ENTRY_LIMIT + 1000
 /** Pages of due posts one pass handles at most */
 const PAGES_PER_PASS = 5
-const SPOILER_FLAG = 1 << 3
 
 /** What stopped a board, and its fix */
 export const boardProblemText = (problem: BoardProblem, channelId: string) =>
@@ -71,7 +72,12 @@ const destinationContext = (client: Client, serverId: string, channelId: string)
 /** The first image a message holds. A spoiler or a file Fluxer marks as adult stays behind */
 export function boardImage(message: Pick<Message, "attachments">) {
     for (const file of message.attachments)
-        if (file.contentType?.startsWith("image/") && file.url && !(file.flags & SPOILER_FLAG) && !file.nsfw)
+        if (
+            file.contentType?.startsWith("image/") &&
+            file.url &&
+            !(file.flags & MessageAttachmentFlags.IsSpoiler) &&
+            !file.nsfw
+        )
             return file.url
     return undefined
 }
@@ -83,7 +89,9 @@ const boardMessageKind = (message: Pick<Message, "type">) =>
     message.type === undefined || message.type === MessageType.Default || message.type === MessageType.Reply
 /** A board's emoji on a message, as Fluxer holds it */
 const reactionRow = (message: Pick<Message, "reactions">, board: Board) =>
-    message.reactions?.find((row) => boardEmojiKey(row.emoji) === boardEmojiKey(board.emoji))
+    message.reactions?.find((row) =>
+        reactions.matches(row.emoji.id ? { id: row.emoji.id, name: row.emoji.name } : row.emoji.name, board.emoji),
+    )
 const rawCount = (message: Pick<Message, "reactions">, board: Board) => reactionRow(message, board)?.count ?? 0
 
 /**
@@ -177,7 +185,8 @@ export function createBoardRuntime(
         Effect.gen(function* () {
             const row = reactionRow(message, board)
             if (!row) return 0
-            // The read names the emoji as the message holds it, since Fluxer answers a form it does not hold with an empty page
+            // Fluxerly 1008.0.0 normalizes U+FE0F variation selectors natively on reaction routes, and the read still uses the
+            // message's own custom emoji name and ID
             const page = yield* client.messages.fetchReactionUsers(
                 { channelId: message.channelId, id: message.id },
                 row.emoji.id ? { name: row.emoji.name, id: row.emoji.id } : row.emoji.name,
@@ -225,11 +234,7 @@ export function createBoardRuntime(
             if (!eligible.length) return
             const message = yield* client.messages
                 .fetch({ channelId, id: messageId }, { timeoutMs: 5000 })
-                .pipe(
-                    Effect.catch((error) =>
-                        errors.isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error),
-                    ),
-                )
+                .pipe(notFoundToUndefined())
             if (!message) {
                 if (records.delete(messageId)) yield* sourceGone([messageId])
                 return
@@ -243,9 +248,7 @@ export function createBoardRuntime(
                 if (known) {
                     const destination = records.get(messageId)?.get(board.name) ?? board.channelId
                     const allowed = yield* readBoardVisibility(client, serverId, channelId, destination, false).pipe(
-                        Effect.catch((error) =>
-                            errors.isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error),
-                        ),
+                        notFoundToUndefined(),
                     )
                     if (allowed === false) {
                         const result = yield* store.work({
@@ -333,11 +336,7 @@ export function createBoardRuntime(
             if (allowed !== true) return yield* drop
             const message = yield* client.messages
                 .fetch({ channelId: delivery.sourceChannelId, id: delivery.messageId }, { timeoutMs: 5000 })
-                .pipe(
-                    Effect.catch((error) =>
-                        errors.isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error),
-                    ),
-                )
+                .pipe(notFoundToUndefined())
             if (!message || !boardMessageKind(message) || (boardBotAuthor(message) && !board.bots)) return yield* drop
             const count = yield* counted(client, message, board)
             // Reactions taken back while the post waited leave nothing to post
@@ -384,16 +383,30 @@ export function createBoardRuntime(
                 client.messages.delete({ channelId: removal.channelId, id: removal.messageId }, { timeoutMs: 5000 }),
             )
             if (Exit.isFailure(done) && Cause.hasInterrupts(done.cause)) return yield* Effect.failCause(done.cause)
-            const failure = Exit.isFailure(done) ? Cause.squash(done.cause) : undefined,
-                outcome = failure === undefined ? undefined : errors.outcome(failure),
-                rateLimited = errors.status(failure) === 429
-            if (outcome === "unknown" && !rateLimited) return
+            if (Exit.isFailure(done)) {
+                const write = errors.classifyWrite(done.cause)
+                if (write === "uncertain") return
+                yield* store.work({
+                    serverId,
+                    operation: {
+                        type: "remove-outcome",
+                        entryId: removal.entryId,
+                        outcome:
+                            write === "retry" ||
+                            errors.outcome(done.cause) === "notDispatched" ||
+                            errors.isRateLimited(done.cause)
+                                ? "retry"
+                                : "removed",
+                    },
+                })
+                return
+            }
             yield* store.work({
                 serverId,
                 operation: {
                     type: "remove-outcome",
                     entryId: removal.entryId,
-                    outcome: outcome === "notDispatched" || rateLimited ? "retry" : "removed",
+                    outcome: "removed",
                 },
             })
         })
@@ -499,10 +512,9 @@ export function createBoardRuntime(
             Effect.suspend(() => {
                 if (!view.enabled || !view.boards.length || (event.guildId !== undefined && event.guildId !== serverId))
                     return Effect.void
-                const key = boardEmojiKey(emoji),
-                    names = view.boards.flatMap((board) =>
-                        !board.problem && boardEmojiKey(board.emoji) === key ? [board.name] : [],
-                    )
+                const names = view.boards.flatMap((board) =>
+                    !board.problem && reactions.matches(board.emoji, emoji) ? [board.name] : [],
+                )
                 return names.length ? schedule(client, event.id, event.channelId, names) : Effect.void
             }),
         /** A reaction taken away, or all of them or of one emoji. It matters only to a post that stands, whose count may change */
@@ -515,12 +527,11 @@ export function createBoardRuntime(
                 const held = records.get(event.id)
                 if (!held || !view.enabled || (event.guildId !== undefined && event.guildId !== serverId))
                     return Effect.void
-                const key = emoji ? boardEmojiKey(emoji) : undefined,
-                    names = view.boards.flatMap((board) =>
-                        held.has(board.name) && (key === undefined || boardEmojiKey(board.emoji) === key)
-                            ? [board.name]
-                            : [],
-                    )
+                const names = view.boards.flatMap((board) =>
+                    held.has(board.name) && (emoji === undefined || reactions.matches(board.emoji, emoji))
+                        ? [board.name]
+                        : [],
+                )
                 return names.length ? schedule(client, event.id, event.channelId, names) : Effect.void
             }),
         /** Deleted messages. Only one with a record costs a call */

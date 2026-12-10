@@ -1,5 +1,8 @@
 import {
+    AllowedMentions,
+    EmbedLimits,
     format,
+    MessageLimits,
     text,
     TimestampStyles,
     type BotEventContext,
@@ -29,19 +32,19 @@ export type RenderedReply = { readonly content: string } | { readonly embeds: re
 /** The dashboard's accent colour */
 export const ACCENT = 0x5560e6
 /** Explicit zero-ping allowedMentions payload accepted by Fluxerly (Fluxerly rejects { parse: [] }) */
-export const NO_MENTIONS = { users: [], roles: [], everyone: false, repliedUser: false } as const
+export const NO_MENTIONS = AllowedMentions.none
 // Fluxerly checks each embed part against these lengths and 25 fields. All embeds of one message may hold 6000 characters together and its
-// text 2000. Both keep room for the server name a private reply adds, and footers stay at 1024 so a title, a full
+// text up to MessageLimits.content. Both keep room for the server name a private reply adds, and footers stay at 1024 so a title, a full
 // description piece and the footer always fit one embed
 const LIMIT = {
-    title: 256,
-    description: 4096,
-    fields: 25,
-    label: 256,
-    value: 1024,
+    title: EmbedLimits.title,
+    description: EmbedLimits.description,
+    fields: EmbedLimits.fields,
+    label: EmbedLimits.fieldName,
+    value: EmbedLimits.fieldValue,
     footer: 1024,
-    embed: 5800,
-    content: 1900,
+    embed: EmbedLimits.totalCharacters - 200,
+    content: Math.min(1900, MessageLimits.content),
 } as const
 
 /**
@@ -136,12 +139,9 @@ export const ago = (ms: number) => format.timestamp(new Date(ms), TimestampStyle
 /** A scheduled moment, shown as date and time in each reader's timezone */
 export const at = (ms: number) => format.timestamp(new Date(ms), TimestampStyles.ShortDateTime)
 /** Command text staff copy, shown as inline code */
-export const code = (value: string) => `\`${value}\``
+export const code = (value: string) => format.inlineCode(value)
 /** Command text that may hold backticks or line breaks, in a code block whose fence is longer than any run of backticks inside */
-export function codeBlock(value: string) {
-    const fence = "`".repeat(Math.max(3, ...(value.match(/`+/g) ?? []).map((run) => run.length + 1)))
-    return `${fence}\n${value}\n${fence}`
-}
+export const codeBlock = (value: string, language?: string) => format.codeBlock(value, language)
 export const onOff = (value: boolean) => (value ? "On" : "Off")
 /** A count that names its limit only once at least 80% of it is used, such as 3 or 45 of 50 */
 export const usage = (count: number, limit: number) => (count >= limit * 0.8 ? `${count} of ${limit}` : String(count))

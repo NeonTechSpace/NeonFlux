@@ -2,6 +2,7 @@ import { issuePath } from "@neonflux/contracts/common"
 import { PublishingContent, deliverablePublishingContent } from "@neonflux/contracts/publishing-base"
 import { RESPONSE_PLACEHOLDERS, ResponseReplyInput } from "@neonflux/contracts/responses"
 import type { ResponseReply } from "@neonflux/contracts/responses"
+import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { FormInputError } from "./settings-form"
 
 // The form adapter for message content. The shared publishing and response schemas decide what is valid, as the backend does,
@@ -11,18 +12,18 @@ function fail(message: string): never {
 }
 const urlRule = "Use an HTTP or HTTPS URL without credentials"
 const embedRules: Record<string, string> = {
-    title: "Embed title supports up to 256 characters",
-    description: "Embed description supports up to 4096 characters",
+    title: `Embed title supports up to ${EmbedLimits.title} characters`,
+    description: `Embed description supports up to ${EmbedLimits.description} characters`,
     url: urlRule,
-    color: "Embed color must be an integer between 0 and 16777215",
+    color: `Embed color must be an integer between 0 and ${EmbedLimits.colorMax}`,
     timestamp: "Use a valid calendar timestamp in ISO format with a timezone",
     fields: "An embed supports up to twenty-five fields",
 }
 const partRules: Record<string, string> = {
-    "author.name": "Use author name text of up to 256 characters, with a nonempty value",
-    "footer.text": "Use footer text of up to 2048 characters, with a nonempty value",
-    "image.description": "Use an image description of up to 4096 characters, with a nonempty value",
-    "thumbnail.description": "Use a thumbnail description of up to 4096 characters, with a nonempty value",
+    "author.name": `Use author name text of up to ${EmbedLimits.authorName} characters, with a nonempty value`,
+    "footer.text": `Use footer text of up to ${EmbedLimits.footerText} characters, with a nonempty value`,
+    "image.description": `Use an image description of up to ${EmbedLimits.mediaDescription} characters, with a nonempty value`,
+    "thumbnail.description": `Use a thumbnail description of up to ${EmbedLimits.mediaDescription} characters, with a nonempty value`,
 }
 const unsupported = "Message JSON contains unsupported or missing properties"
 function messageIssue(path: ReadonlyArray<PropertyKey>, value: unknown): string {
@@ -38,9 +39,9 @@ function messageIssue(path: ReadonlyArray<PropertyKey>, value: unknown): string 
     if (second === "fields") {
         const field = Number(third) + 1
         return fourth === "name"
-            ? `Use field ${field} name text of up to 256 characters, with a nonempty value`
+            ? `Use field ${field} name text of up to ${EmbedLimits.fieldName} characters, with a nonempty value`
             : fourth === "value"
-              ? `Field ${field} value supports up to 1024 characters`
+              ? `Field ${field} value supports up to ${EmbedLimits.fieldValue} characters`
               : fourth === "inline"
                 ? "Field inline must be true or false"
                 : unsupported
@@ -51,7 +52,7 @@ function replyIssue(path: ReadonlyArray<PropertyKey>): string {
     const field = path.map(String).join(".")
     if (!field) return `Use only these placeholders: ${RESPONSE_PLACEHOLDERS.map((name) => `{${name}}`).join(", ")}`
     if (field === "text") return "Add response message text of up to 2000 characters"
-    if (field === "embed.title") return "Response embed title supports up to 256 characters"
+    if (field === "embed.title") return `Response embed title supports up to ${EmbedLimits.title} characters`
     if (field === "embed.description") return "Add a response embed description of up to 4000 characters"
     return embedRules[field.replace("embed.", "")] ?? unsupported
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import type { Client, GuildThreadChannel } from "@neontechspace/fluxerly/effect"
+import type { Client } from "@neontechspace/fluxerly/effect"
+import { createModelFixtures } from "@neontechspace/fluxerly/effect/testing"
 import {
     forgetServerThreads,
     forgetShardThreads,
@@ -13,8 +14,8 @@ import {
 
 // Servers "10" and "12" are on shard 0, server "11" on shard 1
 const shardIdForGuild = (guildId: string) => (Number(guildId) % 2 === 0 ? 0 : 1)
-const thread = (id: string, guildId: string, parentId = "900") =>
-    ({ id, guildId, parentId, type: 11, name: id }) as unknown as GuildThreadChannel
+const models = createModelFixtures()
+const thread = (id: string, guildId: string, parentId = "900") => models.thread({ id, guildId, parentId, name: id })
 
 test("a shard that loses its connection makes the bot forget only the threads of its servers", () => {
     const own = new FakeClient()

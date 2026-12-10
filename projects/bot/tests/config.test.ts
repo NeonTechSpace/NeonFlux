@@ -253,3 +253,35 @@ test("optional cache snapshot directory trims normal paths, treats blanks as uns
         )
     }
 })
+
+test("optional health probe port accepts 0 through 65535, treats blanks as unset and refuses invalid values without leaking them", async () => {
+    for (const [raw, expected] of [
+        ["0", 0],
+        ["  8080  ", 8080],
+        ["65535", 65535],
+    ] as const) {
+        const config = await Effect.runPromise(
+            readConfig({ FLUXER_BOT_TOKEN: token, NEONFLUX_SERVER_ID: serverId, NEONFLUX_HEALTH_PORT: raw }),
+        )
+        assert.equal(config.healthPort, expected)
+    }
+    for (const blank of [undefined, "", "   "]) {
+        const config = await Effect.runPromise(
+            readConfig({ FLUXER_BOT_TOKEN: token, NEONFLUX_SERVER_ID: serverId, NEONFLUX_HEALTH_PORT: blank }),
+        )
+        assert.equal(config.healthPort, undefined)
+        assert.equal("healthPort" in config, false)
+    }
+    for (const bad of ["-1", "65536", "99999", "80.5", "secret-port"]) {
+        await assert.rejects(
+            Effect.runPromise(
+                readConfig({ FLUXER_BOT_TOKEN: token, NEONFLUX_SERVER_ID: serverId, NEONFLUX_HEALTH_PORT: bad }),
+            ),
+            (error: unknown) => {
+                assert.match(String(error), /NEONFLUX_HEALTH_PORT/)
+                assert.equal(String(error).includes("secret-port"), false)
+                return true
+            },
+        )
+    }
+})

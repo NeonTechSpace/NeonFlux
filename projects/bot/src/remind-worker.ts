@@ -1,5 +1,5 @@
 import { REMINDER_WORK_BATCH, type ClaimedReminder, type ReminderOutcome } from "@neonflux/contracts/reminders"
-import { errors, format, Permissions, type Client } from "@neontechspace/fluxerly/effect"
+import { AllowedMentions, errors, format, Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Effect, Exit, Cause } from "effect"
 import { readChannelParent } from "./channel-parents.ts"
 import { readNativeMember } from "./member-evidence.ts"
@@ -8,7 +8,6 @@ import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permission
 import { serverLabel } from "./server-scope.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 
-const noMentions = { users: [], roles: [], everyone: false, repliedUser: false }
 const posting = Permissions.ViewChannel | Permissions.SendMessages
 
 /**
@@ -22,8 +21,11 @@ function sendResult(send: Effect.Effect<unknown, unknown>) {
         if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
         const status = errors.status(result.cause)
         // A refusal of the step that opens the DM counts too, although the message itself was then never dispatched
-        if (status !== undefined && status >= 400 && status < 500 && status !== 429) return "refused" as const
-        return status === 429 || errors.outcome(result.cause) === "notDispatched" || errors.isRetryable(result.cause)
+        if (status !== undefined && status >= 400 && status < 500 && !errors.isRateLimited(result.cause))
+            return "refused" as const
+        return errors.isRateLimited(result.cause) ||
+            errors.outcome(result.cause) === "notDispatched" ||
+            errors.isRetryable(result.cause)
             ? ("retry" as const)
             : ("uncertain" as const)
     })
@@ -62,7 +64,7 @@ function postInChannel(
                 reminder.channelId,
                 {
                     content: `${format.userMention(reminder.userId)} NeonFlux could not DM you this reminder: ${reminder.text}`,
-                    allowedMentions: noMentions,
+                    allowedMentions: AllowedMentions.none,
                 },
                 { timeoutMs: 5000 },
             ),
@@ -88,7 +90,7 @@ export function deliverReminder(store: ReminderStore, client: Client, serverId: 
             const dm = yield* sendResult(
                 client.directMessages.send(
                     reminder.userId,
-                    { content: `Reminder from ${name}: ${reminder.text}`, allowedMentions: noMentions },
+                    { content: `Reminder from ${name}: ${reminder.text}`, allowedMentions: AllowedMentions.none },
                     { timeoutMs: 5000 },
                 ),
             )

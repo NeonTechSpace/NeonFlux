@@ -1,6 +1,7 @@
-// Offline NeonFlux definition for `fluxerly simulate`, using the simulator's seeded TestWorld server ID and lightweight
-// in-memory stores for general settings, AFK and setup checks, with no credentials, backend deployment or network calls.
-// Importing this file starts nothing. Run `pnpm --filter @neonflux/bot run simulate` for an interactive session
+// Offline NeonFlux definition for `fluxerly simulate` and `fluxerly dev`, using the simulator's seeded TestWorld server ID
+// and lightweight in-memory stores for general settings, AFK and setup checks, with no credentials, backend deployment or
+// network calls. Importing this file starts nothing. Run `pnpm --filter @neonflux/bot run simulate` for a terminal session
+// or `pnpm --filter @neonflux/bot run dev:playground` for the local browser playground
 import type { AfkStatus } from "@neonflux/contracts/afk"
 import type { GeneralNickname } from "@neonflux/contracts/general"
 import { DashboardOverviewSection } from "@neonflux/contracts/setup"

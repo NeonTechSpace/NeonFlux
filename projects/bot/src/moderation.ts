@@ -19,7 +19,7 @@ import {
     type BotEventContext,
     type Client,
 } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Data, Effect, Exit, Semaphore, type Types } from "effect"
+import { Cause, Clock, Data, Effect, Exit, type Types } from "effect"
 import { dmServerHint, serverCommands, serverLabel, serverOption, serverReply } from "./server-scope.ts"
 import {
     actionPermission,
@@ -130,49 +130,24 @@ export function actionContext(
     }
 }
 
-const presenceOwners = new WeakMap<
-    Client,
-    { level: 1 | 2 | 3 | undefined; applied?: string; lock: Semaphore.Semaphore }
->()
-// Called on every gated message, so the provider is only contacted when the shown DEFCON state changes.
+// Called on every gated message; Fluxerly deduplicates identical presence updates natively.
 // Multi mode shows only the configured status, so one server's DEFCON or backend outage never changes the shared presence
 export function applyDefconPresence(
     client: Client,
     config: Pick<BotRootConfig, "serverId" | "scope" | "customStatus">,
     level: 1 | 2 | 3 | undefined,
 ) {
-    return Effect.suspend(() => {
-        const multi = config.scope?.mode === "multi"
-        let owner = presenceOwners.get(client)
-        if (!owner) {
-            owner = { level: undefined, lock: Semaphore.makeUnsafe(1) }
-            presenceOwners.set(client, owner)
-        }
-        const current = owner
-        return current.lock.withPermit(
-            Effect.suspend(() => {
-                if (!multi) current.level = level
-                const unknown = current.level === undefined,
-                    restrictive = current.level ?? 1
-                const custom = config.customStatus ? { text: config.customStatus } : null
-                const presence = multi
-                    ? { status: "online" as const, customStatus: custom }
-                    : {
-                          status: restrictive === 3 ? ("online" as const) : ("dnd" as const),
-                          customStatus: unknown ? null : restrictive === 3 ? custom : { text: `DEFCON ${restrictive}` },
-                      }
-                const key = JSON.stringify(presence)
-                if (current.applied === key) return Effect.void
-                return client.presence.set(presence).pipe(
-                    Effect.tap(() =>
-                        Effect.sync(() => {
-                            current.applied = key
-                        }),
-                    ),
-                )
-            }),
-        )
-    })
+    const multi = config.scope?.mode === "multi"
+    const unknown = level === undefined,
+        restrictive = level ?? 1
+    const custom = config.customStatus ? { text: config.customStatus } : null
+    const presence = multi
+        ? { status: "online" as const, customStatus: custom }
+        : {
+              status: restrictive === 3 ? ("online" as const) : ("dnd" as const),
+              customStatus: unknown ? null : restrictive === 3 ? custom : { text: `DEFCON ${restrictive}` },
+          }
+    return client.presence.set(presence)
 }
 
 // Interrupted actions and deliveries from the previous process become uncertain once at startup
@@ -189,10 +164,8 @@ export function sendOutcome(operation: Effect.Effect<unknown, unknown>) {
         const result = yield* Effect.exit(operation)
         if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
         if (Exit.isSuccess(result)) return { outcome: "sent" as const }
-        const outcome = errors.outcome(result.cause)
         return {
-            outcome:
-                outcome === "notDispatched" || outcome === "rejected" ? ("failed" as const) : ("uncertain" as const),
+            outcome: errors.classifyWrite(result.cause) === "uncertain" ? ("uncertain" as const) : ("failed" as const),
         }
     })
 }

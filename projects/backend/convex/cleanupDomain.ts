@@ -1,3 +1,4 @@
+import { MessageType, snowflakes } from "@neontechspace/fluxerly/core"
 import { List } from "@neonflux/contracts/common"
 import {
     CleanupContext,
@@ -62,9 +63,12 @@ export const emptyCleanupCounts = (): CleanupCounts => ({
     cancelled: 0,
 })
 export function cleanupBoundary(at: number) {
-    return requireId(
-        ((BigInt(integer(at, CLEANUP_EPOCH + 1, Number.MAX_SAFE_INTEGER)) - BigInt(CLEANUP_EPOCH)) << 22n).toString(),
-    )
+    const ms = integer(at, CLEANUP_EPOCH + 1, Number.MAX_SAFE_INTEGER)
+    try {
+        return requireId(snowflakes.boundary(new Date(ms)))
+    } catch {
+        fail(400, "Invalid request")
+    }
 }
 export function cleanupContext(value: unknown, now = Date.now()): CleanupContext {
     const r = decode(CleanupContext, value),
@@ -116,14 +120,15 @@ export function cleanupEligibility(
     if (message.pinned !== false) return "pin-unknown"
     if (message.webhookId !== null) return "webhook"
     if (message.authorBot === true) return "bot"
-    if (message.authorSystem === true || (message.type !== null && message.type !== 0 && message.type !== 19))
+    if (
+        message.authorSystem === true ||
+        (message.type !== null && message.type !== MessageType.Default && message.type !== MessageType.Reply)
+    )
         return "system"
     if (!message.authorId || message.authorBot !== false || message.authorSystem !== false || message.type === null)
         return "identity-unknown"
-    if (
-        !message.createdAt ||
-        Date.parse(message.createdAt) !== Number((BigInt(message.messageId) >> 22n) + BigInt(CLEANUP_EPOCH))
-    )
+    const snowflakeDate = snowflakes.tryCreatedAt(message.messageId)
+    if (!message.createdAt || !snowflakeDate.ok || Date.parse(message.createdAt) !== snowflakeDate.value.getTime())
         return "timestamp-unknown"
     if (Date.parse(message.createdAt) >= cutoffAt) return "too-new"
     if (policy.excludedAuthorIds.includes(message.authorId)) return "excluded-author"

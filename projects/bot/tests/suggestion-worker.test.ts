@@ -121,7 +121,7 @@ test("admitted future-rescan suggestion work sends with fresh bot destination pr
                 assert.equal(input.operation.type, "reserve")
                 return Effect.succeed({ type: "reserved", grant: g })
             })
-            // A refused seed reaction leaves the sent card as it is
+            // A refused seed reaction stops after the first 403 and leaves the sent card as it is
             const seeds = bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", {
                 status: 403,
                 body: { code: 50013, message: "Missing permissions" },
@@ -133,10 +133,7 @@ test("admitted future-rescan suggestion work sends with fresh bot destination pr
                 seeds
                     .requests()
                     .map((request) => [request.path.split("/")[2], decodeURIComponent(request.path.split("/")[6]!)]),
-                [
-                    [row.channelId, "👍"],
-                    [row.channelId, "👎"],
-                ],
+                [[row.channelId, "👍"]],
             )
             assert(seeds.requests().every((request) => request.path.includes(`/messages/${sent.messageId}/`)))
             const next = card(bot, { desiredRevision: 2 }),
@@ -160,7 +157,7 @@ test("admitted future-rescan suggestion work sends with fresh bot destination pr
             )
             assert.equal(updated?.outcome, "sent")
             assert.equal(updated?.messageId, sent.messageId)
-            assert.equal(seeds.requests().length, 2)
+            assert.equal(seeds.requests().length, 1)
             assert.equal(p.send.requests().length, 1)
             assert.equal(p.edit.requests().length, 1)
             assert.equal(p.fetch.requests().length, 1)

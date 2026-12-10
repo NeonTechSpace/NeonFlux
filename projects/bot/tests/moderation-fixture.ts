@@ -152,7 +152,8 @@ export function platform(
 ) {
     const f = bot.fixtures
     const targetId = f.nextId()
-    const dmId = f.nextId()
+    const dm = f.dmChannel()
+    const dmId = dm.id
     const actorRole = f.role({
         position: options.actorPosition ?? 10,
         permissions: (options.actorPermissions ?? Permissions.Administrator).toString(),
@@ -179,9 +180,15 @@ export function platform(
     const actor = bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${f.ids.user}`, {
         body: f.member({ roles: [actorRole.id], communication_disabled_until: null }),
     })
-    const ownMember = bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${f.ids.bot}`, {
-        body: f.member({ user: f.botUser(), roles: [botRole.id], communication_disabled_until: null }),
-    })
+    const ownMember = bot.rest.respond(
+        (request) =>
+            request.method === "GET" &&
+            (request.path === `/guilds/${f.ids.guild}/members/${f.ids.bot}` ||
+                request.path === `/guilds/${f.ids.guild}/members/@me`),
+        {
+            body: f.member({ user: f.botUser(), roles: [botRole.id], communication_disabled_until: null }),
+        },
+    )
     const target = bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${targetId}`, {
         body: f.member({
             user: f.user({ id: targetId, ...(options.targetIsBot ? { bot: true } : {}) }),
@@ -192,14 +199,13 @@ export function platform(
     const channel = bot.rest.respond(`GET /channels/${f.ids.channel}`, {
         body: f.channel({
             permission_overwrites: options.channelDeny
-                ? [{ id: f.ids.bot, type: 1, allow: "0", deny: options.channelDeny.toString() }]
+                ? [f.overwrite({ id: f.ids.bot, type: 1, deny: options.channelDeny.toString() })]
                 : [],
         }),
     })
     const replies = bot.rest.respond("POST /channels/:id/messages", (request) => ({
         body: f.message({ channel_id: request.path.split("/")[2], author: f.botUser() }),
     }))
-    const dm = { id: dmId, type: 1, recipients: [f.user()], last_message_id: null }
     const open = bot.rest.respond("POST /users/@me/channels", (request) => ({
         body: { ...dm, recipients: [f.user({ id: (request.body as { recipient_id: string }).recipient_id })] },
     }))

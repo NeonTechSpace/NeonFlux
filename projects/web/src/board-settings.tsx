@@ -1,4 +1,5 @@
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import { ChannelType } from "@neontechspace/fluxerly/core"
 import {
     BOARD_IGNORE_LIMIT,
     BOARD_LIMIT,
@@ -16,7 +17,9 @@ import type { FormValues } from "./settings-form"
 
 // Text and announcement channels hold a board's posts
 const boardChannels = (catalog?: DashboardCatalog) =>
-    catalog?.channels.filter((channel) => channel.type === 0 || channel.type === 5) ?? []
+    catalog?.channels.filter(
+        (channel) => channel.type === ChannelType.Text || channel.type === ChannelType.Announcement,
+    ) ?? []
 function emojiValue(values: FormValues) {
     const value = String(values.emoji ?? "").trim()
     if (!isBoardEmoji(value))
@@ -53,7 +56,7 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
             label={label}
             options={
                 all
-                    ? (props.catalog?.channels.filter((channel) => channel.type !== 4) ?? [])
+                    ? (props.catalog?.channels.filter((channel) => channel.type !== ChannelType.Category) ?? [])
                     : boardChannels(props.catalog)
             }
             loading={props.catalogLoading}

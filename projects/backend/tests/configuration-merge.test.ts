@@ -6,7 +6,7 @@ import { HELPDESK_DEFAULT_GREETING, HELPDESK_DEFAULT_NUDGE_HOURS } from "../conv
 import { LFG_DEFAULTS } from "../convex/lfgDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
-import { scopedTest } from "./test-env.ts"
+import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest } from "./test-env.ts"
 
 const modules = Object.fromEntries(
     [
@@ -67,16 +67,13 @@ const test = scopedTest({
         t.mock.method(Date, "now", () => clock)
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = String(input)
-            if (url === "https://fluxer.com/.well-known/fluxer")
-                return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
             if (url.endsWith("/v1/oauth2/@me"))
-                return Response.json({
-                    application: { id: "30" },
-                    scopes: ["identify", "guilds"],
-                    user: { id: "20", username: "Manager", bot: false, system: false },
-                })
+                return Response.json(fluxerOAuthMe({ clientId: "30", user: { id: "20", username: "Manager" } }))
             if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-                return Response.json([{ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }])
+                return Response.json([
+                    fluxerGuild({ id: "10", name: "Synthetic server", owner_id: "99", permissions: "32" }),
+                ])
             throw new Error(`Unexpected synthetic provider request: ${url}`)
         })
     },

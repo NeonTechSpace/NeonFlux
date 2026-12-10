@@ -1,7 +1,8 @@
+import { errors } from "@neontechspace/fluxerly/effect"
 import { Cause, Effect, type Context, type Scope } from "effect"
-import { codes, errorTags, operations, outcomes, reasons, routes, sdkErrorTags, stages } from "./cause-fields.ts"
+import { codes, errorTags, operations, reasons, routes, stages } from "./cause-fields.ts"
 
-// The fields of a failure that say what failed, each kept only when its value is one cause-fields.ts lists or an HTTP status
+// The fields of a non-SDK failure that say what failed, each kept only when its value is one cause-fields.ts lists or an HTTP status
 const known = (values: ReadonlySet<string>) => (value: unknown) =>
     typeof value === "string" && values.has(value) ? value : undefined
 const causeFields: Record<string, (value: unknown) => string | number | undefined> = {
@@ -12,7 +13,6 @@ const causeFields: Record<string, (value: unknown) => string | number | undefine
     operation: known(operations),
     route: known(routes),
     reason: known(reasons),
-    outcome: known(outcomes),
 }
 const failureName = (error: unknown) => {
     if (typeof error !== "object" || error === null) return typeof error
@@ -23,23 +23,34 @@ const failureName = (error: unknown) => {
 
 /**
  * A short summary of why work failed, as log annotations: The failure's tag or class, whether it was a defect, and its code,
- * status, stage, operation, route, reason and outcome, except that an SDK error has no operation. Each is kept only when it
- * is a known name from cause-fields.ts or an HTTP status, and an unknown class is named unknown. It never holds a message, a
- * body or any other field, so no token, message text or member name reaches the log. It takes a Cause or a failure
+ * status, stage, operation, route, reason and outcome, except that an SDK error has no operation. SDK errors use Fluxerly's
+ * PII-free errors.inspect summary; non-SDK errors keep only known names from cause-fields.ts or an HTTP status, and an unknown
+ * class is named unknown. It never holds a message, a body or any other field, so no token, message text or member name reaches
+ * the log. It takes a Cause or a failure
  */
 export function causeSummary(failure: unknown): Record<string, string | number | boolean> {
     try {
         const cause = Cause.isCause(failure) ? failure : Cause.fail(failure),
             error = Cause.squash(cause)
+        const defect = !Cause.hasFails(cause) && Cause.hasDies(cause)
+        const inspected = errors.inspect(error)
+        if (inspected.tag !== undefined) {
+            // An SDK error keeps its tag, status, reason and outcome, but not which SDK method it came from
+            const summary: Record<string, string | number | boolean> = {
+                "cause.error": inspected.tag,
+                "cause.defect": defect,
+            }
+            if (inspected.status !== undefined) summary["cause.status"] = inspected.status
+            if (inspected.reason !== undefined) summary["cause.reason"] = inspected.reason
+            if (inspected.outcome !== undefined) summary["cause.outcome"] = inspected.outcome
+            return summary
+        }
         const summary: Record<string, string | number | boolean> = {
             "cause.error": failureName(error),
-            "cause.defect": !Cause.hasFails(cause) && Cause.hasDies(cause),
+            "cause.defect": defect,
         }
         if (typeof error === "object" && error !== null) {
-            // An SDK error keeps its tag, status, reason and outcome, but not which SDK method it came from
-            const sdk = sdkErrorTags.has(String((error as { _tag?: unknown })._tag))
             for (const [field, keep] of Object.entries(causeFields)) {
-                if (sdk && field === "operation") continue
                 const value = keep((error as Record<string, unknown>)[field])
                 if (value !== undefined) summary[`cause.${field}`] = value
             }

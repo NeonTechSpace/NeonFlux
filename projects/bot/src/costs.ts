@@ -1,5 +1,9 @@
 import type { Client, Observation } from "@neontechspace/fluxerly/effect"
+import { createMetricsObserver } from "@neontechspace/fluxerly/otel"
 import { Duration, Effect } from "effect"
+
+/** Process-wide Fluxerly metrics collector for Prometheus exposition, OTel bridges and live diagnostics gauges */
+export const botMetrics = createMetricsObserver({ prefix: "neonflux_fluxerly" })
 
 /** Process-wide request and event totals since startup, read by the periodic summary and the usage report */
 interface CostTotals {
@@ -52,6 +56,7 @@ const increment = (map: Map<string, number>, key: string) => {
 
 /** The client's observe hook. It runs synchronously inside the SDK, so it only counts */
 export function observeCosts(observation: Observation) {
+    botMetrics.observe(observation)
     if (observation.type === "rest") {
         totals.fluxerRequests++
         if (observation.attempt > 1) totals.fluxerRetries++

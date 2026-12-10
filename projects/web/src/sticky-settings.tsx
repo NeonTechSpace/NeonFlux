@@ -4,6 +4,7 @@ import {
     STICKY_MAX_INTERVAL,
     STICKY_MIN_INTERVAL,
 } from "@neonflux/contracts/sticky"
+import { ChannelType } from "@neontechspace/fluxerly/core"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
@@ -37,7 +38,7 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
     ) => {
         const channel = channelId ? channelOf(channelId) : undefined
         const channelLabel = channel ? `#${channel.name}` : channelId ? `#channel-${channelId}` : "#channel"
-        const glyphKind = channel?.type === 5 ? "announcement" : "text"
+        const glyphKind = channel?.type === ChannelType.Announcement ? "announcement" : "text"
         const parsedInterval = Number(values.intervalSeconds)
         const intervalLabel =
             Number.isInteger(parsedInterval) &&

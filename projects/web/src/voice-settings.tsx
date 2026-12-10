@@ -1,4 +1,5 @@
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import { ChannelType } from "@neontechspace/fluxerly/core"
 import {
     VOICE_GENERATOR_LIMIT,
     VOICE_ROOM_LIMIT,
@@ -15,8 +16,10 @@ import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 
-const categories = (catalog?: DashboardCatalog) => catalog?.channels.filter((channel) => channel.type === 4) ?? []
-const voiceChannels = (catalog?: DashboardCatalog) => catalog?.channels.filter((channel) => channel.type === 2) ?? []
+const categories = (catalog?: DashboardCatalog) =>
+    catalog?.channels.filter((channel) => channel.type === ChannelType.Category) ?? []
+const voiceChannels = (catalog?: DashboardCatalog) =>
+    catalog?.channels.filter((channel) => channel.type === ChannelType.Voice) ?? []
 function channelName(value: string | boolean | undefined) {
     const parsed = typeof value === "string" ? value.trim() : ""
     if (!isVoiceChannelName(parsed)) throw new FormInputError("Use a generator name with 1 to 100 characters")

@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react"
 import type { JSX, ReactNode } from "react"
 import type { PublishingContent, PublishingEmbed } from "@neonflux/contracts/publishing-base"
+import { colors, EmbedLimits } from "@neontechspace/fluxerly/core"
 import { FluxerMessagePreview, safeHttpsUrl } from "./fluxer-preview"
 import { useAnimatedMount } from "./neonflux-art"
 import { FormInputError } from "./settings-form"
@@ -163,7 +164,7 @@ export function MessageBuilder({
                                     {input(
                                         "Embed title",
                                         shownEmbed.title ?? "",
-                                        256,
+                                        EmbedLimits.title,
                                         (title) => patchEmbed({ title }),
                                         false,
                                         embedDisabled,
@@ -171,7 +172,7 @@ export function MessageBuilder({
                                     {input(
                                         "Embed description",
                                         shownEmbed.description ?? "",
-                                        profile === "response" ? 4000 : 4096,
+                                        profile === "response" ? 4000 : EmbedLimits.description,
                                         (description) => patchEmbed({ description }),
                                         true,
                                         embedDisabled,
@@ -181,7 +182,7 @@ export function MessageBuilder({
                                             input(
                                                 "Title URL",
                                                 shownEmbed.url ?? "",
-                                                2048,
+                                                EmbedLimits.url,
                                                 (url) => {
                                                     if (url) patchEmbed({ url })
                                                     else remove("url")
@@ -193,10 +194,15 @@ export function MessageBuilder({
                                             Accent color
                                             <input
                                                 type="color"
-                                                value={`#${(shownEmbed.color ?? 0).toString(16).padStart(6, "0")}`}
+                                                value={
+                                                    shownEmbed.color !== undefined &&
+                                                    colors.tryParse(shownEmbed.color).ok
+                                                        ? colors.toHex(shownEmbed.color)
+                                                        : "#000000"
+                                                }
                                                 disabled={embedDisabled}
                                                 onChange={(event) =>
-                                                    patchEmbed({ color: parseInt(event.target.value.slice(1), 16) })
+                                                    patchEmbed({ color: colors.parse(event.target.value) })
                                                 }
                                             />
                                         </label>
@@ -233,7 +239,7 @@ export function MessageBuilder({
                                                             {input(
                                                                 "Author name",
                                                                 author.name ?? "",
-                                                                256,
+                                                                EmbedLimits.authorName,
                                                                 (name) => patchEmbed({ author: { ...author, name } }),
                                                                 false,
                                                                 partDisabled,
@@ -241,7 +247,7 @@ export function MessageBuilder({
                                                             {input(
                                                                 "Author URL",
                                                                 author.url ?? "",
-                                                                2048,
+                                                                EmbedLimits.url,
                                                                 (url) => {
                                                                     const next = { ...author }
                                                                     if (url) next.url = url
@@ -254,7 +260,7 @@ export function MessageBuilder({
                                                             {input(
                                                                 "Author icon URL",
                                                                 author.iconUrl ?? "",
-                                                                2048,
+                                                                EmbedLimits.url,
                                                                 (iconUrl) => {
                                                                     const next = { ...author }
                                                                     if (iconUrl) next.iconUrl = iconUrl
@@ -286,7 +292,7 @@ export function MessageBuilder({
                                                             {input(
                                                                 "Footer text",
                                                                 footer.text ?? "",
-                                                                2048,
+                                                                EmbedLimits.footerText,
                                                                 (text) => patchEmbed({ footer: { ...footer, text } }),
                                                                 false,
                                                                 partDisabled,
@@ -294,7 +300,7 @@ export function MessageBuilder({
                                                             {input(
                                                                 "Footer icon URL",
                                                                 footer.iconUrl ?? "",
-                                                                2048,
+                                                                EmbedLimits.url,
                                                                 (iconUrl) => {
                                                                     const next = { ...footer }
                                                                     if (iconUrl) next.iconUrl = iconUrl
@@ -330,7 +336,7 @@ export function MessageBuilder({
                                                                     {input(
                                                                         `${title} URL`,
                                                                         media.url ?? "",
-                                                                        2048,
+                                                                        EmbedLimits.url,
                                                                         (url) =>
                                                                             patchEmbed({ [key]: { ...media, url } }),
                                                                         false,
@@ -339,7 +345,7 @@ export function MessageBuilder({
                                                                     {input(
                                                                         `${title} description`,
                                                                         media.description ?? "",
-                                                                        4096,
+                                                                        EmbedLimits.mediaDescription,
                                                                         (description) => {
                                                                             const next = { ...media }
                                                                             if (description)
@@ -368,7 +374,7 @@ export function MessageBuilder({
                                                                     {input(
                                                                         `Field ${index + 1} name`,
                                                                         field.name,
-                                                                        256,
+                                                                        EmbedLimits.fieldName,
                                                                         (name) =>
                                                                             patchEmbed({
                                                                                 fields: fields.map((row, i) =>
@@ -383,7 +389,7 @@ export function MessageBuilder({
                                                                     {input(
                                                                         `Field ${index + 1} value`,
                                                                         field.value,
-                                                                        1024,
+                                                                        EmbedLimits.fieldValue,
                                                                         (fieldValue) =>
                                                                             patchEmbed({
                                                                                 fields: fields.map((row, i) =>
@@ -453,7 +459,10 @@ export function MessageBuilder({
                                                 <button
                                                     type="button"
                                                     className="secondary"
-                                                    disabled={embedDisabled || (shownEmbed.fields?.length ?? 0) >= 25}
+                                                    disabled={
+                                                        embedDisabled ||
+                                                        (shownEmbed.fields?.length ?? 0) >= EmbedLimits.fields
+                                                    }
                                                     onClick={() =>
                                                         patchEmbed({
                                                             fields: [

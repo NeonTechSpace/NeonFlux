@@ -1,7 +1,7 @@
 import {
     ChannelType,
-    errors,
     isThreadChannel,
+    notFoundToUndefined,
     Permissions,
     type Client,
     type GuildChannel,
@@ -54,9 +54,7 @@ export function readBoardVisibility(
         cached ? client.channels.getOrFetch(id, { timeoutMs: 5000 }) : client.channels.fetch(id, { timeoutMs: 5000 })
     return Effect.gen(function* () {
         const source = yield* channel(sourceChannelId),
-            board = yield* channel(boardChannelId).pipe(
-                Effect.catch((error) => (errors.isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error))),
-            )
+            board = yield* channel(boardChannelId).pipe(notFoundToUndefined())
         if (!board) return "channel-gone" as const
         if (source.guildId !== serverId || board.guildId !== serverId) return false
         if (source.type === ChannelType.PrivateThread) return false

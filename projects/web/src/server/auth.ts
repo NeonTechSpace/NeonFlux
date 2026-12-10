@@ -1,4 +1,6 @@
 import type { DashboardSession, DashboardSessionPeek } from "@neonflux/backend/dashboard-contracts"
+import { createOAuthState, createPkcePair, OAuthScopes } from "@neontechspace/fluxerly/core"
+import { createEdgeOAuthClient, discoverEdgeInstance } from "@neontechspace/fluxerly/edge"
 import { ConvexError } from "convex/values"
 import type { SessionBootstrap, WebSession } from "../dashboard-api.ts"
 import { dashboardHref, dashboardLocationFromPath, dashboardSearch, isSectionId } from "../dashboard-location.ts"
@@ -320,12 +322,6 @@ function withAuthError(returnTo: string, error: string): string {
     const target = safeReturnTo(returnTo)
     return `${target}${target.includes("?") ? "&" : "?"}authError=${encodeURIComponent(error)}`
 }
-export function authorizeUrl(api: string, query: URLSearchParams): string {
-    if (api === "https://fluxer.com/api" || api === "https://fluxer.com") {
-        return `https://fluxer.com/oauth2/authorize?${query}`
-    }
-    return `${api}/v1/oauth2/authorize?${query}`
-}
 
 /** Detects Cloudflare Workers (workerd) where awaiting another request's in-flight I/O Promise throws */
 export function isWorkersRuntime(): boolean {
@@ -346,11 +342,8 @@ let discoveryCache = new WeakMap<typeof fetch, DiscoveryCacheEntry>()
 export function clearProviderDiscoveryCache(): void {
     discoveryCache = new WeakMap<typeof fetch, DiscoveryCacheEntry>()
 }
-const HOSTED_DISCOVERY_URL = "https://fluxer.com/.well-known/fluxer"
-const ALLOWED_DISCOVERY_REDIRECTS = new Set([
-    "https://fluxer.com/api/.well-known/fluxer",
-    "https://api.fluxer.app/.well-known/fluxer",
-])
+const HOSTED_DISCOVERY_ORIGIN = "https://fluxer.com"
+const ALLOWED_DISCOVERY_REDIRECT_ORIGINS = ["https://fluxer.com", "https://api.fluxer.app"] as const
 
 function validatedFluxerApi(raw: string): string | undefined {
     if (raw === "https://fluxer.com/api" || raw === "https://fluxer.com/api/") return "https://fluxer.com/api"
@@ -372,20 +365,14 @@ async function fetchNoRedirect(
 }
 
 async function fetchProviderDiscovery(fetcher: typeof fetch): Promise<string> {
-    let response = await fetcher(HOSTED_DISCOVERY_URL, {
-        signal: AbortSignal.timeout(5000),
-        redirect: "manual",
+    const result = await discoverEdgeInstance(HOSTED_DISCOVERY_ORIGIN, {
+        fetch: (url, init) => fetcher(url, init),
+        timeoutMs: 5000,
+        maxRedirects: 1,
+        allowedRedirectOrigins: ALLOWED_DISCOVERY_REDIRECT_ORIGINS,
     })
-    if ([301, 302, 307, 308].includes(response.status)) {
-        const location = new URL(response.headers.get("location") ?? "", HOSTED_DISCOVERY_URL).href
-        if (!ALLOWED_DISCOVERY_REDIRECTS.has(location)) throw new Error("Provider discovery unavailable")
-        response = await fetchNoRedirect(fetcher, location, { signal: AbortSignal.timeout(5000) })
-    }
-    if (!response.ok) throw new Error("Provider discovery unavailable")
-    const body = (await response.json()) as { endpoints?: { api_public?: string } }
-    const api = body.endpoints?.api_public
-    if (typeof api !== "string") throw new Error("Provider discovery unavailable")
-    const validated = validatedFluxerApi(api)
+    if (!result.ok) throw new Error("Provider discovery unavailable")
+    const validated = validatedFluxerApi(result.data.endpoints.apiPublic)
     if (!validated) throw new Error("Provider discovery unavailable")
     return validated
 }
@@ -689,29 +676,27 @@ export function createAuthHandlers(deps: AuthDependencies) {
             const limited = await enforceRateLimit("auth", request)
             if (limited) return limited
             if (!sameHost(request, config.origin)) return json({ error: "Invalid website origin" }, 400)
-            const state = bytesToBase64Url(randomBytes(32)),
-                verifier = bytesToBase64Url(randomBytes(32))
+            const state = createOAuthState()
+            const pkce = createPkcePair()
             const returnTo = safeReturnTo(new URL(request.url).searchParams.get("returnTo"))
             const sealed = await sealJson(
-                { state, verifier, returnTo, issuedAt: deps.now() } satisfies HandshakeState,
+                { state, verifier: pkce.verifier, returnTo, issuedAt: deps.now() } satisfies HandshakeState,
                 config.sessionSecret,
                 HANDSHAKE_KEY_INFO,
             )
-            const codeChallenge = bytesToBase64Url(await sha256Bytes(verifier))
-            const query = new URLSearchParams({
-                client_id: config.clientId,
-                redirect_uri: `${config.origin}/auth/fluxer/callback`,
-                response_type: "code",
-                scope: "identify guilds",
-                state,
-                code_challenge: codeChallenge,
-                code_challenge_method: "S256",
-            })
             try {
                 const api = await discoverProvider(fetcher, deps.now)
-                return redirect(authorizeUrl(api, query), [
-                    cookie(config, handshakeCookieName(config.origin), sealed, 600),
-                ])
+                const oauth = createEdgeOAuthClient({
+                    clientId: config.clientId,
+                    webappUrl: api === "https://fluxer.com/api" ? HOSTED_DISCOVERY_ORIGIN : `${api}/v1`,
+                })
+                const location = oauth.authorizeUrl({
+                    redirectUri: `${config.origin}/auth/fluxer/callback`,
+                    scopes: [OAuthScopes.Identify, OAuthScopes.Guilds],
+                    state,
+                    codeChallenge: pkce.challenge,
+                })
+                return redirect(location, [cookie(config, handshakeCookieName(config.origin), sealed, 600)])
             } catch (error) {
                 console.error("OAuth sign-in discovery failed", {
                     errorName: error instanceof Error ? error.name : typeof error,

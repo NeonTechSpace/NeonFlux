@@ -38,7 +38,7 @@ export const COUNTER_AUDIT_REASON = "NeonFlux counter channel"
 const countProblemOf = (failure: unknown): CounterCountProblem | undefined =>
     errors.apiCode(failure) === "twoFactorRequired"
         ? "twoFactor"
-        : errors.status(failure) === 403
+        : errors.isMissingPermissions(failure)
           ? "permission"
           : undefined
 type CountRead = { readonly count?: number; readonly problem?: CounterCountProblem }
@@ -138,7 +138,7 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
                 if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
                 const failure = Cause.squash(cause)
                 if (errors.isNotFound(failure)) return Effect.succeed<Outcome>({ problem: "channel" })
-                if (errors.status(failure) === 403) return Effect.succeed<Outcome>({ problem: "permission" })
+                if (errors.isMissingPermissions(failure)) return Effect.succeed<Outcome>({ problem: "permission" })
                 if (errors.outcome(cause) === "unknown") {
                     unsure.add(counter.channelId)
                     return Effect.succeed<Outcome>({ uncertain: true })

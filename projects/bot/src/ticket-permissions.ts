@@ -3,6 +3,7 @@ import {
     errors,
     ChannelType,
     hierarchy,
+    notFoundToUndefined,
     Permissions,
     snowflakes,
     type Client,
@@ -235,15 +236,9 @@ export function readTicketAuthority(
             options.channelId === undefined
                 ? undefined
                 : yield* read(
-                      client.channels
-                          .fetch(options.channelId)
-                          .pipe(
-                              Effect.catch((error) =>
-                                  options.allowAbsentChannel && errors.isNotFound(error, "channel")
-                                      ? Effect.succeed(undefined)
-                                      : Effect.fail(error),
-                              ),
-                          ),
+                      options.allowAbsentChannel
+                          ? client.channels.fetch(options.channelId).pipe(notFoundToUndefined("channel"))
+                          : client.channels.fetch(options.channelId),
                       "channel",
                   )
         const observedAt = yield* Clock.currentTimeMillis

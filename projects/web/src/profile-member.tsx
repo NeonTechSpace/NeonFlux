@@ -2,6 +2,7 @@ import type { ConvexReactClient } from "convex/react"
 import { useState } from "react"
 import type { Profile, ProfileMemberOperation } from "@neonflux/contracts/profiles"
 import type { DashboardProfileMember } from "@neonflux/backend/dashboard-contracts"
+import { colors } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
@@ -9,7 +10,7 @@ import { MemberRequests } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { linkLines } from "./showcase-member"
 
-const hex = (color: number | null) => (color === null ? "" : `#${color.toString(16).padStart(6, "0")}`)
+const hex = (color: number | null) => (color === null ? "" : colors.toHex(color))
 function ProfileForm({
     profile,
     disabled,
@@ -24,7 +25,7 @@ function ProfileForm({
         [accent, setAccent] = useState(profile ? profile.color !== null : false),
         [color, setColor] = useState(hex(profile?.color ?? 0x3d66b8))
     const parsedLinks = linkLines(links)
-    const nextColor = accent ? Number.parseInt(color.slice(1), 16) : null
+    const nextColor = accent ? colors.parse(color) : null
     const unchanged =
         profile !== null &&
         bio.trim() === profile.bio &&

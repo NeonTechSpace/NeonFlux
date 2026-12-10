@@ -617,9 +617,11 @@ test("missing AddReactions never breaks event publication, and ineligible/timed-
                     return {
                         body: bot.fixtures.member({
                             user:
-                                userId === otherBotId
-                                    ? bot.fixtures.user({ id: userId, bot: true })
-                                    : bot.fixtures.user({ id: userId }),
+                                userId === "@me" || userId === bot.fixtures.ids.bot
+                                    ? bot.fixtures.botUser()
+                                    : userId === otherBotId
+                                      ? bot.fixtures.user({ id: userId, bot: true })
+                                      : bot.fixtures.user({ id: userId }),
                             roles: [],
                             joined_at: joinedAt,
                             communication_disabled_until:
@@ -797,12 +799,12 @@ test("missing AddReactions does not fail event card publication, and cancelling 
                 const native = nativeReactions(bot, { denySeed: true })
                 yield* bot.ready()
 
-                // Publish succeeds cleanly even though all three AddReactions calls return 403
+                // Publish succeeds cleanly even though AddReactions returns 403, and syncReactionsEffect stops after the first 403
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!event publish study" }))
                 yield* posts.next()
                 const reply = yield* posts.next()
                 yield* bot.idle()
-                assert.equal(native.seeds.requests().length, 3)
+                assert.equal(native.seeds.requests().length, 1)
                 assert.match((reply.body as { content: string }).content, /is posted/)
 
                 // Cancelling forgets the card from memory so card-index is queried and returns empty

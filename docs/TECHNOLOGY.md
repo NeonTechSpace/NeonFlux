@@ -6,17 +6,17 @@ Feature behavior and its limits are documented in [the bot guide](BOT.md), [the 
 
 ## Selected stack
 
-| Area | Selection |
-| --- | --- |
-| Bot SDK | [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js) as `@neontechspace/fluxerly` 1007.0.0, through its `@neontechspace/fluxerly/effect` entry point |
-| Runtime composition | Effect 4 |
-| Language and modules | TypeScript 7 with ECMAScript modules in the bot, backend, contracts and dashboard packages, and JavaScript modules in the public site |
-| Runtime | Node.js 26 |
-| Backend and database | Convex, which the bot reaches with the Convex client library |
-| Website | React 19, TanStack Start, TanStack Router, TanStack Query, Vite 8, Nitro 3 release candidate and Tailwind CSS 4 |
-| Public site and docs | Astro 7 with static output, Pagefind for search |
-| Package manager | pnpm 12 workspace |
-| Container distribution | Multi-arch Docker images (`ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard`) published through GHCR |
+| Area                   | Selection                                                                                                                                                                                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bot SDK                | [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js) as `@neontechspace/fluxerly` 1008.0.0: `@neontechspace/fluxerly/effect`, `/preflight`, `/panels`, `/bulk`, `/health` and `/otel` in the bot, `/core` in shared contracts, and `/core` and `/edge` in the backend and website |
+| Runtime composition    | Effect 4                                                                                                                                                                                                                                                                                 |
+| Language and modules   | TypeScript 7 with ECMAScript modules in the bot, backend, contracts and dashboard packages, and JavaScript modules in the public site                                                                                                                                                    |
+| Runtime                | Node.js 26                                                                                                                                                                                                                                                                               |
+| Backend and database   | Convex, which the bot reaches with the Convex client library                                                                                                                                                                                                                             |
+| Website                | React 19, TanStack Start, TanStack Router, TanStack Query, Vite 8, Nitro 3 release candidate and Tailwind CSS 4                                                                                                                                                                          |
+| Public site and docs   | Astro 7 with static output, Pagefind for search                                                                                                                                                                                                                                          |
+| Package manager        | pnpm 12 workspace                                                                                                                                                                                                                                                                        |
+| Container distribution | Multi-arch Docker images (`ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard`) published through GHCR                                                                                                                                                    |
 
 ## Bot
 
@@ -49,7 +49,7 @@ The bot calls the backend's public functions with the `convex` package, the same
 
 Selective backup encryption uses Node's built-in `node:crypto` with AES-256-GCM, without a compression or archive dependency. Backup archive downloads validate attachment URLs against the instance's media endpoint, and also against `apiPublic` when the resolved Fluxer instance sets `proxyAttachmentsThroughApi`
 
-When `NEONFLUX_CACHE_SNAPSHOT_DIR` is set, [cache-snapshots.ts](../projects/bot/src/cache-snapshots.ts) wraps Fluxerly's `createFileCacheSnapshotStore` through `cache.snapshotStore` to hydrate and persist only structural guild, channel and role caches across restarts while stripping members, users, messages, direct messages and voice states before reading or writing disk
+When `NEONFLUX_CACHE_SNAPSHOT_DIR` is set, [cache-snapshots.ts](../projects/bot/src/cache-snapshots.ts) wraps Fluxerly's `createFileCacheSnapshotStore(dir, { kinds: ["guilds", "channels", "roles"] })` through `cache.snapshotStore` to hydrate and persist only structural guild, channel and role caches across restarts, leaving members, voice states, users, messages and direct messages off disk. In memory, the bot enables bounded `guilds`, `members`, `roles`, `channels` and `voiceStates` caches while keeping `messages`, `users` and `directMessages` out of RAM. The bot attaches `@neontechspace/fluxerly/otel`'s `createMetricsObserver` to its `observe` hook and diagnostics, and when `NEONFLUX_HEALTH_PORT` is set it serves `/livez` and `/readyz` on loopback through `@neontechspace/fluxerly/health`'s `createHealthProbe`
 
 ### Background work dispatch
 
@@ -59,21 +59,21 @@ Each bot request is one billed Convex function call. The bot's functions check a
 
 The idle counts below are checked by a [bot test](../projects/bot/tests/cost.test.ts) that runs an idle bot through a simulated day against an in-memory backend and counts its function calls, so a change that adds idle calls fails it. It does not read Convex's bill. The busiest dispatch is computed from the code, and every count excludes worker requests for work that is due
 
-| Billed Convex calls per day | Count |
-| --- | --- |
-| Idle server | None |
-| Idle bot | About 159: 144 safety passes, 14 batched usage reports and the work signal's first read, plus one more pass and read after each restart or reconnect |
-| Worker request for due work | 1 |
-| Busiest dispatch | At most 28,800 passes of one call each, plus extra pages and one signal read for each change of the work signal |
+| Billed Convex calls per day | Count                                                                                                                                                |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Idle server                 | None                                                                                                                                                 |
+| Idle bot                    | About 159: 144 safety passes, 14 batched usage reports and the work signal's first read, plus one more pass and read after each restart or reconnect |
+| Worker request for due work | 1                                                                                                                                                    |
+| Busiest dispatch            | At most 28,800 passes of one call each, plus extra pages and one signal read for each change of the work signal                                      |
 
 [Bluesky and X feeds](BACKEND.md#bluesky-and-x-feeds) add no call while a deployment follows no account. While it follows any, computed from the code and not read from a bill:
 
-| Feed polling per day | Count |
-| --- | --- |
-| Billed Convex calls of one tick | 3: The action, its claim and its record |
-| One Bluesky account | 288 ticks, so 864 calls and 288 reads |
-| One X account | 48 ticks, so 144 calls and 48 reads |
-| Worst case for any number of accounts | 1,440 ticks, so 4,320 calls and 72,000 reads |
+| Feed polling per day                       | Count                                              |
+| ------------------------------------------ | -------------------------------------------------- |
+| Billed Convex calls of one tick            | 3: The action, its claim and its record            |
+| One Bluesky account                        | 288 ticks, so 864 calls and 288 reads              |
+| One X account                              | 48 ticks, so 144 calls and 48 reads                |
+| Worst case for any number of accounts      | 1,440 ticks, so 4,320 calls and 72,000 reads       |
 | Each post found, or each account looked up | 1 more call, plus the worker requests that send it |
 
 What X bills is bounded separately by its monthly read cap
@@ -124,10 +124,10 @@ Within an epoch, MAJOR increases for breaking changes to schema, contracts, conf
 MAJOR ranges from 0 to 999 with this mapping.
 The suffix identifies the release channel separately from the core numbers
 
-| Suffix | Meaning |
-| --- | --- |
+| Suffix                | Meaning                                                                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-nightly.YYYYMMDD.N` | Continuous build of `main`, where `YYYYMMDD` is the UTC build date and `N` is the monotonic build or workflow run number. It can include breaking changes at any time |
-| No suffix | Stable release supported for public use |
+| No suffix             | Stable release supported for public use                                                                                                                               |
 
 There is no literal `-none` suffix.
 The next Stable version is measured against the last Stable release, not the last nightly.
@@ -140,14 +140,14 @@ Only between Stable releases does the version communicate compatibility: MAJOR f
 Under SemVer precedence, prerelease nightlies such as `1000.1.0-nightly.20261205.12` sort below their corresponding Stable `1000.1.0` and sort chronologically by UTC date and run number.
 Every Stable release promotes code already verified on Nightly
 
-| Example release | Version string |
-| --- | --- |
-| First stable release | `1000.0.0` |
+| Example release                              | Version string                 |
+| -------------------------------------------- | ------------------------------ |
+| First stable release                         | `1000.0.0`                     |
 | Nightly build after the first stable release | `1000.0.1-nightly.20261205.12` |
-| Compatible bug fix | `1000.0.1` |
-| Compatible feature | `1000.1.0` |
-| Breaking change within Epoch 1 | `1001.0.0` |
-| Next major project generation | `2000.0.0` |
+| Compatible bug fix                           | `1000.0.1`                     |
+| Compatible feature                           | `1000.1.0`                     |
+| Breaking change within Epoch 1               | `1001.0.0`                     |
+| Next major project generation                | `2000.0.0`                     |
 
 Git release tags carry a leading `v` prefix, such as `v1000.0.0`.
 Public documentation folders (`projects/site/content/docs/<version>/`) and version strings use the bare Epoch SemVer number without `v`, such as `1000.0.0`.
@@ -158,12 +158,12 @@ See [the releasing guide](RELEASING.md) for promotion, [container image tags](RE
 
 - Node: The exact development version lives in [projects/.node-version](../projects/.node-version). The workspace manifest's `engines.node` keeps the supported major range, not a second exact pin
 - pnpm: The exact version lives in `packageManager` in [projects/package.json](../projects/package.json). Use pnpm 12 without Corepack. Update the pin deliberately, regenerate the lockfile with that version and verify a frozen install
-- Shared versions: The `catalog` in the [workspace configuration](../projects/pnpm-workspace.yaml) pins Convex, Effect and TypeScript once, and every package that uses them names `catalog:`. Convex must match because both sides of the bot's function calls and the website's come from it, Effect because each side decodes with the schema values the contracts build, and TypeScript because the Effect typecheck needs an `@effect/tsgo` release that supports the version every package checks with. Keep Effect within the SDK's `effect` peer range, currently `^4.1.2`, and recheck it on every SDK upgrade
-- Bot: The [bot manifest](../projects/bot/package.json) pins the SDK and Node type declarations, and takes Effect, TypeScript and the Convex client from the catalog
-- Backend: The [backend manifest](../projects/backend/package.json) pins `convex-test` and Node type declarations, and takes Convex, Effect and TypeScript from the catalog
-- Contracts: The [contracts manifest](../projects/contracts/package.json) takes Effect and TypeScript from the catalog
+- Shared versions: The `catalog` in the [workspace configuration](../projects/pnpm-workspace.yaml) pins `@neontechspace/fluxerly`, Convex, Effect and TypeScript once, and every package that uses them names `catalog:`. The SDK is shared so contracts, backend, website and bot stay aligned across `/core`, `/edge` and the Node subpaths, Convex must match because both sides of the bot's function calls and the website's come from it, Effect because each side decodes with the schema values the contracts build, and TypeScript because the Effect typecheck needs an `@effect/tsgo` release that supports the version every package checks with. Keep Effect within the SDK's `effect` peer range, currently `^4.1.2`, and recheck it on every SDK upgrade
+- Bot: The [bot manifest](../projects/bot/package.json) pins Node type declarations, and takes `@neontechspace/fluxerly`, Effect, TypeScript and the Convex client from the catalog
+- Backend: The [backend manifest](../projects/backend/package.json) pins `convex-test` and Node type declarations, and takes `@neontechspace/fluxerly`, Convex, Effect and TypeScript from the catalog
+- Contracts: The [contracts manifest](../projects/contracts/package.json) takes `@neontechspace/fluxerly`, Effect and TypeScript from the catalog
 - `@effect/tsgo` must support the pinned TypeScript version. Its release notes list the versions each release supports
-- Website: The [web manifest](../projects/web/package.json) pins every other website dependency and takes its Convex client and TypeScript from the catalog
+- Website: The [web manifest](../projects/web/package.json) pins every other website dependency and takes `@neontechspace/fluxerly`, its Convex client and TypeScript from the catalog
 - Public site: The [site manifest](../projects/site/package.json) pins Astro, its Markdown package and Pagefind
 - Workspace tools: The [workspace manifest](../projects/package.json) pins Prettier, which formats every package, `@effect/tsgo`, which the Effect typecheck runs, and Oxlint with `oxlint-tsgolint`, which the lint runs. `oxlint-tsgolint` must support the pinned TypeScript version
 - Add a dependency only when code uses it, and keep project-specific dependencies in their project rather than the workspace root
@@ -178,7 +178,7 @@ Gated TypeScript compiles, Oxlint and Node's test runner scale their threads and
 
 Prettier formats the workspace with the settings in [projects/.prettierrc.json](../projects/.prettierrc.json): 120 characters a line, four spaces, LF line endings and no semicolons. `pnpm run format` rewrites files and `pnpm run format:check` checks them, both using Prettier's `--cache --cache-strategy metadata` so unchanged files skip re-parsing. Prettier reads only the workspace's own `.gitignore`, so [projects/.prettierignore](../projects/.prettierignore) adds the generated files git tracks and the files the package `.gitignore` files list, such as the website's build output
 
-`pnpm run lint` runs Oxlint over every package with the settings in [projects/.oxlintrc.json](../projects/.oxlintrc.json) in parallel with the repository's own scans. Oxlint checks types through `oxlint-tsgolint` with each file's nearest `tsconfig.json`. Its correctness rules, unhandled and misused promises and switches that miss a union member without a default are errors, and every finding fails the lint, so nothing is left as a warning. Package boundaries are lint rules too: the bot never imports backend or website code, the website takes backend types only from the two types-only contract files, Convex functions never import bot or website code and contracts import only Effect and each other, never in a cycle. Tests may cross these boundaries. An explicit `any` or a `@ts-` comment in source needs an `oxlint-disable` comment that gives its reason. [lint.mjs](../projects/scripts/lint.mjs) runs through the heavy-task gate with its scaled thread budget applied to both Oxlint's `--threads` and `GOMAXPROCS` for the Go type checker. [em-dashes.mjs](../projects/scripts/em-dashes.mjs) fails on any em dash in a tracked or new text file of the repository, [doc-links.mjs](../projects/scripts/doc-links.mjs) on a Markdown link to a missing file or heading, and [repository-guide.mjs](../projects/scripts/repository-guide.mjs) on a bot or backend source file that the repository guide neither links nor names by a feature prefix. Each fails when it finds nothing to check, so a broken scan cannot pass. The tests next to these scripts plant a violation and expect the failure
+`pnpm run lint` runs Oxlint over every package with the settings in [projects/.oxlintrc.json](../projects/.oxlintrc.json) in parallel with the repository's own scans. Oxlint checks types through `oxlint-tsgolint` with each file's nearest `tsconfig.json`. Its correctness rules, unhandled and misused promises and switches that miss a union member without a default are errors, and every finding fails the lint, so nothing is left as a warning. Package boundaries are lint rules too: the bot never imports backend or website code, the website takes backend types only from the two types-only contract files and imports only the edge-safe `@neontechspace/fluxerly/core` and `/edge` SDK subpaths, Convex functions never import bot or website code and allow only `@neontechspace/fluxerly/core` and `/edge`, and contracts import only Effect, `@neontechspace/fluxerly/core` and each other, never in a cycle. Tests may cross these boundaries. An explicit `any` or a `@ts-` comment in source needs an `oxlint-disable` comment that gives its reason. [lint.mjs](../projects/scripts/lint.mjs) runs through the heavy-task gate with its scaled thread budget applied to both Oxlint's `--threads` and `GOMAXPROCS` for the Go type checker. [em-dashes.mjs](../projects/scripts/em-dashes.mjs) fails on any em dash in a tracked or new text file of the repository, [doc-links.mjs](../projects/scripts/doc-links.mjs) on a Markdown link to a missing file or heading, and [repository-guide.mjs](../projects/scripts/repository-guide.mjs) on a bot or backend source file that the repository guide neither links nor names by a feature prefix. Each fails when it finds nothing to check, so a broken scan cannot pass. The tests next to these scripts plant a violation and expect the failure
 
 Web source checking is strict, with `skipLibCheck` in the web package only, for Nitro's optional provider declarations
 

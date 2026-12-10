@@ -1,3 +1,4 @@
+import { permissionBits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Cursor, Id, Ids, Int, IsoTime, List, Millis, Name, NameInput, SERVER_ROLES, Token, origin } from "./common.ts"
 import { PublishingContent } from "./publishing-base.ts"
@@ -9,9 +10,28 @@ import { ModerationActor, ModerationSource, RolesMemberContext, RolesRoleSnapsho
  * channels and their members, send, embed, attach, read history, external emoji, connect, speak, create threads, send in threads
  * and the like. Fluxer gives a new role the invite, thread and member-list ones by default. Bot and backend each check a role
  * against it */
-export const SAFE_ROLE_PERMISSIONS = [
-    0, 6, 8, 9, 10, 11, 12, 14, 15, 16, 18, 20, 21, 25, 26, 35, 36, 37, 38, 54,
-].reduce((bits, bit) => bits | (1n << BigInt(bit)), 0n)
+export const SAFE_ROLE_PERMISSIONS = permissionBits.from([
+    "CreateInstantInvite",
+    "AddReactions",
+    "PrioritySpeaker",
+    "Stream",
+    "ViewChannel",
+    "SendMessages",
+    "SendTtsMessages",
+    "EmbedLinks",
+    "AttachFiles",
+    "ReadMessageHistory",
+    "UseExternalEmojis",
+    "Connect",
+    "Speak",
+    "UseVad",
+    "ChangeNickname",
+    "CreatePublicThreads",
+    "CreatePrivateThreads",
+    "UseExternalStickers",
+    "SendMessagesInThreads",
+    "ViewChannelMembers",
+])
 /** A reserved grant may claim its native call for three minutes, and the native call itself gets five seconds */
 export const ROLES_DISPATCH_WINDOW = 180000,
     ROLES_NATIVE_DEADLINE = 5000

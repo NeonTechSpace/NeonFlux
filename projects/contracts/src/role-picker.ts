@@ -1,3 +1,4 @@
+import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Ids, Int, List, Millis, Name, Str, Token } from "./common.ts"
 import {
@@ -40,7 +41,7 @@ const line = description.check(
 export const RolePickerMode = Schema.Literals(["single", "multi"])
 export type RolePickerMode = typeof RolePickerMode.Type
 /** A server role's name and RGB color as the bot read it, zero meaning no color */
-export const RolePickerRoleDisplay = Schema.Struct({ roleId: Id, name: Str(100), color: Int(0, 0xffffff) })
+export const RolePickerRoleDisplay = Schema.Struct({ roleId: Id, name: Str(100), color: Int(0, EmbedLimits.colorMax) })
 export type RolePickerRoleDisplay = typeof RolePickerRoleDisplay.Type
 // The server's role names the bot read, each role once
 const display = List(RolePickerRoleDisplay, 1000).check(

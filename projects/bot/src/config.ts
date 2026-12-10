@@ -17,6 +17,7 @@ export interface BotRootConfig {
     readonly backupKey?: BackupKey
     readonly websiteUrl?: string
     readonly cacheSnapshotDir?: string
+    readonly healthPort?: number
 }
 
 /** Configuration of one server runtime */
@@ -156,6 +157,19 @@ export function readConfig(environment: Readonly<NodeJS.ProcessEnv>) {
             )
         }
         const cacheSnapshotDir = rawCacheSnapshotDir?.trim()
+        const rawHealthPort = environment.NEONFLUX_HEALTH_PORT?.trim()
+        let healthPort: number | undefined
+        if (rawHealthPort) {
+            const parsed = /^\d{1,5}$/.test(rawHealthPort) ? Number(rawHealthPort) : Number.NaN
+            if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 65535) {
+                return yield* Effect.fail(
+                    new BotConfigError({
+                        message: "Set NEONFLUX_HEALTH_PORT to a TCP port number from 0 through 65535",
+                    }),
+                )
+            }
+            healthPort = parsed
+        }
         return {
             token: Redacted.make(token),
             ...(scope?.mode === "single" ? { serverId: scope.serverIds[0]! } : {}),
@@ -164,6 +178,7 @@ export function readConfig(environment: Readonly<NodeJS.ProcessEnv>) {
             ...(customStatus ? { customStatus } : {}),
             ...(backupKey ? { backupKey } : {}),
             ...(cacheSnapshotDir ? { cacheSnapshotDir } : {}),
+            ...(healthPort !== undefined ? { healthPort } : {}),
         } satisfies BotRootConfig
     })
 }

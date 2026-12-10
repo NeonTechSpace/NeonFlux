@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { RestRequestError } from "@neontechspace/fluxerly/effect"
 import { Cause, Effect, Logger, References } from "effect"
 import { causeSummary, contained } from "../src/contained.ts"
 import { RoleHandlingError } from "../src/roles.ts"
@@ -35,24 +36,47 @@ test("a failure's summary keeps its tag and known fields, and drops backend sent
     const text = JSON.stringify(summary)
     for (const hidden of [secret, "Synthetic member", "Synthetic message text", "hello"])
         assert.equal(text.includes(hidden), false, hidden)
-    // The SDK's names, a route template and the bot's stages are kept
+    // Real SDK errors flow through Fluxerly's PII-free errors.inspect summary (without operation)
     assert.deepEqual(
-        causeSummary({
-            _tag: "RestRequestError",
-            operation: "rest.request",
-            reason: "network",
-            outcome: "unknown",
-            status: null,
-            route: "/roles/evaluate",
-        }),
+        causeSummary(
+            new RestRequestError({
+                operation: "rest.request",
+                reason: "network",
+                outcome: "unknown",
+                status: null,
+            }),
+        ),
         {
             "cause.error": "RestRequestError",
             "cause.defect": false,
             "cause.reason": "network",
             "cause.outcome": "unknown",
-            "cause.route": "/roles/evaluate",
         },
     )
+    assert.deepEqual(
+        causeSummary(
+            new RestRequestError({
+                operation: "rest.request",
+                reason: "rejected",
+                outcome: "rejected",
+                status: 403,
+            }),
+        ),
+        {
+            "cause.error": "RestRequestError",
+            "cause.defect": false,
+            "cause.status": 403,
+            "cause.reason": "rejected",
+            "cause.outcome": "rejected",
+        },
+    )
+    // A known backend route template and the bot's stages are kept on non-SDK failures
+    assert.deepEqual(causeSummary({ _tag: "BackendRequestError", route: "/roles/evaluate", status: 502 }), {
+        "cause.error": "BackendRequestError",
+        "cause.defect": false,
+        "cause.status": 502,
+        "cause.route": "/roles/evaluate",
+    })
     assert.deepEqual(causeSummary(new RoleHandlingError({ stage: "claim" })), {
         "cause.error": "RoleHandlingError",
         "cause.defect": false,
@@ -100,13 +124,38 @@ test("a secret, a one-word message or a member name in any summarized field neve
         assert.deepEqual(causeSummary(new Named()), { "cause.error": "unknown", "cause.defect": false })
     }
     // A raw path with IDs and a status that is not an HTTP status are dropped
-    assert.deepEqual(causeSummary({ _tag: "RestRequestError", route: "/channels/123456789/messages", status: 999 }), {
-        "cause.error": "RestRequestError",
+    assert.deepEqual(
+        causeSummary({ _tag: "BackendRequestError", route: "/channels/123456789/messages", status: 999 }),
+        {
+            "cause.error": "BackendRequestError",
+            "cause.defect": false,
+        },
+    )
+    assert.deepEqual(causeSummary({ _tag: "BackendRequestError", status: "503" }), {
+        "cause.error": "BackendRequestError",
         "cause.defect": false,
     })
-    assert.deepEqual(causeSummary({ _tag: "RestRequestError", status: "503" }), {
-        "cause.error": "RestRequestError",
+    assert.deepEqual(
+        causeSummary(
+            new RestRequestError({
+                operation: "rest.request",
+                reason: "rejected",
+                outcome: "rejected",
+                status: 999,
+            }),
+        ),
+        {
+            "cause.error": "RestRequestError",
+            "cause.defect": false,
+            "cause.reason": "rejected",
+            "cause.outcome": "rejected",
+        },
+    )
+    // A spoofed plain object carrying an SDK tag is never accepted as an SDK error
+    assert.deepEqual(causeSummary({ _tag: "RestRequestError", status: 403 }), {
+        "cause.error": "unknown",
         "cause.defect": false,
+        "cause.status": 403,
     })
 })
 

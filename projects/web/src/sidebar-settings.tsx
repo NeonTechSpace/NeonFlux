@@ -1,4 +1,5 @@
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import { ChannelType } from "@neontechspace/fluxerly/core"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { idValue } from "./configuration-values"
@@ -6,7 +7,8 @@ import { FluxerChannelGlyph } from "./fluxer-glyphs"
 import { FormInputError } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 
-const categories = (catalog?: DashboardCatalog) => catalog?.channels.filter((channel) => channel.type === 4) ?? []
+const categories = (catalog?: DashboardCatalog) =>
+    catalog?.channels.filter((channel) => channel.type === ChannelType.Category) ?? []
 
 function linkName(value: string | boolean | undefined) {
     const parsed = typeof value === "string" ? value.trim() : ""
@@ -60,11 +62,15 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar">) {
     const existingChannel = link ? props.catalog?.channels.find((channel) => channel.id === link.channelId) : undefined
     const name = existingChannel?.name
     const existingCategoryName = existingChannel?.parentId
-        ? props.catalog?.channels.find((channel) => channel.id === existingChannel.parentId && channel.type === 4)?.name
+        ? props.catalog?.channels.find(
+              (channel) => channel.id === existingChannel.parentId && channel.type === ChannelType.Category,
+          )?.name
         : undefined
     const categoryNameOf = (categoryId: string | boolean | undefined) =>
         typeof categoryId === "string" && categoryId
-            ? props.catalog?.channels.find((channel) => channel.id === categoryId && channel.type === 4)?.name
+            ? props.catalog?.channels.find(
+                  (channel) => channel.id === categoryId && channel.type === ChannelType.Category,
+              )?.name
             : undefined
     const nameField = (
         value: string | boolean | undefined,

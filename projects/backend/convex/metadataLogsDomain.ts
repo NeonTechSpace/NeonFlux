@@ -1,3 +1,4 @@
+import { AuditLogActions, ChannelType } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { cutText, Id, Int, List } from "@neonflux/contracts/common"
 import {
@@ -15,9 +16,9 @@ import { cleanupContext } from "./cleanupDomain.ts"
 
 export function metadataContext(value: unknown, privateReport = false): MetadataLogsContext {
     const input = decode(MetadataLogsContext, value)
-    if (input.channelType === 1) {
+    if (input.channelType === ChannelType.DM) {
         if (!privateReport) fail(403, "Private context is only for private metadata reports")
-        return { ...cleanupContext({ ...input, channelType: 0 }), channelType: 1 }
+        return { ...cleanupContext({ ...input, channelType: ChannelType.Text }), channelType: ChannelType.DM }
     }
     return cleanupContext(input)
 }
@@ -118,11 +119,42 @@ const securityNotes: Partial<Record<MetadataLogsEventType, string>> = {
     "alert-action":
         "NeonFlux acted on an alert because its action is turned on. Changed names the action and its outcome. Turn it off with the alerts command",
 }
+const POSITIVE_AUDIT_ACTIONS: readonly number[] = [
+    AuditLogActions.ChannelCreate,
+    AuditLogActions.ChannelOverwriteCreate,
+    AuditLogActions.MemberBanRemove,
+    AuditLogActions.BotAdd,
+    AuditLogActions.RoleCreate,
+    AuditLogActions.InviteCreate,
+    AuditLogActions.WebhookCreate,
+    AuditLogActions.EmojiCreate,
+    AuditLogActions.MessagePin,
+    AuditLogActions.StageInstanceCreate,
+    AuditLogActions.StickerCreate,
+    AuditLogActions.ThreadCreate,
+]
+const DESTRUCTIVE_AUDIT_ACTIONS: readonly number[] = [
+    AuditLogActions.ChannelDelete,
+    AuditLogActions.ChannelOverwriteDelete,
+    AuditLogActions.MemberKick,
+    AuditLogActions.MemberPrune,
+    AuditLogActions.MemberBanAdd,
+    AuditLogActions.MemberDisconnect,
+    AuditLogActions.RoleDelete,
+    AuditLogActions.InviteDelete,
+    AuditLogActions.WebhookDelete,
+    AuditLogActions.EmojiDelete,
+    AuditLogActions.MessageDelete,
+    AuditLogActions.MessageBulkDelete,
+    AuditLogActions.StageInstanceDelete,
+    AuditLogActions.StickerDelete,
+    AuditLogActions.ThreadDelete,
+]
 export function metadataTone(event: MetadataLogsEvent): 0 | 1 | 2 | 3 {
     if (event.type === "audit-entry")
-        return [10, 13, 23, 28, 30, 40, 50, 60, 74, 83, 90, 110].includes(event.auditAction!)
+        return POSITIVE_AUDIT_ACTIONS.includes(event.auditAction!)
             ? 0
-            : [12, 15, 20, 21, 22, 27, 32, 42, 52, 62, 72, 73, 85, 92, 112].includes(event.auditAction!)
+            : DESTRUCTIVE_AUDIT_ACTIONS.includes(event.auditAction!)
               ? 3
               : 2
     if (event.type === "gateway-discontinuity")

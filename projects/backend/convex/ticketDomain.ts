@@ -1,3 +1,4 @@
+import { Permissions, permissionBits } from "@neontechspace/fluxerly/core"
 import {
     TICKET_CLOSE_PERMISSIONS,
     TICKET_SEND,
@@ -18,7 +19,7 @@ import { decode, fail, integer } from "./validation.ts"
 export const TICKET_DAY = 86400000,
     TICKET_WINDOW = 180000,
     TICKET_BATCH = 32
-const TICKET_READ = 65536n
+const TICKET_READ = Permissions.ReadMessageHistory
 /** Permission bits the ticket lifecycle owns: the bits its close owns from the close until the reopen, and SendMessages otherwise */
 export const ticketMask = (ticket: { ownedPermissions?: string }) =>
     ticket.ownedPermissions === undefined ? TICKET_SEND : BigInt(ticket.ownedPermissions) & TICKET_CLOSE_PERMISSIONS
@@ -78,13 +79,13 @@ export function envelope(
     supportRoleIds: string[],
     audience: "private" | "public",
 ) {
-    const access = (TICKET_VIEW | TICKET_SEND | TICKET_READ).toString()
+    const access = permissionBits.toDecimal(TICKET_VIEW | TICKET_SEND | TICKET_READ)
     return ticketOverwrites([
         {
             id: serverId,
             type: "role",
             allow: audience === "public" ? access : "0",
-            deny: audience === "private" ? (TICKET_VIEW | TICKET_SEND).toString() : "0",
+            deny: audience === "private" ? permissionBits.toDecimal(TICKET_VIEW | TICKET_SEND) : "0",
         },
         ...supportRoleIds.map((id) => ({
             id,

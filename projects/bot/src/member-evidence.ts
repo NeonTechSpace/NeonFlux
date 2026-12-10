@@ -1,5 +1,5 @@
 import type { ChannelMemberContext } from "@neonflux/contracts/shared"
-import { errors, MemberChunkError, type Client, type GuildMember } from "@neontechspace/fluxerly/effect"
+import { errors, notFoundToUndefined, type Client, type GuildMember } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, Semaphore, Stream } from "effect"
 
 export class MemberEvidenceError extends Data.TaggedError("MemberEvidenceError")<{ readonly stage: "identity" }> {}
@@ -17,12 +17,7 @@ export function readNativeMember(
     const read = options.cached
         ? client.members.getOrFetch(target, fetchOptions)
         : client.members.fetch(target, fetchOptions)
-    return read.pipe(
-        Effect.catch((error) =>
-            options.allowAbsent !== false && errors.isNotFound(error, "member")
-                ? Effect.succeed(undefined)
-                : Effect.fail(error),
-        ),
+    return (options.allowAbsent !== false ? read.pipe(notFoundToUndefined("member")) : read).pipe(
         Effect.flatMap((member) =>
             member && (member.guildId !== target.guildId || member.userId !== target.userId)
                 ? Effect.fail(new MemberEvidenceError({ stage: "identity" }))
@@ -93,14 +88,10 @@ export function readNativeMembers(client: Client, serverId: string, userIds: Ite
                         const error = Cause.squash(exit.cause)
                         if (Cause.hasInterrupts(exit.cause) || error instanceof MemberEvidenceError)
                             return yield* Effect.failCause(exit.cause)
-                        if (
-                            !(error instanceof MemberChunkError) ||
-                            error.reason !== "rateLimit" ||
-                            error.retryAfterMs === null
-                        )
-                            break
-                        if (error.retryAfterMs >= (yield* left)) break batches
-                        yield* Effect.sleep(`${error.retryAfterMs} millis`)
+                        const retryAfterMs = errors.isRateLimited(error) ? errors.retryAfterMs(error) : undefined
+                        if (retryAfterMs === undefined) break
+                        if (retryAfterMs >= (yield* left)) break batches
+                        yield* Effect.sleep(`${retryAfterMs} millis`)
                     }
                     for (const id of batch) if (!found.has(id)) unread.push(id)
                 }

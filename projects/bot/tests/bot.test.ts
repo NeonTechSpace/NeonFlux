@@ -2,8 +2,9 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ChannelType, MessageType, runBot, type Client } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect, Logger, Queue, Redacted } from "effect"
-import { createBotOptions } from "../src/bot.ts"
+import { Effect, Fiber, Logger, Queue, Redacted } from "effect"
+import { createBotOptions, readBotHealth } from "../src/bot.ts"
+import { botMetrics } from "../src/costs.ts"
 import { parseServerScope } from "@neonflux/contracts/service"
 import { fakeClient, quietSignal } from "./backend-fake.ts"
 import { workKinds } from "../src/work-dispatcher.ts"
@@ -501,4 +502,87 @@ test("createBotOptions handles commands over a zstd-stream compressed gateway", 
             }),
         ),
     )
+})
+
+test("readBotHealth, loopback healthProbe and botMetrics track liveness, readiness, diagnostics and Prometheus metrics cleanly", async () => {
+    const fixtures = createFixtures()
+    const logs = logCapture()
+    let closedClient: Client | undefined
+    let probeUrl: string | undefined
+
+    const beforeRest = botMetrics.snapshot().rest.requests.reduce((total, entry) => total + entry.value, 0)
+
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: fixtures.ids.guild, healthPort: 0 }),
+                )
+                closedClient = bot.client
+
+                // Before ready, the client is alive but not ready
+                const initialHealth = yield* readBotHealth(bot.client)
+                assert.equal(initialHealth.alive, true)
+                assert.equal(initialHealth.ready, false)
+
+                yield* bot.ready()
+
+                // After ready, readBotHealth reports live Connected readiness and the HTTP health probe serves /livez and /readyz
+                const readyHealth = yield* readBotHealth(bot.client)
+                assert.equal(readyHealth.alive, true)
+                assert.equal(readyHealth.ready, true)
+                assert.equal(readyHealth.state, "Connected")
+                assert.equal(readyHealth.connectedShards, 1)
+                assert.equal(readyHealth.totalShards, 1)
+
+                const probeLog = logs.all.find((entry) => entry.startsWith("Health probe listening at "))
+                assert.ok(probeLog)
+                probeUrl = probeLog.slice("Health probe listening at ".length)
+                assert.equal(probeLog.includes(Redacted.value(token)), false)
+
+                const liveRes = yield* Effect.promise(() => fetch(`${probeUrl}/livez`))
+                const liveBody = yield* Effect.promise(() => liveRes.text())
+                assert.equal(liveRes.status, 200)
+                assert.equal(liveBody.includes(Redacted.value(token)), false)
+                assert.equal((JSON.parse(liveBody) as { alive: boolean }).alive, true)
+
+                const readyRes = yield* Effect.promise(() => fetch(`${probeUrl}/readyz`))
+                const readyBody = yield* Effect.promise(() => readyRes.text())
+                assert.equal(readyRes.status, 200)
+                assert.equal((JSON.parse(readyBody) as { ready: boolean }).ready, true)
+
+                // Handle a command while waiting with bot.waitForHandled and verify botMetrics records REST + diagnostics
+                const handled = yield* Effect.forkScoped(
+                    bot.waitForHandled("messageCreate", {
+                        filter: (message) => message.content === "!ping",
+                        timeoutMs: 5000,
+                    }),
+                )
+                yield* Effect.yieldNow
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!ping" }))
+                const observed = yield* Fiber.join(handled)
+                assert.equal(observed.content, "!ping")
+
+                const snapshot = botMetrics.snapshot()
+                const afterRest = snapshot.rest.requests.reduce((total, entry) => total + entry.value, 0)
+                assert.equal(afterRest > beforeRest, true)
+                assert.equal(snapshot.diagnostics?.connectedShards, 1)
+                assert.equal(snapshot.diagnostics?.totalShards, 1)
+                const prometheus = botMetrics.toPrometheus()
+                assert.match(prometheus, /neonflux_fluxerly_rest_requests_total/)
+                assert.match(prometheus, /neonflux_fluxerly_gateway_shards_connected 1/)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(logs.layer)),
+    )
+
+    // After scope closure, readBotHealth reports Closed, botMetrics detaches diagnostics and the probe stops listening
+    assert.ok(closedClient)
+    const closedHealth = await Effect.runPromise(readBotHealth(closedClient))
+    assert.equal(closedHealth.alive, false)
+    assert.equal(closedHealth.ready, false)
+    assert.equal(closedHealth.state, "Closed")
+    assert.equal(botMetrics.snapshot().diagnostics, undefined)
+    assert.ok(probeUrl)
+    await assert.rejects(() => fetch(`${probeUrl}/livez`))
 })

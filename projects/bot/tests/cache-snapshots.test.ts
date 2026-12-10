@@ -6,7 +6,6 @@ import test from "node:test"
 import {
     ChannelType,
     Permissions,
-    createFileCacheSnapshotStore,
     deserializeCacheSnapshot,
     serializeCacheSnapshot,
 } from "@neontechspace/fluxerly/effect"
@@ -14,10 +13,11 @@ import { createTestBot, createTestClient } from "@neontechspace/fluxerly/effect/
 import { Effect, Logger, Redacted, References } from "effect"
 import { createBotOptions } from "../src/bot.ts"
 import {
+    STRUCTURAL_CACHE_KINDS,
     createCacheSnapshotSync,
+    createStructuralCacheSnapshotStore,
     persistCacheSnapshot,
     restoreCacheSnapshot,
-    structuralCacheSnapshot,
 } from "../src/cache-snapshots.ts"
 
 const token = "synthetic-neonflux-snapshot-token"
@@ -73,7 +73,10 @@ test("warm cache snapshots roundtrip guilds, channels and roles while stripping 
                 const channelId = f.ids.channel
                 const roleId = f.nextId()
                 const userId = f.ids.user
-                const dmId = f.nextId()
+                const dmWire = f.dmChannel({
+                    recipients: [f.user({ id: userId, username: "PrivateDmUser" })],
+                })
+                const dmId = dmWire.id
                 const messageId = f.nextId()
                 const rolePermissions = Permissions.ManageChannels | Permissions.ManageRoles | (1n << 50n)
                 const overwriteAllow = Permissions.ViewChannel | Permissions.SendMessages
@@ -86,12 +89,12 @@ test("warm cache snapshots roundtrip guilds, channels and roles while stripping 
                     type: ChannelType.Text,
                     name: "general",
                     permission_overwrites: [
-                        {
+                        f.overwrite({
                             id: roleId,
                             type: 0,
                             allow: overwriteAllow.toString(),
                             deny: overwriteDeny.toString(),
-                        },
+                        }),
                     ],
                 })
                 const roleWire = f.role({
@@ -104,12 +107,6 @@ test("warm cache snapshots roundtrip guilds, channels and roles while stripping 
                     nick: "PrivateMemberNickname",
                     roles: [roleId],
                 })
-                const dmWire = {
-                    id: dmId,
-                    type: 1,
-                    recipients: [f.user({ id: userId, username: "PrivateDmUser" })],
-                    last_message_id: null,
-                }
                 const messageWire = f.message({
                     id: messageId,
                     channel_id: channelId,
@@ -133,20 +130,17 @@ test("warm cache snapshots roundtrip guilds, channels and roles while stripping 
                 yield* source.client.users.fetch(userId)
                 yield* source.client.directMessages.fetch(dmId)
                 yield* source.client.messages.fetch({ channelId, id: messageId })
-                yield* source.emit("VOICE_STATE_UPDATE", {
-                    guild_id: guildId,
-                    channel_id: channelId,
-                    user_id: userId,
-                    connection_id: "private-voice-connection-id",
-                    session_id: "private-voice-session-id",
-                    deaf: false,
-                    mute: false,
-                    self_deaf: false,
-                    self_mute: false,
-                    is_mobile: false,
-                    suppress: false,
-                    member: memberWire,
-                })
+                yield* source.emit(
+                    "VOICE_STATE_UPDATE",
+                    f.voiceState({
+                        guild_id: guildId,
+                        channel_id: channelId,
+                        user_id: userId,
+                        connection_id: "private-voice-connection-id",
+                        session_id: "private-voice-session-id",
+                        member: memberWire,
+                    }),
+                )
                 yield* source.idle()
 
                 // Verify the live client actually populated PII categories before persistence
@@ -454,12 +448,19 @@ test("unset snapshot directory is a zero-I/O no-op for restore, persist and sync
             }),
         ),
     )
+})
 
-    // structuralCacheSnapshot drops non-structural fields directly as a pure helper
-    const store = createFileCacheSnapshotStore(tmpdir())
-    assert.equal(typeof store.load, "function")
-    const stripped = structuralCacheSnapshot({
-        version: 1,
+test("createStructuralCacheSnapshotStore persists only STRUCTURAL_CACHE_KINDS and scrubs read and write errors", async (t) => {
+    assert.deepEqual(STRUCTURAL_CACHE_KINDS, ["guilds", "channels", "roles"])
+
+    const dir = await mkdtemp(join(tmpdir(), "neonflux-structural-store-secret-"))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+
+    const store = createStructuralCacheSnapshotStore(dir)
+    const scope = { totalShards: 1, shardIds: [0] }
+    const secret = "PRIVATE_STRUCTURAL_STORE_MARKER"
+    const snapshot = {
+        version: 1 as const,
         exportedAt: 1000,
         totalShards: 1,
         shardIds: [0],
@@ -467,19 +468,75 @@ test("unset snapshot directory is a zero-I/O no-op for restore, persist and sync
         completeRoleGuildIds: ["1"],
         completeChannelGuildIds: ["1"],
         entries: {
-            guilds: [],
-            channels: [],
-            roles: [],
-            members: [],
-            users: [],
-            directMessages: [],
-            messages: [],
-            emojis: [],
-            stickers: [],
-            voiceStates: [],
+            guilds: [{ key: "1", value: { id: "1", name: "Community" }, expiresAt: null }],
+            channels: [{ key: "2", value: { id: "2", guildId: "1", name: "general" }, expiresAt: null }],
+            roles: [{ key: "3", value: { id: "3", guildId: "1", name: "Mods", permissions: 8n }, expiresAt: null }],
+            members: [{ key: "1:4", value: { guildId: "1", userId: "4", nickname: secret }, expiresAt: null }],
+            users: [{ key: "4", value: { id: "4", username: secret }, expiresAt: null }],
+            directMessages: [{ key: "5", value: { id: "5", name: secret }, expiresAt: null }],
+            messages: [{ key: "6", value: { id: "6", content: secret }, expiresAt: null }],
+            emojis: [{ key: "7", value: { id: "7", name: secret }, expiresAt: null }],
+            stickers: [{ key: "8", value: { id: "8", name: secret }, expiresAt: null }],
+            voiceStates: [{ key: "1:c", value: { guildId: "1", userId: "4", sessionId: secret }, expiresAt: null }],
         },
-    })
-    assert.deepEqual(Object.keys(stripped.entries).sort(), ["channels", "guilds", "roles"])
+    }
+
+    await store.save(scope, snapshot as never)
+
+    const files = await readdir(dir)
+    assert.equal(files.length, 1)
+    const snapshotPath = join(dir, files[0]!)
+    const savedText = await readFile(snapshotPath, "utf8")
+    assert.equal(savedText.includes(secret), false)
+    const saved = deserializeCacheSnapshot(savedText)
+    assert.deepEqual(Object.keys(saved.entries).sort(), ["channels", "guilds", "roles"])
+
+    // Injecting sensitive kinds directly into the file is stripped on load
+    await writeFile(
+        snapshotPath,
+        serializeCacheSnapshot({
+            ...saved,
+            entries: {
+                ...saved.entries,
+                members: snapshot.entries.members,
+                messages: snapshot.entries.messages,
+            },
+        } as never),
+        "utf8",
+    )
+    const loaded = await store.load(scope)
+    assert.ok(loaded)
+    assert.deepEqual(Object.keys(loaded.entries).sort(), ["channels", "guilds", "roles"])
+    assert.equal(loaded.entries.members, undefined)
+    assert.equal(loaded.entries.messages, undefined)
+
+    // Corrupt file errors are scrubbed so neither the path nor file contents leak
+    const corruptSecret = "PRIVATE_CORRUPT_STORE_PAYLOAD"
+    await writeFile(snapshotPath, `{broken ${corruptSecret}`, "utf8")
+    await assert.rejects(
+        () => store.load(scope),
+        (error: unknown) => {
+            assert(error instanceof Error)
+            assert.equal(error.message, "The warm cache snapshot could not be read")
+            assert.equal(error.message.includes(dir), false)
+            assert.equal(error.message.includes(corruptSecret), false)
+            return true
+        },
+    )
+
+    // Write failures are scrubbed so the filesystem path never leaks
+    const blockerFile = join(dir, "blocked-store-path")
+    await writeFile(blockerFile, "occupied", "utf8")
+    const blockedStore = createStructuralCacheSnapshotStore(blockerFile)
+    await assert.rejects(
+        () => blockedStore.save(scope, snapshot as never),
+        (error: unknown) => {
+            assert(error instanceof Error)
+            assert.equal(error.message, "The warm cache snapshot could not be written")
+            assert.equal(error.message.includes(blockerFile), false)
+            return true
+        },
+    )
 })
 
 test("createBotOptions attaches structural cache snapshotSync only when cacheSnapshotDir is configured", async (t) => {

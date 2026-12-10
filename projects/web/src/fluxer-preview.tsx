@@ -1,18 +1,19 @@
 import { useId, useState } from "react"
 import type { JSX, ReactNode } from "react"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
+import {
+    colors,
+    parseFluxerMarkdown,
+    type FluxerMarkdownNode,
+    type FluxerMarkdownTimestampNode,
+} from "@neontechspace/fluxerly/core"
 import { validateMessage, validateResponseMessage } from "./message-content"
 
-const ESCAPABLE = new Set(["*", "_", "~", "`", "|", "\\", "[", "]", "<", ">"])
-const MAX_MD_DEPTH = 6
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const
 const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/
-const BARE_HTTPS_RE = /^https:\/\/[^\s<>]+/
-const MENTION_RE = /^<(#|@!|@&|@)(\d{1,22})>/
 const BROADCAST_RE = /^@(everyone|here)(?![A-Za-z0-9_])/
 const PLACEHOLDER_RE =
     /^\{((?:user|member|server|guild|channel|count|args|owner|level|xp|role|years|date|time|event|author)(?:\.[a-z][a-z0-9_]*)?)\}/
-const WORD_CHAR_RE = /[A-Za-z0-9]/
 const MENTION_BOUNDARY_RE = /[A-Za-z0-9_]/
 
 /** Accepts only clean HTTPS URLs without embedded credentials for untrusted embed and markdown previews */
@@ -100,179 +101,162 @@ function FluxerSpoiler({ children }: { children: ReactNode }): JSX.Element {
     )
 }
 
-function findInlineCodeClose(source: string, from: number, tickLen: number): number {
-    let i = from
-    while (i < source.length) {
-        if (source[i] === "`") {
-            let run = 0
-            while (i + run < source.length && source[i + run] === "`") run += 1
-            if (run === tickLen) return i
-            i += run
-            continue
-        }
-        i += 1
+type PreviewNode =
+    | Exclude<FluxerMarkdownNode, { readonly type: "bold" | "italic" | "underline" | "strikethrough" | "spoiler" }>
+    | {
+          readonly type: "bold" | "italic" | "underline" | "strikethrough" | "spoiler"
+          readonly children: readonly PreviewNode[]
+      }
+    | { readonly type: "maskedLink"; readonly href: string; readonly children: readonly PreviewNode[] }
+
+function formatUtcTimestamp(
+    unixSeconds: number,
+    style: FluxerMarkdownTimestampNode["style"],
+): { label: string; iso: string } {
+    const date = new Date(unixSeconds * 1000)
+    const month = SHORT_MONTHS[date.getUTCMonth()]!
+    const day = date.getUTCDate()
+    const year = date.getUTCFullYear()
+    const hours = String(date.getUTCHours()).padStart(2, "0")
+    const minutes = String(date.getUTCMinutes()).padStart(2, "0")
+    const seconds = String(date.getUTCSeconds()).padStart(2, "0")
+    const iso = date.toISOString()
+    switch (style) {
+        case "t":
+            return { label: `${hours}:${minutes} UTC`, iso }
+        case "T":
+            return { label: `${hours}:${minutes}:${seconds} UTC`, iso }
+        case "d":
+        case "D":
+            return { label: `${month} ${day}, ${year}`, iso }
+        case "s":
+            return { label: `${month} ${day}, ${year} ${hours}:${minutes} UTC`, iso }
+        case "S":
+            return { label: `${month} ${day}, ${year} ${hours}:${minutes}:${seconds} UTC`, iso }
+        case "f":
+        case "F":
+        case "R":
+            return { label: `${month} ${day}, ${year}, ${hours}:${minutes} UTC`, iso }
     }
-    return -1
 }
 
-function findDelimitedClose(source: string, from: number, delimiter: string): number {
-    let i = from
-    let singleStars = 0
-    while (i < source.length) {
-        if (source[i] === "\\" && i + 1 < source.length) {
-            i += 2
-            continue
-        }
-        if (source[i] === "`") {
-            const tickLen = source.startsWith("``", i) ? 2 : 1
-            const end = findInlineCodeClose(source, i + tickLen, tickLen)
-            if (end !== -1) {
-                i = end + tickLen
-                continue
-            }
-        }
-        if (delimiter === "**" && source.startsWith("***", i)) {
-            if (i > from) {
-                if (source[i + 3] !== "*" && singleStars % 2 === 1) return i + 1
-                return i
-            }
-        }
-        if (source.startsWith(delimiter, i)) {
-            if (i > from) return i
-        }
-        if (
-            delimiter === "**" &&
-            source[i] === "*" &&
-            source[i - 1] !== "*" &&
-            source[i + 1] !== "*" &&
-            !(source[i - 1] === " " && source[i + 1] === " ")
-        ) {
-            singleStars += 1
-        }
-        i += 1
-    }
-    return -1
-}
-
-function findSingleClose(source: string, from: number, marker: "*" | "_"): number {
-    const pair = `${marker}${marker}`
-    let i = from
-    while (i < source.length) {
-        const ch = source[i]!
-        if (ch === "\n") return -1
-        if (ch === "\\" && i + 1 < source.length) {
-            i += 2
-            continue
-        }
-        if (ch === "`") {
-            const tickLen = source.startsWith("``", i) ? 2 : 1
-            const end = findInlineCodeClose(source, i + tickLen, tickLen)
-            if (end !== -1) {
-                i = end + tickLen
-                continue
-            }
-        }
-        if (source.startsWith(pair, i)) {
-            i += 2
-            continue
-        }
-        if (ch === marker && i > from) {
-            const prev = source[i - 1]!
-            const next = source[i + 1]
-            if (prev !== " " && prev !== "\t") {
-                if (marker === "_" && next !== undefined && WORD_CHAR_RE.test(next)) {
+// Re-pairs `**bold *nested***` where parseFluxerMarkdown closes `**` on the first two stars of `***`
+function repairBoldTrailingItalic(nodes: readonly FluxerMarkdownNode[]): FluxerMarkdownNode[] {
+    const out: FluxerMarkdownNode[] = []
+    for (let i = 0; i < nodes.length; i += 1) {
+        const current = nodes[i]!
+        const next = nodes[i + 1]
+        if (current.type === "bold" && next?.type === "text" && next.value.startsWith("*")) {
+            const lastChild = current.children.at(-1)
+            if (lastChild?.type === "text" && lastChild.value.includes("*")) {
+                const reparsed = parseFluxerMarkdown(`${lastChild.value}*`)
+                if (reparsed.some((node) => node.type === "italic")) {
+                    out.push({
+                        type: "bold",
+                        children: [...current.children.slice(0, -1), ...reparsed],
+                    })
+                    const rest = next.value.slice(1)
+                    if (rest) {
+                        return [
+                            ...out,
+                            ...repairBoldTrailingItalic([{ type: "text", value: rest }, ...nodes.slice(i + 2)]),
+                        ]
+                    }
                     i += 1
                     continue
                 }
-                return i
             }
         }
-        i += 1
+        out.push(current)
     }
-    return -1
+    return out
 }
 
-function trimBareUrl(raw: string): string {
-    let end = raw.length
-    while (end > 8) {
-        const tail = raw[end - 1]!
-        if (tail === "." || tail === "," || tail === "!" || tail === "?" || tail === ";" || tail === ":") {
-            end -= 1
-            continue
-        }
-        if (tail === ")") {
-            const prefix = raw.slice(0, end)
-            const opens = (prefix.match(/\(/g) ?? []).length
-            const closes = (prefix.match(/\)/g) ?? []).length
-            if (closes > opens) {
-                end -= 1
-                continue
-            }
-        }
-        if (tail === "]") {
-            const prefix = raw.slice(0, end)
-            const opens = (prefix.match(/\[/g) ?? []).length
-            const closes = (prefix.match(/\]/g) ?? []).length
-            if (closes > opens) {
-                end -= 1
-                continue
-            }
-        }
-        break
-    }
-    return raw.slice(0, end)
-}
-
-function matchMarkdownLink(source: string, start: number): { label: string; rawUrl: string; end: number } | undefined {
-    if (source[start] !== "[") return undefined
-    let labelEnd = -1
+function findMaskedLinkOpen(
+    out: readonly PreviewNode[],
+    lastTextBeforeClose: string,
+): { nodeIndex: number; charIndex: number } | undefined {
     let bracketDepth = 0
-    for (let i = start + 1; i < source.length; i += 1) {
-        const ch = source[i]!
-        if (ch === "\\" && i + 1 < source.length) {
-            i += 1
-            continue
-        }
-        if (ch === "\n") return undefined
-        if (ch === "[") {
-            bracketDepth += 1
-            continue
-        }
-        if (ch === "]") {
-            if (bracketDepth === 0) {
-                labelEnd = i
-                break
+    for (let j = out.length - 1; j >= 0; j -= 1) {
+        const candidate = out[j]!
+        if (candidate.type === "codeBlock") return undefined
+        if (candidate.type !== "text") continue
+        const slice = j === out.length - 1 ? lastTextBeforeClose : candidate.value
+        for (let pos = slice.length - 1; pos >= 0; pos -= 1) {
+            const ch = slice[pos]!
+            if (ch === "\n") return undefined
+            if (ch === "]") {
+                bracketDepth += 1
+                continue
             }
-            bracketDepth -= 1
-        }
-    }
-    if (labelEnd <= start + 1 || source[labelEnd + 1] !== "(") return undefined
-    const urlStart = labelEnd + 2
-    let parenDepth = 0
-    for (let i = urlStart; i < source.length; i += 1) {
-        const ch = source[i]!
-        if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") return undefined
-        if (ch === "(") {
-            parenDepth += 1
-            continue
-        }
-        if (ch === ")") {
-            if (parenDepth === 0) {
-                if (i === urlStart) return undefined
-                return {
-                    label: source.slice(start + 1, labelEnd),
-                    rawUrl: source.slice(urlStart, i),
-                    end: i + 1,
-                }
+            if (ch === "[") {
+                if (bracketDepth === 0) return { nodeIndex: j, charIndex: pos }
+                bracketDepth -= 1
             }
-            parenDepth -= 1
         }
     }
     return undefined
 }
 
-function parseInline(source: string, keyPrefix: string, depth = 0, inLink = false): ReactNode[] {
-    if (depth >= MAX_MD_DEPTH || !source) return source ? [source] : []
+function normalizeAstNodes(rawNodes: readonly FluxerMarkdownNode[]): PreviewNode[] {
+    const work: PreviewNode[] = repairBoldTrailingItalic(rawNodes).map((node) => {
+        switch (node.type) {
+            case "bold":
+            case "italic":
+            case "underline":
+            case "strikethrough":
+            case "spoiler":
+                return { type: node.type, children: normalizeAstNodes(node.children) }
+            default:
+                return node
+        }
+    })
+    const out: PreviewNode[] = []
+    for (let i = 0; i < work.length; i += 1) {
+        const current = work[i]!
+        const next = work[i + 1]
+        const prev = out.at(-1)
+        if (
+            current.type === "link" &&
+            prev?.type === "text" &&
+            prev.value.endsWith("](") &&
+            next?.type === "text" &&
+            next.value.startsWith(")")
+        ) {
+            const lastBeforeClose = prev.value.slice(0, -2)
+            const open = findMaskedLinkOpen(out, lastBeforeClose)
+            if (open) {
+                const openNode = out[open.nodeIndex]! as { readonly type: "text"; readonly value: string }
+                const isSameNode = open.nodeIndex === out.length - 1
+                const hasLabel = !isSameNode || open.charIndex + 1 < lastBeforeClose.length
+                if (hasLabel) {
+                    const labelNodes: PreviewNode[] = []
+                    if (isSameNode) {
+                        labelNodes.push({ type: "text", value: lastBeforeClose.slice(open.charIndex + 1) })
+                    } else {
+                        const afterOpen = openNode.value.slice(open.charIndex + 1)
+                        if (afterOpen) labelNodes.push({ type: "text", value: afterOpen })
+                        labelNodes.push(...out.slice(open.nodeIndex + 1, out.length - 1))
+                        if (lastBeforeClose) labelNodes.push({ type: "text", value: lastBeforeClose })
+                    }
+                    const beforeOpen = openNode.value.slice(0, open.charIndex)
+                    out.length = open.nodeIndex
+                    if (beforeOpen) out.push({ type: "text", value: beforeOpen })
+                    out.push({ type: "maskedLink", href: current.href, children: labelNodes })
+                    const rest = next.value.slice(1)
+                    if (rest) work[i + 1] = { type: "text", value: rest }
+                    else i += 1
+                    continue
+                }
+            }
+        }
+        out.push(current)
+    }
+    return out
+}
+
+function renderPlainDecorations(source: string, keyPrefix: string): ReactNode[] {
+    if (!source) return []
     const out: ReactNode[] = []
     let plain = ""
     let tokenIndex = 0
@@ -282,227 +266,10 @@ function parseInline(source: string, keyPrefix: string, depth = 0, inLink = fals
             plain = ""
         }
     }
-    const nextKey = () => `${keyPrefix}-${tokenIndex++}`
-
+    const nextKey = () => `${keyPrefix}-t${tokenIndex++}`
     let i = 0
     while (i < source.length) {
         const ch = source[i]!
-
-        if (ch === "\\" && i + 1 < source.length && ESCAPABLE.has(source[i + 1]!)) {
-            plain += source[i + 1]!
-            i += 2
-            continue
-        }
-
-        if (ch === "`") {
-            const tickLen = source.startsWith("``", i) ? 2 : 1
-            const close = findInlineCodeClose(source, i + tickLen, tickLen)
-            if (close > i + tickLen) {
-                const code = source.slice(i + tickLen, close)
-                flushPlain()
-                out.push(
-                    <code key={nextKey()} className="fx-inline-code">
-                        {code}
-                    </code>,
-                )
-                i = close + tickLen
-                continue
-            }
-        }
-
-        if (ch === "|" && source.startsWith("||", i)) {
-            const close = findDelimitedClose(source, i + 2, "||")
-            if (close > i + 2) {
-                const key = nextKey()
-                flushPlain()
-                out.push(
-                    <FluxerSpoiler key={key}>
-                        {parseInline(source.slice(i + 2, close), key, depth + 1, inLink)}
-                    </FluxerSpoiler>,
-                )
-                i = close + 2
-                continue
-            }
-        }
-
-        if (
-            ch === "*" &&
-            source.startsWith("***", i) &&
-            source[i + 3] !== " " &&
-            source[i + 3] !== "*" &&
-            source[i + 3] !== "\n"
-        ) {
-            const close = findDelimitedClose(source, i + 3, "***")
-            if (close > i + 3 && source[close - 1] !== " " && source[close - 1] !== "\n") {
-                const key = nextKey()
-                flushPlain()
-                out.push(
-                    <strong key={key}>
-                        <em>{parseInline(source.slice(i + 3, close), key, depth + 1, inLink)}</em>
-                    </strong>,
-                )
-                i = close + 3
-                continue
-            }
-        }
-
-        if (ch === "*" && source.startsWith("**", i)) {
-            const close = findDelimitedClose(source, i + 2, "**")
-            if (close > i + 2) {
-                const key = nextKey()
-                flushPlain()
-                out.push(<strong key={key}>{parseInline(source.slice(i + 2, close), key, depth + 1, inLink)}</strong>)
-                i = close + 2
-                continue
-            }
-        }
-
-        if (ch === "_" && source.startsWith("__", i)) {
-            const close = findDelimitedClose(source, i + 2, "__")
-            if (close > i + 2) {
-                const key = nextKey()
-                flushPlain()
-                out.push(
-                    <u key={key} className="fx-underline">
-                        {parseInline(source.slice(i + 2, close), key, depth + 1, inLink)}
-                    </u>,
-                )
-                i = close + 2
-                continue
-            }
-        }
-
-        if (ch === "~" && source.startsWith("~~", i)) {
-            const close = findDelimitedClose(source, i + 2, "~~")
-            if (close > i + 2) {
-                const key = nextKey()
-                flushPlain()
-                out.push(
-                    <s key={key} className="fx-strike">
-                        {parseInline(source.slice(i + 2, close), key, depth + 1, inLink)}
-                    </s>,
-                )
-                i = close + 2
-                continue
-            }
-        }
-
-        if (ch === "*" && source[i + 1] !== "*" && source[i + 1] !== " " && source[i + 1] !== "\n") {
-            const close = findSingleClose(source, i + 1, "*")
-            if (close > i + 1) {
-                const key = nextKey()
-                flushPlain()
-                out.push(<em key={key}>{parseInline(source.slice(i + 1, close), key, depth + 1, inLink)}</em>)
-                i = close + 1
-                continue
-            }
-        }
-
-        if (
-            ch === "_" &&
-            source[i + 1] !== "_" &&
-            source[i + 1] !== " " &&
-            source[i + 1] !== "\n" &&
-            (i === 0 || !WORD_CHAR_RE.test(source[i - 1]!))
-        ) {
-            const close = findSingleClose(source, i + 1, "_")
-            if (close > i + 1) {
-                const key = nextKey()
-                flushPlain()
-                out.push(<em key={key}>{parseInline(source.slice(i + 1, close), key, depth + 1, inLink)}</em>)
-                i = close + 1
-                continue
-            }
-        }
-
-        if (!inLink && ch === "[") {
-            const match = matchMarkdownLink(source, i)
-            if (match) {
-                const href = safeHttpsUrl(match.rawUrl)
-                if (href) {
-                    const key = nextKey()
-                    flushPlain()
-                    out.push(
-                        <a key={key} className="fx-link" href={href} target="_blank" rel="noopener noreferrer">
-                            {parseInline(match.label, key, depth + 1, true)}
-                        </a>,
-                    )
-                } else {
-                    plain += source.slice(i, match.end)
-                }
-                i = match.end
-                continue
-            }
-        }
-
-        if (
-            !inLink &&
-            ch === "h" &&
-            source.startsWith("https://", i) &&
-            (i === 0 || !WORD_CHAR_RE.test(source[i - 1]!))
-        ) {
-            const match = BARE_HTTPS_RE.exec(source.slice(i))
-            if (match) {
-                const candidate = trimBareUrl(match[0])
-                const href = safeHttpsUrl(candidate)
-                if (href) {
-                    flushPlain()
-                    out.push(
-                        <a key={nextKey()} className="fx-link" href={href} target="_blank" rel="noopener noreferrer">
-                            {candidate}
-                        </a>,
-                    )
-                    i += candidate.length
-                    continue
-                }
-            }
-        }
-
-        if (ch === "<") {
-            const match = MENTION_RE.exec(source.slice(i))
-            if (match) {
-                const prefix = match[1]!
-                const id = match[2]!
-                flushPlain()
-                if (prefix === "#") {
-                    out.push(
-                        <span
-                            key={nextKey()}
-                            className="fx-mention fx-mention-channel"
-                            data-mention="channel"
-                            title={`Channel ${id}`}
-                        >
-                            #{id}
-                        </span>,
-                    )
-                } else if (prefix === "@&") {
-                    out.push(
-                        <span
-                            key={nextKey()}
-                            className="fx-mention fx-mention-role"
-                            data-mention="role"
-                            title={`Role ${id}`}
-                        >
-                            @role {id}
-                        </span>,
-                    )
-                } else {
-                    out.push(
-                        <span
-                            key={nextKey()}
-                            className="fx-mention fx-mention-user"
-                            data-mention="user"
-                            title={`User ${id}`}
-                        >
-                            @{id}
-                        </span>,
-                    )
-                }
-                i += match[0].length
-                continue
-            }
-        }
-
         if (ch === "@" && (i === 0 || !MENTION_BOUNDARY_RE.test(source[i - 1]!))) {
             const match = BROADCAST_RE.exec(source.slice(i))
             if (match) {
@@ -516,7 +283,6 @@ function parseInline(source: string, keyPrefix: string, depth = 0, inLink = fals
                 continue
             }
         }
-
         if (ch === "{") {
             const match = PLACEHOLDER_RE.exec(source.slice(i))
             if (match) {
@@ -530,13 +296,154 @@ function parseInline(source: string, keyPrefix: string, depth = 0, inLink = fals
                 continue
             }
         }
-
         plain += ch
         i += 1
     }
-
     flushPlain()
     return out
+}
+
+function renderAstNodes(nodes: readonly PreviewNode[], keyPrefix: string, inLink = false): ReactNode[] {
+    const out: ReactNode[] = []
+    for (let index = 0; index < nodes.length; index += 1) {
+        const node = nodes[index]!
+        const key = `${keyPrefix}-${index}`
+        switch (node.type) {
+            case "text":
+                out.push(...renderPlainDecorations(node.value, key))
+                break
+            case "bold":
+                out.push(<strong key={key}>{renderAstNodes(node.children, key, inLink)}</strong>)
+                break
+            case "italic":
+                out.push(<em key={key}>{renderAstNodes(node.children, key, inLink)}</em>)
+                break
+            case "underline":
+                out.push(
+                    <u key={key} className="fx-underline">
+                        {renderAstNodes(node.children, key, inLink)}
+                    </u>,
+                )
+                break
+            case "strikethrough":
+                out.push(
+                    <s key={key} className="fx-strike">
+                        {renderAstNodes(node.children, key, inLink)}
+                    </s>,
+                )
+                break
+            case "spoiler":
+                out.push(<FluxerSpoiler key={key}>{renderAstNodes(node.children, key, inLink)}</FluxerSpoiler>)
+                break
+            case "inlineCode":
+                out.push(
+                    <code key={key} className="fx-inline-code">
+                        {node.code}
+                    </code>,
+                )
+                break
+            case "codeBlock":
+                out.push(
+                    <div key={key} className="fx-code-wrap" data-lang={node.language || undefined}>
+                        {node.language && (
+                            <span className="fx-code-lang" aria-hidden="true">
+                                {node.language}
+                            </span>
+                        )}
+                        <pre className="fx-code-block">
+                            <code>{node.code}</code>
+                        </pre>
+                    </div>,
+                )
+                break
+            case "link":
+                if (inLink) {
+                    out.push(node.label)
+                } else {
+                    out.push(
+                        <a key={key} className="fx-link" href={node.href} target="_blank" rel="noopener noreferrer">
+                            {node.label}
+                        </a>,
+                    )
+                }
+                break
+            case "maskedLink":
+                if (inLink) {
+                    out.push(...renderAstNodes(node.children, key, true))
+                } else {
+                    out.push(
+                        <a key={key} className="fx-link" href={node.href} target="_blank" rel="noopener noreferrer">
+                            {renderAstNodes(node.children, key, true)}
+                        </a>,
+                    )
+                }
+                break
+            case "mention":
+                if (node.kind === "channel") {
+                    out.push(
+                        <span
+                            key={key}
+                            className="fx-mention fx-mention-channel"
+                            data-mention="channel"
+                            title={`Channel ${node.id}`}
+                        >
+                            #{node.id}
+                        </span>,
+                    )
+                } else if (node.kind === "role") {
+                    out.push(
+                        <span
+                            key={key}
+                            className="fx-mention fx-mention-role"
+                            data-mention="role"
+                            title={`Role ${node.id}`}
+                        >
+                            @role {node.id}
+                        </span>,
+                    )
+                } else {
+                    out.push(
+                        <span
+                            key={key}
+                            className="fx-mention fx-mention-user"
+                            data-mention="user"
+                            title={`User ${node.id}`}
+                        >
+                            @{node.id}
+                        </span>,
+                    )
+                }
+                break
+            case "timestamp": {
+                const formatted = formatUtcTimestamp(node.unixSeconds, node.style)
+                out.push(
+                    <time key={key} className="fx-timestamp" dateTime={formatted.iso} title={formatted.iso}>
+                        {formatted.label}
+                    </time>,
+                )
+                break
+            }
+            case "customEmoji":
+                out.push(
+                    <span
+                        key={key}
+                        className="fx-custom-emoji"
+                        data-emoji-id={node.id}
+                        data-animated={node.animated ? "true" : undefined}
+                        title={`:${node.name}:`}
+                    >
+                        :{node.name}:
+                    </span>,
+                )
+                break
+        }
+    }
+    return out
+}
+
+function parseInline(source: string, keyPrefix: string): ReactNode[] {
+    if (!source) return []
+    return renderAstNodes(normalizeAstNodes(parseFluxerMarkdown(source)), keyPrefix)
 }
 
 function findFenceClose(lines: string[], from: number): number {
@@ -818,7 +725,8 @@ export function FluxerMessagePreview({
     const hasFields = Boolean(embed?.fields && embed.fields.length > 0)
     const hasFooter = Boolean(embed?.footer && (embed.footer.text || footerIconUrl))
     const hasFooterRow = hasFooter || Boolean(formattedTimestamp)
-    const accentColor = embed?.color !== undefined ? `#${embed.color.toString(16).padStart(6, "0")}` : undefined
+    const accentColor =
+        embed?.color !== undefined && colors.tryParse(embed.color).ok ? colors.toHex(embed.color) : undefined
     const shellClassName = ["message-preview", "fx-preview-shell", hideChrome ? "is-embedded" : "", className ?? ""]
         .filter(Boolean)
         .join(" ")

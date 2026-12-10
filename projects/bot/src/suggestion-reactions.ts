@@ -1,5 +1,6 @@
 import type { SuggestionsCardIndexEntry } from "@neonflux/contracts/suggestions"
-import type { Client, MessageReference, ReactionEmoji } from "@neontechspace/fluxerly/effect"
+import { reactions, type Client, type MessageReference, type ReactionEmoji } from "@neontechspace/fluxerly/effect"
+import { syncReactionsEffect } from "@neontechspace/fluxerly/panels"
 import { Cause, Clock, Effect, Exit } from "effect"
 import { panelIndexTtlMs } from "./role-panel-index.ts"
 import { targetedReactionPresent } from "./role-permissions.ts"
@@ -14,7 +15,11 @@ import { SuggestionsHandlingError } from "./suggestions.ts"
 export const suggestionEmojis = { up: "👍", down: "👎" } as const
 type Choice = keyof typeof suggestionEmojis
 const choiceOf = (emoji: ReactionEmoji): Choice | undefined =>
-    emoji.id !== undefined ? undefined : emoji.name === "👍" ? "up" : emoji.name === "👎" ? "down" : undefined
+    reactions.matches(emoji, suggestionEmojis.up)
+        ? "up"
+        : reactions.matches(emoji, suggestionEmojis.down)
+          ? "down"
+          : undefined
 const other = (choice: Choice): Choice => (choice === "up" ? "down" : "up")
 /** A recount run counts at most 100 reactors whose vote differs, and next goes on where it stopped */
 export const SUGGESTION_RECOUNT_REACTORS = 100
@@ -74,11 +79,9 @@ function findCard(store: SuggestionsStore, client: Client, serverId: string, mes
 
 /** Adds the bot's 👍 and 👎 to a card. A failure leaves the card as it is, since members can still react or vote by command */
 export function seedSuggestionReactions(client: Client, message: MessageReference) {
-    return Effect.forEach(
-        [suggestionEmojis.up, suggestionEmojis.down],
-        (emoji) => client.messages.addReaction(message, emoji).pipe(Effect.catch(() => Effect.void)),
-        { discard: true },
-    )
+    return syncReactionsEffect(client, message.channelId, message.id, [suggestionEmojis.up, suggestionEmojis.down], {
+        existing: [],
+    }).pipe(Effect.catch(() => Effect.void))
 }
 
 /**

@@ -9,16 +9,19 @@ import {
     type RecoverySource,
     type SetupProblem,
 } from "@neonflux/contracts/setup"
+import { fetchChannelsBatchEffect } from "@neontechspace/fluxerly/bulk"
 import {
     format,
     hierarchy,
     isThreadChannel,
+    permissionBits,
     Permissions,
     type BotEventContext,
     type Client,
     type Guild,
     type GuildRole,
 } from "@neontechspace/fluxerly/effect"
+import { defineCapabilities, evaluatePreflight, type FeatureCapability } from "@neontechspace/fluxerly/preflight"
 import { Effect, Schema } from "effect"
 import { createBackendRequest } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
@@ -281,46 +284,70 @@ export function findFeature(query: string) {
     )?.[0]
 }
 
+const staticFeatures: Record<string, FeatureCapability> = {}
+for (const id of Object.keys(features) as DashboardOverviewSection[]) {
+    staticFeatures[id] = {
+        description: features[id].name,
+        permissions: permissionNames(features[id].permissions & ~basePermissions),
+    }
+}
+/** Declarative static capability manifest for NeonFlux's base permissions and features */
+export const neonfluxCapabilities = defineCapabilities({
+    basePermissions: permissionNames(basePermissions),
+    features: staticFeatures,
+})
+
 /** The bot's missing permissions for each enabled feature, roles it assigns that rank at or above it, and gateway trouble. Reads Fluxer as the bot */
 export function readSetupProblems(client: Client, serverId: string, status: SetupStatus | undefined) {
     return Effect.gen(function* () {
         const botId = yield* readAuthenticatedBotId(client)
         const { guild, roles, bot } = yield* readSafetyAuthority(client, serverId, botId)
-        const bits = client.permissions.calculate({ guild, member: bot, roles })
-        const enabled = new Set(status?.sections.filter((row) => row.state !== "off").map((row) => row.id))
-        const managed = status?.managedRoles.filter((entry) => enabled.has(entry.feature)) ?? []
-        const problems: SetupProblem[] = []
-        const missing = (feature: DashboardOverviewSection | "general", required: bigint) => {
-            if ((required & ~bits) !== 0n)
-                problems.push({ kind: "permissions", feature, permissions: permissionNames(required & ~bits) })
-        }
-        missing("general", basePermissions)
-        // A feature that starts discussion threads also needs Create public threads, and an alert action that is on its
-        // own permission
-        const actions = (status?.alertActions ?? []).reduce((bits, action) => bits | alertActionPermissions[action], 0n)
-        for (const feature of enabled)
-            missing(
-                feature,
+        const enabled = [...new Set(status?.sections.filter((row) => row.state !== "off").map((row) => row.id) ?? [])]
+        const enabledSet = new Set(enabled)
+        const managed = status?.managedRoles.filter((entry) => enabledSet.has(entry.feature)) ?? []
+        const actions = (status?.alertActions ?? []).reduce((mask, action) => mask | alertActionPermissions[action], 0n)
+        const dynamicFeatures: Record<string, FeatureCapability> = {}
+        for (const feature of enabled) {
+            const entry = managed.find((item) => item.feature === feature)
+            const required =
                 (features[feature].permissions & ~basePermissions) |
-                    (managed.some((entry) => entry.feature === feature) ? Permissions.ManageRoles : 0n) |
-                    (status?.threadFeatures.includes(feature) ? Permissions.CreatePublicThreads : 0n) |
-                    (feature === "alerts" ? actions : 0n),
-            )
-        // The owner outranks every role. Otherwise the bot's highest role must be above each role it assigns
-        for (const entry of managed) {
-            const above = roles.filter(
-                (role) =>
-                    entry.roleIds.includes(role.id) && !hierarchy.canManageRole({ guild, actor: bot, role, roles }),
-            )
-            if (above.length)
+                (entry ? Permissions.ManageRoles : 0n) |
+                (status?.threadFeatures.includes(feature) ? Permissions.CreatePublicThreads : 0n) |
+                (feature === "alerts" ? actions : 0n)
+            // Keep roles in the community's role-list order so reported hierarchy problems stay deterministic
+            const managedRoleIds = entry
+                ? roles.filter((role) => entry.roleIds.includes(role.id)).map((role) => role.id)
+                : undefined
+            dynamicFeatures[feature] = {
+                description: features[feature].name,
+                permissions: permissionNames(required),
+                ...(managedRoleIds?.length ? { managedRoleIds } : {}),
+            }
+        }
+        const manifest = defineCapabilities({
+            basePermissions: neonfluxCapabilities.basePermissions,
+            features: dynamicFeatures,
+        })
+        const preflight = evaluatePreflight({ guild, botMember: bot, roles, activeFeatures: enabled }, manifest)
+        const problems: SetupProblem[] = []
+        const blockedByFeature = new Map<DashboardOverviewSection, { id: string; name: string }[]>()
+        for (const problem of preflight.problems) {
+            if (problem.kind === "missingGuildPermissions") {
                 problems.push({
-                    kind: "hierarchy",
-                    feature: entry.feature,
-                    roles: above.map((role) => ({
-                        id: role.id,
-                        name: clip(role.name, 100, "") || role.id,
-                    })),
+                    kind: "permissions",
+                    feature: problem.feature === null ? "general" : (problem.feature as DashboardOverviewSection),
+                    permissions: [...problem.missingPermissions],
                 })
+            } else if (problem.kind === "unmanageableRole" && problem.hierarchyBlocked && problem.feature !== null) {
+                const feature = problem.feature as DashboardOverviewSection
+                const list = blockedByFeature.get(feature) ?? []
+                list.push({ id: problem.roleId, name: clip(problem.roleName ?? "", 100, "") || problem.roleId })
+                blockedByFeature.set(feature, list)
+            }
+        }
+        for (const entry of managed) {
+            const above = blockedByFeature.get(entry.feature)
+            if (above?.length) problems.push({ kind: "hierarchy", feature: entry.feature, roles: above })
         }
         if (status) problems.push(...(yield* readSafetyAudit(client, serverId, guild, roles, status)))
         const gateway = client.diagnostics()
@@ -388,7 +415,7 @@ function readSafetyAudit(
             id: role.id,
             name: clip(role.name, 100, "") || role.id,
         })
-        const everyone = roles.find((role) => role.id === serverId)
+        const everyone = roles.find((role) => hierarchy.isEveryoneRole(role, serverId))
         if (everyone && granted(everyone.permissions))
             problems.push({
                 kind: "dangerous-role",
@@ -396,7 +423,7 @@ function readSafetyAudit(
                 permissions: permissionNames(granted(everyone.permissions)),
             })
         const risky = roles
-            .filter((role) => role.id !== serverId && granted(role.permissions))
+            .filter((role) => !hierarchy.isEveryoneRole(role, serverId) && granted(role.permissions))
             .sort(
                 (a, b) =>
                     Number((b.permissions & Permissions.Administrator) !== 0n) -
@@ -419,10 +446,15 @@ function readSafetyAudit(
             for (const staffClass of Object.keys(staffPermissions) as StaffClass[]) {
                 for (const role of roles.filter((role) => status.staffRoleIds[staffClass].includes(role.id))) {
                     // A right the role holds through NeonFlux stands in for the permission its commands would check
-                    const held =
-                        role.permissions | (everyone?.permissions ?? 0n) | rightPermissions(status.rights, role.id)
-                    const lacking =
-                        (held & Permissions.Administrator) !== 0n ? 0n : staffPermissions[staffClass] & ~held
+                    const baseHeld = client.permissions.calculateForRoles({
+                        guild,
+                        roleIds: hierarchy.isEveryoneRole(role, serverId) ? [] : [role.id],
+                        roles,
+                    })
+                    const held = baseHeld | rightPermissions(status.rights, role.id)
+                    const lacking = permissionBits.has(held, "Administrator")
+                        ? 0n
+                        : staffPermissions[staffClass] & ~held
                     if (lacking)
                         problems.push({
                             kind: "staff-permissions",
@@ -439,9 +471,13 @@ function readSafetyAudit(
         }
         // Anti-nuke can only alert about members who hold these, so the owner should know while it is on
         if (on("antinuke")) {
-            const botId = yield* readAuthenticatedBotId(client),
-                bot = yield* client.members.fetch({ guildId: serverId, userId: botId }, { timeoutMs: 5000 })
-            const above = risky.filter((role) => !hierarchy.canManageRole({ guild, actor: bot, role, roles }))
+            const bot = yield* client.members.getOrFetchSelf(serverId, { timeoutMs: 5000 })
+            const above = hierarchy.partitionManageableRoles({
+                guild,
+                actor: bot,
+                roleIds: risky.map((role) => role.id),
+                roles,
+            }).unmanageable
             if (above.length) problems.push({ kind: "antinuke-rank", roles: above.map(named) })
         }
         const bypassing = roleGrantingFeatures.filter(on)
@@ -449,17 +485,17 @@ function readSafetyAudit(
             problems.push({ kind: "verification-bypass", features: bypassing })
         if (status.securityLogChannelIds?.length) {
             const ids = [...new Set(status.securityLogChannelIds)]
-            const all =
-                ids.length > 1
-                    ? yield* client.channels
-                          .fetchAll(serverId, { timeoutMs: 5000 })
-                          .pipe(Effect.catch(() => Effect.succeed(undefined)))
-                    : undefined
-            const byId = new Map((all ?? []).map((channel) => [channel.id, channel]))
-            const readChannel = (id: string) =>
-                byId.has(id)
-                    ? Effect.succeed(byId.get(id))
-                    : client.channels.fetch(id, { timeoutMs: 5000 }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            const batch = yield* fetchChannelsBatchEffect(client, serverId, ids, { timeoutMs: 5000 }).pipe(
+                Effect.catch(() => Effect.succeed(undefined)),
+            )
+            const readChannel = (id: string) => {
+                const hit = batch?.channels.get(id)
+                if (hit) return Effect.succeed(hit)
+                if (batch && (batch.missingIds.includes(id) || batch.failed.has(id))) return Effect.succeed(undefined)
+                return client.channels
+                    .fetch(id, { timeoutMs: 5000 })
+                    .pipe(Effect.catch(() => Effect.succeed(undefined)))
+            }
             for (const channelId of ids) {
                 const channel = yield* readChannel(channelId)
                 if (!channel || channel.guildId !== serverId) continue

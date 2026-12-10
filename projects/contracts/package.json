@@ -11,6 +11,7 @@
         "check": "pnpm run typecheck"
     },
     "dependencies": {
+        "@neontechspace/fluxerly": "catalog:",
         "effect": "catalog:"
     },
     "devDependencies": {

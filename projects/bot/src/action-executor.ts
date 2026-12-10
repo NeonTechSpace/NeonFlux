@@ -5,7 +5,14 @@ import type {
     PermissionOverwriteSnapshot,
     ProviderObservation,
 } from "@neonflux/contracts/moderation"
-import { errors, hierarchy, permissionBits, Permissions, type Client } from "@neontechspace/fluxerly/effect"
+import {
+    errors,
+    hierarchy,
+    notFoundToUndefined,
+    permissionBits,
+    Permissions,
+    type Client,
+} from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, type Types } from "effect"
 import { allowBotPosting, ownedPostingBits, readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
 import { readNativeMember } from "./member-evidence.ts"
@@ -396,11 +403,7 @@ export function observeAction(
             if (action.action === "ban" || action.action === "unban") {
                 const ban = yield* client.members
                     .fetchBan({ guildId: serverId, userId: action.targetId }, { timeoutMs: 5000 })
-                    .pipe(
-                        Effect.catch((error) =>
-                            errors.isNotFound(error, "ban") ? Effect.succeed(undefined) : Effect.fail(error),
-                        ),
-                    )
+                    .pipe(notFoundToUndefined("ban"))
                 if (ban !== undefined && (ban.userId !== action.targetId || ban.guildId !== serverId))
                     return yield* Effect.fail(new ActionExecutionError({ stage: "observation" }))
                 observation.banned = ban !== undefined

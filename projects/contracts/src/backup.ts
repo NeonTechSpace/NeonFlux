@@ -1,3 +1,4 @@
+import { permissionBits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import {
     Id,
@@ -142,7 +143,11 @@ export function backupChannelSemantic(channel: BackupStructureObject) {
  * denies. This is Fluxer's own grant rule for overwrite edits, so the highlight and the block rule are one function. A missing overwrite is zero
  */
 export const backupGain = (before: { allow: string; deny: string }, after: { allow: string; deny: string }) =>
-    (BigInt(after.allow) & ~BigInt(before.allow)) | (BigInt(before.deny) & ~BigInt(after.deny))
+    permissionBits.refusedGrants(
+        { allow: BigInt(before.allow), deny: BigInt(before.deny) },
+        { allow: BigInt(after.allow), deny: BigInt(after.deny) },
+        0n,
+    )
 /**
  * A setting's key or leaf path in words, such as cooldownSeconds as cooldown seconds. A parent is a category, and ID and XP keep their capitals, also as IDs.
  * Dots and indexes stay, so a nested path still says where the setting sits

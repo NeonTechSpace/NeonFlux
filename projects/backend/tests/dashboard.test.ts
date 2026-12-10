@@ -5,7 +5,7 @@ import { ConvexError } from "convex/values"
 import { api, internal } from "../convex/_generated/api.js"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
-import { scopedTest, setTestEnv } from "./test-env.ts"
+import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest, setTestEnv } from "./test-env.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { metadataState } from "../convex/metadataLogsStore.ts"
 import { defaultRolesSettings } from "../convex/rolesDomain.ts"
@@ -38,15 +38,10 @@ let permission = "32",
     clientId = "30"
 const defaultFetch: FetchHandler = async (input, init) => {
     const url = String(input)
-    if (url === "https://fluxer.com/.well-known/fluxer")
-        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+    if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
     assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer synthetic-provider-token")
     if (url.endsWith("/v1/oauth2/@me"))
-        return Response.json({
-            application: { id: clientId },
-            scopes: ["identify", "guilds"],
-            user: { id: userId, username: "Test member", bot: false, system: false },
-        })
+        return Response.json(fluxerOAuthMe({ clientId, user: { id: userId, username: "Test member" } }))
     if (url.endsWith("/v1/guilds/10"))
         return Response.json({
             id: "10",
@@ -56,7 +51,7 @@ const defaultFetch: FetchHandler = async (input, init) => {
         })
     if (url.endsWith("/v1/users/@me/guilds?limit=100"))
         return Response.json([
-            { id: "10", name: "Test server", icon: "a_icon1", owner_id: "99", permissions: permission },
+            fluxerGuild({ id: "10", name: "Test server", icon: "a_icon1", owner_id: "99", permissions: permission }),
         ])
     throw new Error("Unexpected synthetic provider route")
 }
@@ -505,18 +500,15 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
     }
     activeFetch = async (input, init) => {
         const url = String(input)
-        if (url === "https://fluxer.com/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
         const user = owners[new Headers(init?.headers).get("Authorization")!.replace("Bearer ", "")]
         if (!user) return new Response(null, { status: 401 })
         if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: { id: user, username: "Test member", bot: false, system: false },
-            })
+            return Response.json(fluxerOAuthMe({ clientId, user: { id: user, username: "Test member" } }))
         if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }])
+            return Response.json([
+                fluxerGuild({ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }),
+            ])
         throw new Error("Unexpected synthetic provider route")
     }
     const t = backend(),
@@ -549,6 +541,7 @@ test("Rotation stores a refreshed access token of the same user and refuses anot
     assert.deepEqual((await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })).user, {
         id: "20",
         name: "Test member",
+        avatar: "https://fluxerstatic.com/avatars/2.png",
     })
     await t.mutation(api.dashboard.logout, { sessionToken: admitted.sessionToken })
     await assert.rejects(
@@ -1099,6 +1092,7 @@ test("Hosted discovery redirects are bounded and never forward bearer credential
     activeFetch = async (input, init) => {
         if (String(input) === "https://fluxer.com/.well-known/fluxer") {
             assert.equal(new Headers(init?.headers).has("Authorization"), false)
+            assert.equal(init?.redirect, "manual")
             return new Response(null, {
                 status: 308,
                 headers: { Location: "https://api.fluxer.app/.well-known/fluxer" },
@@ -1106,8 +1100,8 @@ test("Hosted discovery redirects are bounded and never forward bearer credential
         }
         if (String(input) === "https://api.fluxer.app/.well-known/fluxer") {
             assert.equal(new Headers(init?.headers).has("Authorization"), false)
-            assert.equal(init?.redirect, "error")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            assert.equal(init?.redirect, "manual")
+            return Response.json(fluxerDiscovery("https://api.fluxer.app"))
         }
         assert.equal(init?.redirect, "error")
         return defaultFetch(input, init)
@@ -1115,6 +1109,28 @@ test("Hosted discovery redirects are bounded and never forward bearer credential
     assert.equal(
         (await backend().action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })).servers[0]!.id,
         "10",
+    )
+    // A second redirect hop exceeds the maxRedirects: 1 bound and fails with 503 without following it
+    clearFluxerApiCache()
+    activeFetch = async (input) => {
+        const url = String(input)
+        if (url === "https://fluxer.com/.well-known/fluxer") {
+            return new Response(null, {
+                status: 308,
+                headers: { Location: "https://api.fluxer.app/.well-known/fluxer" },
+            })
+        }
+        if (url === "https://api.fluxer.app/.well-known/fluxer") {
+            return new Response(null, {
+                status: 308,
+                headers: { Location: "https://fluxer.com/.well-known/fluxer" },
+            })
+        }
+        throw new Error(`Unexpected redirect follow to ${url}`)
+    }
+    await assert.rejects(
+        backend().action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
+        status(503),
     )
 })
 
@@ -1335,9 +1351,9 @@ test("Multi-server sessions report their mode and store only well-formed server 
     activeFetch = async (input, init) =>
         String(input).endsWith("/v1/users/@me/guilds?limit=100")
             ? Response.json([
-                  { id: "10", name: "Test server", icon: "../escape", owner_id: "99", permissions: "32" },
-                  { id: "12", name: "Second server", icon: "b2", owner_id: "20", permissions: "0" },
-                  { id: "13", name: "Unlisted", icon: null, owner_id: "20" },
+                  fluxerGuild({ id: "10", name: "Test server", icon: "../escape", owner_id: "99", permissions: "32" }),
+                  fluxerGuild({ id: "12", name: "Second server", icon: "b2", owner_id: "20", permissions: "0" }),
+                  fluxerGuild({ id: "13", name: "Unlisted", icon: null, owner_id: "20" }),
               ])
             : defaultFetch(input, init)
     const t = backend()
@@ -1366,10 +1382,10 @@ test("Multi-server dashboards list installed servers the user manages and drop r
     activeFetch = async (input, init) =>
         String(input).endsWith("/v1/users/@me/guilds?limit=100")
             ? Response.json([
-                  { id: "10", name: "Managed", icon: null, owner_id: "99", permissions: "32" },
-                  { id: "12", name: "Owned", icon: null, owner_id: "20", permissions: "0" },
-                  { id: "13", name: "Not installed", icon: null, owner_id: "20" },
-                  { id: "14", name: "Member only", icon: null, owner_id: "99", permissions: "0" },
+                  fluxerGuild({ id: "10", name: "Managed", icon: null, owner_id: "99", permissions: "32" }),
+                  fluxerGuild({ id: "12", name: "Owned", icon: null, owner_id: "20", permissions: "0" }),
+                  fluxerGuild({ id: "13", name: "Not installed", icon: null, owner_id: "20" }),
+                  fluxerGuild({ id: "14", name: "Member only", icon: null, owner_id: "99", permissions: "0" }),
               ])
             : defaultFetch(input, init)
     const t = backend()
@@ -1959,8 +1975,7 @@ test("Discovery pins the provider API to hosted Fluxer endpoints and never sends
         fetchHandler = async (input, init) => {
             const url = String(input)
             if (new Headers(init?.headers).get("Authorization")) sentAuthTo.push(url)
-            if (url === "https://fluxer.com/.well-known/fluxer")
-                return Response.json({ endpoints: { api_public: apiPublic } })
+            if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery(apiPublic))
             throw new Error(`Unexpected request to ${url}`)
         }
         await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(503))
@@ -1981,15 +1996,13 @@ test("Discovery pins the provider API to hosted Fluxer endpoints and never sends
     fetchHandler = async (input) => {
         const url = String(input)
         if (url === "https://fluxer.com/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api/" } })
+            return Response.json(fluxerDiscovery("https://fluxer.com/api/"))
         if (url === "https://fluxer.com/api/v1/oauth2/@me")
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: { id: userId, username: "Test member", bot: false, system: false },
-            })
+            return Response.json(fluxerOAuthMe({ clientId, user: { id: userId, username: "Test member" } }))
         if (url === "https://fluxer.com/api/v1/users/@me/guilds?limit=100")
-            return Response.json([{ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }])
+            return Response.json([
+                fluxerGuild({ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }),
+            ])
         throw new Error(`Unexpected request to ${url}`)
     }
     const admittedHosted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
@@ -2004,15 +2017,13 @@ test("Discovery pins the provider API to hosted Fluxer endpoints and never sends
                 headers: { Location: "https://api.fluxer.app/.well-known/fluxer" },
             })
         if (url === "https://api.fluxer.app/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://api.fluxer.app/" } })
+            return Response.json(fluxerDiscovery("https://api.fluxer.app/"))
         if (url === "https://api.fluxer.app/v1/oauth2/@me")
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: { id: userId, username: "Test member", bot: false, system: false },
-            })
+            return Response.json(fluxerOAuthMe({ clientId, user: { id: userId, username: "Test member" } }))
         if (url === "https://api.fluxer.app/v1/users/@me/guilds?limit=100")
-            return Response.json([{ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }])
+            return Response.json([
+                fluxerGuild({ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }),
+            ])
         throw new Error(`Unexpected request to ${url}`)
     }
     const admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
@@ -2095,18 +2106,15 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
     const seenTokens: string[] = []
     customFetch = async (input, init) => {
         const url = String(input)
-        if (url === "https://fluxer.com/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
         const auth = new Headers(init?.headers).get("Authorization") ?? ""
         seenTokens.push(auth)
         if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: { id: userId, username: "Test member", bot: false, system: false },
-            })
+            return Response.json(fluxerOAuthMe({ clientId, user: { id: userId, username: "Test member" } }))
         if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }])
+            return Response.json([
+                fluxerGuild({ id: "10", name: "Test server", icon: null, owner_id: "99", permissions: "32" }),
+            ])
         throw new Error(`Unexpected request to ${url}`)
     }
     const firstSecretBefore = (await secretRows(t)).find((row) => row.sessionId === rows[1]!._id)!.accessToken
@@ -2257,8 +2265,8 @@ test("verifiedManager preserves multi-server sessions on single-server permissio
         const url = String(input)
         if (url.endsWith("/v1/users/@me/guilds?limit=100"))
             return Response.json([
-                { id: "10", name: "First server", icon: null, owner_id: "99", permissions: "32" },
-                { id: "12", name: "Second server", icon: null, owner_id: "99", permissions: manageSecond },
+                fluxerGuild({ id: "10", name: "First server", icon: null, owner_id: "99", permissions: "32" }),
+                fluxerGuild({ id: "12", name: "Second server", icon: null, owner_id: "99", permissions: manageSecond }),
             ])
         return defaultFetch(input, init)
     }
@@ -2328,7 +2336,7 @@ test("Discovery caches for 15 minutes, discovery errors return 503 without revok
         if (url === "https://fluxer.com/.well-known/fluxer") {
             discoveryCalls++
             if (discoveryStatus !== 200) return new Response("error", { status: discoveryStatus })
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            return Response.json(fluxerDiscovery())
         }
         if (url.endsWith("/v1/oauth2/@me") && oauthStatus !== 200) return new Response("error", { status: oauthStatus })
         return defaultFetch(input, init)
@@ -2379,17 +2387,16 @@ test("admit and refresh expose custom Fluxer user avatars, static default avatar
     activeFetch = async (input, init) => {
         const url = String(input)
         if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: {
-                    id: userId,
-                    username: "Test member",
-                    bot: false,
-                    system: false,
-                    ...(hasAvatarField ? { avatar: providerAvatar } : {}),
-                },
-            })
+            return Response.json(
+                fluxerOAuthMe({
+                    clientId,
+                    user: {
+                        id: userId,
+                        username: "Test member",
+                        ...(hasAvatarField ? { avatar: providerAvatar } : { omitAvatar: true }),
+                    },
+                }),
+            )
         return defaultFetch(input, init)
     }
 
@@ -2409,13 +2416,23 @@ test("admit and refresh expose custom Fluxer user avatars, static default avatar
     })
     assert.equal((await sessionRows(t))[0]!.userAvatar, "https://fluxerstatic.com/avatars/2.png")
 
-    // Malformed avatar values resolve to null without throwing or leaking unsafe paths
-    for (const badHash of ["a_", "../evil", "", "a".repeat(129), "bad-hash!", 123, {}]) {
+    // Malformed string avatar hashes resolve to null without throwing or leaking unsafe paths
+    for (const badHash of ["a_", "../evil", "", "a".repeat(129), "bad-hash!"]) {
         providerAvatar = badHash
         const refreshed = await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
         assert.deepEqual(refreshed.user, { id: "20", name: "Test member", avatar: null })
         assert.equal((await sessionRows(t))[0]!.userAvatar, null)
     }
+
+    // Non-string/non-null avatar fields or omitted avatar violate Fluxer's wire contract and fail with 503 without revoking the session
+    for (const badWireValue of [123, {}]) {
+        providerAvatar = badWireValue
+        await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken }), status(503))
+    }
+    hasAvatarField = false
+    await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken }), status(503))
+    assert.equal((await sessionRows(t)).length, 1)
+    hasAvatarField = true
 
     // Large 64-bit snowflake user IDs keep BigInt precision for default avatars
     userId = "1234567890123456789"
@@ -2427,14 +2444,15 @@ test("admit and refresh expose custom Fluxer user avatars, static default avatar
         avatar: `https://fluxerstatic.com/avatars/${BigInt("1234567890123456789") % 6n}.png`,
     })
 
-    // Omitting avatar keeps the exact legacy { id, name } shape without an avatar key
-    userId = "21"
-    hasAvatarField = false
-    const omitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
-    assert.deepEqual(omitted.user, { id: "21", name: "Test member" })
-    assert.equal(Object.hasOwn(omitted.user, "avatar"), false)
-    const omittedRow = (await sessionRows(t)).find((row) => row.userId === "21")!
-    assert.equal(omittedRow.userAvatar, undefined)
+    // Legacy stored session rows without userAvatar keep the exact { id, name } shape without an avatar key
+    const storedRow = (await sessionRows(t)).find((row) => row.userId === "20")!
+    await t.run(async (ctx) => {
+        await ctx.db.patch(storedRow._id, { userAvatar: undefined })
+    })
+    const legacyPeek = await t.query(api.dashboard.peekSession, { sessionToken: admitted.sessionToken })
+    assert.equal(legacyPeek.status, "active")
+    assert.deepEqual(legacyPeek.session.user, { id: "20", name: "Test member" })
+    assert.equal(Object.hasOwn(legacyPeek.session.user, "avatar"), false)
 })
 
 test("overview reports configured false only on untouched servers and true when any feature, setting or saved config exists", async () => {
@@ -2772,19 +2790,20 @@ test("verifyProvider fetches oauth2/@me and guild page 1 in parallel, paginates 
     const guildsGate = new Promise<void>((resolve) => {
         releaseGuilds = resolve
     })
-    const pageOne = Array.from({ length: 100 }, (_, index) => ({
-        id: String(100 + index),
-        name: `Server ${index}`,
-        icon: index === 0 ? "first_icon" : null,
-        owner_id: "99",
-        permissions: index === 0 ? "32" : "0",
-    }))
+    const pageOne = Array.from({ length: 100 }, (_, index) =>
+        fluxerGuild({
+            id: String(100 + index),
+            name: `Server ${index}`,
+            icon: index === 0 ? "first_icon" : null,
+            owner_id: "99",
+            permissions: index === 0 ? "32" : "0",
+        }),
+    )
     let pageTwoStartedBeforePageOne = false
     let pageOneDone = false
     activeFetch = async (input) => {
         const url = String(input)
-        if (url === "https://fluxer.com/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
         if (url.endsWith("/v1/oauth2/@me")) {
             started.push("auth")
             if (started.includes("guilds")) {
@@ -2792,11 +2811,7 @@ test("verifyProvider fetches oauth2/@me and guild page 1 in parallel, paginates 
                 releaseGuilds()
             }
             await authGate
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: { id: userId, username: "Parallel user", bot: false, system: false },
-            })
+            return Response.json(fluxerOAuthMe({ clientId, user: { id: userId, username: "Parallel user" } }))
         }
         if (url.endsWith("/v1/users/@me/guilds?limit=100")) {
             started.push("guilds")
@@ -2808,10 +2823,17 @@ test("verifyProvider fetches oauth2/@me and guild page 1 in parallel, paginates 
             pageOneDone = true
             return Response.json(pageOne)
         }
-        if (url.endsWith("/v1/users/@me/guilds?limit=100&after=199")) {
+        const parsed = new URL(url)
+        if (
+            parsed.pathname.endsWith("/v1/users/@me/guilds") &&
+            parsed.searchParams.get("limit") === "100" &&
+            parsed.searchParams.get("after") === "199"
+        ) {
             started.push("guilds-page-2")
             if (!pageOneDone) pageTwoStartedBeforePageOne = true
-            return Response.json([{ id: "250", name: "Page two", icon: "p2", owner_id: "20", permissions: "0" }])
+            return Response.json([
+                fluxerGuild({ id: "250", name: "Page two", icon: "p2", owner_id: "20", permissions: "0" }),
+            ])
         }
         throw new Error(`Unexpected route: ${url}`)
     }
@@ -2828,15 +2850,12 @@ test("verifyProvider fetches oauth2/@me and guild page 1 in parallel, paginates 
 
     // When @me fails with OAUTH_CLIENT_MISMATCH or 401 while /guilds rejects with 503 first, @me error still wins cleanly
     let releaseSlowAuth!: () => void
-    let authPayload: Response = Response.json({
-        application: { id: "999" },
-        scopes: ["identify", "guilds"],
-        user: { id: userId, username: "Wrong app", bot: false, system: false },
-    })
+    let authPayload: Response = Response.json(
+        fluxerOAuthMe({ clientId: "999", user: { id: userId, username: "Wrong app" } }),
+    )
     activeFetch = async (input) => {
         const url = String(input)
-        if (url === "https://fluxer.com/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
         if (url.endsWith("/v1/oauth2/@me")) {
             await new Promise<void>((resolve) => {
                 releaseSlowAuth = resolve
@@ -2860,11 +2879,9 @@ test("verifyProvider fetches oauth2/@me and guild page 1 in parallel, paginates 
     authPayload = new Response("unauthorized", { status: 401 })
     await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(401))
 
-    authPayload = Response.json({
-        application: { id: clientId },
-        scopes: ["identify"],
-        user: { id: userId, username: "Missing scope", bot: false, system: false },
-    })
+    authPayload = Response.json(
+        fluxerOAuthMe({ clientId, scopes: ["identify"], user: { id: userId, username: "Missing scope" } }),
+    )
     await assert.rejects(t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }), status(403))
 })
 
@@ -2876,15 +2893,13 @@ test("peekSession returns read-only clientToken with icons without calling Fluxe
         providerCalls++
         const url = String(input)
         if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: clientId },
-                scopes: ["identify", "guilds"],
-                user: { id: userId, username: "Peek user", avatar: "u_hash", bot: false, system: false },
-            })
+            return Response.json(
+                fluxerOAuthMe({ clientId, user: { id: userId, username: "Peek user", avatar: "u_hash" } }),
+            )
         if (url.endsWith("/v1/users/@me/guilds?limit=100"))
             return Response.json([
-                { id: "10", name: "Managed Alpha", icon: "icon_alpha", owner_id: "99", permissions: "32" },
-                { id: "12", name: "Member Beta", icon: "icon_beta", owner_id: "99", permissions: "0" },
+                fluxerGuild({ id: "10", name: "Managed Alpha", icon: "icon_alpha", owner_id: "99", permissions: "32" }),
+                fluxerGuild({ id: "12", name: "Member Beta", icon: "icon_beta", owner_id: "99", permissions: "0" }),
             ])
         return defaultFetch(input, init)
     }

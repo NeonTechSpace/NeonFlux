@@ -1,3 +1,4 @@
+import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Int, IsoTime, List, Millis, Name, Token, isId, origin, visibleText } from "./common.ts"
 import { CIVIL_HORIZON_DAYS, CIVIL_LAST_MINUTE } from "./civil.ts"
@@ -11,8 +12,8 @@ const url = Schema.String.check(
         try {
             const parsed = new URL(value)
             return (
-                value.length <= 2048 &&
-                parsed.href.length <= 2048 &&
+                value.length <= EmbedLimits.url &&
+                parsed.href.length <= EmbedLimits.url &&
                 ["http:", "https:"].includes(parsed.protocol) &&
                 !parsed.username &&
                 !parsed.password
@@ -43,25 +44,27 @@ const optional = Schema.optionalKey
 export const PublishingName = Name
 
 export const PublishingEmbedField = Schema.Struct({
-    name: text(256),
-    value: text(1024, true),
+    name: text(EmbedLimits.fieldName),
+    value: text(EmbedLimits.fieldValue, true),
     inline: optional(Schema.Boolean),
 })
 export type PublishingEmbedField = typeof PublishingEmbedField.Type
 /** Fluxer's embed limits, with at most 6000 characters of text in all */
 export const PublishingEmbed = Schema.Struct({
-    title: optional(text(256, true)),
+    title: optional(text(EmbedLimits.title, true)),
     description: optional(
-        text(4096, true).check(Schema.makeFilter((value: string) => value === "" || !!visibleText(value))),
+        text(EmbedLimits.description, true).check(
+            Schema.makeFilter((value: string) => value === "" || !!visibleText(value)),
+        ),
     ),
     url: optional(url),
-    color: optional(Int(0, 0xffffff)),
+    color: optional(Int(0, EmbedLimits.colorMax)),
     timestamp: optional(timestamp),
-    author: optional(Schema.Struct({ name: text(256), url: optional(url), iconUrl: optional(url) })),
-    footer: optional(Schema.Struct({ text: text(2048), iconUrl: optional(url) })),
-    image: optional(Schema.Struct({ url, description: optional(text(4096)) })),
-    thumbnail: optional(Schema.Struct({ url, description: optional(text(4096)) })),
-    fields: optional(List(PublishingEmbedField, 25)),
+    author: optional(Schema.Struct({ name: text(EmbedLimits.authorName), url: optional(url), iconUrl: optional(url) })),
+    footer: optional(Schema.Struct({ text: text(EmbedLimits.footerText), iconUrl: optional(url) })),
+    image: optional(Schema.Struct({ url, description: optional(text(EmbedLimits.mediaDescription)) })),
+    thumbnail: optional(Schema.Struct({ url, description: optional(text(EmbedLimits.mediaDescription)) })),
+    fields: optional(List(PublishingEmbedField, EmbedLimits.fields)),
 }).check(
     Schema.makeFilter(
         (value) =>
@@ -73,7 +76,7 @@ export const PublishingEmbed = Schema.Struct({
                 value.image?.description ?? "",
                 value.thumbnail?.description ?? "",
                 ...(value.fields ?? []).flatMap((field) => [field.name, field.value]),
-            ].reduce((sum, value) => sum + value.length, 0) <= 6000,
+            ].reduce((sum, value) => sum + value.length, 0) <= EmbedLimits.totalCharacters,
     ),
 )
 export type PublishingEmbed = typeof PublishingEmbed.Type

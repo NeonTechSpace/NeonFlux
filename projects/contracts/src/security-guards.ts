@@ -1,12 +1,13 @@
+import { UserFlags, snowflakes } from "@neontechspace/fluxerly/core"
+
 // Pure, zero-dependency security detectors shared by bot, backend and evals:
 // invisible-character stripping, lookalike names, attachment extension guard and alt-account join risk evaluation
 
-const FLUXER_SNOWFLAKE_EPOCH = 1420070400000n
 const SEVEN_DAYS_MS = 7 * 86400000
 
 /** Fluxer public account flag bits relevant to automated abuse signals */
-export const USER_FLAG_SPAMMER = 64
-export const USER_FLAG_PROFILE_HIDDEN = 128
+export const USER_FLAG_SPAMMER = UserFlags.Spammer
+export const USER_FLAG_PROFILE_HIDDEN = UserFlags.ProfileHidden
 
 /** Whether a UTF-16 code unit is an invisible, soft-hyphen, variation-selector or bidi formatting character */
 function isInvisibleCodeUnit(code: number): boolean {
@@ -142,13 +143,11 @@ export function matchesAttachmentRule(
 
 /** Extracts a Fluxer snowflake's creation timestamp in milliseconds, or undefined when the ID is malformed */
 export function snowflakeCreatedAt(id: string): number | undefined {
-    if (!/^[1-9]\d{0,19}$/.test(id)) return undefined
-    try {
-        const created = Number((BigInt(id) >> 22n) + FLUXER_SNOWFLAKE_EPOCH)
-        return Number.isSafeInteger(created) && created >= Number(FLUXER_SNOWFLAKE_EPOCH) ? created : undefined
-    } catch {
-        return undefined
-    }
+    if (!/^[1-9]\d{0,18}$/.test(id)) return undefined
+    const parsed = snowflakes.tryCreatedAt(id)
+    if (!parsed.ok) return undefined
+    const created = parsed.value.getTime()
+    return Number.isSafeInteger(created) ? created : undefined
 }
 
 // Characters that look alike in member names, each folded to the Latin letter it imitates. Accents are removed first,

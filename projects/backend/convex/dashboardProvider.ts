@@ -1,3 +1,13 @@
+import { assets, permissionBits } from "@neontechspace/fluxerly/core"
+import {
+    createEdgeOAuthClient,
+    createEdgeRestClient,
+    discoverEdgeInstance,
+    type EdgeErrorResult,
+    type EdgeFetch,
+    type EdgeGuildSummary,
+    type OAuthAuthorization,
+} from "@neontechspace/fluxerly/edge"
 import { ConvexError, v } from "convex/values"
 import { configuredServerScope } from "./serverScope.ts"
 import { isId } from "./validation.ts"
@@ -9,12 +19,14 @@ const row = (value: unknown): ObjectValue =>
 const denied = () => new ConvexError({ status: 403, error: "Fluxer permission could not be verified" })
 const unauthorized = () => new ConvexError({ status: 401, error: "Sign in again" })
 const unavailable = () => new ConvexError({ status: 503, error: "Fluxer unavailable" })
-const HOSTED_DISCOVERY_URL = "https://fluxer.com/.well-known/fluxer"
+const HOSTED_DISCOVERY_ORIGIN = "https://fluxer.com"
+const ALLOWED_DISCOVERY_ORIGINS = ["https://fluxer.com", "https://api.fluxer.app"] as const
 const FLUXER_API_TTL_MS = 15 * 60 * 1000
-const ALLOWED_DISCOVERY_REDIRECTS = new Set([
-    "https://fluxer.com/api/.well-known/fluxer",
-    "https://api.fluxer.app/.well-known/fluxer",
-])
+const PROVIDER_TIMEOUT_MS = 5000
+const MAX_PROVIDER_RESPONSE_BYTES = 2097152
+const MAX_ASSET_HASH_LENGTH = 128
+const DASHBOARD_ASSET_OPTIONS = { size: 128, animated: false } as const
+const MAX_PERMISSION_BITS = (1n << 64n) - 1n
 
 let fluxerApiCache = new WeakMap<typeof fetch, { api: string; cachedAt: number; expiresAt: number }>()
 /** Clears cached Fluxer API discovery entries, mainly for deterministic tests */
@@ -28,52 +40,61 @@ function validatedFluxerApi(raw: string): string | undefined {
     return undefined
 }
 
-async function providerJson(url: string, accessToken?: string, discovery = false): Promise<unknown> {
-    try {
-        const response = await fetch(url, {
-            headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-            redirect: discovery ? "manual" : "error",
-            signal: AbortSignal.timeout(5000),
-        })
-        if (
-            discovery &&
-            !accessToken &&
-            url === HOSTED_DISCOVERY_URL &&
-            [301, 302, 307, 308].includes(response.status)
-        ) {
-            const location = new URL(response.headers.get("Location") ?? "", HOSTED_DISCOVERY_URL).href
-            if (ALLOWED_DISCOVERY_REDIRECTS.has(location)) return providerJson(location)
-        }
-        if (!response.ok) {
-            if (!accessToken) throw unavailable()
-            if (response.status === 401) throw unauthorized()
-            if (response.status === 403) throw denied()
-            throw unavailable()
-        }
-        const body = await response.text()
-        if (body.length > 2097152) throw accessToken ? denied() : unavailable()
-        return JSON.parse(body) as unknown
-    } catch (error) {
-        if (error instanceof ConvexError) throw error
+function mapEdgeError(error: EdgeErrorResult): never {
+    if (error.code === "http_error") {
+        if (error.status === 401) throw unauthorized()
+        if (error.status === 403) throw denied()
         throw unavailable()
     }
+    if (error.code === "response_too_large" || error.code === "invalid_input") throw denied()
+    throw unavailable()
 }
+
 async function fluxerApi(): Promise<string> {
     const fetcher = globalThis.fetch
     const now = Date.now()
     const cached = fluxerApiCache.get(fetcher)
     if (cached && now >= cached.cachedAt && now < cached.expiresAt) return cached.api
     const cache = fluxerApiCache
-    const discovery = row(await providerJson(HOSTED_DISCOVERY_URL, undefined, true)),
-        endpoints = row(discovery.endpoints)
-    if (typeof endpoints.api_public !== "string") throw unavailable()
-    const api = validatedFluxerApi(endpoints.api_public)
-    if (!api) throw unavailable()
-    const resolvedAt = Date.now()
-    if (cache === fluxerApiCache) {
-        cache.set(fetcher, { api, cachedAt: resolvedAt, expiresAt: resolvedAt + FLUXER_API_TTL_MS })
+    let rawDiscoveryResponse: Response | undefined
+    const observedFetch: EdgeFetch = async (url, init) => {
+        const response = await fetcher(url, init)
+        if (response.ok) {
+            if (rawDiscoveryResponse) {
+                void rawDiscoveryResponse.body?.cancel().catch(() => undefined)
+            }
+            rawDiscoveryResponse = response.clone()
+        }
+        return response
     }
-    return api
+    try {
+        const discovered = await discoverEdgeInstance(HOSTED_DISCOVERY_ORIGIN, {
+            timeoutMs: PROVIDER_TIMEOUT_MS,
+            maxRedirects: 1,
+            allowedRedirectOrigins: ALLOWED_DISCOVERY_ORIGINS,
+            fetch: observedFetch,
+        })
+        if (!discovered.ok) throw unavailable()
+        const api = validatedFluxerApi(discovered.data.endpoints.apiPublic)
+        if (!api) throw unavailable()
+        // Reject unnormalized path-traversal forms before URL resolution collapses dot segments
+        if (rawDiscoveryResponse) {
+            const rawPayload = row(await rawDiscoveryResponse.json().catch(() => undefined))
+            const rawEndpoints = row(rawPayload.endpoints)
+            rawDiscoveryResponse = undefined
+            if (typeof rawEndpoints.api_public !== "string" || validatedFluxerApi(rawEndpoints.api_public) !== api)
+                throw unavailable()
+        }
+        const resolvedAt = Date.now()
+        if (cache === fluxerApiCache) {
+            cache.set(fetcher, { api, cachedAt: resolvedAt, expiresAt: resolvedAt + FLUXER_API_TTL_MS })
+        }
+        return api
+    } finally {
+        if (rawDiscoveryResponse) {
+            void rawDiscoveryResponse.body?.cancel().catch(() => undefined)
+        }
+    }
 }
 /** The part of a verified identity that a website save hands its enqueue mutation, which renews the session with it */
 export const renewalIdentity = v.object({
@@ -92,24 +113,33 @@ export interface ProviderIdentity {
     ownedServerIds: string[]
     api: string
 }
-// Same guild icon path as the Fluxer SDK asset helper, static WebP at dashboard tile size
-const iconUrl = (serverId: string, hash: unknown) =>
-    typeof hash === "string" && hash !== "a_" && hash.length <= 128 && /^[A-Za-z0-9_]+$/.test(hash)
-        ? `https://fluxerusercontent.com/icons/${serverId}/${hash}.webp?size=128&animated=false`
-        : null
-// Same user avatar path as the Fluxer SDK asset helper, static WebP at dashboard size, or Fluxer's default avatar when null
+// Static WebP guild icon at dashboard tile size via the SDK asset helper
+const iconUrl = (serverId: string, hash: unknown): string | null => {
+    if (typeof hash !== "string" || hash.length > MAX_ASSET_HASH_LENGTH) return null
+    try {
+        return assets.guildIcon({ id: serverId, icon: hash }, DASHBOARD_ASSET_OPTIONS) ?? null
+    } catch {
+        return null
+    }
+}
+// Static WebP user avatar at dashboard size, or Fluxer's static default avatar when null, via the SDK asset helper
 const avatarUrl = (userId: string, hash: unknown): string | null | undefined => {
     if (hash === undefined) return undefined
-    if (typeof hash === "string" && hash !== "a_" && hash.length <= 128 && /^[A-Za-z0-9_]+$/.test(hash))
-        return `https://fluxerusercontent.com/avatars/${userId}/${hash}.webp?size=128&animated=false`
-    if (hash === null) return `https://fluxerstatic.com/avatars/${BigInt(userId) % 6n}.png`
-    return null
+    if (hash !== null && (typeof hash !== "string" || hash.length > MAX_ASSET_HASH_LENGTH)) return null
+    try {
+        return assets.displayAvatar({ id: userId, avatar: hash }, DASHBOARD_ASSET_OPTIONS)
+    } catch {
+        return null
+    }
 }
-const MAX_PERMISSION_BITS = 18446744073709551615n
 const parseRolePermissions = (value: unknown): string => {
-    if (typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value) && BigInt(value) <= MAX_PERMISSION_BITS)
-        return value
-    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value)
+    if (typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value)) {
+        const bits = BigInt(value)
+        if (bits <= MAX_PERMISSION_BITS) return permissionBits.toDecimal(bits)
+    }
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+        return permissionBits.toDecimal(BigInt(value))
+    }
     return "0"
 }
 export interface ProviderGuildTemplateSnapshot {
@@ -128,7 +158,18 @@ export interface ProviderGuildTemplateSnapshot {
     }>
 }
 async function readProviderGuild(api: string, accessToken: string, serverId: string) {
-    const guild = row(await providerJson(`${api}/v1/guilds/${serverId}`, accessToken))
+    if (!accessToken.length || accessToken.length > 4096 || /\s/.test(accessToken) || !isId(serverId)) throw denied()
+    const rest = createEdgeRestClient({
+        apiBaseUrl: `${api}/v1`,
+        token: accessToken,
+        authScheme: "Bearer",
+        timeoutMs: PROVIDER_TIMEOUT_MS,
+        maxResponseBytes: MAX_PROVIDER_RESPONSE_BYTES,
+        fetch: globalThis.fetch,
+    })
+    const result = await rest.request<unknown>("GET", `/guilds/${serverId}`)
+    if (!result.ok) mapEdgeError(result)
+    const guild = row(result.data)
     if (
         guild.id !== serverId ||
         !Array.isArray(guild.channels) ||
@@ -240,93 +281,89 @@ async function prepareProviderRequest(accessToken: string): Promise<{ clientId: 
     const api = await fluxerApi()
     return { clientId, api }
 }
+function edgeOAuth(clientId: string, api: string) {
+    return createEdgeOAuthClient({
+        clientId,
+        apiBaseUrl: `${api}/v1`,
+        timeoutMs: PROVIDER_TIMEOUT_MS,
+        fetch: globalThis.fetch,
+    })
+}
 function parseAuthorizedUser(
-    authorizationPayload: unknown,
+    authorization: OAuthAuthorization,
     clientId: string,
     requiredScopes: readonly string[],
 ): ProviderUser["user"] {
-    const authorization = row(authorizationPayload),
-        user = row(authorization.user)
     // A token of another application means the web server's client secret belongs to a different application than FLUXER_CLIENT_ID
-    if (row(authorization.application).id !== clientId)
+    if (authorization.application.id !== clientId)
         throw new ConvexError({
             status: 403,
             error: "Sign-in token belongs to another Fluxer application",
             code: "OAUTH_CLIENT_MISMATCH",
         })
-    const scopes = authorization.scopes
+    const user = authorization.user
     if (
+        !user ||
         !isId(user.id) ||
-        typeof user.username !== "string" ||
         user.username.length > 256 ||
-        user.bot === true ||
-        user.system === true ||
-        !Array.isArray(scopes) ||
-        !requiredScopes.every((scope) => scopes.includes(scope))
+        user.isBot ||
+        user.isSystem ||
+        !requiredScopes.every((scope) => authorization.scopes.includes(scope))
     )
         throw denied()
     const avatar = avatarUrl(user.id, user.avatar)
     return {
         id: user.id,
-        name: typeof user.global_name === "string" ? user.global_name.slice(0, 256) : user.username,
+        name: user.displayName !== null ? user.displayName.slice(0, 256) : user.username,
         ...(avatar !== undefined ? { avatar } : {}),
     }
 }
 /** Verifies only the Fluxer OAuth user identity via GET /v1/oauth2/@me without listing guilds */
 export async function verifyProviderUser(accessToken: string): Promise<ProviderUser> {
     const { clientId, api } = await prepareProviderRequest(accessToken)
-    const authorization = await providerJson(`${api}/v1/oauth2/@me`, accessToken)
-    return { user: parseAuthorizedUser(authorization, clientId, ["identify"]), api }
+    const authResult = await edgeOAuth(clientId, api).fetchTokenInfo(accessToken)
+    if (!authResult.ok) mapEdgeError(authResult)
+    return { user: parseAuthorizedUser(authResult.data, clientId, ["identify"]), api }
 }
 export async function verifyProvider(accessToken: string): Promise<ProviderIdentity> {
     const { clientId, api } = await prepareProviderRequest(accessToken)
+    const oauth = edgeOAuth(clientId, api)
     // Start OAuth identity verification and the first guild page in parallel while preserving @me error precedence
-    const [authResult, firstPageResult] = await Promise.allSettled([
-        providerJson(`${api}/v1/oauth2/@me`, accessToken),
-        providerJson(`${api}/v1/users/@me/guilds?limit=100`, accessToken),
+    const [authResult, firstPageResult] = await Promise.all([
+        oauth.fetchTokenInfo(accessToken),
+        oauth.fetchCurrentUserGuilds(accessToken, { limit: 100 }),
     ])
-    if (authResult.status === "rejected") throw authResult.reason instanceof Error ? authResult.reason : unavailable()
-    const user = parseAuthorizedUser(authResult.value, clientId, ["identify", "guilds"])
-    if (firstPageResult.status === "rejected")
-        throw firstPageResult.reason instanceof Error ? firstPageResult.reason : unavailable()
-    const guilds: unknown[] = []
-    let after = ""
+    if (!authResult.ok) mapEdgeError(authResult)
+    const user = parseAuthorizedUser(authResult.data, clientId, ["identify", "guilds"])
+    if (!firstPageResult.ok) mapEdgeError(firstPageResult)
+    const guilds: EdgeGuildSummary[] = []
+    let after: string | undefined
     for (let page = 0; page < 10; page++) {
-        const next =
+        const nextResult =
             page === 0
-                ? firstPageResult.value
-                : await providerJson(
-                      `${api}/v1/users/@me/guilds?limit=100${after ? `&after=${after}` : ""}`,
-                      accessToken,
-                  )
-        if (!Array.isArray(next) || next.length > 100 || next.some((value) => !isId(row(value).id))) throw denied()
-        if (next.length && after && BigInt(String(row(next[0]).id)) <= BigInt(after)) throw denied()
+                ? firstPageResult
+                : await oauth.fetchCurrentUserGuilds(accessToken, { limit: 100, ...(after ? { after } : {}) })
+        if (!nextResult.ok) mapEdgeError(nextResult)
+        const next = nextResult.data
+        if (next.length > 100 || next.some((guild) => !isId(guild.id))) throw denied()
+        if (next.length && after && BigInt(next[0]!.id) <= BigInt(after)) throw denied()
         guilds.push(...next)
         if (next.length < 100) break
-        after = String(row(next.at(-1)).id)
+        after = next.at(-1)!.id
         if (page === 9) throw denied()
     }
     const scope = configuredServerScope()
     const servers: ProviderIdentity["servers"] = [],
         memberServers: ProviderIdentity["servers"] = [],
         ownedServerIds: string[] = []
-    for (const value of guilds) {
-        const guild = row(value)
+    for (const guild of guilds) {
         // Multi mode keeps every listed server here. Session storage then keeps only active installations
-        if (
-            !isId(guild.id) ||
-            (scope.mode === "single" && guild.id !== scope.serverIds[0]) ||
-            typeof guild.name !== "string" ||
-            guild.name.length > 100
-        )
-            continue
-        const permissions =
-            typeof guild.permissions === "string" && /^(0|[1-9]\d{0,19})$/.test(guild.permissions)
-                ? BigInt(guild.permissions)
-                : 0n
+        if ((scope.mode === "single" && guild.id !== scope.serverIds[0]) || guild.name.length > 100) continue
+        const permissions = guild.permissions <= MAX_PERMISSION_BITS ? guild.permissions : 0n
         const server = { id: guild.id, name: guild.name, icon: iconUrl(guild.id, guild.icon) }
-        if (guild.owner_id === user.id) ownedServerIds.push(guild.id)
-        if (guild.owner_id === user.id || (permissions & 40n) !== 0n) servers.push(server)
+        const isOwner = guild.ownerId === user.id
+        if (isOwner) ownedServerIds.push(guild.id)
+        if (isOwner || permissionBits.hasAny(permissions, ["Administrator", "ManageGuild"])) servers.push(server)
         else memberServers.push(server)
     }
     return {

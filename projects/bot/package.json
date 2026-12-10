@@ -12,6 +12,7 @@
         "dev": "node --env-file-if-exists=.env --watch src/main.ts",
         "start": "node --env-file-if-exists=.env dist/main.js",
         "simulate": "fluxerly simulate scripts/simulate-bot.ts",
+        "dev:playground": "fluxerly dev scripts/simulate-bot.ts",
         "smoke:live": "node --env-file-if-exists=.env scripts/smoke-live.ts"
     },
     "devDependencies": {
@@ -20,7 +21,7 @@
     },
     "dependencies": {
         "@neonflux/contracts": "workspace:*",
-        "@neontechspace/fluxerly": "1007.0.0",
+        "@neontechspace/fluxerly": "catalog:",
         "convex": "catalog:",
         "effect": "catalog:"
     }

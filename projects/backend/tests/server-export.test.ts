@@ -17,6 +17,7 @@ import { defaultSettings } from "../convex/moderationDomain.ts"
 import { defaultLevelingSettings } from "../convex/levelingDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe } from "./test-env.ts"
 
 const keys = ["NEONFLUX_SERVER_MODE", "NEONFLUX_SERVER_ID", "NEONFLUX_BOT_API_SECRET", "FLUXER_CLIENT_ID"] as const
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
@@ -33,16 +34,13 @@ beforeEach(() => {
     mock.timers.enable({ apis: ["setTimeout"] })
     mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url === "https://fluxer.com/.well-known/fluxer")
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
         if (url.endsWith("/v1/oauth2/@me"))
-            return Response.json({
-                application: { id: "30" },
-                scopes: ["identify", "guilds"],
-                user: { id: "20", username: "Owner", bot: false, system: false },
-            })
+            return Response.json(fluxerOAuthMe({ clientId: "30", user: { id: "20", username: "Owner" } }))
         if (url.endsWith("/v1/users/@me/guilds?limit=100"))
-            return Response.json([{ id: "10", name: "Synthetic server", owner_id: "20", permissions: "32" }])
+            return Response.json([
+                fluxerGuild({ id: "10", name: "Synthetic server", owner_id: "20", permissions: "32" }),
+            ])
         throw new Error("Unexpected synthetic provider request")
     })
 })

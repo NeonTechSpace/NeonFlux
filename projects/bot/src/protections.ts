@@ -11,6 +11,7 @@ import {
 } from "@neonflux/contracts/moderation"
 import { evaluateAltRisk, snowflakeCreatedAt, stripInvisible } from "@neonflux/contracts/security-guards"
 import {
+    guildFeatures,
     GuildFeatureToggles,
     permissionBits,
     isThreadChannel,
@@ -23,7 +24,6 @@ import { Clock, Data, Effect } from "effect"
 import { actionPermission } from "./action-executor.ts"
 import type { BotConfig } from "./config.ts"
 import { contained, warnFailure } from "./contained.ts"
-import { guildFeatureToggles } from "./lockdown-permissions.ts"
 import { actionContext, applyDefconPresence, performActionGrant } from "./moderation.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -470,11 +470,14 @@ export function handleProtectionJoin(
             yield* contained(
                 Effect.gen(function* () {
                     const guild = yield* context.client.guilds.fetch(config.serverId, { timeoutMs: 5000 })
-                    const current = guildFeatureToggles(guild.features)
-                    if (current.includes(GuildFeatureToggles.InvitesDisabled)) return
+                    if (guildFeatures.toggles(guild.features).includes(GuildFeatureToggles.InvitesDisabled)) return
                     yield* context.client.guilds.edit(
                         config.serverId,
-                        { featureToggles: [...current, GuildFeatureToggles.InvitesDisabled] },
+                        {
+                            featureToggles: guildFeatures.patch(guild.features, {
+                                enable: [GuildFeatureToggles.InvitesDisabled],
+                            }),
+                        },
                         { timeoutMs: 5000, auditReason: "NeonFlux join-burst protection" },
                     )
                 }),

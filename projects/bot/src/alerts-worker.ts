@@ -8,6 +8,7 @@ import {
 import { InviteCode } from "@neonflux/contracts/common"
 import type { MetadataLogsEvent, MetadataLogsEventType } from "@neonflux/contracts/metadata-logs"
 import {
+    auditLogChanges,
     errors,
     hierarchy,
     Permissions,
@@ -26,7 +27,7 @@ import { namesLookAlike } from "./alerts-names.ts"
 import type { MetadataLogsStore } from "./metadata-log-store.ts"
 import { createMetadataObservationSession, metadataWebhookName } from "./metadata-log-projector.ts"
 import { createWebhookNames } from "./metadata-log-webhooks.ts"
-import { auditBits, auditNames, auditRoleChange, sameAuditName } from "./audit-changes.ts"
+import { auditPermissionDiff } from "./audit-changes.ts"
 import {
     nativeBotAccount,
     readAuthenticatedBotId,
@@ -60,13 +61,10 @@ const permissionNamesOf = (mask: bigint) => dangerousPermissions.filter((name) =
 
 /** The dangerous permissions a recorded permissions change added, from a before and after bitfield or a list of added names */
 export function gainedPermissions(changes: GuildAuditLogEntryCreate["changes"]) {
-    const change = changes?.find((item) => item.key === "permissions")
-    if (!change) return []
-    const added = auditNames(change.newValue, "added") ?? auditNames(change.oldValue, "added")
-    if (added) return dangerousPermissions.filter((name) => added.some((item) => sameAuditName(item, name)))
-    const after = auditBits(change.newValue),
-        before = change.oldValue === undefined ? 0n : auditBits(change.oldValue)
-    return after === undefined || before === undefined ? [] : permissionNamesOf(after & ~before & dangerousMask)
+    const roleChanges = changes?.filter((item) => item.key === "permissions" || item.key === "permissions_diff")
+    if (!roleChanges?.length) return []
+    const diff = auditPermissionDiff(roleChanges)
+    return permissionNamesOf(diff.addedBits & dangerousMask)
 }
 
 /** An invite code as staff may see it. A code outside Fluxer's usual form is left out */
@@ -84,8 +82,7 @@ export const nativeOutcome = (operation: Effect.Effect<unknown, unknown>) =>
         const result = yield* Effect.exit(operation)
         if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
         if (Exit.isSuccess(result)) return "succeeded" as const
-        const outcome = errors.outcome(result.cause)
-        return outcome === "notDispatched" || outcome === "rejected" ? ("failed" as const) : ("uncertain" as const)
+        return errors.classifyWrite(result.cause) === "uncertain" ? ("uncertain" as const) : ("failed" as const)
     })
 /** A rank check whose snapshots the SDK cannot use counts as not allowed */
 const allowed = (check: () => boolean) => {
@@ -575,7 +572,7 @@ export function createSecurityAlerts(
                     // Fluxer records a change of the whole list as a member update, with the roles among its changes, and adding or
                     // removing one role as a role update
                 } else if (entry.actionType === 24 || entry.actionType === 25) {
-                    const added = auditRoleChange(entry.changes).added
+                    const added = auditLogChanges.roleDiff(entry.changes).added
                     if (!added.length) return
                     const roles = yield* client.roles.getAllOrFetch(serverId, { timeoutMs: 5000 })
                     const granted = roles.filter(

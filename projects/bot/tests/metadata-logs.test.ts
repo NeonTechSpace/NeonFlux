@@ -2918,8 +2918,10 @@ test("Adaptive 1.5s batch window coalesces arriving events under TestClock and f
                 assert.equal(p.replies.requests().length, 0)
                 // Advancing past 1.5s triggers re-discover and sends BOTH events in 1 batched POST
                 yield* TestClock.adjust("1100 millis")
+                const posted = yield* p.replies.next()
+                yield* bot.idle()
                 assert.equal(p.replies.requests().length, 1)
-                assert.equal((p.replies.requests()[0]!.body as { embeds: unknown[] }).embeds.length, 2)
+                assert.equal((posted.body as { embeds: unknown[] }).embeds.length, 2)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

@@ -1,3 +1,4 @@
+import { Permissions, permissionBits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import {
     Id,
@@ -21,9 +22,14 @@ import { ModerationActor, ModerationSource } from "./shared.ts"
 
 // Moderation, automod, security and DEFCON, see docs/BOT.md#moderation-protections-defcon-and-appeals
 
-export const SEND_MESSAGES = 2048n
+export const SEND_MESSAGES = Permissions.SendMessages
 /** A lock also stops posting in the channel's threads and starting new ones: CreatePublicThreads, CreatePrivateThreads and SendMessagesInThreads */
-export const LOCK_PERMISSIONS = SEND_MESSAGES | (1n << 35n) | (1n << 36n) | (1n << 38n)
+export const LOCK_PERMISSIONS = permissionBits.from([
+    "SendMessages",
+    "CreatePublicThreads",
+    "CreatePrivateThreads",
+    "SendMessagesInThreads",
+])
 const unique = Schema.makeFilter((values: string[]) => new Set(values).size === values.length)
 const UniqueIds = (max: number) => Ids(max).check(unique)
 /** Channel and role lists hold as many IDs as a server can have channels or roles, so no list is ever too short for a real server */

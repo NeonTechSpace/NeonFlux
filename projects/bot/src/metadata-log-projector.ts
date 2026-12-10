@@ -14,9 +14,12 @@ import { permissionKeyTitles, permissionNames } from "@neonflux/contracts/permis
 import { randomBytes } from "node:crypto"
 import { Schema } from "effect"
 import {
+    AuditLogActions,
+    auditLogChanges,
     MessageType,
     StagePrivacyLevel,
     snowflakes,
+    type AuditLogEntry,
     type Guild,
     type GuildChannel,
     type GuildMember,
@@ -24,7 +27,7 @@ import {
     type GuildThreadChannel,
     type StageInstance,
 } from "@neontechspace/fluxerly/effect"
-import { auditBits, auditNames, auditRoleChange } from "./audit-changes.ts"
+import { auditBits, auditNames, auditPermissionDiff } from "./audit-changes.ts"
 import type { RememberedMessage } from "./message-revisions.ts"
 
 export const object = (v: unknown): Record<string, unknown> | undefined =>
@@ -103,10 +106,10 @@ function list(
         })
 }
 const plain = (v: string | null) => (v ? metadataPlain(v) : "")
-const permissions = (before: bigint, after: bigint, changes: Change[], field = "permissions") => {
+const formatPermissionDiff = (addedBits: bigint, removedBits: bigint, changes: Change[], field = "permissions") => {
     const names = (mask: bigint) => (mask ? permissionNames(mask.toString()).join(", ") : "")
-    const added = names(after & ~before),
-        removed = names(before & ~after)
+    const added = names(addedBits),
+        removed = names(removedBits)
     if (added || removed)
         changes.push({
             field,
@@ -114,6 +117,8 @@ const permissions = (before: bigint, after: bigint, changes: Change[], field = "
             ...(removed ? { removed: metadataPlain(removed, 600) } : {}),
         })
 }
+const permissions = (before: bigint, after: bigint, changes: Change[], field = "permissions") =>
+    formatPermissionDiff(after & ~before, before & ~after, changes, field)
 
 /** The changed values of a member against the member the bot knew before */
 export function memberChanges(before: GuildMember, after: GuildMember) {
@@ -284,8 +289,12 @@ export function auditChanges(entry: Record<string, unknown>) {
             continue
         // Member role entries record the full role lists before and after
         if (key === "roles") {
-            const roles = auditRoleChange([
-                { key, oldValue: change.oldValue as never, newValue: change.newValue as never },
+            const roles = auditLogChanges.roleDiff([
+                {
+                    key,
+                    ...(Array.isArray(change.oldValue) ? { oldValue: change.oldValue as readonly string[] } : {}),
+                    ...(Array.isArray(change.newValue) ? { newValue: change.newValue as readonly string[] } : {}),
+                },
             ])
             if (roles.added.length || roles.removed.length)
                 changes.push({
@@ -308,7 +317,8 @@ export function auditChanges(entry: Record<string, unknown>) {
         const before = change.oldValue === undefined ? undefined : auditBits(change.oldValue),
             after = change.newValue === undefined ? undefined : auditBits(change.newValue)
         if ((key === "permissions" || key === "allow" || key === "deny") && after !== undefined) {
-            permissions(before ?? 0n, after, changes, key)
+            const diff = auditPermissionDiff([{ key, oldValue: (before ?? 0n).toString(), newValue: after.toString() }])
+            formatPermissionDiff(diff.addedBits, diff.removedBits, changes, key)
             continue
         }
         // A channel's ID shows as its mention
@@ -336,12 +346,21 @@ export function auditChanges(entry: Record<string, unknown>) {
     }
     // Overwrite entries name the role or member the overwrite is for as their target, the channel in their options and the kind of
     // target as a type of 1 for a member. The server's own ID as the target is the everyone role
-    if ([13, 14, 15].includes(entry.actionType as number) && !changes.some((c) => c.field === "overwrite_target")) {
-        const target = id(options?.id) ? options.id : entry.targetId
-        if (id(target))
+    if (
+        (entry.actionType === AuditLogActions.ChannelOverwriteCreate ||
+            entry.actionType === AuditLogActions.ChannelOverwriteUpdate ||
+            entry.actionType === AuditLogActions.ChannelOverwriteDelete) &&
+        !changes.some((c) => c.field === "overwrite_target")
+    ) {
+        const parsed = auditLogChanges.overwriteTarget(
+            entry as Pick<AuditLogEntry, "actionType" | "options" | "targetId" | "changes">,
+        )
+        const target = parsed?.id ?? (id(options?.id) ? options.id : id(entry.targetId) ? entry.targetId : undefined)
+        const isMember = parsed ? parsed.type === "member" : options?.type === 1
+        if (target && id(target))
             changes.push({
                 field: "overwrite_target",
-                after: options?.type === 1 ? user(target) : target === entry.guildId ? "Everyone" : role(target),
+                after: isMember ? user(target) : target === entry.guildId ? "Everyone" : role(target),
             })
     }
     return changes

@@ -228,10 +228,11 @@ function tooling(
     ])
     const members = bot.rest.respond("GET /guilds/:id/members/:id", (request) => {
         const userId = request.path.split("/")[4]!
+        const isBot = userId === "@me" || userId === fx.ids.bot
         return {
             body: fx.member({
-                user: userId === fx.ids.bot ? fx.botUser() : fx.user({ id: userId }),
-                roles: memberRoles.get(userId) ?? [],
+                user: isBot ? fx.botUser() : fx.user({ id: userId }),
+                roles: memberRoles.get(isBot ? fx.ids.bot : userId) ?? [],
             }),
         }
     })

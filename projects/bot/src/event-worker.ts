@@ -1,5 +1,5 @@
 import type { EventsMemberCursor } from "@neonflux/contracts/events"
-import type { Client } from "@neontechspace/fluxerly/effect"
+import { AllowedMentions, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit, Queue } from "effect"
 import type { EventsStore } from "./event-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
@@ -52,7 +52,7 @@ export function processEventNotices(store: EventsStore, serverId: string, client
                     target.userId,
                     {
                         content: eventNoticeText(page, target, server, prefix),
-                        allowedMentions: { users: [], roles: [], everyone: false, repliedUser: false },
+                        allowedMentions: AllowedMentions.none,
                     },
                     { timeoutMs: 5000 },
                 ),

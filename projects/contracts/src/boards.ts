@@ -1,3 +1,4 @@
+import { EmbedLimits, reactions } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Ids, Int, List, Millis, Name, origin, Token } from "./common.ts"
 import { ModerationActor } from "./shared.ts"
@@ -23,18 +24,18 @@ export const BOARD_TEXT_MAX = 2000,
 
 const customEmoji = /^<a?:[A-Za-z0-9_-]{1,32}:([1-9]\d{0,18})>$/
 const unicodeEmoji = /^(?:[^\s<>:@#\u0000-\u007f]{1,32}|[0-9#*]️?⃣)$/
-/** A Unicode emoji without its optional emoji-style selector, which Fluxer refuses in a reaction such as ⭐ */
-const withoutSelector = (value: string) => value.replaceAll("\ufe0f", "")
 /** An emoji as staff type it: A Unicode emoji or a custom emoji's markup, such as <:party:123> */
-export const isBoardEmoji = (value: string) => customEmoji.test(value) || unicodeEmoji.test(withoutSelector(value))
+export const isBoardEmoji = (value: string) =>
+    customEmoji.test(value) ||
+    (value === value.trim() && !/[\u000c\u202e]/.test(value) && unicodeEmoji.test(reactions.normalizeUnicode(value)))
 /** The form a board stores its emoji in, whichever one was typed */
-export const boardEmojiForm = (value: string) => (customEmoji.test(value) ? value : withoutSelector(value))
+export const boardEmojiForm = (value: string) => (customEmoji.test(value) ? value : reactions.normalizeUnicode(value))
 export const BoardEmoji = Schema.String.check(Schema.makeFilter(isBoardEmoji))
 /** What makes two emojis the same reaction: A custom emoji's ID, or a Unicode emoji without its optional emoji-style selector */
 export const boardEmojiKey = (emoji: string | { readonly name: string; readonly id?: string | null | undefined }) =>
     typeof emoji === "string"
-        ? (customEmoji.exec(emoji)?.[1] ?? withoutSelector(emoji))
-        : (emoji.id ?? withoutSelector(emoji.name))
+        ? (customEmoji.exec(emoji)?.[1] ?? reactions.normalizeUnicode(emoji))
+        : (emoji.id ?? reactions.normalizeUnicode(emoji.name))
 export const BoardThreshold = Int(1, BOARD_THRESHOLD_MAX)
 /** Why NeonFlux stopped a board: Its channel is gone or cannot hold posts, or NeonFlux cannot post there */
 export const BoardProblem = Schema.Literals(["channel", "permission"])
@@ -125,7 +126,7 @@ export type BoardRemoval = typeof BoardRemoval.Type
 export const BoardCard = Schema.Struct({
     authorName: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
     text: Schema.String.check(Schema.isMaxLength(BOARD_SOURCE_TEXT_MAX)),
-    imageUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+    imageUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(EmbedLimits.url))),
     link: Schema.String.check(Schema.isMaxLength(256)),
     count: Int(1),
     /** The author's roles, since a role a content rule exempts stays exempt here */

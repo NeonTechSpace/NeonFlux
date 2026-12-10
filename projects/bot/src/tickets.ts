@@ -7,7 +7,7 @@ import {
     type TicketChannelSnapshot,
     type TicketOverwrite,
 } from "@neonflux/contracts/tickets"
-import { errors, ChannelType, Permissions, type Client } from "@neontechspace/fluxerly/effect"
+import { errors, ChannelType, notFoundToUndefined, Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Clock, Data, Effect, Exit } from "effect"
 import { randomUUID } from "node:crypto"
 import { canonicalPublishingContent, equalPublishingContent } from "@neonflux/contracts/publishing-base"
@@ -266,12 +266,9 @@ export function performTicketGrant(
                 yield* client.channels.delete(channelId!, { timeoutMs: 5000 })
                 nativeDeleteConfirmed = true
                 nativeStage = false
-                const after = yield* client.channels.fetch(channelId!).pipe(
-                    Effect.timeout("5 seconds"),
-                    Effect.catch((error) =>
-                        errors.isNotFound(error, "channel") ? Effect.succeed(undefined) : Effect.fail(error),
-                    ),
-                )
+                const after = yield* client.channels
+                    .fetch(channelId!)
+                    .pipe(Effect.timeout("5 seconds"), notFoundToUndefined("channel"))
                 if (after !== undefined) return yield* Effect.fail(new TicketHandlingError({ stage: "snapshot" }))
                 channelAbsent = true
                 observedAt = yield* Clock.currentTimeMillis

@@ -1,5 +1,5 @@
 import type { TicketPanel } from "@neonflux/contracts/tickets"
-import type { Client, MessageReaction } from "@neontechspace/fluxerly/effect"
+import { AllowedMentions, reactions, type Client, type MessageReaction } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { serverLabel, serverOption } from "./server-scope.ts"
@@ -74,7 +74,7 @@ export function handleTicketPanelReaction(
         if (reaction.guildId !== config.serverId) return false
         const panel = yield* index.panel(reaction.id)
         if (!panel) return false
-        if (reaction.emoji.name !== TICKET_PANEL_EMOJI || reaction.emoji.id) return true
+        if (!reactions.matches(reaction.emoji, TICKET_PANEL_EMOJI)) return true
         // Only a member who is no bot gets a DM, and the bot's own reaction is no request
         const facts = yield* readTicketAuthority(client, config.serverId, userId).pipe(
             Effect.catch(() => Effect.succeed(undefined)),
@@ -93,11 +93,7 @@ export function handleTicketPanelReaction(
         }
         const label = yield* serverLabel(client, config.serverId)
         const send = (content: string) =>
-            client.messages.send(
-                dmId,
-                { content, allowedMentions: { users: [], roles: [], everyone: false, repliedUser: false } },
-                { timeoutMs: 5000 },
-            )
+            client.messages.send(dmId, { content, allowedMentions: AllowedMentions.none }, { timeoutMs: 5000 })
         // The DM message is the intake's source, a fresh Fluxer ID for each request
         const opening = yield* send(`Opening a ${panel.categoryName} ticket on **${label}**`).pipe(
             Effect.catch(() => Effect.succeed(undefined)),

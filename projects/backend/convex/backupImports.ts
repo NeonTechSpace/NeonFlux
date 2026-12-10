@@ -1,3 +1,4 @@
+import { permissionBits } from "@neontechspace/fluxerly/core"
 import type { BackupConfigObject, BackupNativeProof, BackupXpObject } from "@neonflux/contracts/backup"
 import { eventsReminderMaxMinutes } from "@neonflux/contracts/events"
 import type { QueryCtx, MutationCtx } from "./_generated/server.js"
@@ -699,11 +700,13 @@ function backupWarning(
     )
 }
 // The permission bits the bot needs in a destination
-const VIEW_CHANNEL = 1n << 10n,
-    SEND_MESSAGES = 1n << 11n,
-    MANAGE_MESSAGES = 1n << 13n,
-    EMBED_LINKS = 1n << 14n,
-    READ_MESSAGE_HISTORY = 1n << 16n
+const CLEANUP_DESTINATION_PERMISSIONS = permissionBits.from(["ViewChannel", "ManageMessages", "ReadMessageHistory"]),
+    LOG_DESTINATION_PERMISSIONS = permissionBits.from([
+        "ViewChannel",
+        "SendMessages",
+        "EmbedLinks",
+        "ReadMessageHistory",
+    ])
 /**
  * Whether the bot can do in the destination what turning the policy or route on needs, from the fresh read of its permissions there, or the
  * reason and the fix. This is what the feature's own gate checks of live Fluxer state: for cleanup that the bot can view the channel, read its
@@ -721,9 +724,7 @@ function backupDestinationRefusal(
     const escalation = backupEscalation(item, current, retained)
     if (!escalation || !proof) return null
     const cleanup = escalation.cleanups.length > 0,
-        need = cleanup
-            ? VIEW_CHANNEL | MANAGE_MESSAGES | READ_MESSAGE_HISTORY
-            : VIEW_CHANNEL | SEND_MESSAGES | EMBED_LINKS | READ_MESSAGE_HISTORY
+        need = cleanup ? CLEANUP_DESTINATION_PERMISSIONS : LOG_DESTINATION_PERMISSIONS
     for (const id of new Set(
         cleanup
             ? escalation.cleanups.map((x) => x.channelId)

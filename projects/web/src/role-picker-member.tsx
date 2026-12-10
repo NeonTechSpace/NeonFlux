@@ -1,6 +1,7 @@
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
 import type { RolePickerMemberOperation, RolePickerRoleDisplay } from "@neonflux/contracts/role-picker"
+import { colors } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
@@ -117,7 +118,7 @@ export function RolePickerMember({
                     height: "0.75em",
                     borderRadius: "50%",
                     marginRight: "0.4em",
-                    background: `#${color.toString(16).padStart(6, "0")}`,
+                    background: colors.toHex(color),
                 }}
             />
         ) : null

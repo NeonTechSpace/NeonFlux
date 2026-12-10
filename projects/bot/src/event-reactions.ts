@@ -1,5 +1,6 @@
 import type { EventsCardIndexEntry } from "@neonflux/contracts/events"
-import type { Client, MessageReference, ReactionEmoji } from "@neontechspace/fluxerly/effect"
+import { reactions, type Client, type MessageReference, type ReactionEmoji } from "@neontechspace/fluxerly/effect"
+import { syncReactionsEffect } from "@neontechspace/fluxerly/panels"
 import { Clock, Effect } from "effect"
 import { EventsStoreError, type EventsStore } from "./event-store.ts"
 import { ComposerPermissionError, readEventsContext } from "./publishing-permissions.ts"
@@ -17,15 +18,7 @@ export const eventRsvpEmojis = {
 export type EventReactionChoice = keyof typeof eventRsvpEmojis
 const eventRsvpChoices: readonly EventReactionChoice[] = ["going", "maybe", "not-going"]
 const choiceOf = (emoji: ReactionEmoji): EventReactionChoice | undefined =>
-    emoji.id !== undefined
-        ? undefined
-        : emoji.name === eventRsvpEmojis.going
-          ? "going"
-          : emoji.name === eventRsvpEmojis.maybe
-            ? "maybe"
-            : emoji.name === eventRsvpEmojis["not-going"]
-              ? "not-going"
-              : undefined
+    eventRsvpChoices.find((choice) => reactions.matches(emoji, eventRsvpEmojis[choice]))
 
 // The posted cards of one server's open events, learned from publication and from the backend card-index.
 // Reactions on any other message cost no member or backend read once loaded
@@ -95,14 +88,13 @@ function findEventCard(store: EventsStore, client: Client, serverId: string, mes
 
 /** Adds the bot's ✅, ❔ and ❌ to a published event card. Missing AddReactions never fails publication */
 export function seedEventReactions(client: Client, message: MessageReference) {
-    return Effect.forEach(
-        eventRsvpChoices,
-        (choice) =>
-            client.messages
-                .addReaction(message, eventRsvpEmojis[choice], { timeoutMs: 5000 })
-                .pipe(Effect.catch(() => Effect.void)),
-        { discard: true },
-    )
+    return syncReactionsEffect(
+        client,
+        message.channelId,
+        message.id,
+        eventRsvpChoices.map((choice) => eventRsvpEmojis[choice]),
+        { existing: [], timeoutMs: 5000 },
+    ).pipe(Effect.catch(() => Effect.void))
 }
 
 /**

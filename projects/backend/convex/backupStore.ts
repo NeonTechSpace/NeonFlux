@@ -1,3 +1,4 @@
+import { Permissions, permissionBits } from "@neontechspace/fluxerly/core"
 import { backupGain } from "@neonflux/contracts/backup"
 import { cutText } from "@neonflux/contracts/common"
 import { permissionNames } from "@neonflux/contracts/permission-names"
@@ -296,9 +297,7 @@ export const backupOriginRow = (ctx: BackupRead, serverId: string, provider: str
         .unique()
 const backupReusableOrigin = (origin: Doc<"backupOrigins"> | null) =>
     origin?.state === "failed" && origin.noDispatch === true && origin.mappedId === null
-const ADMINISTRATOR = 8n,
-    MANAGE_CHANNELS = 16n,
-    MANAGE_ROLES = 1n << 28n
+const CREATE_CHANNEL_PERMISSIONS = permissionBits.from(["ManageChannels", "ManageRoles"])
 const noPermissions = { allow: "0", deny: "0" }
 const overwriteJson = (rows: BackupStructureObject["overwrites"]) =>
     canonicalBackupJson([...rows].sort((a, b) => a.id.localeCompare(b.id)))
@@ -382,8 +381,8 @@ function backupCreateRefusal(channel: BackupStructureObject, proof: BackupNative
     if (channel.parentId !== null && !(parent?.exists && parent.botCanAccess && parent.botCanManage))
         return `Its category <#${channel.parentId}> is gone, or NeonFlux cannot manage it`
     const server = BigInt(proof.botPermissions),
-        need = MANAGE_CHANNELS | MANAGE_ROLES
-    if (server & ADMINISTRATOR) return unstorableMask(channel) ? unstorable : null
+        need = CREATE_CHANNEL_PERMISSIONS
+    if (permissionBits.has(server, "Administrator")) return unstorableMask(channel) ? unstorable : null
     if (need & ~server) return lacks(need & ~server, "")
     if (unstorableMask(channel)) return unstorable
     const inside = parent ? BigInt(parent.permissions) : server
@@ -407,8 +406,8 @@ function backupUpdateRefusal(
     const bits = BigInt(channelBits),
         where = ` in <#${observed.sourceId}>`,
         changed = overwriteJson(observed.overwrites) !== overwriteJson(desired.overwrites),
-        need = MANAGE_CHANNELS | (changed ? MANAGE_ROLES : 0n)
-    if (!(bits & ADMINISTRATOR) && need & ~bits) return lacks(need & ~bits, where)
+        need = changed ? CREATE_CHANNEL_PERMISSIONS : Permissions.ManageChannels
+    if (!permissionBits.has(bits, "Administrator") && need & ~bits) return lacks(need & ~bits, where)
     if (changed) {
         if (unstorableMask(desired)) return unstorable
         const before = new Map(observed.overwrites.map((o) => [o.id, o])),
@@ -416,7 +415,7 @@ function backupUpdateRefusal(
         let beyond = 0n
         for (const id of new Set([...before.keys(), ...after.keys()]))
             beyond |= backupGain(before.get(id) ?? noPermissions, after.get(id) ?? noPermissions) & ~bits
-        if (!(bits & ADMINISTRATOR) && beyond)
+        if (!permissionBits.has(bits, "Administrator") && beyond)
             return `Its permissions would give ${permissionList(beyond)}, which NeonFlux does not have${where}. Grant ${grantIt(beyond)} to the NeonFlux role there, then check again`
     }
     if (desired.parentId !== null && desired.parentId !== observed.parentId && !pendingParent) {
@@ -775,7 +774,7 @@ export async function backupExtraDecision(
     // Like an archive channel that tickets or voice rooms own, so a skip is settled the same way
     const owned = await backupProtected(ctx, serverId, [extra.id])
     if (owned) return { ...protectedSkip(owned), expectedHash: await backupHash(null) }
-    if (!extra.botCanManage) return decide("blocked", lacks(MANAGE_CHANNELS, ` in <#${extra.id}>`))
+    if (!extra.botCanManage) return decide("blocked", lacks(Permissions.ManageChannels, ` in <#${extra.id}>`))
     const holds = proof.channels.filter((c) => c.parentId === extra.id && !leaving.has(c.id))
     return holds.length
         ? decide(

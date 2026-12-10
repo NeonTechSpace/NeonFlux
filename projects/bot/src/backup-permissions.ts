@@ -15,6 +15,7 @@ import {
     ChannelType,
     hierarchy,
     isThreadChannel,
+    notFoundToUndefined,
     permissionBits,
     Permissions,
     type Client,
@@ -380,13 +381,7 @@ export function readBackupNativeProof(
                 read = omitted.get(targetId)
             const native = fromList
                 ? (byId.get(targetId) ?? read?.channel ?? undefined)
-                : yield* client.channels
-                      .fetch(targetId, { timeoutMs: 5000 })
-                      .pipe(
-                          Effect.catch((e) =>
-                              errors.isNotFound(e, "channel") ? Effect.succeed(undefined) : Effect.fail(e),
-                          ),
-                      )
+                : yield* client.channels.fetch(targetId, { timeoutMs: 5000 }).pipe(notFoundToUndefined("channel"))
             // A channel from the listing was observed when the listing was read
             const observedAt = fromList ? (read?.observedAt ?? listedAt!) : yield* Clock.currentTimeMillis
             if (native && (native.id !== targetId || native.guildId !== serverId))
@@ -495,13 +490,7 @@ export function readBackupNativeProof(
                 })
             } else {
                 const read = (channelId: string) =>
-                    client.channels
-                        .fetch(channelId, { timeoutMs: 5000 })
-                        .pipe(
-                            Effect.catch((e) =>
-                                errors.isNotFound(e, "channel") ? Effect.succeed(undefined) : Effect.fail(e),
-                            ),
-                        )
+                    client.channels.fetch(channelId, { timeoutMs: 5000 }).pipe(notFoundToUndefined("channel"))
                 // A channel the listing left out that its own read could not tell about stays out of the proof, so what names it is not proven
                 const listing = byId.get(id),
                     direct = omitted.get(id)

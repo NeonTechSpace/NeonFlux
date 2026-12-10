@@ -1,10 +1,11 @@
 import type { SidebarDashboardContext, SidebarOperation } from "@neonflux/contracts/sidebar"
 import type { DashboardConfigurationReadyJob } from "@neonflux/contracts/dashboard"
 import {
-    errors,
     ChannelOperationError,
     ChannelType,
     format,
+    ignoreNotFound,
+    notFoundToUndefined,
     type BotEventContext,
     type Client,
 } from "@neontechspace/fluxerly/effect"
@@ -76,10 +77,7 @@ const deleteLink = (client: Client, serverId: string, channelId: string) =>
                 ? client.channels.delete(channelId, { auditReason: "NeonFlux dashboard link removed" })
                 : Effect.void,
         ),
-        Effect.catchIf(
-            (error) => errors.isNotFound(error, "channel"),
-            () => Effect.void,
-        ),
+        ignoreNotFound("channel"),
     )
 const isCategory = (client: Client, serverId: string, channelId: string) =>
     client.channels.fetch(channelId, { timeoutMs: 5000 }).pipe(
@@ -141,13 +139,10 @@ export function handleSidebarCommand(
                 })
                 return
             }
-            const present = yield* client.channels.fetch(link.channelId, { timeoutMs: 5000 }).pipe(
-                Effect.as(true),
-                Effect.catchIf(
-                    (error) => errors.isNotFound(error, "channel"),
-                    () => Effect.succeed(false),
-                ),
-            )
+            const present =
+                (yield* client.channels
+                    .fetch(link.channelId, { timeoutMs: 5000 })
+                    .pipe(notFoundToUndefined("channel"))) !== undefined
             yield* present
                 ? replyCard(context, serverId, {
                       title: "Dashboard link",

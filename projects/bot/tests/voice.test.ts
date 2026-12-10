@@ -21,11 +21,11 @@ import {
     Permissions,
     type BotEventContext,
     type Client,
+    type GuildVoiceState,
     type RtcRegion,
-    type VoiceState,
     type VoiceStateSnapshot,
 } from "@neontechspace/fluxerly/effect"
-import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
+import { createFixtures, createModelFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Deferred, Effect, Exit, Fiber, Logger, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
@@ -513,6 +513,8 @@ test("after a resume the empty room is still deleted without a new voice list", 
     )
 })
 
+const voiceModels = createModelFixtures()
+
 /** The runtime beside a fake client, to drive what the test gateway cannot: a shard that stays down and a new session */
 function withFakeClient(
     body: (
@@ -527,12 +529,18 @@ function withFakeClient(
             { shardId: 1, state: "Connected", sessionEpoch: 1 },
         ],
         deleted: string[] = []
-    const channel = { id: "7001", guildId: "1300000000000000001", type: ChannelType.Voice }
+    const channel = voiceModels.channel({
+        id: "7001",
+        guildId: "1300000000000000001",
+        type: ChannelType.Voice,
+    })
     const client = {
         shards,
         shardIdForGuild: () => 0,
         voice: {
             getRegions: () => Effect.succeed([]),
+            isGuildSynced: () => Effect.succeed(false),
+            getGuildStates: () => Effect.succeed([]),
         },
         channels: {
             fetch: () => Effect.as(read(), channel),
@@ -582,12 +590,12 @@ for (const joined of [false, true])
                     assert.deepEqual(deleted, [])
                     if (joined)
                         yield* runtime.voiceState(
-                            {
+                            voiceModels.voiceState({
                                 guildId: "1300000000000000001",
                                 userId: ownerId,
                                 channelId: "7001",
                                 connectionId: "c1",
-                            } as unknown as VoiceState,
+                            }),
                             3,
                         )
                     shards[0]!.state = "Connected"
@@ -620,7 +628,7 @@ test("a new session of the server's shard pauses deletion until its voice list r
 
 test("a voice change received before the applied snapshot is ignored, and a leave received after an older snapshot stays", async () => {
     const state = (connectionId: string, channelId: string | null) =>
-        ({ guildId: "1300000000000000001", userId: ownerId, channelId, connectionId }) as unknown as VoiceState
+        voiceModels.voiceState({ guildId: "1300000000000000001", userId: ownerId, channelId, connectionId })
     await withFakeClient((runtime, _, deleted) =>
         Effect.gen(function* () {
             // The leave was received after this snapshot, which still lists the connection in the room
@@ -643,7 +651,7 @@ test("a voice change received before the applied snapshot is ignored, and a leav
 
 test("a leave forgotten past the limit rejects an older snapshot instead of bringing its connection back", async () => {
     const state = (connectionId: string, channelId: string | null) =>
-        ({ guildId: "1300000000000000001", userId: ownerId, channelId, connectionId }) as unknown as VoiceState
+        voiceModels.voiceState({ guildId: "1300000000000000001", userId: ownerId, channelId, connectionId })
     await withFakeClient((runtime, _, deleted) =>
         Effect.gen(function* () {
             const lists = (connectionId: string) =>
@@ -659,6 +667,78 @@ test("a leave forgotten past the limit rejects an older snapshot instead of brin
             yield* TestClock.adjust("45 seconds")
             assert.deepEqual(deleted, ["7001"])
         }),
+    )
+})
+
+test("voice runtime hydrates SDK-synced guild voice states on start, uses cachedPrevious on leave and aborts deletion if sync drops", async () => {
+    const guildId = "1300000000000000001"
+    const shards = [{ shardId: 0, state: "Connected", sessionEpoch: 1 }]
+    const deleted: string[] = []
+    let guildSynced = true
+    const occupant: GuildVoiceState = voiceModels.voiceState({
+        guildId,
+        userId: ownerId,
+        channelId: "7001",
+        connectionId: "sdk-c1",
+    })
+    const entered = Deferred.makeUnsafe<void>()
+    const release = Deferred.makeUnsafe<void>()
+    let reads = 0
+    const channel = voiceModels.channel({ id: "7001", guildId, type: ChannelType.Voice })
+    const client = {
+        shards,
+        shardIdForGuild: () => 0,
+        voice: {
+            getRegions: () => Effect.succeed([]),
+            isGuildSynced: () => Effect.sync(() => guildSynced),
+            getGuildStates: () => Effect.succeed([occupant]),
+        },
+        channels: {
+            fetch: () =>
+                ++reads === 1
+                    ? Deferred.succeed(entered, undefined).pipe(
+                          Effect.andThen(Deferred.await(release)),
+                          Effect.as(channel),
+                      )
+                    : Effect.succeed(channel),
+            delete: (id: string) => Effect.sync(() => void deleted.push(id)),
+        },
+    } as unknown as Client
+
+    const runtime = createVoiceRuntime(memoryStore({ rooms: [room("7001")] }).store, guildId)
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                // Already synced via SDK cache before start: hydrates occupant without a separate snapshot event
+                yield* runtime.start(client)
+                yield* runtime.ready
+                yield* TestClock.adjust("2 minutes")
+                assert.deepEqual(deleted, [])
+
+                // Participant leaves; deletion read starts, then SDK sync drops mid-read so deletion aborts
+                yield* runtime.voiceState(
+                    voiceModels.voiceState({ guildId, userId: ownerId, channelId: null, connectionId: "sdk-c1" }),
+                    2,
+                )
+                yield* TestClock.adjust("45 seconds")
+                yield* Deferred.await(entered)
+                guildSynced = false
+                yield* Deferred.succeed(release, undefined)
+                yield* TestClock.adjust("2 minutes")
+                assert.deepEqual(deleted, [])
+
+                // Re-synced via snapshot, then a leave whose previous channel comes only from SDK PreviousSnapshots schedules deletion
+                guildSynced = true
+                yield* runtime.snapshot({ guildId, voiceStates: [] } as unknown as VoiceStateSnapshot, 1, 3)
+                yield* runtime.voiceState(
+                    voiceModels.voiceState({ guildId, userId: ownerId, channelId: null, connectionId: "cached-c2" }),
+                    4,
+                    voiceModels.voiceState({ guildId, userId: ownerId, channelId: "7001", connectionId: "cached-c2" }),
+                )
+                yield* TestClock.adjust("45 seconds")
+                assert.deepEqual(deleted, ["7001"])
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
     )
 })
 

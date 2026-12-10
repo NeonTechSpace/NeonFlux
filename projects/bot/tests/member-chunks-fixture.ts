@@ -1,4 +1,10 @@
-import type { createTestBot } from "@neontechspace/fluxerly/effect/testing"
+import {
+    fixtures,
+    type createTestBot,
+    type WireMember,
+    type WireMemberChunk,
+    type WireOverrides,
+} from "@neontechspace/fluxerly/effect/testing"
 import { Clock, Deferred, Duration, Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 
@@ -11,38 +17,46 @@ export type MemberRequest = {
     readonly index: number
 }
 /** One GUILD_MEMBERS_CHUNK reply to a request, the only chunk of its answer unless extra says otherwise */
-export const memberChunk = (request: MemberRequest, members: readonly object[], extra: object = {}) => ({
-    guild_id: request.guildId,
-    members,
-    chunk_index: 0,
-    chunk_count: 1,
-    nonce: request.nonce,
-    ...extra,
-})
+export const memberChunk = (
+    request: MemberRequest,
+    members: readonly Omit<WireMember, "guild_id">[],
+    extra: WireOverrides<WireMemberChunk> = {},
+) =>
+    fixtures.memberChunk({
+        guild_id: request.guildId,
+        members,
+        nonce: request.nonce,
+        ...extra,
+    })
 /**
  * Answers the bot's gateway member requests with the chunks answer returns, as Fluxer does. An answer the test holds back is an effect,
  * such as one that waits on a waiting clock. By default every requested member is left out, so the bot reads each by its ID from the test's
- * REST responders. It watches the commands the bot sent until the test's scope closes
+ * REST responders. It handles opcode 8 commands until the test's scope closes
  */
 export function answerMemberRequests(
     bot: Bot,
     answer: (request: MemberRequest) => readonly object[] | Effect.Effect<readonly object[]> = (request) => [
-        memberChunk(request, []),
+        bot.fixtures.memberChunk({ guild_id: request.guildId, members: [], nonce: request.nonce }),
     ],
 ) {
-    return Effect.gen(function* () {
-        let seen = 0
-        for (;;) {
-            const sent = bot.commands().filter((command) => command.op === 8)
-            for (; seen < sent.length; seen++) {
-                const d = sent[seen]!.d as { guild_id: string; user_ids: string[]; nonce: string },
-                    chunks = answer({ guildId: d.guild_id, userIds: d.user_ids, nonce: d.nonce, index: seen })
-                for (const chunk of Effect.isEffect(chunks) ? yield* chunks : chunks)
-                    yield* bot.emit("GUILD_MEMBERS_CHUNK", chunk)
-            }
-            yield* Effect.yieldNow
-        }
-    }).pipe(Effect.forkScoped)
+    return Effect.acquireRelease(
+        Effect.sync(() => {
+            let index = 0
+            return bot.gateway.onCommand(8, (command, controls) => {
+                const d = command.d as { guild_id: string; user_ids: string[]; nonce: string }
+                const chunks = answer({ guildId: d.guild_id, userIds: d.user_ids, nonce: d.nonce, index: index++ })
+                if (Effect.isEffect(chunks)) {
+                    return chunks.pipe(
+                        Effect.map((list) => {
+                            for (const chunk of list) controls.emit("GUILD_MEMBERS_CHUNK", chunk)
+                        }),
+                    )
+                }
+                for (const chunk of chunks) controls.emit("GUILD_MEMBERS_CHUNK", chunk)
+            })
+        }),
+        (route) => Effect.sync(() => route.remove()),
+    )
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { AuditLogChange } from "@neontechspace/fluxerly/effect"
+import { auditLogChanges, type AuditLogChange, type AuditLogPermissionsDiff } from "@neontechspace/fluxerly/effect"
 
 // How security alerts and metadata logs read the before and after values of an audit entry's changes. Audit entries may
 // name permissions as API constants such as MANAGE_GUILD, or as bitfields
@@ -20,21 +20,35 @@ export const auditNames = (value: unknown, side: "added" | "removed") => {
     return Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : undefined
 }
 
-/** Compares permission names written as SDK names or as API constants */
-export const sameAuditName = (a: string, b: string) =>
-    a.replace(/_/g, "").toLowerCase() === b.replace(/_/g, "").toLowerCase()
+const permissionsDiffValue = (value: unknown): AuditLogPermissionsDiff | undefined => {
+    const added = auditNames(value, "added")
+    const removed = auditNames(value, "removed")
+    return added || removed ? { added: added ?? [], removed: removed ?? [] } : undefined
+}
 
-const ids = (value: unknown) =>
-    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+/**
+ * Permissions added and removed by an audit change list, delegating to `auditLogChanges.permissionDiff` after
+ * normalizing `{ added, removed }` objects on `key: "permissions"` and bitfield changes on `key: "deny"`
+ */
+export function auditPermissionDiff(changes: readonly AuditLogChange[] | undefined) {
+    if (!changes?.length) return auditLogChanges.permissionDiff(changes)
+    const normalized: AuditLogChange[] = changes.map((change) => {
+        if (change.key === "permissions" || change.key === "permissions_diff") {
+            const diff = permissionsDiffValue(change.newValue) ?? permissionsDiffValue(change.oldValue)
+            if (diff) return { key: "permissions_diff", newValue: diff }
+        }
+        if (change.key === "deny") return { ...change, key: "allow" }
+        return change
+    })
+    return auditLogChanges.permissionDiff(normalized)
+}
 
 /** The role IDs a member's `roles` change added and removed: The full lists before and after, compared */
 export function auditRoleChange(changes: readonly AuditLogChange[] | undefined) {
-    const roles = changes?.find((item) => item.key === "roles")
-    const before = ids(roles?.oldValue),
-        after = ids(roles?.newValue)
+    const diff = auditLogChanges.roleDiff(changes)
     return {
-        found: roles !== undefined,
-        added: after.filter((id) => !before.includes(id)),
-        removed: before.filter((id) => !after.includes(id)),
+        found: changes?.some((item) => item.key === "roles") ?? false,
+        added: diff.added,
+        removed: diff.removed,
     }
 }

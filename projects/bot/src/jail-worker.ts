@@ -1,5 +1,11 @@
 import { JAIL_PROBLEM_LIMIT, type JailProblem, type JailSettings } from "@neonflux/contracts/jail"
-import { errors, isThreadChannel, Permissions, type Client, type GuildChannel } from "@neontechspace/fluxerly/effect"
+import {
+    isThreadChannel,
+    notFoundToUndefined,
+    Permissions,
+    type Client,
+    type GuildChannel,
+} from "@neontechspace/fluxerly/effect"
 import { Clock, Effect, type Scope } from "effect"
 import { nativeOutcome } from "./alerts-worker.ts"
 import { contained } from "./contained.ts"
@@ -277,13 +283,7 @@ export function createJail(
         Effect.gen(function* () {
             const { roleId } = jailSettingsOf(serverId)
             if (!roleId || !holdsAnyone()) return
-            const channel = yield* client.channels
-                .fetch(channelId, { timeoutMs: 5000 })
-                .pipe(
-                    Effect.catch((error) =>
-                        errors.isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error),
-                    ),
-                )
+            const channel = yield* client.channels.fetch(channelId, { timeoutMs: 5000 }).pipe(notFoundToUndefined())
             if (
                 !channel ||
                 channel.guildId !== serverId ||

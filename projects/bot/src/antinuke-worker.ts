@@ -7,9 +7,10 @@ import {
     type AntiNukeSettings,
 } from "@neonflux/contracts/anti-nuke"
 import {
-    errors,
+    auditLogChanges,
     format,
     hierarchy,
+    notFoundToUndefined,
     Permissions,
     snowflakes,
     type Client,
@@ -90,7 +91,7 @@ function auditAction(entry: GuildAuditLogEntryCreate, dangerous: (ids: readonly 
         // list as a member update, with the roles among its changes, and adding or removing one role as a role update
         case 24:
         case 25: {
-            const change = auditRoleChange(entry.changes)
+            const change = auditLogChanges.roleDiff(entry.changes)
             return dangerous([...change.added, ...change.removed]) ? ("member-roles" as const) : undefined
         }
         default:
@@ -439,11 +440,7 @@ export function readIncidentOutcome(client: Client, serverId: string, incident: 
         if (incident.response === "ban") {
             const ban = yield* client.members
                 .fetchBan({ guildId: serverId, userId: incident.actorId }, { timeoutMs: 5000 })
-                .pipe(
-                    Effect.catch((error) =>
-                        errors.isNotFound(error, "ban") ? Effect.succeed(undefined) : Effect.fail(error),
-                    ),
-                )
+                .pipe(notFoundToUndefined("ban"))
             return ban !== undefined ? "succeeded" : "failed"
         }
         return member ? "failed" : "succeeded"

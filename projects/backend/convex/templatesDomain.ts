@@ -1,3 +1,4 @@
+import { ChannelType } from "@neontechspace/fluxerly/core"
 import { ConvexError } from "convex/values"
 import type { BackupConfigFamily, BackupConfigObject } from "@neonflux/contracts/backup"
 import type { RolesRoleSnapshot } from "@neonflux/contracts/shared"
@@ -117,15 +118,15 @@ export function channelKindCompatible(
 ): boolean {
     switch (kind) {
         case "category":
-            return channelType === 4
+            return channelType === ChannelType.Category
         case "voice":
-            return channelType === 2
+            return channelType === ChannelType.Voice
         case "forum":
-            return channelType === 15 || channelType === 16
+            return channelType === ChannelType.Forum || channelType === ChannelType.Media
         case "text":
-            return channelType === 0 || channelType === 5
+            return channelType === ChannelType.Text || channelType === ChannelType.Announcement
         case "any":
-            return family === "counter" ? true : channelType !== 4
+            return family === "counter" ? true : channelType !== ChannelType.Category
     }
 }
 

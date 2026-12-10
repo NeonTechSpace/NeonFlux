@@ -1,5 +1,6 @@
 import { HELPDESK_ANSWER_LIMIT, HELPDESK_FORUM_LIMIT, isHelpDeskAnswerName } from "@neonflux/contracts/helpdesk"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import { ChannelType } from "@neontechspace/fluxerly/core"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
@@ -51,7 +52,8 @@ const HELPDESK_PRESETS: readonly FeaturePreset<FormValues>[] = [
 
 /** Forum and media channels, which hold posts */
 const forumChannels = (catalog?: DashboardCatalog) =>
-    catalog?.channels.filter((channel) => channel.type === 15 || channel.type === 16) ?? []
+    catalog?.channels.filter((channel) => channel.type === ChannelType.Forum || channel.type === ChannelType.Media) ??
+    []
 const bounded = (value: string | boolean | undefined, max: number, label: string) => {
     const text = typeof value === "string" ? value : ""
     if (!text.trim() || text.length > max) throw new FormInputError(`Use ${label} with 1 to ${max} characters`)

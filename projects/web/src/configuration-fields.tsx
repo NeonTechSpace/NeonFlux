@@ -1,4 +1,5 @@
 import { isId } from "@neonflux/contracts/common"
+import { format } from "@neontechspace/fluxerly/core"
 import { EVENTS_DURATION_MAX_MINUTES, eventsRepeats } from "@neonflux/contracts/events"
 import type { CivilRecurrence } from "@neonflux/contracts/civil"
 import type { PublishingKind } from "@neonflux/contracts/publishing-base"
@@ -224,7 +225,10 @@ function PasteRows({
     const apply = (replace: boolean) => {
         const kept = replace ? [] : rows
         const entries = ids
-            ? text.split(/[\s,]+/).map((entry) => entry.replace(/^<@!?(\d+)>$/, "$1"))
+            ? text.split(/[\s,]+/).map((entry) => {
+                  const parsed = format.tryParseMention(entry)
+                  return parsed.ok && parsed.value.kind === "user" ? parsed.value.id : entry
+              })
             : text.split(/\r?\n/).map((line) => line.trim())
         const fresh = [...new Set(entries)].filter((entry) => entry && !kept.includes(entry))
         const added = fresh

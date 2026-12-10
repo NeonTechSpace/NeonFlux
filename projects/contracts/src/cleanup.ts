@@ -1,3 +1,4 @@
+import { ChannelType, snowflakes } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Int, IsoTime, List, Millis, Str, isId, origin } from "./common.ts"
 import { ChannelMemberContext, ModerationActor, ModerationSource } from "./shared.ts"
@@ -26,7 +27,7 @@ export const CleanupContext = Schema.Struct({
     actor: ModerationActor,
     member: ChannelMemberContext,
     channelId: Id,
-    channelType: Schema.Literals([0, 5]),
+    channelType: Schema.Literals([ChannelType.Text, ChannelType.Announcement]),
     botId: Id,
     botAuthorized: Schema.Boolean,
     actorAuthorized: Schema.Boolean,
@@ -412,9 +413,8 @@ export function cleanupTimestamp(messageId: string, createdAt: string | null) {
     if (!isId(messageId) || createdAt === null || createdAt.length > 128 || !/^\d{4}-\d\d-\d\dT/.test(createdAt))
         return undefined
     const timestamp = Date.parse(createdAt)
-    return Number.isSafeInteger(timestamp) &&
-        timestamp >= 0 &&
-        Number((BigInt(messageId) >> 22n) + BigInt(CLEANUP_EPOCH)) === timestamp
+    const parsed = snowflakes.tryCreatedAt(messageId)
+    return Number.isSafeInteger(timestamp) && timestamp >= 0 && parsed.ok && parsed.value.getTime() === timestamp
         ? timestamp
         : undefined
 }

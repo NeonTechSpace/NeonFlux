@@ -31,6 +31,19 @@ import {
 import type { AuthDependencies } from "../src/server/auth.ts"
 
 const origin = "http://localhost:3000"
+const syntheticClientId = "100000000000000001"
+const discoveryDocument = (apiPublic = "https://fluxer.com/api") => ({
+    api_code_version: 1,
+    endpoints: {
+        api_public: apiPublic,
+        gateway: "wss://gateway.fluxer.app",
+        media: "https://fluxerusercontent.com",
+        static_cdn: "https://fluxerstatic.com",
+        webapp: "https://fluxer.com",
+        invite: "https://fluxer.gg",
+    },
+    features: { presigned_attachment_uploads: true },
+})
 const session = {
     sessionToken: "synthetic-session-capability",
     clientToken: "synthetic-client-capability",
@@ -45,7 +58,7 @@ function fixture(overrides: Partial<AuthDependencies> = {}) {
     const deps: AuthDependencies = {
         config: {
             origin,
-            clientId: "synthetic-client-id",
+            clientId: syntheticClientId,
             clientSecret: "synthetic-client-secret",
             convexUrl: "https://synthetic.convex.cloud",
             sessionSecret: "synthetic-handshake-key-longer-than-thirty-two",
@@ -54,7 +67,7 @@ function fixture(overrides: Partial<AuthDependencies> = {}) {
         fetch: (async (url: string | URL | Request, init?: RequestInit) => {
             calls.push({ url: String(url), init })
             return String(url).endsWith("/.well-known/fluxer")
-                ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+                ? Response.json(discoveryDocument())
                 : Response.json({
                       access_token: "synthetic-provider-token",
                       token_type: "bearer",
@@ -180,7 +193,7 @@ test("A client secret of another application than the deployment owns gets its o
     const tokenRefused = (answer: Response) =>
         (async (url: string | URL | Request) =>
             String(url).endsWith("/.well-known/fluxer")
-                ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+                ? Response.json(discoveryDocument())
                 : answer.clone()) as typeof fetch
     const mismatch = async () => {
         throw new ConvexError({
@@ -311,7 +324,7 @@ test("Official discovery accepts fluxer.com/api and allowed one-hop HTTPS redire
     const directCalls: string[] = []
     const directFetcher = (async (url: string | URL | Request) => {
         directCalls.push(String(url))
-        return Response.json({ endpoints: { api_public: "https://fluxer.com/api/" } })
+        return Response.json(discoveryDocument("https://fluxer.com/api/"))
     }) as typeof fetch
     assert.equal(await discoverProvider(directFetcher), "https://fluxer.com/api")
     assert.deepEqual(directCalls, ["https://fluxer.com/.well-known/fluxer"])
@@ -320,20 +333,29 @@ test("Official discovery accepts fluxer.com/api and allowed one-hop HTTPS redire
         calls.push(String(url))
         return calls.length === 1
             ? new Response(null, { status: 308, headers: { location: "https://api.fluxer.app/.well-known/fluxer" } })
-            : Response.json({ endpoints: { api_public: "https://api.fluxer.app" } })
+            : Response.json(discoveryDocument("https://api.fluxer.app"))
     }) as typeof fetch
     assert.equal(await discoverProvider(fetcher), "https://api.fluxer.app")
     assert.equal(calls.length, 2)
+    // Dot-segment URLs canonicalized by URL parsing stay strictly inside the allowed Fluxer API origin and path
+    assert.equal(
+        await discoverProvider(async () => Response.json(discoveryDocument("https://fluxer.com/foo/../api"))),
+        "https://fluxer.com/api",
+    )
     for (const badApi of [
         "https://fluxer.com",
         "https://fluxer.com/other",
         "https://fluxer.com/api/v2",
-        "https://fluxer.com/foo/../api",
+        "https://fluxer.com/api/../other",
         "https://fluxer.com.evil.example/api",
         "https://api.fluxer.app/extra",
     ]) {
-        await assert.rejects(discoverProvider(async () => Response.json({ endpoints: { api_public: badApi } })))
+        await assert.rejects(discoverProvider(async () => Response.json(discoveryDocument(badApi))))
     }
+    // Incomplete discovery documents missing required Fluxer endpoints are rejected
+    await assert.rejects(
+        discoverProvider(async () => Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })),
+    )
     await assert.rejects(
         discoverProvider(
             async () => new Response(null, { status: 308, headers: { location: "https://outside.invalid/discovery" } }),
@@ -354,7 +376,7 @@ test("Multi-server sessions carry the bot invite with the derived permissions, a
     assert.deepEqual(
         [...invite.searchParams],
         [
-            ["client_id", "synthetic-client-id"],
+            ["client_id", syntheticClientId],
             ["scope", "bot"],
             ["permissions", "9008694797888758"],
         ],
@@ -389,8 +411,7 @@ function refreshFixture(
         ...(options.origin ? { config: { ...base.config, origin: options.origin } } : {}),
         now: () => clock.now,
         fetch: (async (url: string | URL | Request, init?: RequestInit) => {
-            if (String(url).endsWith("/.well-known/fluxer"))
-                return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            if (String(url).endsWith("/.well-known/fluxer")) return Response.json(discoveryDocument())
             const body = init!.body as URLSearchParams
             if (body.get("grant_type") === "refresh_token") {
                 refreshes.push(body.get("refresh_token")!)
@@ -764,7 +785,7 @@ test("Sign-out revokes the session's refresh token after ending the session, and
         {
             url: "https://fluxer.com/api/v1/oauth2/token/revoke",
             body: `token=${f.refreshToken}&token_type_hint=refresh_token`,
-            authorization: `Basic ${Buffer.from("synthetic-client-id:synthetic-client-secret").toString("base64")}`,
+            authorization: `Basic ${Buffer.from(`${syntheticClientId}:synthetic-client-secret`).toString("base64")}`,
         },
     ])
     refuse = true
@@ -848,7 +869,7 @@ test("Sliding-window rate limiter enforces trusted proxy IP limits, ignores spoo
     const f = fixture({
         config: {
             origin,
-            clientId: "synthetic-client-id",
+            clientId: syntheticClientId,
             clientSecret: "synthetic-client-secret",
             convexUrl: "https://synthetic.convex.cloud",
             sessionSecret: "synthetic-handshake-key-longer-than-thirty-two",
@@ -921,7 +942,7 @@ test("Sliding-window rate limiter enforces trusted proxy IP limits, ignores spoo
     const forwarded = fixture({
         config: {
             origin,
-            clientId: "synthetic-client-id",
+            clientId: syntheticClientId,
             clientSecret: "synthetic-client-secret",
             convexUrl: "https://synthetic.convex.cloud",
             sessionSecret: "synthetic-handshake-key-longer-than-thirty-two",
@@ -951,7 +972,7 @@ test("Provider discovery caches for 15 minutes, deduplicates in-flight requests,
     const fetcher = (async () => {
         calls++
         if (calls === 1) await gate
-        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        return Response.json(discoveryDocument())
     }) as typeof fetch
     const first = discoverProvider(fetcher, () => now)
     const second = discoverProvider(fetcher, () => now)
@@ -970,7 +991,7 @@ test("Provider discovery caches for 15 minutes, deduplicates in-flight requests,
     const flaky = (async () => {
         flakyCalls++
         if (fail) return new Response("unavailable", { status: 503 })
-        return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+        return Response.json(discoveryDocument())
     }) as typeof fetch
     await assert.rejects(discoverProvider(flaky, () => now))
     fail = false
@@ -1042,7 +1063,7 @@ test("Cloudflare Workers mode avoids cross-request in-flight discovery Promises 
         const fetcher = (async () => {
             calls++
             if (calls <= 2) await gate
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            return Response.json(discoveryDocument())
         }) as typeof fetch
         const first = discoverProvider(fetcher, () => now)
         const second = discoverProvider(fetcher, () => now)
@@ -1075,8 +1096,7 @@ test("Cloudflare Workers concurrent refresh never replays single-use refresh tok
             now: () => now,
             fetch: (async (url: string | URL | Request, init?: RequestInit) => {
                 const href = String(url)
-                if (href.endsWith("/.well-known/fluxer"))
-                    return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+                if (href.endsWith("/.well-known/fluxer")) return Response.json(discoveryDocument())
                 const body = init?.body as URLSearchParams
                 if (body.get("grant_type") === "authorization_code") {
                     return Response.json({
@@ -1294,7 +1314,7 @@ test("OAuth errors preserve verified returnTo on callback and redirect with auth
         const configFail = fixture({
             fetch: (async (url: string | URL | Request) =>
                 String(url).endsWith("/.well-known/fluxer")
-                    ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+                    ? Response.json(discoveryDocument())
                     : Response.json({ error: "invalid_client" }, { status: 401 })) as typeof fetch,
         })
         const configRes = await configFail.handlers.callback(
@@ -1347,7 +1367,7 @@ test("OAuth fetch avoids bound this and redirect:error so Cloudflare Workers tok
         }
         const href = String(url)
         if (href.endsWith("/.well-known/fluxer")) {
-            return Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            return Response.json(discoveryDocument())
         }
         if (href.endsWith("/v1/oauth2/token")) {
             tokenCalls++
@@ -1410,7 +1430,7 @@ test("OAuth fetch avoids bound this and redirect:error so Cloudflare Workers tok
     // Manual redirect check still rejects unexpected 3xx redirects on token exchange
     const redirectingFetch = (async (url: string | URL | Request) =>
         String(url).endsWith("/.well-known/fluxer")
-            ? Response.json({ endpoints: { api_public: "https://fluxer.com/api" } })
+            ? Response.json(discoveryDocument())
             : new Response(null, { status: 302, headers: { location: "https://evil.invalid/steal" } })) as typeof fetch
     const rf = fixture({ fetch: redirectingFetch })
     const rStarted = await begin(rf)
@@ -1489,7 +1509,7 @@ test("hasSessionCookie and peekServerSession short-circuit unauthenticated SSR r
 test("peekSessionBootstrap enforces token format, HTTPS cookie prefix, host match, api rate limit, cookie clearing, leaseRemainingMs, fail-closed clientToken, and abortable timeout", async () => {
     const httpConfig = {
         origin,
-        clientId: "synthetic-client-id",
+        clientId: syntheticClientId,
         convexUrl: "https://synthetic.convex.cloud",
         trustProxy: "cloudflare" as const,
     }
@@ -1546,7 +1566,7 @@ test("peekSessionBootstrap enforces token format, HTTPS cookie prefix, host matc
     assert.equal(ok.session.sessionToken, scopedClientToken)
     assert.equal("clientToken" in ok.session, false)
     assert.equal(ok.session.convexUrl, httpsConfig.convexUrl)
-    assert.ok(ok.session.inviteUrl?.includes("client_id=synthetic-client-id"))
+    assert.ok(ok.session.inviteUrl?.includes(`client_id=${syntheticClientId}`))
     assert.equal(JSON.stringify(ok).includes(cookieSecret), false)
 
     // Single-server mode omits inviteUrl and falls back to expiresAt - now when peek omits leaseRemainingMs
@@ -1799,7 +1819,7 @@ test("peekServerSessionWithCookies aborts outbound Convex HTTP fetches on timeou
             if (body.path === "dashboard:webConfig") {
                 return Response.json({
                     status: "success",
-                    value: { websiteUrl: "https://dashboard.invalid", clientId: "synthetic-client-id" },
+                    value: { websiteUrl: "https://dashboard.invalid", clientId: syntheticClientId },
                 })
             }
             if (body.path === "dashboard:peekSession") {

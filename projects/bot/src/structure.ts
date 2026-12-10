@@ -9,7 +9,15 @@ import {
     type StructureReadyJob,
     type StructureWriteResult,
 } from "@neonflux/contracts/structure"
-import { errors, ChannelType, Permissions, type Client, type GuildChannel } from "@neontechspace/fluxerly/effect"
+import {
+    ChannelType,
+    errors,
+    groupChannelsByCategory,
+    Permissions,
+    sortChannels,
+    type Client,
+    type GuildChannel,
+} from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit } from "effect"
 import { fixSentence, nativeFix } from "./permission-fix.ts"
 import { readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
@@ -33,22 +41,25 @@ const kinds: Partial<Record<string, StructureChannelType>> = {
 const AUDIT = "NeonFlux structure editor"
 const label = (name: string | undefined, id: string) => clip(name?.trim() ? name : id, 100, "")
 const has = (bits: bigint, permission: bigint) => (bits & permission) === permission
-// Fluxer orders siblings by position, and channels with the same position by ID
-const order = (a: GuildChannel, b: GuildChannel) =>
-    (a.position ?? 0) - (b.position ?? 0) || (BigInt(a.id) < BigInt(b.id) ? -1 : 1)
 /**
  * The server's categories and channels in sibling order, each with its parent, as the read and the backend list them. A backup reads the
  * same order, so its places match what the structure editor shows
  */
 export function sorted(channels: readonly GuildChannel[]) {
-    const ids = new Set(channels.map((channel) => channel.id))
-    const parentOf = (channel: GuildChannel) =>
-        channel.type !== ChannelType.Category && channel.parentId && ids.has(channel.parentId) ? channel.parentId : null
-    return channels
-        .filter((channel) => parentOf(channel) === null)
-        .sort(order)
-        .flatMap((top) => [top, ...channels.filter((channel) => parentOf(channel) === top.id).sort(order)])
-        .map((channel) => ({ channel, parentId: parentOf(channel) }))
+    const groups = groupChannelsByCategory(channels)
+    const childrenByCategory = new Map<string, readonly GuildChannel[]>()
+    const top: GuildChannel[] = []
+    for (const group of groups) {
+        if (group.category === null) top.push(...group.channels)
+        else {
+            top.push(group.category)
+            childrenByCategory.set(group.category.id, group.channels)
+        }
+    }
+    return sortChannels(top).flatMap((entry) => [
+        { channel: entry, parentId: null },
+        ...(childrenByCategory.get(entry.id) ?? []).map((child) => ({ channel: child, parentId: entry.id })),
+    ])
 }
 
 /**
@@ -176,8 +187,7 @@ function written(
     refusal: string,
 ): StructureWriteResult {
     if (Exit.isSuccess(exit)) return { itemNo, outcome: "applied" }
-    const outcome = errors.outcome(exit.cause)
-    if (outcome === "notDispatched" || outcome === "rejected")
+    if (errors.classifyWrite(exit.cause) !== "uncertain")
         return { itemNo, outcome: "failed", reason: nativeFix(errorOf(exit), channelId) ?? refusal }
     return { itemNo, outcome: "uncertain", reason: UNCONFIRMED }
 }

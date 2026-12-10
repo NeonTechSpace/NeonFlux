@@ -1,4 +1,6 @@
+import { fetchChannelsBatchEffect } from "@neontechspace/fluxerly/bulk"
 import {
+    calculatePermissionsForRoles,
     permissionBits,
     hierarchy,
     isThreadChannel,
@@ -60,13 +62,7 @@ function permissionReadError(error: unknown, operation: PermissionReadOperation)
 
 /** The bot's own ID as the gateway's READY reported it. Startup work before the first READY reads it fresh */
 export function readAuthenticatedBotId(client: Client) {
-    return client.users
-        .getSelf()
-        .pipe(
-            Effect.flatMap((self) =>
-                self ? Effect.succeed(self.id) : client.users.fetchSelf().pipe(Effect.map((user) => user.id)),
-            ),
-        )
+    return client.users.getOrFetchSelf().pipe(Effect.map((user) => user.id))
 }
 
 /** Whether a member is timed out at a moment. A timestamp the SDK cannot read counts as unknown, which callers treat as timed out (they test for "none") */
@@ -133,11 +129,17 @@ export function allowBotPosting(
     own: { readonly allow: bigint; readonly deny: bigint } | undefined,
     options?: Parameters<Client["channels"]["setPermissionOverwrite"]>[2],
 ) {
-    return permissionBits.has(botServerPermissions, "Administrator") || ((own?.allow ?? 0n) & owned) === owned
+    return permissionBits.has(botServerPermissions, "Administrator") ||
+        permissionBits.overwriteSatisfies(own, { allow: owned, deny: 0n })
         ? Effect.void
         : client.channels.setPermissionOverwrite(
               channelId,
-              { id: botId, type: "member", allow: (own?.allow ?? 0n) | owned, deny: (own?.deny ?? 0n) & ~owned },
+              permissionBits.overwrite({
+                  id: botId,
+                  type: "member",
+                  allow: (own?.allow ?? 0n) | owned,
+                  deny: (own?.deny ?? 0n) & ~owned,
+              }),
               options,
           )
 }
@@ -192,7 +194,7 @@ export function readSafetyAuthority(
                 ? actor
                 : yield* read(
                       options.cached
-                          ? client.members.getOrFetch({ guildId: serverId, userId: botId })
+                          ? client.members.getOrFetchSelf(serverId)
                           : client.members.fetch({ guildId: serverId, userId: botId }),
                       "bot",
                   )
@@ -297,10 +299,9 @@ export function readSafetyAuthority(
                     actorTimedOut,
                     // A member timed out by anyone holds no right until it ends, so a timeout stops a hacked account here too
                     rightRoleIds: !actorTimedOut
-                        ? actor.roleIds.filter((id) => {
-                              const role = roles.find((item) => item.id === id)
-                              return !!role && hierarchy.canManageRole({ guild, actor: bot, role, roles })
-                          })
+                        ? hierarchy
+                              .partitionManageableRoles({ guild, actor: bot, roleIds: actor.roleIds, roles })
+                              .manageable.map((role) => role.id)
                         : [],
                     actorViewsChannel: !channel || (actorBits & Permissions.ViewChannel) !== 0n,
                     ...(target ? { target } : {}),
@@ -338,30 +339,30 @@ export function channelViewerRoles(
     if (!channel) return undefined
     const overwrites = "permissionOverwrites" in channel ? channel.permissionOverwrites : undefined
     if (overwrites === undefined) return undefined
-    const base = authority.roles.find((role) => role.id === authority.guild.id)?.permissions ?? 0n
-    const everyone = overwrites.find((item) => item.id === authority.guild.id && item.type === "role")
-    const views = (role?: GuildRole) => {
-        let bits = base | (role?.permissions ?? 0n)
-        if (permissionBits.has(bits, "Administrator")) return true
-        if (everyone) bits = (bits & ~everyone.deny) | everyone.allow
-        const own = role && overwrites.find((item) => item.id === role.id && item.type === "role")
-        if (own) bits = (bits & ~own.deny) | own.allow
-        return (bits & Permissions.ViewChannel) === Permissions.ViewChannel
-    }
+    const views = (role?: GuildRole) =>
+        permissionBits.has(
+            calculatePermissionsForRoles({
+                guild: authority.guild,
+                roleIds: role ? [role.id] : [],
+                roles: authority.roles,
+                channel,
+            }),
+            "ViewChannel",
+        )
     if (
         views() ||
         overwrites.some(
             (item) =>
-                item.type === "member" &&
-                item.id !== authority.botId &&
-                (item.allow & Permissions.ViewChannel) === Permissions.ViewChannel,
+                item.type === "member" && item.id !== authority.botId && permissionBits.has(item.allow, "ViewChannel"),
         )
     )
         return undefined
     return authority.roles
         .filter(
             (role) =>
-                role.id !== authority.guild.id && !permissionBits.has(role.permissions, "Administrator") && views(role),
+                !hierarchy.isEveryoneRole(role, authority.guild.id) &&
+                !permissionBits.has(role.permissions, "Administrator") &&
+                views(role),
         )
         .map((role) => role.id)
 }
@@ -373,15 +374,21 @@ export function channelViewerRoles(
  */
 export function readChannels(client: Client, serverId: string, ids: readonly string[]) {
     return Effect.gen(function* () {
-        const listed =
-            ids.length > 1
-                ? yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 }).pipe(
-                      Effect.map((channels) => new Map(channels.map((channel) => [channel.id, channel]))),
-                      Effect.orElseSucceed(() => new Map<string, GuildChannel>()),
-                  )
-                : new Map<string, GuildChannel>()
+        if (ids.length === 0) return []
+        const batch = yield* fetchChannelsBatchEffect(client, serverId, ids, { timeoutMs: 5000 }).pipe(
+            Effect.catch(() => Effect.succeed(undefined)),
+        )
         const channels: GuildChannel[] = []
-        for (const id of ids) channels.push(listed.get(id) ?? (yield* client.channels.fetch(id, { timeoutMs: 5000 })))
+        for (const id of ids) {
+            const found = batch?.channels.get(id)
+            if (found) {
+                channels.push(found)
+                continue
+            }
+            const failure = batch?.failed.get(id)
+            if (failure !== undefined) return yield* Effect.fail(failure)
+            channels.push(yield* client.channels.fetch(id, { timeoutMs: 5000 }))
+        }
         return channels
     })
 }

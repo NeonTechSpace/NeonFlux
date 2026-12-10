@@ -6,7 +6,7 @@ import type {
     SuggestionsManageOperation,
     SuggestionsPostBinding,
 } from "@neonflux/contracts/suggestions"
-import { errors, format, type BotEventContext } from "@neontechspace/fluxerly/effect"
+import { AllowedMentions, errors, format, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit } from "effect"
 import type { BotConfig } from "./config.ts"
 import {
@@ -483,7 +483,7 @@ export function handleSuggestionCommand(
                         authorId,
                         {
                             content: `Your suggestion #${command.suggestionNo} in ${name} is now ${state}${command.reason ? `. Reason: ${command.reason}` : ""}`,
-                            allowedMentions: { users: [], roles: [], everyone: false, repliedUser: false },
+                            allowedMentions: AllowedMentions.none,
                         },
                         { timeoutMs: 5000 },
                     ),

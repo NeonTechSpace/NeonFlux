@@ -1,3 +1,4 @@
+import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Ids, Int, IsoTime, List, Millis, Str, Token, origin } from "./common.ts"
 import { MemberAccessLists, MemberAccessOperation, ModerationActor } from "./shared.ts"
@@ -30,7 +31,7 @@ export type ProfileState = typeof ProfileState.Type
 export const ProfileContent = Schema.Struct({
     bio: Str(PROFILE_BIO),
     links: memberLinks,
-    color: Schema.NullOr(Int(0, 0xffffff)),
+    color: Schema.NullOr(Int(0, EmbedLimits.colorMax)),
 })
 export type ProfileContent = typeof ProfileContent.Type
 export const Profile = Schema.Struct({ ...ProfileContent.fields, userId: Id, updatedAt: Millis })

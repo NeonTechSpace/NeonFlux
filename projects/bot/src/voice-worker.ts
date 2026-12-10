@@ -11,6 +11,7 @@ import {
     errors,
     ChannelType,
     type Client,
+    type PreviousSnapshots,
     type VoiceState,
     type VoiceStateSnapshot,
 } from "@neontechspace/fluxerly/effect"
@@ -114,6 +115,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
     let loaded = false,
         lastLoadAt = Number.NEGATIVE_INFINITY,
         synced = false,
+        sdkTracked = false,
         sessionEpoch: number | undefined,
         sequence = 0
     let client: Client | undefined, scope: Scope.Scope | undefined, services: Context.Context<never> | undefined
@@ -207,6 +209,14 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     return
                 }
                 // A join can arrive while the read is in flight, so emptiness and sync are checked again right before deleting
+                if (
+                    sdkTracked &&
+                    !(yield* native.voice.isGuildSynced(serverId).pipe(Effect.catch(() => Effect.succeed(false))))
+                ) {
+                    synced = false
+                    timers.clear()
+                    return
+                }
                 if (!current(channelId, token)) return
                 timers.delete(channelId)
                 // A room that is already gone counts as deleted
@@ -400,6 +410,25 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                 scope = yield* Effect.scope
                 services = yield* Effect.context<never>()
                 voiceRuntimes.set(serverId, runtime)
+                const alreadySynced = yield* native.voice
+                    .isGuildSynced(serverId)
+                    .pipe(Effect.catch(() => Effect.succeed(false)))
+                if (alreadySynced && !synced) {
+                    const cachedStates = yield* native.voice
+                        .getGuildStates(serverId)
+                        .pipe(Effect.catch(() => Effect.succeed([])))
+                    for (const state of cachedStates) {
+                        if (state.channelId && !connections.has(state.connectionId) && !left.has(state.connectionId))
+                            connections.set(state.connectionId, {
+                                userId: state.userId,
+                                channelId: state.channelId,
+                                receipt: snapshotReceipt,
+                            })
+                    }
+                    synced = true
+                    sdkTracked = true
+                    sessionEpoch = shard()?.sessionEpoch
+                }
                 yield* Effect.addFinalizer(() =>
                     Effect.sync(() => {
                         if (voiceRuntimes.get(serverId) === runtime) voiceRuntimes.delete(serverId)
@@ -413,11 +442,11 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                 load.pipe(Effect.andThen(Effect.forEach([...rooms.keys()], reconcile, { discard: true }))),
                 "Voice generators could not be refreshed",
             ),
-        voiceState: (state: VoiceState, receipt: number) =>
+        voiceState: (state: VoiceState, receipt: number, cachedPrevious?: PreviousSnapshots["voiceStateUpdate"]) =>
             Effect.gen(function* () {
                 // A snapshot received after the update already holds its effect. The server's updates run in the order they were received
                 if (state.guildId !== serverId || receipt < snapshotReceipt) return
-                const previous = connections.get(state.connectionId)
+                const previous = connections.get(state.connectionId) ?? cachedPrevious
                 left.delete(state.connectionId)
                 if (state.channelId === null) {
                     connections.delete(state.connectionId)
@@ -431,6 +460,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     connections.set(state.connectionId, { userId: state.userId, channelId: state.channelId, receipt })
                     firstGrace.delete(state.channelId)
                 }
+                if (!loaded && isSynced() && previous?.channelId) yield* ensureLoaded
                 for (const channelId of new Set([previous?.channelId, state.channelId]))
                     if (channelId && rooms.has(channelId)) yield* reconcile(channelId)
                 if (
@@ -469,6 +499,11 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     })
                 timers.clear()
                 synced = true
+                if (
+                    client &&
+                    (yield* client.voice.isGuildSynced(serverId).pipe(Effect.catch(() => Effect.succeed(false))))
+                )
+                    sdkTracked = true
                 sessionEpoch = epoch
                 snapshotReceipt = receipt
                 if (!(yield* ensureLoaded)) return

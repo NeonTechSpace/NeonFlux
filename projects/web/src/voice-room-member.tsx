@@ -1,6 +1,7 @@
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
 import { isVoiceChannelName, isVoiceRegion, type VoiceMemberOperation, type VoiceRoom } from "@neonflux/contracts/voice"
+import { format, snowflakes } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
@@ -10,8 +11,15 @@ import { localTime } from "./time"
 
 /** A room's state is read again when the page opens after this long */
 const STALE_MS = 600000
-const memberId = (value: string) => /^<@!?(\d{15,20})>$/.exec(value.trim())?.[1] ?? value.trim()
-const validMember = (value: string) => /^\d{15,20}$/.test(memberId(value))
+function memberId(value: string): string {
+    const trimmed = value.trim()
+    const parsed = format.tryParseMention(trimmed)
+    return parsed.ok && parsed.value.kind === "user" ? parsed.value.id : trimmed
+}
+const validMember = (value: string) => {
+    const id = memberId(value)
+    return id !== "0" && snowflakes.isValid(id)
+}
 
 const label = (operation: VoiceMemberOperation) => {
     switch (operation.type) {

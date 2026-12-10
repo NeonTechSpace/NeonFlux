@@ -11,6 +11,7 @@ import {
     type Observation,
     type ReplyInput,
 } from "@neontechspace/fluxerly/effect"
+import { createHealthProbe, evaluateHealth } from "@neontechspace/fluxerly/health"
 import { Cause, Clock, Context, Deferred, Effect, Exit, Scope, Semaphore, Stream } from "effect"
 import type { AfkStore } from "./afk-store.ts"
 import { handleAfk } from "./afk.ts"
@@ -221,7 +222,7 @@ import type { ProfileStore } from "./profile-store.ts"
 import { parseProfileCommand, profilePublic } from "./profile-command.ts"
 import { handleProfileCommand } from "./profile-management.ts"
 import { processProfilePass } from "./profile-worker.ts"
-import { observeCosts, startCostSummary } from "./costs.ts"
+import { botMetrics, observeCosts, startCostSummary } from "./costs.ts"
 import { carryEarlierMessage, earlierMessageOf, messageRevisionsOf } from "./message-revisions.ts"
 import {
     forgetShardThreads,
@@ -420,14 +421,19 @@ const checkMembership = (client: Client, serverId: string, backend: boolean) =>
         ),
         Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)),
     )
-// The SDK caches that evaluation reads, kept current by gateway events and bounded across the whole client
+// The SDK caches that evaluation reads, kept current by gateway events and bounded across the whole client.
+// Messages, users and directMessages remain disabled to keep RAM bounded
 const CACHE = {
     guilds: { maxEntries: 5000, maxBytes: 8388608 },
     members: { maxEntries: 20000, maxBytes: 16777216 },
     // The role limit counts the roles of every server together, and a server's role list is complete only while all of them fit
     roles: { maxEntries: 50000, maxBytes: 16777216 },
     channels: { maxEntries: 20000, maxBytes: 33554432 },
+    voiceStates: { maxEntries: 10000, maxBytes: 4194304 },
 } as const
+
+/** Evaluates liveness and readiness from the client's local diagnostics without contacting Fluxer */
+export const readBotHealth = (client: Client) => Effect.promise(() => evaluateHealth(client))
 
 // Guild channel types whose messages can be routed to a server runtime when a gateway event omits guildId
 const routableGuildChannelTypes: readonly number[] = [
@@ -805,6 +811,18 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
         setup: (client: Client) =>
             Effect.gen(function* () {
                 connected = client
+                botMetrics.attachDiagnostics(client)
+                yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                        botMetrics.attachDiagnostics(undefined)
+                    }),
+                )
+                if (config.healthPort !== undefined) {
+                    const probe = createHealthProbe(client, { port: config.healthPort })
+                    const probeUrl = yield* Effect.promise(() => probe.start())
+                    yield* Effect.addFinalizer(() => Effect.promise(() => probe.close()).pipe(Effect.ignore))
+                    yield* Effect.logInfo(`Health probe listening at ${probeUrl}`)
+                }
                 yield* startCostSummary(client)
                 // The first usage report answers the bill guard's state while the runtimes start
                 if (config.backend) yield* startUsageReporter(config.backend, guard)
@@ -3311,8 +3329,9 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             voiceStateUpdate: {
                 handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
-                        if (voiceRooms) yield* voiceRooms.voiceState(event, context.receipt)
-                        if (admitMetadata) yield* admitMetadata.voiceState(event, client, context.receipt)
+                        if (voiceRooms) yield* voiceRooms.voiceState(event, context.receipt, context.previous)
+                        if (admitMetadata)
+                            yield* admitMetadata.voiceState(event, client, context.receipt, context.previous)
                     }),
             },
             voiceStateSnapshot: {

@@ -5,10 +5,11 @@ packages:
     - site
     - contracts
 
-# Versions every package must share. The bot calls the backend's functions with the same Convex client, and each side decodes
-# with the schema values the contracts build, so Convex and Effect stay at one exact version across the workspace. TypeScript
-# stays at one version because the Effect typecheck needs an @effect/tsgo release that supports the version every package uses
+# Versions every package must share. The bot calls the backend's functions with the same Convex client, each side decodes
+# with the schema values the contracts build, every package shares one Fluxerly SDK version across its universal /core, /edge
+# and Node subpaths, and TypeScript stays at one version because the Effect typecheck needs a matching @effect/tsgo release
 catalog:
+    "@neontechspace/fluxerly": 1008.0.0
     convex: 1.51.0
     effect: 4.1.5
     typescript: 7.0.2
@@ -18,7 +19,7 @@ allowBuilds:
     esbuild@0.28.2: true
 
 minimumReleaseAgeExclude:
-    - "@neontechspace/fluxerly@1007.0.0"
+    - "@neontechspace/fluxerly@1008.0.0"
     - "@pagefind/darwin-arm64@1.6.0"
     - "@pagefind/darwin-x64@1.6.0"
     - "@pagefind/freebsd-x64@1.6.0"

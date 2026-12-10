@@ -1,7 +1,7 @@
 import type { TicketDueTranscript, TicketTranscriptMessage } from "@neonflux/contracts/tickets"
 import {
     ChannelType,
-    errors,
+    notFoundToUndefined,
     type Client,
     type Embed,
     type GuildThreadChannel,
@@ -104,13 +104,9 @@ export function ticketPublicThreads(client: Client, serverId: string, channelId:
  */
 export function saveTicketTranscript(store: TicketStore, client: Client, serverId: string, due: TicketDueTranscript) {
     return Effect.gen(function* () {
-        const native = yield* client.channels.fetch(due.channelId, { timeoutMs: 5000 }).pipe(
-            Effect.map((channel) => channel as typeof channel | undefined),
-            Effect.catchIf(
-                (error) => errors.isNotFound(error, "channel"),
-                () => Effect.succeed(undefined),
-            ),
-        )
+        const native = yield* client.channels
+            .fetch(due.channelId, { timeoutMs: 5000 })
+            .pipe(notFoundToUndefined("channel"))
         if (!native) return "absent" as const
         const channel = yield* snapshotTicketChannel(native)
         if (channel.serverId !== serverId || channel.channelId !== due.channelId)

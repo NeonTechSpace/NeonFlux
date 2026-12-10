@@ -1,4 +1,5 @@
-import type { Client } from "@neontechspace/fluxerly/effect"
+import { reactions, type Client } from "@neontechspace/fluxerly/effect"
+import { syncReactionsEffect } from "@neontechspace/fluxerly/panels"
 import { Effect } from "effect"
 import { serverReplyStyle } from "./general-settings.ts"
 import { dashboardUrl } from "./install-note.ts"
@@ -15,10 +16,13 @@ export const VOICE_PANEL_EMOJI = {
     "\u{1F451}": "claim",
 } as const
 export type VoicePanelAction = (typeof VOICE_PANEL_EMOJI)[keyof typeof VOICE_PANEL_EMOJI]
-export const voicePanelAction = (emoji: { readonly id?: string | null; readonly name?: string | null }) =>
-    !emoji.id && emoji.name && Object.hasOwn(VOICE_PANEL_EMOJI, emoji.name)
-        ? VOICE_PANEL_EMOJI[emoji.name as keyof typeof VOICE_PANEL_EMOJI]
+export const voicePanelAction = (emoji: { readonly id?: string | null; readonly name?: string | null }) => {
+    if (emoji.id || !emoji.name) return undefined
+    const normalized = reactions.normalizeUnicode(emoji.name)
+    return Object.hasOwn(VOICE_PANEL_EMOJI, normalized)
+        ? VOICE_PANEL_EMOJI[normalized as keyof typeof VOICE_PANEL_EMOJI]
         : undefined
+}
 
 /** The website page where a member controls their room, or undefined while the bot knows no website */
 export const voiceRoomPage = (websiteUrl: string | undefined, serverId: string, multi = false) =>
@@ -43,11 +47,10 @@ export function postVoicePanel(client: Client, serverId: string, channelId: stri
         const posted = yield* client.messages.send(channelId, { ...body! }, { timeoutMs: 5000 })
         return {
             messageId: posted.id,
-            react: Effect.forEach(
-                Object.keys(VOICE_PANEL_EMOJI),
-                (emoji) => client.messages.addReaction(posted, emoji, { timeoutMs: 5000 }).pipe(Effect.ignore),
-                { discard: true },
-            ),
+            react: syncReactionsEffect(client, posted.channelId, posted.id, Object.keys(VOICE_PANEL_EMOJI), {
+                existing: posted.reactions ?? [],
+                timeoutMs: 5000,
+            }).pipe(Effect.ignore),
         }
     })
 }

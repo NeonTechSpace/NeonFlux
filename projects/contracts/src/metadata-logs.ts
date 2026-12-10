@@ -1,3 +1,4 @@
+import { AuditLogActions, EmbedLimits, MessageLimits, links } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Int, InviteCode, IsoTime, List, Millis, Str, Token, origin } from "./common.ts"
 import { CleanupContext } from "./cleanup.ts"
@@ -7,12 +8,12 @@ export const METADATA_RETENTION = 2592000000,
     METADATA_CAPACITY = 10000,
     METADATA_PAGE = 20,
     METADATA_WORK_PAGE = 25,
-    METADATA_MAX_BATCH_EMBEDS = 10,
+    METADATA_MAX_BATCH_EMBEDS = MessageLimits.embeds,
     METADATA_MAX_BATCH_CHARS = 5800,
     METADATA_GRANT_MS = 120000,
     METADATA_SETTLE_MS = 10000
 /** Message text a record keeps per side: Fluxer's longest message, MAX_MESSAGE_LENGTH_PREMIUM, so no text is cut */
-export const METADATA_TEXT = 4000
+export const METADATA_TEXT = MessageLimits.content
 export const metadataCategories = [
     "membership",
     "resources",
@@ -37,9 +38,18 @@ export const metadataGroupCategories = [
 ] as const
 /** Maps a Fluxer audit action number to its natural grouped category */
 export function auditActionCategory(action: number): (typeof metadataGroupCategories)[number] {
-    if (action === 20 || action === 22 || action === 23) return "moderation"
-    if (action === 21 || (action >= 24 && action <= 28)) return "membership"
-    if (action >= 72 && action <= 75) return "messages"
+    if (
+        action === AuditLogActions.MemberKick ||
+        action === AuditLogActions.MemberBanAdd ||
+        action === AuditLogActions.MemberBanRemove
+    )
+        return "moderation"
+    if (
+        action === AuditLogActions.MemberPrune ||
+        (action >= AuditLogActions.MemberUpdate && action <= AuditLogActions.BotAdd)
+    )
+        return "membership"
+    if (action >= AuditLogActions.MessageDelete && action <= AuditLogActions.MessageUnpin) return "messages"
     return "resources"
 }
 export const metadataTypes = {
@@ -308,7 +318,7 @@ export function metadataEventLabel(selector: string) {
 }
 export const MetadataLogsEventSelector = Schema.Literals(metadataEventSelectors)
 const metadataLogCategories = metadataCategories
-const text = (max = 4096) => Str(max).check(Schema.isMinLength(1))
+const text = (max: number = EmbedLimits.description) => Str(max).check(Schema.isMinLength(1))
 /** The most characters of a webhook's name a record shows, escapes included */
 export const METADATA_WEBHOOK_NAME = 100
 const array = <S extends Schema.Top>(item: S, max = METADATA_PAGE) => List(item, max)
@@ -687,7 +697,11 @@ export const MetadataLogsDeliveryState = Schema.Literals([
 ])
 const BatchId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{16,32}$/))
 const ClaimToken = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))
-export const MetadataLogsEmbed = Schema.Struct({ title: text(256), description: text(4096), color: Int(0, 16777215) })
+export const MetadataLogsEmbed = Schema.Struct({
+    title: text(EmbedLimits.title),
+    description: text(EmbedLimits.description),
+    color: Int(0, EmbedLimits.colorMax),
+})
 /** Total UTF-16 code units across a metadata log embed (Fluxer enforces a 6,000-character combined embed budget per message) */
 export function metadataEmbedCharCount(embed: Pick<typeof MetadataLogsEmbed.Type, "title" | "description">): number {
     return embed.title.length + embed.description.length
@@ -1118,10 +1132,10 @@ const compactConfigChange = (change: typeof MetadataLogsChange.Type) => {
     return `~ ${field}: ${parts.join(", ")}`
 }
 /** The most characters of an embed description, which a log post's text fills */
-const DESCRIPTION_LIMIT = 4096
-/** A message's link in Fluxer's hosted app, the same URL the SDK's links.message makes */
+const DESCRIPTION_LIMIT = EmbedLimits.description
+/** A message's link in Fluxer's hosted app, built by the SDK's links.message helper */
 export const metadataMessageLink = (serverId: string, channelId: string, messageId: string) =>
-    `https://fluxer.com/channels/${serverId}/${channelId}/${messageId}`
+    links.message({ id: messageId, channelId }, { id: channelId, guildId: serverId })
 /** The first max UTF-16 code units of text, without splitting a character made of two */
 export function metadataSlice(value: string, max: number) {
     const cut = value.slice(0, max)

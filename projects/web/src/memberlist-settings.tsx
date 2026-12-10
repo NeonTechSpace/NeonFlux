@@ -1,4 +1,5 @@
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import { colors } from "@neontechspace/fluxerly/core"
 import { useEffect, useRef, useState } from "react"
 import type { CSSProperties, DragEvent } from "react"
 import { ConfigForm } from "./configuration-form"
@@ -35,11 +36,11 @@ function mixChannel(base: number, target: number, ratio: number): number {
 /** Lifts very dark role colors toward light indigo-white so labels and avatars stay readable on dark surfaces */
 export function readableRoleColor(hex: string): string {
     const trimmed = hex.trim()
-    if (!/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed
-    const r = Number.parseInt(trimmed.slice(1, 3), 16)
-    const g = Number.parseInt(trimmed.slice(3, 5), 16)
-    const b = Number.parseInt(trimmed.slice(5, 7), 16)
-    if (relativeLuminance(r, g, b) >= MIN_ROLE_LUMINANCE) return trimmed.toLowerCase()
+    if (!trimmed.startsWith("#")) return trimmed
+    const parsed = colors.tryParse(trimmed)
+    if (!parsed.ok) return trimmed
+    const [r, g, b] = colors.toRgb(parsed.value)
+    if (relativeLuminance(r, g, b) >= MIN_ROLE_LUMINANCE) return colors.toHex(parsed.value)
     let lo = 0
     let hi = 1
     for (let step = 0; step < 12; step += 1) {
@@ -53,7 +54,7 @@ export function readableRoleColor(hex: string): string {
     const nr = mixChannel(r, LIGHT_MIX_TARGET[0], hi)
     const ng = mixChannel(g, LIGHT_MIX_TARGET[1], hi)
     const nb = mixChannel(b, LIGHT_MIX_TARGET[2], hi)
-    return `#${[nr, ng, nb].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`
+    return colors.toHex(colors.parse([nr, ng, nb]))
 }
 
 /** Hoisted roles as Fluxer shows them in the member list, top first */
@@ -87,9 +88,9 @@ function stableIndex(id: string, modulo: number) {
 
 function roleAccentColor(role: RoleWithOptionalColor | undefined, id: string): string {
     const raw = role?.color
-    if (typeof raw === "number" && Number.isInteger(raw) && raw > 0 && raw <= 0xffffff)
-        return readableRoleColor(`#${raw.toString(16).padStart(6, "0")}`)
-    if (typeof raw === "string" && /^#[0-9a-f]{6}$/i.test(raw.trim())) return readableRoleColor(raw.trim())
+    if (typeof raw === "number" && raw > 0 && colors.tryParse(raw).ok) return readableRoleColor(colors.toHex(raw))
+    if (typeof raw === "string" && raw.trim().startsWith("#") && colors.tryParse(raw.trim()).ok)
+        return readableRoleColor(raw.trim())
     return ROLE_ACCENTS[stableIndex(id, ROLE_ACCENTS.length)] ?? ROLE_ACCENTS[0]
 }
 

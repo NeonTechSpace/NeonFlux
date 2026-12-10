@@ -985,7 +985,7 @@ test("The reactor read names the emoji as the message holds it, once, whichever 
             )
             yield* react(bot, "❤")
             yield* wait(bot, BOARD_WAIT_MS)
-            assert.deepEqual(read, ["❤\ufe0f"])
+            assert.deepEqual(read, ["❤"])
             assert.equal((ops.find((op) => op.type === "observe") as { count: number }).count, 3)
         }),
     ))

@@ -8,6 +8,7 @@ import type { PublishingDraft } from "@neonflux/contracts/publishing"
 import type { DashboardMessageJob } from "@neonflux/backend/dashboard-contracts"
 import { MessageBuilder, MessagePreview, safeHttpsUrl } from "../src/message-builder.tsx"
 import { FluxerMarkdown, FluxerMessagePreview, hasVisibleEmbed } from "../src/fluxer-preview.tsx"
+import { mentionText } from "../src/mentions.ts"
 import { Messages, MessagesSection } from "../src/messages.tsx"
 import { SavedMessageSend } from "../src/saved-message-send.tsx"
 import { DraftScopeProvider } from "../src/drafts.ts"
@@ -990,4 +991,46 @@ test("Fluxer preview skips hollow empty embeds, empty author anchors, and render
     assert.equal(dm.container.querySelector(".fx-channel-hash"), null)
     assert.equal(dm.container.querySelector(".fx-preview-channel")?.textContent, "Direct message")
     assert.equal(dm.container.querySelector(".fx-empty-hash")?.textContent, "")
+})
+
+test("FluxerMarkdown renders Fluxer timestamps, custom emoji, angle links, and formatted masked links via parseFluxerMarkdown", () => {
+    const ui = render(
+        createElement(FluxerMarkdown, {
+            text: "Launch <t:1700000000:f> <:party:123456> <a:wave:654321> <https://neonflux.example/info> [**Bold Docs**](https://neonflux.example/docs) **[Wrap](https://neonflux.example/wrap)**",
+        }),
+    )
+    const time = ui.container.querySelector("time.fx-timestamp")
+    assert.equal(time?.getAttribute("datetime"), "2023-11-14T22:13:20.000Z")
+    assert.equal(time?.textContent, "Nov 14, 2023, 22:13 UTC")
+    const emojis = [...ui.container.querySelectorAll(".fx-custom-emoji")]
+    assert.deepEqual(
+        emojis.map((node) => [
+            node.textContent,
+            node.getAttribute("data-emoji-id"),
+            node.getAttribute("data-animated"),
+        ]),
+        [
+            [":party:", "123456", null],
+            [":wave:", "654321", "true"],
+        ],
+    )
+    const links = [...ui.container.querySelectorAll("a.fx-link")]
+    assert.deepEqual(
+        links.map((node) => [node.textContent, node.getAttribute("href")]),
+        [
+            ["https://neonflux.example/info", "https://neonflux.example/info"],
+            ["Bold Docs", "https://neonflux.example/docs"],
+            ["Wrap", "https://neonflux.example/wrap"],
+        ],
+    )
+    assert.equal(links[1]?.querySelector("strong")?.textContent, "Bold Docs")
+    assert.equal(links[2]?.parentElement?.tagName, "STRONG")
+
+    assert.equal(
+        mentionText("Check <#10>, <@&20>, <@30>, and literal `<#10>`", {
+            channels: [{ id: "10", name: "alerts" }],
+            roles: [{ id: "20", name: "@Mods" }],
+        }),
+        "Check #alerts, @Mods, @30, and literal `<#10>`",
+    )
 })

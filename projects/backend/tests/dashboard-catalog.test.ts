@@ -9,7 +9,7 @@ import {
 import { tokenHash } from "../convex/dashboard.ts"
 import { botCall } from "./bot-service.ts"
 import { convexBackend } from "./convex-backend.ts"
-import { scopedTest, setTestEnv } from "./test-env.ts"
+import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest, setTestEnv } from "./test-env.ts"
 
 const modules = {
     "../convex/dashboard.ts": () => import("../convex/dashboard.ts"),
@@ -241,23 +241,23 @@ test("Templates export and preview prefer a fresh bot catalog with forum channel
     globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = String(input)
         if (url === "https://fluxer.com/.well-known/fluxer") {
-            return new Response(JSON.stringify({ endpoints: { api_public: "https://fluxer.com/api" } }), {
+            return new Response(JSON.stringify(fluxerDiscovery()), {
                 status: 200,
             })
         }
         if (url === "https://fluxer.com/api/v1/oauth2/@me") {
             return new Response(
-                JSON.stringify({
-                    application: { id: "30" },
-                    scopes: ["identify", "guilds"],
-                    user: { id: OWNER_ID, username: "owner", global_name: "Owner", bot: false, system: false },
-                }),
+                JSON.stringify(
+                    fluxerOAuthMe({ clientId: "30", user: { id: OWNER_ID, username: "owner", global_name: "Owner" } }),
+                ),
                 { status: 200 },
             )
         }
         if (url.startsWith("https://fluxer.com/api/v1/users/@me/guilds")) {
             return new Response(
-                JSON.stringify([{ id: SERVER_ID, name: "Guild", owner_id: OWNER_ID, permissions: "8", icon: null }]),
+                JSON.stringify([
+                    fluxerGuild({ id: SERVER_ID, name: "Guild", owner_id: OWNER_ID, permissions: "8", icon: null }),
+                ]),
                 { status: 200 },
             )
         }

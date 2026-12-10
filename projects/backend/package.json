@@ -23,6 +23,7 @@
     },
     "dependencies": {
         "@neonflux/contracts": "workspace:*",
+        "@neontechspace/fluxerly": "catalog:",
         "convex": "catalog:",
         "effect": "catalog:"
     },

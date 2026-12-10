@@ -1,4 +1,4 @@
-import { errors, format, permissionBits, Permissions, type PermissionName } from "@neontechspace/fluxerly/effect"
+import { errors, format, permissionBits } from "@neontechspace/fluxerly/effect"
 import type { Cause } from "effect"
 import { clip } from "./reply-style.ts"
 
@@ -14,7 +14,7 @@ export const sentenceList = list
  * and stored entries, and the SDK throws for one it does not know, so such a key shows as it is
  */
 export const labelList = (keys: readonly string[]) =>
-    list(keys.map((key) => (Object.hasOwn(Permissions, key) ? permissionBits.label(key as PermissionName) : key)))
+    list(keys.map((key) => (permissionBits.isName(key) ? permissionBits.label(key) : key)))
 
 /**
  * One sentence that says what to change when the bot lacks permissions or ranks too low, such as
@@ -40,7 +40,7 @@ export function fixSentence({
 /** The fix for an SDK operation error that Fluxer refused for a missing permission, from the permissions the SDK names for it */
 export function nativeFix(error: unknown, channelId?: string) {
     const required = errors.requiredPermissions(error)
-    return required && required.every((key) => Object.hasOwn(Permissions, key))
+    return required && required.every(permissionBits.isName)
         ? fixSentence({ permissions: required, channelId })
         : undefined
 }

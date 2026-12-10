@@ -29,7 +29,7 @@ const channel = (
     id: string,
     type: number,
     overwrites: { id: string; type: string; allow: bigint; deny: bigint }[] = [],
-) => ({ id, type, permissionOverwrites: overwrites }) as never
+) => ({ id, guildId: SERVER, type, permissionOverwrites: overwrites }) as never
 
 test("The grammar reads each form, and only lifting and status are critical", () => {
     assert.deepEqual(parseLockdownCommand([]), { type: "status" })

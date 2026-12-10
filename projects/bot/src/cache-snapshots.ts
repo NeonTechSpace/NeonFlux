@@ -1,12 +1,11 @@
 import {
     createFileCacheSnapshotStore,
+    type CacheKind,
     type CacheSnapshot,
-    type CacheSnapshotEntries,
     type CacheSnapshotScope,
     type CacheSnapshotStore,
     type CacheSnapshotSyncOptions,
     type Client,
-    type Message,
     type MessageCore,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Effect } from "effect"
@@ -14,6 +13,9 @@ import { warnFailure } from "./contained.ts"
 
 /** Snapshots older than one hour are ignored so stale guild structure never outlives long downtime */
 export const CACHE_SNAPSHOT_MAX_AGE_MS = 3_600_000
+
+/** Structural community cache categories allowed on disk so personal data never leaves memory */
+export const STRUCTURAL_CACHE_KINDS = ["guilds", "channels", "roles"] as const satisfies readonly CacheKind[]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -34,53 +36,20 @@ function snapshotScopeOf(snapshot: CacheSnapshot<MessageCore>): CacheSnapshotSco
     }
 }
 
-/**
- * Keep only structural community metadata (guilds, channels and roles) plus envelope metadata.
- * Member lists, user profiles, messages, direct messages, expressions and voice states are stripped so no personal data
- * is persisted to or hydrated from disk
- */
-export function structuralCacheSnapshot<M extends MessageCore = Message>(
-    snapshot: CacheSnapshot<MessageCore>,
-): CacheSnapshot<M> {
-    const entries: CacheSnapshotEntries<M> = {
-        ...(snapshot.entries.guilds === undefined ? {} : { guilds: snapshot.entries.guilds }),
-        ...(snapshot.entries.channels === undefined ? {} : { channels: snapshot.entries.channels }),
-        ...(snapshot.entries.roles === undefined ? {} : { roles: snapshot.entries.roles }),
-    }
-    return {
-        version: snapshot.version,
-        exportedAt: snapshot.exportedAt,
-        totalShards: snapshot.totalShards,
-        shardIds: snapshot.shardIds,
-        messageFields: snapshot.messageFields,
-        ...(snapshot.clientFingerprint === undefined ? {} : { clientFingerprint: snapshot.clientFingerprint }),
-        ...(snapshot.shardSessions === undefined ? {} : { shardSessions: snapshot.shardSessions }),
-        completeRoleGuildIds: snapshot.completeRoleGuildIds,
-        ...(snapshot.completeChannelGuildIds === undefined
-            ? {}
-            : { completeChannelGuildIds: snapshot.completeChannelGuildIds }),
-        entries,
-    }
-}
-
 /** File-backed snapshot store that persists and hydrates only structural guild, channel and role entries */
 export function createStructuralCacheSnapshotStore(directory: string): CacheSnapshotStore {
-    const store = createFileCacheSnapshotStore(directory)
+    const store = createFileCacheSnapshotStore(directory, { kinds: STRUCTURAL_CACHE_KINDS })
     return Object.freeze({
         async load(scope: CacheSnapshotScope): Promise<CacheSnapshot<MessageCore> | undefined> {
-            let loaded: CacheSnapshot<MessageCore> | undefined
             try {
-                loaded = await store.load(scope)
+                return await store.load(scope)
             } catch {
                 throw new Error("The warm cache snapshot could not be read")
             }
-            if (loaded === undefined) return undefined
-            if (!isRecord(loaded) || !isRecord(loaded.entries)) return loaded
-            return structuralCacheSnapshot<MessageCore>(loaded)
         },
         async save(scope: CacheSnapshotScope, snapshot: CacheSnapshot<MessageCore>): Promise<void> {
             try {
-                await store.save(scope, structuralCacheSnapshot<MessageCore>(snapshot))
+                await store.save(scope, snapshot)
             } catch {
                 throw new Error("The warm cache snapshot could not be written")
             }
@@ -99,6 +68,7 @@ export function createCacheSnapshotSync(
     if (!directory) return undefined
     return {
         store: createStructuralCacheSnapshotStore(directory),
+        kinds: STRUCTURAL_CACHE_KINDS,
         hydrateOnConnect: true,
         persistOnShutdown: true,
         maxSnapshotAgeMs,
@@ -128,7 +98,7 @@ export function restoreCacheSnapshot(
                 yield* Effect.logWarning("Warm cache snapshot skipped because the client is closed")
                 return
             }
-            const scope = snapshotScopeOf(client.cache.exportSnapshot())
+            const scope = snapshotScopeOf(client.cache.exportSnapshot({ kinds: STRUCTURAL_CACHE_KINDS }))
             if (!scope) {
                 yield* Effect.logWarning("Warm cache snapshot skipped before shard plan is assigned")
                 return
@@ -143,7 +113,8 @@ export function restoreCacheSnapshot(
                 yield* Effect.logWarning("Warm cache snapshot skipped: Invalid cache snapshot entries")
                 return
             }
-            const report = client.cache.importSnapshot(structuralCacheSnapshot<Message>(loaded), { maxAgeMs })
+            const { messages: _, ...structuralEntries } = loaded.entries
+            const report = client.cache.importSnapshot({ ...loaded, entries: structuralEntries }, { maxAgeMs })
             if (report.rejected) {
                 yield* Effect.logWarning(
                     report.reason ? `Warm cache snapshot skipped: ${report.reason}` : "Warm cache snapshot skipped",
@@ -163,7 +134,7 @@ export function persistCacheSnapshot(client: Client, directory: string | undefin
                 yield* Effect.logWarning("Warm cache snapshot skipped because the client is closed")
                 return
             }
-            const snapshot = structuralCacheSnapshot<MessageCore>(client.cache.exportSnapshot())
+            const snapshot = client.cache.exportSnapshot({ kinds: STRUCTURAL_CACHE_KINDS })
             const scope = snapshotScopeOf(snapshot)
             if (!scope) {
                 yield* Effect.logWarning("Warm cache snapshot skipped before shard plan is assigned")

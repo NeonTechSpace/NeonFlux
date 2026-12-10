@@ -1,3 +1,4 @@
+import { EmbedLimits, MessageLimits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
 import { Id, Ids, Int, List, Millis, Str } from "./common.ts"
 import { DashboardConfigurationFamily } from "./dashboard.ts"
@@ -115,7 +116,7 @@ export const McpReadRole = Schema.Struct({
     id: Id,
     name: Str(100),
     position: Int(0, 10000),
-    color: Int(0, 0xffffff),
+    color: Int(0, EmbedLimits.colorMax),
     hoist: Schema.Boolean,
     managed: Schema.Boolean,
     mentionable: Schema.Boolean,
@@ -132,7 +133,7 @@ export const McpReadThread = Schema.Struct({
 export type McpReadThread = typeof McpReadThread.Type
 
 export const McpReadEmbedSummary = Schema.Struct({
-    title: Schema.optionalKey(Str(256)),
+    title: Schema.optionalKey(Str(EmbedLimits.title)),
     description: Schema.optionalKey(Str(500)),
 })
 
@@ -142,7 +143,7 @@ export const McpReadMessage = Schema.Struct({
     authorId: Id,
     authorName: Str(100),
     authorBot: Schema.Boolean,
-    content: Str(4000),
+    content: Str(MessageLimits.content),
     createdAt: Str(64),
     editedAt: Schema.optionalKey(Str(64)),
     replyToId: Schema.optionalKey(Id),

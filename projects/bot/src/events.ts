@@ -8,9 +8,9 @@ import type {
 } from "@neonflux/contracts/events"
 import {
     format,
-    errors,
     ChannelType,
     isThreadChannel,
+    notFoundToUndefined,
     Permissions,
     ThreadAutoArchiveMinutes,
     type Client,
@@ -193,9 +193,7 @@ export function processEventThread(store: EventsStore, serverId: string, client:
         }
         const thread = yield* client.channels.fetch(work.threadId, { timeoutMs: 5000 }).pipe(
             Effect.map((found) => (isThreadChannel(found) ? found : undefined)),
-            Effect.catch((error) =>
-                errors.isNotFound(error, "channel") ? Effect.succeed(undefined) : Effect.fail(error),
-            ),
+            notFoundToUndefined("channel"),
         )
         // A locked thread is closed already, and only Manage threads could change it. An archived thread takes only a change that
         // reopens it, so it is reopened first and then archived and locked together
