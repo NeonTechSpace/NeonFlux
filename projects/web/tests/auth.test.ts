@@ -337,15 +337,12 @@ test("Official discovery accepts fluxer.com/api and allowed one-hop HTTPS redire
     }) as typeof fetch
     assert.equal(await discoverProvider(fetcher), "https://api.fluxer.app")
     assert.equal(calls.length, 2)
-    // Dot-segment URLs canonicalized by URL parsing stay strictly inside the allowed Fluxer API origin and path
-    assert.equal(
-        await discoverProvider(async () => Response.json(discoveryDocument("https://fluxer.com/foo/../api"))),
-        "https://fluxer.com/api",
-    )
+    // Dot-segment URLs and untrusted endpoints are rejected before URL normalization
     for (const badApi of [
         "https://fluxer.com",
         "https://fluxer.com/other",
         "https://fluxer.com/api/v2",
+        "https://fluxer.com/foo/../api",
         "https://fluxer.com/api/../other",
         "https://fluxer.com.evil.example/api",
         "https://api.fluxer.app/extra",
