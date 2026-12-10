@@ -37,12 +37,20 @@ export function SavedMessageSend({
     catalogError: boolean
     drafts: PublishingDraft[]
 }) {
-    const { data } = useLiveQuery(client, dashboardApi.messages, { sessionToken, serverId })
+    const { data, error: jobsError } = useLiveQuery(client, dashboardApi.messages, { sessionToken, serverId })
     const [selected, setSelected] = useState(""),
         [channel, setChannel] = useState(""),
         [sending, setSending] = useState(false),
         [error, setError] = useState(""),
         [sent, setSent] = useState<{ key: string; jobId: string }>()
+    const sendingRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
     const draft = drafts.find((value) => idOf(value) === selected)
     const selectedChannelLabel = channel
@@ -52,39 +60,37 @@ export function SavedMessageSend({
     const key = JSON.stringify({ channel, draft: selected, content: draft?.content }),
         job = data?.jobs.find((value) => value.id === sent?.jobId),
         locked = sent?.key === key && job?.state !== "failed",
-        empty = draft !== undefined && !deliverablePublishingContent(draft.content)
+        empty = draft !== undefined && !deliverablePublishingContent(draft.content),
+        effectiveConnected = connected && !jobsError,
+        jobStateKey = job ? `${job.id}:${job.state}` : undefined
     // A failed request sent nothing, so the same message can be requested again with a new request ID. Its status stays shown
     useEffect(() => {
         if (job?.state === "failed") request.current = undefined
-    }, [job?.state])
+    }, [jobStateKey])
     return (
         <section className="panel" aria-labelledby="saved-send-title">
             <h2 id="saved-send-title">Send a saved message</h2>
             <p className="muted">
                 Pick a draft or template and a channel to send it now. The version shown below will be sent
             </p>
+            {jobsError && (
+                <p className="notice error" role="alert">
+                    Recent message status is unavailable. Refresh your sign-in or check your server permission before
+                    sending
+                </p>
+            )}
             {drafts.length === 0 ? (
                 <p className="muted">No saved messages are loaded yet. Create a draft or template first</p>
             ) : (
                 <form
                     onSubmit={async (event) => {
                         event.preventDefault()
-                        if (!connected || sending || locked || !draft) return
+                        if (!effectiveConnected || sendingRef.current || locked || !draft || empty) return
                         setError("")
+                        let message: ReturnType<typeof validateMessage>
                         try {
                             if (!isId(channel)) throw new FormInputError("Choose a channel")
-                            const message = validateMessage(draft.content)
-                            if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() }
-                            setSending(true)
-                            const result = await client.action(dashboardApi.queueMessage, {
-                                sessionToken,
-                                serverId,
-                                channelId: channel,
-                                content: message,
-                                requestId: request.current.id,
-                            })
-                            if (!result.jobId) throw new Error("Request was not queued")
-                            setSent({ key, jobId: result.jobId })
+                            message = validateMessage(draft.content)
                         } catch (cause) {
                             setError(
                                 cause instanceof FormInputError
@@ -94,8 +100,35 @@ export function SavedMessageSend({
                                           "Send request failed. Retry to check the same request safely",
                                       ),
                             )
+                            return
+                        }
+                        if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() }
+                        sendingRef.current = true
+                        setSending(true)
+                        try {
+                            const result = await client.action(dashboardApi.queueMessage, {
+                                sessionToken,
+                                serverId,
+                                channelId: channel,
+                                content: message,
+                                requestId: request.current.id,
+                            })
+                            if (!result.jobId) throw new Error("Request was not queued")
+                            if (mountedRef.current) setSent({ key, jobId: result.jobId })
+                        } catch (cause) {
+                            if (mountedRef.current) {
+                                setError(
+                                    cause instanceof FormInputError
+                                        ? cause.message
+                                        : requestError(
+                                              cause,
+                                              "Send request failed. Retry to check the same request safely",
+                                          ),
+                                )
+                            }
                         } finally {
-                            setSending(false)
+                            sendingRef.current = false
+                            if (mountedRef.current) setSending(false)
                         }
                     }}
                 >
@@ -141,7 +174,7 @@ export function SavedMessageSend({
                         </p>
                     )}
                     <div className="actions">
-                        <button type="submit" disabled={!connected || sending || locked || !draft || empty}>
+                        <button type="submit" disabled={!effectiveConnected || sending || locked || !draft || empty}>
                             {sending ? "Sending…" : locked ? "Sent to bot" : "Send"}
                         </button>
                         {locked && (

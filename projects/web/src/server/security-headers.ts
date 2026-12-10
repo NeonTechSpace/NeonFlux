@@ -74,6 +74,7 @@ export function securityHeaders(options: SecurityHeaderOptions): Record<string, 
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
         "Permissions-Policy": PERMISSIONS_POLICY,
+        "X-Robots-Tag": "noindex, nofollow",
         ...(options.https ? { "Strict-Transport-Security": HSTS_HEADER } : {}),
     }
 }

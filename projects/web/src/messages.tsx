@@ -77,21 +77,32 @@ export function Messages({
         setContent = (value: string) => update({ ...compose.value, content: value })
     const [sending, setSending] = useState(false),
         [error, setError] = useState(""),
-        [queued, setQueued] = useState("")
+        [queued, setQueued] = useState(""),
+        [submitted, setSubmitted] = useState<{ key: string; jobId: string }>()
+    const sendingRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
-    const submitted = useRef<{ key: string; jobId: string } | undefined>(undefined)
+    const submittedRef = useRef<{ key: string; jobId: string } | undefined>(undefined)
     const key = JSON.stringify({ channel, content }),
-        locked = submitted.current?.key === key
+        locked = submitted?.key === key
     const dirty = Boolean(channel || content !== JSON.stringify({ content: "" }))
     // A request that failed sent nothing, so its draft is stored again and can be requested again with a new request ID
-    const failed = jobs?.find((job) => job.id === submitted.current?.jobId)?.state === "failed"
+    const submittedJob = submitted ? jobs?.find((job) => job.id === submitted.jobId) : undefined
+    const failedJobKey = submittedJob?.state === "failed" ? `${submittedJob.id}:${submittedJob.state}` : undefined
     useEffect(() => {
-        if (!failed || !submitted.current) return
-        if (submitted.current.key === key) compose.set(compose.value)
-        submitted.current = undefined
+        if (!failedJobKey || !submittedRef.current) return
+        if (submittedRef.current.key === key) compose.set(compose.value)
+        submittedRef.current = undefined
+        setSubmitted(undefined)
         request.current = undefined
         setQueued("")
-    }, [failed])
+    }, [failedJobKey])
     useEffect(() => {
         const listener = (event: BeforeUnloadEvent) => {
             if (dirty && !locked) {
@@ -121,26 +132,13 @@ export function Messages({
                     data-connecting={isConnecting ? "true" : undefined}
                     onSubmit={async (event) => {
                         event.preventDefault()
-                        if (!connected || sending || locked) return
+                        if (!connected || sendingRef.current || locked || submittedRef.current?.key === key) return
                         setError("")
                         setQueued("")
+                        let message: ReturnType<typeof validateMessage>
                         try {
                             if (!isId(channel)) throw new FormInputError("Choose a channel")
-                            const message = validateMessage(JSON.parse(content))
-                            if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() }
-                            setSending(true)
-                            const result = await client.action(dashboardApi.queueMessage, {
-                                sessionToken,
-                                serverId,
-                                channelId: channel,
-                                content: message,
-                                requestId: request.current.id,
-                            })
-                            if (!result.jobId) throw new Error("Request was not queued")
-                            submitted.current = { key, jobId: result.jobId }
-                            // The draft stays on screen. Leaving the section before the bot answers drops it
-                            compose.forget()
-                            setQueued(result.jobId)
+                            message = validateMessage(JSON.parse(content))
                         } catch (error) {
                             setError(
                                 error instanceof FormInputError
@@ -150,8 +148,42 @@ export function Messages({
                                           "Send request failed. Your draft is kept. Retry to check the same request safely",
                                       ),
                             )
+                            return
+                        }
+                        if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() }
+                        sendingRef.current = true
+                        setSending(true)
+                        try {
+                            const result = await client.action(dashboardApi.queueMessage, {
+                                sessionToken,
+                                serverId,
+                                channelId: channel,
+                                content: message,
+                                requestId: request.current.id,
+                            })
+                            if (!result.jobId) throw new Error("Request was not queued")
+                            const nextSubmitted = { key, jobId: result.jobId }
+                            submittedRef.current = nextSubmitted
+                            // The draft stays on screen. Leaving the section before the bot answers drops it
+                            compose.forget()
+                            if (mountedRef.current) {
+                                setSubmitted(nextSubmitted)
+                                setQueued(result.jobId)
+                            }
+                        } catch (error) {
+                            if (mountedRef.current) {
+                                setError(
+                                    error instanceof FormInputError
+                                        ? error.message
+                                        : requestError(
+                                              error,
+                                              "Send request failed. Your draft is kept. Retry to check the same request safely",
+                                          ),
+                                )
+                            }
                         } finally {
-                            setSending(false)
+                            sendingRef.current = false
+                            if (mountedRef.current) setSending(false)
                         }
                     }}
                 >
@@ -175,7 +207,8 @@ export function Messages({
                                 type="button"
                                 className="secondary"
                                 onClick={() => {
-                                    submitted.current = undefined
+                                    submittedRef.current = undefined
+                                    setSubmitted(undefined)
                                     request.current = undefined
                                     setQueued("")
                                     compose.clear()

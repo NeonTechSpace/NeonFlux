@@ -298,15 +298,30 @@ export function TemplatesSettingsSection({
     else if (!applyResultPresence.mounted) lastApplyResultRef.current = null
 
     const mountedRef = useRef(true)
+    const exportingRef = useRef(false)
+    const previewingRef = useRef(false)
+    const applyingRef = useRef(false)
+    const previewSeqRef = useRef(0)
+    const previewRunRef = useRef(0)
+    const fileSeqRef = useRef(0)
     const editedMappingsRef = useRef(false)
     const matchedCatalogRef = useRef<DashboardCatalog | undefined>(undefined)
-    const revokeTimersRef = useRef<number[]>([])
+    const revokeTimersRef = useRef<Array<{ timer: number; url: string }>>([])
 
     useEffect(() => {
         mountedRef.current = true
         return () => {
             mountedRef.current = false
-            for (const timer of revokeTimersRef.current) window.clearTimeout(timer)
+            exportingRef.current = false
+            previewingRef.current = false
+            applyingRef.current = false
+            previewSeqRef.current++
+            previewRunRef.current++
+            fileSeqRef.current++
+            for (const entry of revokeTimersRef.current) {
+                window.clearTimeout(entry.timer)
+                URL.revokeObjectURL(entry.url)
+            }
             revokeTimersRef.current = []
         }
     }, [])
@@ -353,6 +368,7 @@ export function TemplatesSettingsSection({
     )
 
     const invalidatePreview = () => {
+        previewSeqRef.current++
         if (previewResult) setPreviewStale(true)
         setPreviewResult(null)
         setPreviewError(null)
@@ -368,10 +384,13 @@ export function TemplatesSettingsSection({
     })
 
     const handleExport = async () => {
+        if (!connected || exportingRef.current || applyingRef.current) return
+        exportingRef.current = true
         setExporting(true)
         setExportError(null)
         try {
             await ensureFreshCatalog(client, sessionToken, serverId)
+            if (!mountedRef.current) return
             const exported = await client.action(dashboardApi.templateExport, { sessionToken, serverId })
             if (!mountedRef.current) return
             const filename = `neonflux-settings-template-${serverId}.json`
@@ -386,9 +405,9 @@ export function TemplatesSettingsSection({
                 anchor.remove()
                 const timer = window.setTimeout(() => {
                     URL.revokeObjectURL(url)
-                    revokeTimersRef.current = revokeTimersRef.current.filter((id) => id !== timer)
-                }, 0)
-                revokeTimersRef.current.push(timer)
+                    revokeTimersRef.current = revokeTimersRef.current.filter((entry) => entry.timer !== timer)
+                }, 1000)
+                revokeTimersRef.current.push({ timer, url })
             }
             setExportSummary({
                 filename,
@@ -400,6 +419,7 @@ export function TemplatesSettingsSection({
         } catch (error) {
             if (mountedRef.current) setExportError(requestError(error, "Could not export settings template"))
         } finally {
+            exportingRef.current = false
             if (mountedRef.current) setExporting(false)
         }
     }
@@ -408,7 +428,9 @@ export function TemplatesSettingsSection({
         const input = event.target
         const file = input.files?.[0]
         input.value = ""
-        if (!file) return
+        if (!file || previewingRef.current || applyingRef.current) return
+        const fileSeq = ++fileSeqRef.current
+        previewSeqRef.current++
         setImportError(null)
         setIdMapError(null)
         setIdMapStatus(null)
@@ -419,7 +441,7 @@ export function TemplatesSettingsSection({
         setImporting(true)
         try {
             const text = await readFileText(file)
-            if (!mountedRef.current) return
+            if (!mountedRef.current || fileSeqRef.current !== fileSeq) return
             if (new TextEncoder().encode(text).byteLength > TEMPLATE_MAX_BYTES) {
                 setImportError("Template file exceeds the 1.5 MB size limit")
                 return
@@ -444,6 +466,7 @@ export function TemplatesSettingsSection({
             )
             editedMappingsRef.current = false
             matchedCatalogRef.current = catalog
+            previewSeqRef.current++
             setTemplate(nextTemplate)
             setIdMap(null)
             setMatchResult(nextMatch)
@@ -457,9 +480,9 @@ export function TemplatesSettingsSection({
             setApplyResult(null)
             setApplyError(null)
         } catch {
-            if (mountedRef.current) setImportError("Template file could not be read")
+            if (mountedRef.current && fileSeqRef.current === fileSeq) setImportError("Template file could not be read")
         } finally {
-            if (mountedRef.current) setImporting(false)
+            if (mountedRef.current && fileSeqRef.current === fileSeq) setImporting(false)
         }
     }
 
@@ -467,7 +490,9 @@ export function TemplatesSettingsSection({
         const input = event.target
         const file = input.files?.[0]
         input.value = ""
-        if (!file || !template) return
+        if (!file || !template || previewingRef.current || applyingRef.current) return
+        const fileSeq = ++fileSeqRef.current
+        previewSeqRef.current++
         setIdMapError(null)
         setIdMapStatus(null)
         if (file.size > TEMPLATE_MAX_BYTES) {
@@ -476,7 +501,7 @@ export function TemplatesSettingsSection({
         }
         try {
             const text = await readFileText(file)
-            if (!mountedRef.current) return
+            if (!mountedRef.current || fileSeqRef.current !== fileSeq) return
             if (new TextEncoder().encode(text).byteLength > TEMPLATE_MAX_BYTES) {
                 setIdMapError("ID map file exceeds the 1.5 MB size limit")
                 return
@@ -513,7 +538,7 @@ export function TemplatesSettingsSection({
             setIdMapStatus(parsedMap.inverted ? "Loaded ID map (reversed)" : "Loaded ID map")
             invalidatePreview()
         } catch {
-            if (mountedRef.current) setIdMapError("ID map file could not be read")
+            if (mountedRef.current && fileSeqRef.current === fileSeq) setIdMapError("ID map file could not be read")
         }
     }
 
@@ -550,7 +575,11 @@ export function TemplatesSettingsSection({
     }
 
     const handlePreview = async () => {
-        if (!template || selectedFamilies.length === 0) return
+        if (!connected || !template || selectedFamilies.length === 0 || previewingRef.current || applyingRef.current)
+            return
+        previewingRef.current = true
+        const runId = ++previewRunRef.current
+        const seq = ++previewSeqRef.current
         setPreviewing(true)
         setPreviewError(null)
         setPreviewStale(false)
@@ -559,26 +588,44 @@ export function TemplatesSettingsSection({
         setApplyError(null)
         try {
             await ensureFreshCatalog(client, sessionToken, serverId)
+            if (!mountedRef.current || previewSeqRef.current !== seq) return
             const result = await client.action(dashboardApi.templatePreview, {
                 sessionToken,
                 serverId,
                 template,
                 mapping: buildMapping(),
             })
-            if (mountedRef.current) setPreviewResult(result)
+            if (mountedRef.current && previewSeqRef.current === seq) setPreviewResult(result)
         } catch (error) {
-            if (mountedRef.current) setPreviewError(requestError(error, "Could not preview settings template"))
+            if (mountedRef.current && previewSeqRef.current === seq) {
+                setPreviewError(requestError(error, "Could not preview settings template"))
+            }
         } finally {
-            if (mountedRef.current) setPreviewing(false)
+            if (previewRunRef.current === runId) {
+                previewingRef.current = false
+                if (mountedRef.current) setPreviewing(false)
+            }
         }
     }
 
     const handleApply = async () => {
-        if (!template || !previewResult || !previewResult.canApply || !ownerConfirmed) return
+        if (
+            !connected ||
+            !template ||
+            !previewResult ||
+            !previewResult.canApply ||
+            !ownerConfirmed ||
+            applyingRef.current ||
+            previewingRef.current ||
+            exportingRef.current
+        )
+            return
+        applyingRef.current = true
         setApplying(true)
         setApplyError(null)
         try {
             await ensureFreshCatalog(client, sessionToken, serverId)
+            if (!mountedRef.current) return
             const result = await client.action(dashboardApi.templateApply, {
                 sessionToken,
                 serverId,
@@ -593,6 +640,7 @@ export function TemplatesSettingsSection({
         } catch (error) {
             if (mountedRef.current) setApplyError(requestError(error, "Could not apply settings template"))
         } finally {
+            applyingRef.current = false
             if (mountedRef.current) setApplying(false)
         }
     }
@@ -655,7 +703,7 @@ export function TemplatesSettingsSection({
                     <button
                         type="button"
                         data-saving={exporting ? "true" : undefined}
-                        disabled={exporting || !connected}
+                        disabled={exporting || applying || !connected}
                         onClick={() => void handleExport()}
                     >
                         {exporting ? "Exporting…" : "Export settings template"}
@@ -674,7 +722,7 @@ export function TemplatesSettingsSection({
                         <input
                             type="file"
                             accept=".json,application/json"
-                            disabled={importing || applying}
+                            disabled={importing || previewing || applying}
                             onChange={(event) => void handleTemplateFile(event)}
                         />
                     </label>
@@ -684,7 +732,7 @@ export function TemplatesSettingsSection({
                             <input
                                 type="file"
                                 accept=".json,application/json"
-                                disabled={applying}
+                                disabled={importing || previewing || applying}
                                 onChange={(event) => void handleIdMapFile(event)}
                             />
                         </label>
@@ -752,7 +800,9 @@ export function TemplatesSettingsSection({
                                                 type="button"
                                                 className="secondary"
                                                 disabled={
-                                                    applying || selectedFamilies.length === templateFamilies.length
+                                                    previewing ||
+                                                    applying ||
+                                                    selectedFamilies.length === templateFamilies.length
                                                 }
                                                 onClick={() => {
                                                     setSelectedFamilies([...templateFamilies])
@@ -764,7 +814,7 @@ export function TemplatesSettingsSection({
                                             <button
                                                 type="button"
                                                 className="secondary"
-                                                disabled={applying || selectedFamilies.length === 0}
+                                                disabled={previewing || applying || selectedFamilies.length === 0}
                                                 onClick={() => {
                                                     setSelectedFamilies([])
                                                     invalidatePreview()
@@ -783,7 +833,7 @@ export function TemplatesSettingsSection({
                                                         type="checkbox"
                                                         className="confirm-check"
                                                         checked={selectedFamilySet.has(family)}
-                                                        disabled={applying}
+                                                        disabled={previewing || applying}
                                                         onChange={(event) => toggleFamily(family, event.target.checked)}
                                                     />
                                                     <span>
@@ -852,7 +902,7 @@ export function TemplatesSettingsSection({
                                                             <select
                                                                 aria-label={`Target role for ${displayName}`}
                                                                 value={selectedId}
-                                                                disabled={applying}
+                                                                disabled={previewing || applying}
                                                                 onChange={(event) =>
                                                                     handleRoleMappingChange(
                                                                         roleRef.id,
@@ -943,7 +993,7 @@ export function TemplatesSettingsSection({
                                                             <select
                                                                 aria-label={`Target channel for ${displayName}`}
                                                                 value={selectedId}
-                                                                disabled={applying}
+                                                                disabled={previewing || applying}
                                                                 onChange={(event) =>
                                                                     handleChannelMappingChange(
                                                                         channelRef.id,
@@ -1135,7 +1185,7 @@ export function TemplatesSettingsSection({
                                                         type="checkbox"
                                                         className="confirm-check"
                                                         checked={ownerConfirmed}
-                                                        disabled={applying || !connected}
+                                                        disabled={previewing || applying || !connected}
                                                         onChange={(event) => setOwnerConfirmed(event.target.checked)}
                                                     />
                                                     <span>
@@ -1147,7 +1197,13 @@ export function TemplatesSettingsSection({
                                                     <button
                                                         type="button"
                                                         data-saving={applying ? "true" : undefined}
-                                                        disabled={!ownerConfirmed || applying || !connected}
+                                                        disabled={
+                                                            !ownerConfirmed ||
+                                                            previewing ||
+                                                            applying ||
+                                                            exporting ||
+                                                            !connected
+                                                        }
                                                         onClick={() => void handleApply()}
                                                     >
                                                         {applying ? "Applying…" : "Apply template"}

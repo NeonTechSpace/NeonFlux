@@ -1,6 +1,6 @@
 import type { ConvexReactClient } from "convex/react"
 import type { ComponentType } from "react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type {
     DashboardCatalog,
     DashboardConfigurationFamily,
@@ -11,13 +11,13 @@ import type {
 } from "@neonflux/backend/dashboard-contracts"
 import { ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps, ConfigurationQueue, TemplateOption } from "./configuration-form"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { lazyComponents, memberViews, sectionNames, useMemberView } from "./dashboard-sections"
 import type { SectionProps } from "./dashboard-sections"
 import { identitiesOf, PAGE_WINDOW, useConfigurationState } from "./configuration-live"
 import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
 import { JobStatus } from "./job-status"
-import { DisclosureCollapse, useAnimatedMount } from "./neonflux-art"
+import { useAnimatedMount } from "./neonflux-art"
 import { preserveRemovedDefinitions } from "./configuration-retained"
 import { SectionSkeleton, sectionSkeletonVariant } from "./section-skeleton"
 import type { SavedMessageSend as SavedMessageSendComponent } from "./saved-message-send"
@@ -131,7 +131,7 @@ const extras = lazyComponents<"savedMessageSend", typeof SavedMessageSendCompone
 })
 const formFamilies = new Set<string>(Object.values(configurationSections).map((entry) => entry.family))
 /** Prefetches the lazy inner form bundle for a configuration section ID or family name */
-export function prefetchForm(sectionOrFamily: string): void {
+export function prefetchForm(sectionOrFamily: string): Promise<void> {
     const family = (
         sectionOrFamily in configurationSections
             ? configurationSections[sectionOrFamily as ConfigurationSectionId].family
@@ -139,8 +139,11 @@ export function prefetchForm(sectionOrFamily: string): void {
               ? sectionOrFamily
               : undefined
     ) as SectionFamily | undefined
-    if (!family || forms.loaded.has(family)) return
-    void forms.load(family).catch(() => {})
+    if (!family || forms.loaded.has(family)) return Promise.resolve()
+    return forms
+        .load(family)
+        .then(() => undefined)
+        .catch(() => undefined)
 }
 /** Loads every configuration form, member view and extra companion ahead of use, for tests that render without waiting */
 export const preloadForms = () =>
@@ -155,17 +158,33 @@ const templateFamilies = new Set<DashboardConfigurationFamily>([
 ])
 // Template choices load page by page with live updates, and loading more adds the next page of names
 export function useTemplateOptions(client: ConvexReactClient, sessionToken: string, serverId: string, active: boolean) {
+    const sessionScope = sessionIdentity(sessionToken)
     const [pages, setPages] = useState(1),
         [state, setState] = useState<{ templates?: TemplateOption[]; more: boolean; error: boolean; current: boolean }>(
             { more: false, error: false, current: false },
         )
+    const loadingMoreRef = useRef(false)
+    const settledScopeRef = useRef<
+        { client: ConvexReactClient; sessionScope: string; serverId: string; pages: number } | undefined
+    >(undefined)
     useEffect(() => {
+        loadingMoreRef.current = false
+        settledScopeRef.current = undefined
         setPages(1)
         setState({ more: false, error: false, current: false })
-    }, [serverId])
+    }, [client, sessionScope, serverId])
     useEffect(() => {
-        if (!active) return
+        if (!active) {
+            loadingMoreRef.current = false
+            return
+        }
         let disposed = false
+        let silentResubscribe =
+            settledScopeRef.current !== undefined &&
+            settledScopeRef.current.client === client &&
+            settledScopeRef.current.sessionScope === sessionScope &&
+            settledScopeRef.current.serverId === serverId &&
+            settledScopeRef.current.pages === pages
         const subscriptions = new Map<
             string,
             { watch: ReturnType<ConvexReactClient["watchQuery"]>; unsubscribe: () => void }
@@ -200,9 +219,17 @@ export function useTemplateOptions(client: ConvexReactClient, sessionToken: stri
                         subscription.unsubscribe()
                         subscriptions.delete(key)
                     }
-                if (complete) setState({ templates, more: cursor !== null, error: false, current: true })
-                else setState((current) => ({ ...current, current: false }))
+                if (complete) {
+                    silentResubscribe = false
+                    loadingMoreRef.current = false
+                    settledScopeRef.current = { client, sessionScope, serverId, pages }
+                    setState({ templates, more: cursor !== null, error: false, current: true })
+                } else if (!silentResubscribe) {
+                    setState((current) => ({ ...current, current: false }))
+                }
             } catch {
+                silentResubscribe = false
+                loadingMoreRef.current = false
                 setState((current) => ({ ...current, error: true }))
             }
         }
@@ -211,11 +238,13 @@ export function useTemplateOptions(client: ConvexReactClient, sessionToken: stri
             disposed = true
             subscriptions.forEach((subscription) => subscription.unsubscribe())
         }
-    }, [client, sessionToken, serverId, active, pages])
+    }, [client, sessionToken, sessionScope, serverId, active, pages])
     return {
         ...state,
         loadMore: () => {
-            if (state.more && state.current) setPages((current) => current + 1)
+            if (loadingMoreRef.current || !state.more || !state.current) return
+            loadingMoreRef.current = true
+            setPages((current) => current + 1)
         },
     }
 }
@@ -271,7 +300,7 @@ function LazyMemberPanel({
         return (
             <section className="panel">
                 <p className="notice error" role="alert">
-                    This member view could not be loaded. Check your connection{" "}
+                    <span>This member view could not be loaded. Check your connection</span>
                     <button type="button" className="secondary" onClick={retry}>
                         Try again
                     </button>
@@ -287,7 +316,7 @@ function LazySavedMessageSend(props: Parameters<typeof SavedMessageSendComponent
         return (
             <section className="panel">
                 <p className="notice error" role="alert">
-                    Saved message sender could not be loaded. Check your connection{" "}
+                    <span>Saved message sender could not be loaded. Check your connection</span>
                     <button type="button" className="secondary" onClick={retry}>
                         Try again
                     </button>
@@ -307,16 +336,8 @@ function ManagerRolePicker(
             open={presence.mounted}
             onToggle={(event) => {
                 if (presence.isClosing) return
-                setOpen(event.currentTarget.open)
-            }}
-            onTransitionEnd={(event) => {
-                if (
-                    !open &&
-                    event.propertyName === "grid-template-rows" &&
-                    event.target instanceof HTMLElement &&
-                    event.target.classList.contains("disclosure-collapse")
-                )
-                    presence.closeNow()
+                const nextOpen = event.currentTarget.open
+                if (nextOpen !== open) setOpen(nextOpen)
             }}
         >
             <summary
@@ -328,16 +349,24 @@ function ManagerRolePicker(
                 Choose my roles
             </summary>
             {presence.mounted && (
-                <DisclosureCollapse open={open} exitMs={260}>
-                    <LazyMemberPanel
-                        feature="rolepicker"
-                        client={props.client}
-                        sessionToken={props.sessionToken}
-                        serverId={props.serverId}
-                        connected={props.connected}
-                        title="Choose my roles"
-                    />
-                </DisclosureCollapse>
+                <div
+                    className="disclosure-collapse"
+                    data-state={presence.state}
+                    aria-hidden={presence.isClosing || undefined}
+                    inert={presence.isClosing ? true : undefined}
+                    onTransitionEnd={presence.onTransitionEnd}
+                >
+                    <div className="disclosure-collapse-inner">
+                        <LazyMemberPanel
+                            feature="rolepicker"
+                            client={props.client}
+                            sessionToken={props.sessionToken}
+                            serverId={props.serverId}
+                            connected={props.connected}
+                            title="Choose my roles"
+                        />
+                    </div>
+                </div>
             )}
         </details>
     )
@@ -353,16 +382,8 @@ function ManagerVoiceRoom(
             open={presence.mounted}
             onToggle={(event) => {
                 if (presence.isClosing) return
-                setOpen(event.currentTarget.open)
-            }}
-            onTransitionEnd={(event) => {
-                if (
-                    !open &&
-                    event.propertyName === "grid-template-rows" &&
-                    event.target instanceof HTMLElement &&
-                    event.target.classList.contains("disclosure-collapse")
-                )
-                    presence.closeNow()
+                const nextOpen = event.currentTarget.open
+                if (nextOpen !== open) setOpen(nextOpen)
             }}
         >
             <summary
@@ -374,15 +395,23 @@ function ManagerVoiceRoom(
                 Control my voice room
             </summary>
             {presence.mounted && (
-                <DisclosureCollapse open={open} exitMs={260}>
-                    <LazyMemberPanel
-                        feature="voice"
-                        client={props.client}
-                        sessionToken={props.sessionToken}
-                        serverId={props.serverId}
-                        connected={props.connected}
-                    />
-                </DisclosureCollapse>
+                <div
+                    className="disclosure-collapse"
+                    data-state={presence.state}
+                    aria-hidden={presence.isClosing || undefined}
+                    inert={presence.isClosing ? true : undefined}
+                    onTransitionEnd={presence.onTransitionEnd}
+                >
+                    <div className="disclosure-collapse-inner">
+                        <LazyMemberPanel
+                            feature="voice"
+                            client={props.client}
+                            sessionToken={props.sessionToken}
+                            serverId={props.serverId}
+                            connected={props.connected}
+                        />
+                    </div>
+                </div>
             )}
         </details>
     )
@@ -465,7 +494,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
             {remote && !Form && failed ? (
                 <section className="panel">
                     <p className="notice error" role="alert">
-                        This section could not be loaded. Check your connection{" "}
+                        <span>This section could not be loaded. Check your connection</span>
                         <button type="button" className="secondary" onClick={retry}>
                             Try again
                         </button>

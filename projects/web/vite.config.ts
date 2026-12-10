@@ -27,6 +27,16 @@ export function resolveCloudflareWorkerName(raw: string | undefined): string {
     return value
 }
 
+export function resolveCloudflareWranglerConfig(workerName: string) {
+    return {
+        name: workerName,
+        compatibility_date: "2025-11-01",
+        keep_vars: true,
+        workers_dev: false,
+        preview_urls: false,
+    } as const
+}
+
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, process.cwd(), "")
     for (const key of [
@@ -55,11 +65,7 @@ export default defineConfig(({ mode }) => {
                           cloudflare: {
                               deployConfig: true,
                               nodeCompat: true,
-                              wrangler: {
-                                  name: cloudflareWorkerName,
-                                  compatibility_date: "2025-11-01",
-                                  keep_vars: true,
-                              },
+                              wrangler: resolveCloudflareWranglerConfig(cloudflareWorkerName),
                           },
                       }
                     : {}),

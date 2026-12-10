@@ -1,5 +1,5 @@
 import type { ConvexReactClient } from "convex/react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Showcase, ShowcaseContent, ShowcaseMemberOperation } from "@neonflux/contracts/showcases"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
@@ -7,6 +7,8 @@ import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { MemberRequests } from "./member-requests"
+
+const REQUEST_SAFETY_MS = 10_000
 
 const statusText: Record<Showcase["status"], string> = {
     posting: "Being posted",
@@ -42,6 +44,7 @@ function ShowcaseForm({
             className="role-section"
             onSubmit={(event) => {
                 event.preventDefault()
+                if (disabled || linkLines(links).length > 3) return
                 onSubmit({ title: title.trim(), text: text.trim(), links: linkLines(links) })
             }}
         >
@@ -84,7 +87,7 @@ function ShowcaseForm({
                     {submitLabel}
                 </button>
                 {onCancel && (
-                    <button type="button" className="secondary" onClick={onCancel}>
+                    <button type="button" className="secondary" disabled={disabled} onClick={onCancel}>
                         Cancel
                     </button>
                 )}
@@ -111,23 +114,77 @@ export function ShowcaseMember({
     const [sending, setSending] = useState(false),
         [notice, setNotice] = useState(""),
         [editing, setEditing] = useState<number>(),
-        [creating, setCreating] = useState(0)
+        [creating, setCreating] = useState(0),
+        [pendingJobs, setPendingJobs] = useState<
+            Array<{ jobId: string; operation: ShowcaseMemberOperation; at: number }>
+        >([])
+    const sendingRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
+    const remote = view.data
+    const activePendingJobs = pendingJobs.filter(
+        (item) => !(remote?.requests.some((row) => row.id === item.jobId) ?? false),
+    )
+    useEffect(() => {
+        if (activePendingJobs.length !== pendingJobs.length) {
+            setPendingJobs(activePendingJobs)
+        }
+    }, [activePendingJobs.length, pendingJobs.length])
+    useEffect(() => {
+        if (!pendingJobs.length) return
+        const now = Date.now()
+        const earliest = Math.min(...pendingJobs.map((item) => item.at + REQUEST_SAFETY_MS))
+        const delay = Math.max(0, earliest - now)
+        const timer = setTimeout(() => {
+            if (!mountedRef.current) return
+            const cutoff = Date.now() - REQUEST_SAFETY_MS
+            setPendingJobs((current) => current.filter((item) => item.at > cutoff))
+        }, delay)
+        return () => clearTimeout(timer)
+    }, [pendingJobs])
+    const createPending =
+        (remote?.requests.some((row) => row.state === "queued" && row.operation.type === "create") ?? false) ||
+        activePendingJobs.some((item) => item.operation.type === "create")
+    const pending = (showcaseNo: number) =>
+        (remote?.requests.some(
+            (row) =>
+                row.state === "queued" && row.operation.type !== "create" && row.operation.showcaseNo === showcaseNo,
+        ) ??
+            false) ||
+        activePendingJobs.some((item) => item.operation.type !== "create" && item.operation.showcaseNo === showcaseNo)
     async function send(operation: ShowcaseMemberOperation) {
+        if (!connected || sendingRef.current) return false
+        if (operation.type === "create" && createPending) return false
+        if (operation.type !== "create" && pending(operation.showcaseNo)) return false
+        sendingRef.current = true
         setSending(true)
         setNotice("")
         try {
-            await client.mutation(dashboardApi.showcaseRequest, {
+            const result = await client.mutation(dashboardApi.showcaseRequest, {
                 sessionToken,
                 serverId,
                 requestId: crypto.randomUUID(),
                 operation,
             })
+            const jobId =
+                result && typeof result === "object" && "jobId" in result
+                    ? (result as { jobId?: unknown }).jobId
+                    : undefined
+            if (mountedRef.current && typeof jobId === "string" && jobId) {
+                setPendingJobs((current) => [...current, { jobId, operation, at: Date.now() }])
+            }
             return true
         } catch (cause) {
-            setNotice(requestError(cause))
+            if (mountedRef.current) setNotice(requestError(cause))
             return false
         } finally {
-            setSending(false)
+            sendingRef.current = false
+            if (mountedRef.current) setSending(false)
         }
     }
     if (view.error)
@@ -139,17 +196,9 @@ export function ShowcaseMember({
                 </p>
             </section>
         )
-    const remote = view.data
     if (!remote) return <SectionSkeleton variant="cards" label="Loading your showcases…" />
     const { settings } = remote,
-        next = view.current ? remote.nextCursor : null,
-        pending = (showcaseNo: number) =>
-            remote.requests.some(
-                (row) =>
-                    row.state === "queued" &&
-                    row.operation.type !== "create" &&
-                    row.operation.showcaseNo === showcaseNo,
-            )
+        next = view.current ? remote.nextCursor : null
     const titled = (showcaseNo: number) =>
         remote.showcases.find((row) => row.showcaseNo === showcaseNo)?.title ?? `showcase ${showcaseNo}`
     const label = (operation: ShowcaseMemberOperation) =>
@@ -180,10 +229,10 @@ export function ShowcaseMember({
                     key={creating}
                     initial={{ title: "", text: "", links: [] }}
                     submitLabel="Post showcase"
-                    disabled={!connected || sending || !settings.channelId}
+                    disabled={!connected || sending || createPending || !settings.channelId}
                     onSubmit={(content) =>
                         void send({ type: "create", ...content }).then((sent) => {
-                            if (sent) setCreating((value) => value + 1)
+                            if (mountedRef.current && sent) setCreating((value) => value + 1)
                         })
                     }
                 />
@@ -209,12 +258,12 @@ export function ShowcaseMember({
                                 <ShowcaseForm
                                     initial={row}
                                     submitLabel="Save changes"
-                                    disabled={!connected || sending}
+                                    disabled={!connected || sending || pending(row.showcaseNo)}
                                     onCancel={() => setEditing(undefined)}
                                     onSubmit={(content) =>
                                         void send({ type: "edit", showcaseNo: row.showcaseNo, ...content }).then(
                                             (sent) => {
-                                                if (sent) setEditing(undefined)
+                                                if (mountedRef.current && sent) setEditing(undefined)
                                             },
                                         )
                                     }
@@ -224,8 +273,8 @@ export function ShowcaseMember({
                                     <p style={{ whiteSpace: "pre-wrap" }}>{row.text}</p>
                                     {row.links.length > 0 && (
                                         <ul className="panel-list">
-                                            {row.links.map((link) => (
-                                                <li key={link}>
+                                            {row.links.map((link, index) => (
+                                                <li key={`${index}:${link}`}>
                                                     <a href={link} target="_blank" rel="noopener noreferrer nofollow">
                                                         {link}
                                                     </a>
@@ -267,8 +316,8 @@ export function ShowcaseMember({
                         <button
                             type="button"
                             className="secondary"
-                            disabled={!cursors.length}
-                            onClick={() => setCursors(cursors.slice(0, -1))}
+                            disabled={!cursors.length || !view.current}
+                            onClick={() => setCursors((current) => current.slice(0, -1))}
                         >
                             Newer
                         </button>
@@ -277,7 +326,7 @@ export function ShowcaseMember({
                             className="secondary"
                             disabled={!next}
                             onClick={() => {
-                                if (next) setCursors([...cursors, next])
+                                if (next) setCursors((current) => [...current, next])
                             }}
                         >
                             Older

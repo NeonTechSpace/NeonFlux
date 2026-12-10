@@ -151,22 +151,25 @@ export function FeaturePresetSync<Values extends Record<string, unknown>>({
     fields: Record<string, keyof Values & string>
     sync: (patch: Partial<Values>) => void
 }) {
-    const lastTick = useRef(0)
+    const lastTick = useRef(signal?.tick ?? 0)
     const editRef = useRef(edit)
     editRef.current = edit
     const fieldsRef = useRef(fields)
     fieldsRef.current = fields
+    const disabledRef = useRef(disabled)
+    disabledRef.current = disabled
 
     useEffect(() => {
-        if (!signal || signal.tick === lastTick.current || disabled) return
+        if (!signal || signal.tick === lastTick.current) return
         lastTick.current = signal.tick
+        if (disabledRef.current) return
         for (const [formKey, sectionKey] of Object.entries(fieldsRef.current)) {
             const next = signal.values[sectionKey]
             if (typeof next === "string" || typeof next === "boolean") {
                 editRef.current(formKey, next)
             }
         }
-    }, [signal, disabled])
+    }, [signal])
 
     const snapshotRef = useRef<Partial<Values>>({})
     const nextSnapshot: Partial<Values> = {}

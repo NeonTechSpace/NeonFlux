@@ -25,6 +25,8 @@ export function canAnimateUi(): boolean {
 export function useAnimatedMount(open: boolean, exitMs = 240) {
     const [exiting, setExiting] = useState(false)
     const prevOpenRef = useRef(open)
+    const exitMsRef = useRef(exitMs)
+    exitMsRef.current = exitMs
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     const clearTimer = useCallback(() => {
@@ -55,12 +57,12 @@ export function useAnimatedMount(open: boolean, exitMs = 240) {
             timerRef.current = setTimeout(() => {
                 timerRef.current = null
                 setExiting(false)
-            }, exitMs + 50)
+            }, exitMsRef.current + 50)
         } else {
             clearTimer()
             setExiting(false)
         }
-    }, [open, exitMs, clearTimer])
+    }, [open, clearTimer])
 
     useEffect(() => clearTimer, [clearTimer])
 
@@ -71,6 +73,13 @@ export function useAnimatedMount(open: boolean, exitMs = 240) {
     const onTransitionEnd = useCallback(
         (event: TransitionEvent) => {
             if (open || event.target !== event.currentTarget) return
+            const element = event.currentTarget
+            if (
+                typeof element.getAnimations === "function" &&
+                element.getAnimations({ subtree: false }).some((animation) => animation.playState === "running")
+            ) {
+                return
+            }
             closeNow()
         },
         [open, closeNow],
@@ -108,35 +117,72 @@ export function DisclosureCollapse({
 
 /** FLIP reorder animator for vertical or wrapped lists whose children carry data-flip-id */
 export function useFlipOrder(listRef: RefObject<HTMLElement | null>, orderKey: string | number): void {
-    const prevRects = useRef<Map<string, DOMRect>>(new Map())
+    const prevRects = useRef<Map<string, { left: number; top: number }>>(new Map())
+    const activeAnims = useRef<Map<HTMLElement, Animation>>(new Map())
+
+    useEffect(() => {
+        const anims = activeAnims.current
+        return () => {
+            for (const anim of anims.values()) anim.cancel()
+            anims.clear()
+        }
+    }, [])
 
     useIsomorphicLayoutEffect(() => {
         const list = listRef.current
         if (!list) return
         const items = Array.from(list.querySelectorAll<HTMLElement>("[data-flip-id]"))
-        const nextRects = new Map<string, DOMRect>()
+        const initialListRect = list.getBoundingClientRect()
+        const visualPositions = new Map<string, { left: number; top: number }>()
         for (const item of items) {
             const id = item.dataset.flipId
-            if (id) nextRects.set(id, item.getBoundingClientRect())
+            if (!id || !activeAnims.current.has(item)) continue
+            const rect = item.getBoundingClientRect()
+            visualPositions.set(id, {
+                left: rect.left - initialListRect.left + list.scrollLeft,
+                top: rect.top - initialListRect.top + list.scrollTop,
+            })
         }
 
-        if (canAnimateUi() && prevRects.current.size > 0) {
+        for (const anim of activeAnims.current.values()) anim.cancel()
+        activeAnims.current.clear()
+
+        const finalListRect = list.getBoundingClientRect()
+        const nextRects = new Map<string, { left: number; top: number }>()
+        for (const item of items) {
+            const id = item.dataset.flipId
+            if (!id) continue
+            const rect = item.getBoundingClientRect()
+            nextRects.set(id, {
+                left: rect.left - finalListRect.left + list.scrollLeft,
+                top: rect.top - finalListRect.top + list.scrollTop,
+            })
+        }
+
+        if (canAnimateUi() && (prevRects.current.size > 0 || visualPositions.size > 0)) {
             for (const item of items) {
                 const id = item.dataset.flipId
                 if (!id) continue
-                const prev = prevRects.current.get(id)
+                const prev = visualPositions.get(id) ?? prevRects.current.get(id)
                 const next = nextRects.get(id)
                 if (!prev || !next) continue
                 const dx = prev.left - next.left
                 const dy = prev.top - next.top
                 if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
-                item.animate(
+                if (typeof item.animate !== "function") continue
+                const anim = item.animate(
                     [
                         { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` },
                         { transform: "translate3d(0, 0, 0)" },
                     ],
                     { duration: 260, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
                 )
+                activeAnims.current.set(item, anim)
+                const cleanup = () => {
+                    if (activeAnims.current.get(item) === anim) activeAnims.current.delete(item)
+                }
+                anim.addEventListener?.("finish", cleanup, { once: true })
+                anim.addEventListener?.("cancel", cleanup, { once: true })
             }
         }
 
@@ -149,36 +195,73 @@ export function useSlidingThumb(
     containerRef: RefObject<HTMLElement | null>,
     activeKey: string | number | boolean,
 ): void {
+    const observerRef = useRef<ResizeObserver | null>(null)
+    const observedContainerRef = useRef<HTMLElement | null>(null)
+    const observedChildrenRef = useRef<WeakSet<Element>>(new WeakSet())
+
+    const syncContainer = useCallback((container: HTMLElement) => {
+        const active = container.querySelector<HTMLElement>('[aria-pressed="true"], .is-active')
+        const first = container.firstElementChild as HTMLElement | null
+        const last = container.lastElementChild as HTMLElement | null
+        const wrapped = first !== null && last !== null && Math.abs(last.offsetTop - first.offsetTop) > 4
+        if (!active || active.offsetWidth <= 0 || wrapped) {
+            container.removeAttribute("data-thumb-ready")
+            return
+        }
+        container.style.setProperty("--thumb-x", `${active.offsetLeft}px`)
+        container.style.setProperty("--thumb-w", `${active.offsetWidth}px`)
+        container.setAttribute("data-thumb-ready", "1")
+    }, [])
+
     useIsomorphicLayoutEffect(() => {
         const container = containerRef.current
-        if (!container) return
-
-        const sync = () => {
-            const active = container.querySelector<HTMLElement>('[aria-pressed="true"], .is-active')
-            const first = container.firstElementChild as HTMLElement | null
-            const last = container.lastElementChild as HTMLElement | null
-            const wrapped = first !== null && last !== null && Math.abs(last.offsetTop - first.offsetTop) > 4
-            if (!active || active.offsetWidth <= 0 || wrapped) {
-                container.removeAttribute("data-thumb-ready")
-                return
+        if (!container) {
+            if (observerRef.current) {
+                observerRef.current.disconnect()
+                observerRef.current = null
+                observedContainerRef.current = null
+                observedChildrenRef.current = new WeakSet()
             }
-            container.style.setProperty("--thumb-x", `${active.offsetLeft}px`)
-            container.style.setProperty("--thumb-w", `${active.offsetWidth}px`)
-            container.setAttribute("data-thumb-ready", "1")
+            return
         }
 
-        sync()
-        const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null
-        observer?.observe(container)
-        for (const child of Array.from(container.children)) {
-            observer?.observe(child)
+        syncContainer(container)
+
+        if (observedContainerRef.current !== container) {
+            observerRef.current?.disconnect()
+            observedContainerRef.current = container
+            observedChildrenRef.current = new WeakSet()
+            if (typeof ResizeObserver !== "undefined") {
+                const observer = new ResizeObserver(() => {
+                    if (containerRef.current) syncContainer(containerRef.current)
+                })
+                observer.observe(container)
+                observerRef.current = observer
+            }
         }
-        window.addEventListener("resize", sync)
+        if (observerRef.current) {
+            for (const child of Array.from(container.children)) {
+                if (!observedChildrenRef.current.has(child)) {
+                    observedChildrenRef.current.add(child)
+                    observerRef.current.observe(child)
+                }
+            }
+        }
+    }, [containerRef, activeKey, syncContainer])
+
+    useEffect(() => {
+        const onResize = () => {
+            if (containerRef.current) syncContainer(containerRef.current)
+        }
+        window.addEventListener("resize", onResize)
         return () => {
-            observer?.disconnect()
-            window.removeEventListener("resize", sync)
+            window.removeEventListener("resize", onResize)
+            observerRef.current?.disconnect()
+            observerRef.current = null
+            observedContainerRef.current = null
+            observedChildrenRef.current = new WeakSet()
         }
-    }, [containerRef, activeKey])
+    }, [containerRef, syncContainer])
 }
 
 export type EmblemMotion = "lift" | "swing" | "strike" | "spin"
@@ -333,10 +416,12 @@ export function NeonFluxMascot({
     const rigRef = useRef<HTMLSpanElement>(null)
     const boingAnimRef = useRef<Animation | null>(null)
     const boingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const boingRaf = useRef<number>(0)
 
     useEffect(() => {
         return () => {
             if (boingTimer.current !== null) clearTimeout(boingTimer.current)
+            if (boingRaf.current) cancelAnimationFrame(boingRaf.current)
             boingAnimRef.current?.cancel()
         }
     }, [])
@@ -354,11 +439,27 @@ export function NeonFluxMascot({
                     { transform: "scale(1.03, 0.97) translateY(1%)", offset: 0.72 },
                     { transform: "scale(1, 1) translateY(0)" },
                 ],
-                { duration: 640, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+                { duration: 640, easing: "cubic-bezier(0.22, 1, 0.36, 1)", composite: "add" },
             )
             return
         }
         if (boingTimer.current !== null) clearTimeout(boingTimer.current)
+        if (boingRaf.current) {
+            cancelAnimationFrame(boingRaf.current)
+            boingRaf.current = 0
+        }
+        if (boing && typeof requestAnimationFrame === "function") {
+            setBoing(false)
+            boingRaf.current = requestAnimationFrame(() => {
+                boingRaf.current = 0
+                setBoing(true)
+                boingTimer.current = setTimeout(() => {
+                    boingTimer.current = null
+                    setBoing(false)
+                }, 780)
+            })
+            return
+        }
         setBoing(true)
         boingTimer.current = setTimeout(() => {
             boingTimer.current = null

@@ -951,9 +951,9 @@ test("useConfigurationState caches page-0 snapshots per client and session ident
     afterClear.unmount()
 
     // prefetchForm safely accepts both section IDs and non-config IDs without throwing
-    prefetchForm("custom")
-    prefetchForm("responses")
-    prefetchForm("overview")
+    await prefetchForm("custom")
+    await prefetchForm("responses")
+    await prefetchForm("overview")
 })
 
 test("useConfigurationState tracks client identity so switching clients never serves a prior client's state", async () => {

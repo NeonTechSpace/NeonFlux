@@ -134,13 +134,11 @@ const configFormModules = {
 type ConfigSectionId = keyof typeof configFormModules
 const configurationFor =
     (id: ConfigSectionId): (() => Promise<Section>) =>
-    () => {
-        void configFormModules[id]().catch(() => {})
-        return import("./configuration-section").then((module) => {
-            module.prefetchForm?.(id)
+    () =>
+        Promise.all([import("./configuration-section"), configFormModules[id]()]).then(async ([module]) => {
+            await module.prefetchForm?.(id)
             return module.ConfigurationView as Section
         })
-    }
 const roles = () => import("./role-settings").then((module) => module.RolesSection as Section)
 const loaders: Record<SectionId, () => Promise<Section>> = {
     overview: () => Promise.resolve(OverviewSection),
@@ -278,11 +276,7 @@ export const prefetchSection = (id: SectionId) => {
     }
     if (id in configFormModules) {
         void configFormModules[id as ConfigSectionId]().catch(() => {})
-        void import("./configuration-section")
-            .then((module) => {
-                module.prefetchForm?.(id)
-            })
-            .catch(() => {})
+        void import("./configuration-section").then((module) => module.prefetchForm?.(id)).catch(() => {})
     }
 }
 /** Props for a link to a section. A plain click navigates in place, while modified clicks keep the browser's own behavior */

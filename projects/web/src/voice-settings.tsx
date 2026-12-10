@@ -1,4 +1,4 @@
-import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import type { DashboardCatalog, DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import { ChannelType } from "@neontechspace/fluxerly/core"
 import {
     VOICE_GENERATOR_LIMIT,
@@ -7,7 +7,7 @@ import {
     isVoiceRegion,
     isVoiceTemplate,
 } from "@neonflux/contracts/voice"
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
@@ -45,32 +45,140 @@ function regionValue(value: string | boolean | undefined) {
 const categoryValue = (value: string | boolean | undefined) =>
     typeof value === "string" && value ? idValue(value, "room category") : null
 
+const REFRESH_SETTLE_MS = 5000
+
 export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCatalog?: (() => void) | undefined }) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         saved = savedRows(data.generators, props.removedDefinitions, (generator) => `generator:${generator.channelId}`)
-    const nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name
+    const catalogNameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name
+    const initialAppliedIdsRef = useRef<Set<string> | null>(null)
+    if (initialAppliedIdsRef.current === null) {
+        initialAppliedIdsRef.current = new Set(jobs.filter((job) => job.state === "applied").map((job) => job.id))
+    }
+    const clearedJobIdsRef = useRef(new Set<string>())
+    const [heldNames, setHeldNames] = useState<
+        Record<string, { jobId: string; name: string; baseCatalog: DashboardCatalog | undefined }>
+    >({})
+    const latestApplied = jobs.find((job) => job.state === "applied")
+    const latestAppliedOp =
+        latestApplied?.family === "voice"
+            ? (latestApplied.operation as DashboardConfigurationOperationMap["voice"])
+            : undefined
+    const newlyAppliedRename =
+        latestApplied &&
+        latestAppliedOp &&
+        !initialAppliedIdsRef.current.has(latestApplied.id) &&
+        !clearedJobIdsRef.current.has(latestApplied.id) &&
+        latestAppliedOp.type === "generator-set" &&
+        latestAppliedOp.patch.channelName
+            ? {
+                  jobId: latestApplied.id,
+                  channelId: latestAppliedOp.channelId,
+                  name: latestAppliedOp.patch.channelName,
+              }
+            : undefined
+    useEffect(() => {
+        if (!newlyAppliedRename) return
+        setHeldNames((current) => {
+            if (current[newlyAppliedRename.channelId]?.jobId === newlyAppliedRename.jobId) return current
+            return {
+                ...current,
+                [newlyAppliedRename.channelId]: {
+                    jobId: newlyAppliedRename.jobId,
+                    name: newlyAppliedRename.name,
+                    baseCatalog: props.catalog,
+                },
+            }
+        })
+    }, [newlyAppliedRename?.jobId, newlyAppliedRename?.channelId, newlyAppliedRename?.name, props.catalog])
+    useEffect(() => {
+        const entries = Object.entries(heldNames)
+        if (!entries.length) return
+        let changed = false
+        const next: typeof heldNames = {}
+        for (const [channelId, entry] of entries) {
+            const liveName = catalogNameOf(channelId)
+            const catalogUpdated = props.catalog !== entry.baseCatalog && !props.catalogLoading
+            const generatorExists = data.generators.some((generator) => generator.channelId === channelId)
+            if (!generatorExists || liveName === entry.name || catalogUpdated) {
+                clearedJobIdsRef.current.add(entry.jobId)
+                changed = true
+            } else {
+                next[channelId] = entry
+            }
+        }
+        if (changed) setHeldNames(next)
+    }, [heldNames, props.catalog, props.catalogLoading, data.generators])
+    const nameOf = (id: string) => {
+        const liveName = catalogNameOf(id)
+        const held = heldNames[id]
+        if (held && liveName !== held.name && (props.catalog === held.baseCatalog || props.catalogLoading)) {
+            return held.name
+        }
+        if (newlyAppliedRename && newlyAppliedRename.channelId === id && liveName !== newlyAppliedRename.name) {
+            return newlyAppliedRename.name
+        }
+        return liveName
+    }
     // Channel names come from the channel list loaded with the dashboard. A generator created or renamed after that,
     // from the dashboard or from chat, reloads the list once so its current name shows instead of its ID
     const signature = data.generators.map((generator) => `${generator.channelId}:${generator.revision}`).join(","),
         shown = useRef(signature),
-        refreshed = useRef<string | undefined>(undefined)
+        requestedSig = useRef<string | undefined>(undefined)
+    const [refreshState, setRefreshState] = useState<{
+        signature: string
+        baseCatalog: DashboardCatalog | undefined
+        sawLoading: boolean
+        settled: boolean
+    } | null>(null)
     const ready = Boolean(props.catalog) && !props.catalogLoading,
-        missing = ready && data.generators.some((generator) => !nameOf(generator.channelId))
+        missing = ready && data.generators.some((generator) => !catalogNameOf(generator.channelId))
     const refreshCatalog = props.refreshCatalog
     useEffect(() => {
-        if (!ready || refreshed.current === signature || (!missing && shown.current === signature)) return
-        refreshed.current = signature
+        if (!ready || requestedSig.current === signature || (!missing && shown.current === signature)) return
+        requestedSig.current = signature
         shown.current = signature
-        refreshCatalog?.()
-    }, [ready, missing, signature, refreshCatalog])
+        if (refreshCatalog) {
+            refreshCatalog()
+            setRefreshState({ signature, baseCatalog: props.catalog, sawLoading: false, settled: false })
+        } else {
+            setRefreshState({ signature, baseCatalog: props.catalog, sawLoading: false, settled: true })
+        }
+    }, [ready, missing, signature, refreshCatalog, props.catalog])
+    useEffect(() => {
+        if (!refreshState || refreshState.signature !== signature || refreshState.settled) return
+        if (props.catalogLoading && !refreshState.sawLoading) {
+            setRefreshState((current) => (current ? { ...current, sawLoading: true } : current))
+            return
+        }
+        if (
+            (refreshState.sawLoading && !props.catalogLoading) ||
+            props.catalog !== refreshState.baseCatalog ||
+            props.catalogError
+        ) {
+            setRefreshState((current) => (current ? { ...current, settled: true } : current))
+            return
+        }
+        const timer = setTimeout(() => {
+            setRefreshState((current) =>
+                current && current.signature === signature ? { ...current, settled: true } : current,
+            )
+        }, REFRESH_SETTLE_MS)
+        return () => clearTimeout(timer)
+    }, [refreshState, signature, props.catalogLoading, props.catalog, props.catalogError])
+    const refreshSettled = Boolean(
+        refreshState &&
+        refreshState.signature === signature &&
+        (refreshState.settled || props.catalog !== refreshState.baseCatalog || props.catalogError),
+    )
     const label = (id: string) =>
         nameOf(id) ??
         (props.catalogLoading
             ? "Loading channel name"
             : !props.catalog
               ? `Channel ${id}`
-              : refreshed.current === signature
+              : refreshSettled || !refreshCatalog
                 ? `Unavailable channel ${id}`
                 : "Loading channel name")
     const attachable = voiceChannels(props.catalog).filter(

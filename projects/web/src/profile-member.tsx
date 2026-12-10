@@ -1,5 +1,5 @@
 import type { ConvexReactClient } from "convex/react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Profile, ProfileMemberOperation } from "@neonflux/contracts/profiles"
 import type { DashboardProfileMember } from "@neonflux/backend/dashboard-contracts"
 import { colors } from "@neontechspace/fluxerly/core"
@@ -10,6 +10,7 @@ import { MemberRequests } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { linkLines } from "./showcase-member"
 
+const REQUEST_SAFETY_MS = 10_000
 const hex = (color: number | null) => (color === null ? "" : colors.toHex(color))
 function ProfileForm({
     profile,
@@ -37,7 +38,7 @@ function ProfileForm({
             className="role-section"
             onSubmit={(event) => {
                 event.preventDefault()
-                if (unchanged) return
+                if (disabled || unchanged) return
                 onSubmit({
                     type: "save",
                     bio: bio.trim(),
@@ -146,16 +147,57 @@ export function ProfileMember({
 }) {
     const view = useLiveQuery(client, dashboardApi.profileMember, { sessionToken, serverId })
     const [sending, setSending] = useState(false),
-        [notice, setNotice] = useState("")
-    async function run(work: () => Promise<unknown>) {
+        [notice, setNotice] = useState(""),
+        [pendingJobId, setPendingJobId] = useState<string | null>(null),
+        [optimisticBirthday, setOptimisticBirthday] = useState<boolean | null>(null)
+    const sendingRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
+    const remote = view.data
+    const remotePending = remote?.requests.some((row) => row.state === "queued") ?? false
+    const pendingObserved = Boolean(pendingJobId && remote?.requests.some((row) => row.id === pendingJobId))
+    const pendingLatch = Boolean(pendingJobId && !pendingObserved)
+    const pending = remotePending || pendingLatch
+    useEffect(() => {
+        if (pendingObserved) setPendingJobId(null)
+    }, [pendingObserved])
+    useEffect(() => {
+        if (!pendingJobId) return
+        const timer = setTimeout(() => {
+            if (mountedRef.current) setPendingJobId(null)
+        }, REQUEST_SAFETY_MS)
+        return () => clearTimeout(timer)
+    }, [pendingJobId])
+    useEffect(() => {
+        if (optimisticBirthday === null) return
+        if (!remote?.birthday || remote.birthday.show === optimisticBirthday) {
+            setOptimisticBirthday(null)
+            return
+        }
+        const timer = setTimeout(() => {
+            if (mountedRef.current) setOptimisticBirthday(null)
+        }, REQUEST_SAFETY_MS)
+        return () => clearTimeout(timer)
+    }, [optimisticBirthday, remote?.birthday])
+    async function run<T>(work: () => Promise<T>): Promise<{ ok: true; result: T } | { ok: false }> {
+        if (!connected || sendingRef.current) return { ok: false }
+        sendingRef.current = true
         setSending(true)
         setNotice("")
         try {
-            await work()
+            const result = await work()
+            return { ok: true, result }
         } catch (cause) {
-            setNotice(requestError(cause))
+            if (mountedRef.current) setNotice(requestError(cause))
+            return { ok: false }
         } finally {
-            setSending(false)
+            sendingRef.current = false
+            if (mountedRef.current) setSending(false)
         }
     }
     if (view.error)
@@ -167,8 +209,11 @@ export function ProfileMember({
                 </p>
             </section>
         )
-    const remote = view.data
     if (!remote) return <SectionSkeleton variant="form" label="Loading your profile…" />
+    const disabled = !connected || sending || pending
+    const displayedBirthday = remote.birthday
+        ? { ...remote.birthday, show: optimisticBirthday ?? remote.birthday.show }
+        : null
     return (
         <>
             <section className="panel" aria-label="Your profile">
@@ -180,8 +225,9 @@ export function ProfileMember({
                 <ProfileForm
                     key={remote.profile?.updatedAt ?? 0}
                     profile={remote.profile}
-                    disabled={!connected || sending}
-                    onSubmit={(operation) =>
+                    disabled={disabled}
+                    onSubmit={(operation) => {
+                        if (disabled) return
                         void run(() =>
                             client.mutation(dashboardApi.profileRequest, {
                                 sessionToken,
@@ -189,25 +235,39 @@ export function ProfileMember({
                                 requestId: crypto.randomUUID(),
                                 operation,
                             }),
-                        )
-                    }
+                        ).then((outcome) => {
+                            if (!mountedRef.current || !outcome.ok) return
+                            const jobId =
+                                outcome.result && typeof outcome.result === "object" && "jobId" in outcome.result
+                                    ? (outcome.result as { jobId?: unknown }).jobId
+                                    : undefined
+                            if (typeof jobId === "string" && jobId) setPendingJobId(jobId)
+                        })
+                    }}
                 />
                 <BirthdayChoice
-                    birthday={remote.birthday}
-                    disabled={!connected || sending}
-                    onChange={(show) =>
-                        void run(() => client.mutation(dashboardApi.profileBirthday, { sessionToken, serverId, show }))
-                    }
+                    birthday={displayedBirthday}
+                    disabled={disabled}
+                    onChange={(show) => {
+                        if (disabled) return
+                        setOptimisticBirthday(show)
+                        void run(() =>
+                            client.mutation(dashboardApi.profileBirthday, { sessionToken, serverId, show }),
+                        ).then((outcome) => {
+                            if (mountedRef.current && !outcome.ok) setOptimisticBirthday(null)
+                        })
+                    }}
                 />
                 {remote.profile && (
                     <div className="actions">
                         <button
                             type="button"
                             className="secondary"
-                            disabled={!connected || sending}
-                            onClick={() =>
+                            disabled={disabled}
+                            onClick={() => {
+                                if (disabled) return
                                 void run(() => client.mutation(dashboardApi.profileRemove, { sessionToken, serverId }))
-                            }
+                            }}
                         >
                             Delete profile
                         </button>

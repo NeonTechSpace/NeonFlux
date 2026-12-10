@@ -1,5 +1,5 @@
 import { validNickname } from "@neonflux/contracts/general"
-import { useContext, useRef, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
 import type { ConvexReactClient } from "convex/react"
 import type {
     DashboardConfigurationOperationMap,
@@ -152,6 +152,8 @@ function NicknameSection({
     )
 }
 
+const NICKNAME_SAFETY_MS = 10_000
+
 /** Explicit set and reset only. A nickname changed directly in Fluxer is left alone until the next explicit change */
 export function NicknameSettings({
     remote,
@@ -161,28 +163,83 @@ export function NicknameSettings({
     const settings = remote.data.settings,
         result = settings.result
     const [saving, setSaving] = useState(false),
+        [applying, setApplying] = useState(false),
         [error, setError] = useState(""),
-        [jobId, setJobId] = useState<string>()
+        [jobId, setJobId] = useState<string>(),
+        [pendingJobId, setPendingJobId] = useState<string>()
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
+    const inFlightRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
+    const pendingObserved = Boolean(pendingJobId && remote.jobs.some((row) => row.id === pendingJobId))
+    useEffect(() => {
+        if (pendingObserved) setPendingJobId(undefined)
+    }, [pendingObserved])
+    useEffect(() => {
+        if (!pendingJobId) return
+        const timer = setTimeout(() => {
+            if (mountedRef.current) setPendingJobId(undefined)
+        }, NICKNAME_SAFETY_MS)
+        return () => clearTimeout(timer)
+    }, [pendingJobId])
     const fresh = useContext(ConfigurationFreshContext)
     const job = remote.jobs.find((row) => row.id === jobId)
-    const waiting = remote.jobs.some((row) => row.state === "queued")
-    const disabled = !connected || !fresh || saving || waiting
+    const remoteWaiting = remote.jobs.some((row) => row.state === "queued" || (row.state as string) === "configured")
+    const pendingLatch = Boolean(pendingJobId && !pendingObserved)
+    const waiting = remoteWaiting || pendingLatch
+    const disabled = !connected || !fresh || saving || applying || waiting
+    const queueForApply: ConfigSectionProps<"nickname">["queue"] = async (
+        operation,
+        expectedConfigRevision,
+        requestId,
+        expectedBase,
+        expectedFieldRevs,
+    ) => {
+        if (inFlightRef.current || waiting) {
+            throw new FormInputError("Another nickname change is already in progress")
+        }
+        inFlightRef.current = true
+        if (mountedRef.current) {
+            setApplying(true)
+            setError("")
+        }
+        try {
+            const queued = await queue(operation, expectedConfigRevision, requestId, expectedBase, expectedFieldRevs)
+            if (mountedRef.current && queued.queued && queued.jobId) setPendingJobId(queued.jobId)
+            return queued
+        } finally {
+            inFlightRef.current = false
+            if (mountedRef.current) setApplying(false)
+        }
+    }
     async function reset() {
+        if (!connected || !fresh || inFlightRef.current || waiting) return
         const operation: DashboardConfigurationOperationMap["nickname"] = { type: "reset" },
             key = JSON.stringify({ operation, revision: remote.configRevision })
         if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() }
+        inFlightRef.current = true
         setSaving(true)
         setError("")
         try {
             const queued = await queue(operation, remote.configRevision, request.current.id)
             request.current = undefined
+            if (!mountedRef.current) return
             if (queued.conflict) setError("The nickname changed elsewhere. Review the current nickname, then try again")
-            else if (queued.jobId) setJobId(queued.jobId)
+            else if (queued.jobId) {
+                setJobId(queued.jobId)
+                setPendingJobId(queued.jobId)
+            }
         } catch (cause) {
-            setError(requestError(cause, "Save failed. Check your connection and permission, then try again"))
+            if (mountedRef.current)
+                setError(requestError(cause, "Save failed. Check your connection and permission, then try again"))
         } finally {
-            setSaving(false)
+            inFlightRef.current = false
+            if (mountedRef.current) setSaving(false)
         }
     }
     const status = waiting
@@ -199,8 +256,8 @@ export function NicknameSettings({
     return (
         <>
             <ConfigForm<"nickname">
-                queue={queue}
-                connected={connected}
+                queue={queueForApply}
+                connected={connected && !saving && !pendingLatch}
                 jobs={remote.jobs}
                 title="Bot nickname"
                 description="Set the bot's display name in this server. The bot applies it as itself and needs the Change own nickname permission"
@@ -223,7 +280,7 @@ export function NicknameSettings({
                             aria-label="Nickname"
                             maxLength={32}
                             value={String(values.nickname)}
-                            disabled={formDisabled}
+                            disabled={formDisabled || saving || pendingLatch}
                             onChange={(event) => edit("nickname", event.target.value)}
                         />
                         <span className="field-help">

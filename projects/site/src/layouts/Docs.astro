@@ -489,6 +489,47 @@ const speculation = {
                 <span><kbd>Esc</kbd> Close</span>
             </div>
         </dialog>
+        <script is:inline>
+            // Restore the active docs part and sidebar scroll position before first paint, without blocking main parsing
+            ;(() => {
+                const side = document.getElementById("side")
+                const scrollBox = document.getElementById("scroll")
+                if (!side || !scrollBox) return
+                const partsBar = side.querySelector(".parts")
+                const tabs = partsBar ? [...partsBar.querySelectorAll("[role=tab]")] : []
+                // Docs home belongs to both parts, so it keeps the one the reader came from
+                let savedPart = null
+                try {
+                    savedPart = sessionStorage.getItem("nf.part")
+                } catch {}
+                const part = savedPart !== null && /^\d+$/.test(savedPart) ? tabs[Number(savedPart)] : null
+                if (
+                    part &&
+                    part.getAttribute("aria-selected") !== "true" &&
+                    side.querySelector(".course .home-row[aria-current]")
+                ) {
+                    for (const other of tabs) {
+                        const selected = other === part
+                        other.setAttribute("aria-selected", String(selected))
+                        other.tabIndex = selected ? 0 : -1
+                        const panel = document.getElementById(other.getAttribute("aria-controls"))
+                        if (panel) panel.hidden = !selected
+                    }
+                    partsBar.dataset.at = String(tabs.indexOf(part))
+                }
+                let savedSide = 0
+                try {
+                    savedSide = Number(sessionStorage.getItem("nf.side")) || 0
+                } catch {}
+                if (savedSide > 0) scrollBox.scrollTop = savedSide
+                const here = scrollBox.querySelector(".course:not([hidden]) [aria-current=page]")
+                if (!here || scrollBox.clientHeight <= 0) return
+                const top = here.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top
+                if (top < 40 || top > scrollBox.clientHeight - 60) {
+                    scrollBox.scrollTop += top - scrollBox.clientHeight / 2
+                }
+            })()
+        </script>
         <script src="../scripts/docs.js"></script>
     </body>
 </html>

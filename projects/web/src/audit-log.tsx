@@ -366,6 +366,17 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         [drawerLoading, setDrawerLoading] = useState(false),
         [drawerError, setDrawerError] = useState(""),
         [drawerData, setDrawerData] = useState<Extract<DashboardPrivateData, { type: "case" }> | null>(null)
+    const mountedRef = useRef(true)
+    const drawerSeqRef = useRef(0)
+    const drawerInFlightCaseRef = useRef<number | null>(null)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            drawerSeqRef.current++
+            drawerInFlightCaseRef.current = null
+        }
+    }, [])
     const drawerPresence = useAnimatedMount(drawerCaseNo !== null, 220)
     const lastCaseNoRef = useRef<number | null>(null)
     const lastDrawerRef = useRef<{
@@ -387,7 +398,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
     }
 
     useEffect(() => {
-        const timer = setTimeout(() => setDebouncedQuery(queryInput.trim().toLowerCase()), 200)
+        const timer = setTimeout(() => setDebouncedQuery(queryInput.trim()), 200)
         return () => clearTimeout(timer)
     }, [queryInput])
 
@@ -427,6 +438,8 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
     const visibleCaseKey = visibleCaseNos.join(",")
 
     const closeDrawerNow = () => {
+        drawerSeqRef.current++
+        drawerInFlightCaseRef.current = null
         lastCaseNoRef.current = null
         lastDrawerRef.current = { data: null, loading: false, error: "" }
         drawerPresence.closeNow()
@@ -533,9 +546,12 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         return () => {
             active = false
         }
-    }, [unmaskRequested, visibleCaseKey, checkAnswerKey])
+    }, [client, sessionToken, serverId, unmaskRequested, visibleCaseKey, checkAnswerKey])
 
     const openCaseDrawer = (caseNo: number) => {
+        if (drawerInFlightCaseRef.current === caseNo) return
+        const seq = ++drawerSeqRef.current
+        drawerInFlightCaseRef.current = caseNo
         setDrawerCaseNo(caseNo)
         setDrawerData(null)
         setDrawerError("")
@@ -548,6 +564,8 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
             })
             .then(
                 (result) => {
+                    if (!mountedRef.current || seq !== drawerSeqRef.current) return
+                    drawerInFlightCaseRef.current = null
                     setDrawerLoading(false)
                     if (result.status === "ok" && result.data.type === "case") {
                         setDrawerData(result.data)
@@ -559,6 +577,8 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                     }
                 },
                 (cause) => {
+                    if (!mountedRef.current || seq !== drawerSeqRef.current) return
+                    drawerInFlightCaseRef.current = null
                     setDrawerLoading(false)
                     setDrawerError(requestError(cause, "Case details could not be loaded"))
                 },
@@ -566,12 +586,13 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
     }
 
     const next = current ? data?.nextCursor : null
+    const normalizedDebouncedQuery = debouncedQuery.toLowerCase()
     const visibleEntries = data
-        ? debouncedQuery
+        ? normalizedDebouncedQuery
             ? data.entries.filter((entry) =>
                   entryMatchesSearch(
                       entry,
-                      debouncedQuery,
+                      normalizedDebouncedQuery,
                       entry.kind === "moderation-case" ? unmaskedCases[String(entry.caseNo)] : undefined,
                   ),
               )
@@ -579,7 +600,10 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         : []
 
     const hasCases = visibleCaseNos.length > 0
-    const isUnmasked = unmaskState === "unmasked" && Object.keys(unmaskedCases).length > 0
+    const isUnmasked =
+        Object.keys(unmaskedCases).length > 0 &&
+        (unmaskState === "unmasked" || (unmaskState === "checking" && unmaskRequested))
+    const initialChecking = unmaskState === "checking" && !isUnmasked
 
     return (
         <section className="panel" aria-labelledby="audit-title">
@@ -659,6 +683,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                     <button
                         type="button"
                         className="secondary"
+                        disabled={initialChecking}
                         onClick={() => {
                             if (isUnmasked || unmaskRequested) clearUnmasked()
                             else {
@@ -667,7 +692,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                             }
                         }}
                     >
-                        {isUnmasked ? "Hide private cases" : "Show private cases"}
+                        {isUnmasked ? "Hide private cases" : initialChecking ? "Checking…" : "Show private cases"}
                     </button>
                 )}
             </div>
@@ -702,7 +727,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
             ) : !data.entries.length ? (
                 <p className="muted">{cursor ? "No older entries" : "No entries yet"}</p>
             ) : !visibleEntries.length ? (
-                <p className="muted">No entries on this page match “{queryInput.trim()}”</p>
+                <p className="muted">No entries on this page match “{debouncedQuery}”</p>
             ) : (
                 <table className="audit-table">
                     <thead>
@@ -738,22 +763,25 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                                         </td>
                                         <td data-label="Change">
                                             {unmasked ? (
-                                                <>
-                                                    {unmasked.targetId ? `Member ${unmasked.targetId}: ` : ""}
-                                                    {unmasked.erased ? (
-                                                        <em>Erased by the server owner</em>
-                                                    ) : (
-                                                        unmasked.reason || "No reason given"
-                                                    )}
-                                                    {unmasked.ruleName ? ` (${unmasked.ruleName})` : ""}{" "}
+                                                <div className="audit-change-cell">
+                                                    <span>
+                                                        {unmasked.targetId ? `Member ${unmasked.targetId}: ` : ""}
+                                                        {unmasked.erased ? (
+                                                            <em>Erased by the server owner</em>
+                                                        ) : (
+                                                            unmasked.reason || "No reason given"
+                                                        )}
+                                                        {unmasked.ruleName ? ` (${unmasked.ruleName})` : ""}
+                                                    </span>
                                                     <button
                                                         type="button"
-                                                        className="secondary"
+                                                        className="secondary audit-detail-btn"
+                                                        disabled={drawerLoading && drawerCaseNo === entry.caseNo}
                                                         onClick={() => openCaseDrawer(entry.caseNo)}
                                                     >
                                                         Case details
                                                     </button>
-                                                </>
+                                                </div>
                                             ) : (
                                                 entry.summary
                                             )}
@@ -832,7 +860,10 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                             loading={drawerCaseNo !== null ? drawerLoading : lastDrawerRef.current.loading}
                             error={drawerCaseNo !== null ? drawerError : lastDrawerRef.current.error}
                             onClose={() => {
+                                drawerSeqRef.current++
+                                drawerInFlightCaseRef.current = null
                                 setDrawerCaseNo(null)
+                                setDrawerLoading(false)
                                 setDrawerData(null)
                                 setDrawerError("")
                             }}
@@ -844,10 +875,10 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                 <button
                     type="button"
                     className="secondary"
-                    disabled={!cursors.length}
+                    disabled={!cursors.length || (!current && !error)}
                     onClick={() => {
                         setDir("newer")
-                        setCursors(cursors.slice(0, -1))
+                        setCursors((prev) => prev.slice(0, -1))
                     }}
                 >
                     Newer
@@ -859,7 +890,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                     onClick={() => {
                         if (next) {
                             setDir("older")
-                            setCursors([...cursors, next])
+                            setCursors((prev) => [...prev, next])
                         }
                     }}
                 >

@@ -64,6 +64,9 @@ export function MotionCanvas({
         spark = useRef<HTMLSpanElement>(null)
     const complete = useRef(onComplete)
     complete.current = onComplete
+    const pausedRef = useRef(paused)
+    pausedRef.current = paused
+    const controlRef = useRef<{ syncPaused: () => void } | null>(null)
     const play = useMemo(
         () => ({
             x: SPARK_START.x,
@@ -107,7 +110,7 @@ export function MotionCanvas({
             return
         }
         let start: number | undefined,
-            shown = -1,
+            shown = 0,
             handle = 0,
             size = 0,
             scale = 0,
@@ -124,7 +127,7 @@ export function MotionCanvas({
         const paint = () => {
             context.fillStyle = background!
             context.fillRect(0, 0, size, size)
-            if (shown < 0) return
+            if (shown < 0 || !motion.frames[shown]) return
             for (const point of motion.frames[shown]!) {
                 context.fillStyle = colors[point.color]!
                 context.fillRect(edge(point.x, scale), edge(point.y, scale), dot, dot)
@@ -132,15 +135,17 @@ export function MotionCanvas({
         }
         const resize = () => {
             const ratio = window.devicePixelRatio || 1
-            size = Math.round(MOTION_CAPTCHA_CANVAS * ratio)
+            const nextSize = Math.round(MOTION_CAPTCHA_CANVAS * ratio)
+            resolution?.removeEventListener("change", resize)
+            resolution = window.matchMedia?.("(resolution: " + ratio + "dppx)")
+            resolution?.addEventListener("change", resize)
+            if (nextSize === size && element.width === nextSize && element.height === nextSize) return
+            size = nextSize
             scale = size / motion.grid
             dot = Math.floor(MOTION_CAPTCHA_DOT_SIZE * scale)
             element.width = size
             element.height = size
-            if (shown >= 0) paint()
-            resolution?.removeEventListener("change", resize)
-            resolution = window.matchMedia?.("(resolution: " + ratio + "dppx)")
-            resolution?.addEventListener("change", resize)
+            paint()
         }
         const sample = (x: number, y: number, t: number) =>
             play.path.push({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, t: Math.ceil(t) })
@@ -197,9 +202,10 @@ export function MotionCanvas({
             }
         }
         const draw = (time: number) => {
+            handle = 0
+            if (pausedRef.current || play.done) return
             if (start === undefined) {
                 start = time
-                paint()
             } else {
                 const index = Math.floor(((time - start) * motion.fps) / 1000) % motion.frames.length
                 if (index !== shown) {
@@ -208,27 +214,44 @@ export function MotionCanvas({
                 }
                 steer(time)
             }
-            if (!play.done) handle = window.requestAnimationFrame(draw)
+            if (!pausedRef.current && !play.done) handle = window.requestAnimationFrame(draw)
         }
-        resize()
-        position()
-        window.addEventListener("resize", resize)
-        if (!paused && !play.done) handle = window.requestAnimationFrame(draw)
         const release = () => {
             play.keys.clear()
             play.target = undefined
             play.pointer = undefined
         }
+        const syncPaused = () => {
+            if (pausedRef.current || play.done) {
+                if (handle) {
+                    window.cancelAnimationFrame(handle)
+                    handle = 0
+                }
+                play.last = undefined
+                release()
+                return
+            }
+            if (!handle) handle = window.requestAnimationFrame(draw)
+        }
+        controlRef.current = { syncPaused }
+        resize()
+        position()
+        window.addEventListener("resize", resize)
+        if (!pausedRef.current && !play.done) handle = window.requestAnimationFrame(draw)
         window.addEventListener("blur", release)
         return () => {
-            window.cancelAnimationFrame(handle)
+            controlRef.current = null
+            if (handle) window.cancelAnimationFrame(handle)
             window.removeEventListener("resize", resize)
             window.removeEventListener("blur", release)
             resolution?.removeEventListener("change", resize)
             play.last = undefined
             release()
         }
-    }, [motion, paused, play])
+    }, [motion, play])
+    useEffect(() => {
+        controlRef.current?.syncPaused()
+    }, [paused])
     const coordinates = (event: PointerEvent<HTMLCanvasElement>) => {
         const bounds = event.currentTarget.getBoundingClientRect()
         return {
@@ -312,6 +335,7 @@ export function MotionCanvas({
                         top: 0,
                         width: (SPARK_SIZE / MOTION_CAPTCHA_GRID) * 100 + "%",
                         height: (SPARK_SIZE / MOTION_CAPTCHA_GRID) * 100 + "%",
+                        translate: `${(play.x / SPARK_SIZE) * 100}% ${(play.y / SPARK_SIZE) * 100}%`,
                     }}
                 />
             </div>

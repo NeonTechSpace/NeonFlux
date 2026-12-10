@@ -109,11 +109,13 @@ function usePermissionCheck({
     const [requestError, setRequestError] = useState<string | null>(null)
     const [requesting, setRequesting] = useState(false)
     const [cooldownNote, setCooldownNote] = useState<string | null>(null)
+    const [coolingDown, setCoolingDown] = useState(false)
     const [detailsOpen, setDetailsOpen] = useState(true)
     const problemsId = useId()
     const requestedForServerRef = useRef<string | undefined>(undefined)
     const requestSeqRef = useRef(0)
     const requestInFlightRef = useRef(false)
+    const cooldownUntilRef = useRef(0)
     const requestBaseRef = useRef<{
         state: string | undefined
         checkedAt: number | undefined
@@ -142,14 +144,17 @@ function usePermissionCheck({
     useEffect(() => {
         requestSeqRef.current += 1
         requestInFlightRef.current = false
+        cooldownUntilRef.current = 0
         requestBaseRef.current = { state: undefined, checkedAt: undefined, requestedAt: undefined }
         clearTimers()
         setRequesting(false)
+        setCoolingDown(false)
         setCooldownNote(null)
         setRequestError(null)
         return () => {
             requestSeqRef.current += 1
             requestInFlightRef.current = false
+            cooldownUntilRef.current = 0
             clearTimers()
         }
     }, [sessionKey, serverId, clearTimers])
@@ -175,13 +180,21 @@ function usePermissionCheck({
             Date.now() - check.requestedAt < AUTO_CHECK_COOLDOWN_MS
         )
             return
+        requestInFlightRef.current = true
         const seq = requestSeqRef.current
         setRequestError(null)
-        client.mutation(dashboardApi.requestSetupCheck, { sessionToken, serverId }).catch(() => {
-            if (requestSeqRef.current === seq) {
-                setRequestError("Could not request a permission check right now. Try again")
-            }
-        })
+        client
+            .mutation(dashboardApi.requestSetupCheck, { sessionToken, serverId })
+            .catch(() => {
+                if (requestSeqRef.current === seq) {
+                    setRequestError("Could not request a permission check right now. Try again")
+                }
+            })
+            .finally(() => {
+                if (requestSeqRef.current === seq) {
+                    requestInFlightRef.current = false
+                }
+            })
     }, [
         client,
         connected,
@@ -209,7 +222,8 @@ function usePermissionCheck({
     }, [requesting, check?.state, check?.checkedAt, check?.requestedAt, clearSafetyTimer])
 
     const requestCheck = useCallback(() => {
-        if (!connected || isBusy || requestInFlightRef.current) return
+        if (!connected || isBusy || coolingDown || requestInFlightRef.current || Date.now() < cooldownUntilRef.current)
+            return
         requestInFlightRef.current = true
         const seq = ++requestSeqRef.current
         clearTimers()
@@ -221,6 +235,8 @@ function usePermissionCheck({
         setRequesting(true)
         setRequestError(null)
         setCooldownNote(null)
+        setCoolingDown(false)
+        cooldownUntilRef.current = 0
         safetyTimerRef.current = setTimeout(() => {
             safetyTimerRef.current = null
             if (requestSeqRef.current === seq) {
@@ -234,18 +250,33 @@ function usePermissionCheck({
             .then((raw) => {
                 if (requestSeqRef.current !== seq) return
                 const result = raw as SetupCheckRequestResult
-                if (result?.status === "cooldown") {
+                if (!result) {
                     clearSafetyTimer()
                     requestInFlightRef.current = false
                     setRequesting(false)
-                    const retryAfterMs = typeof result.retryAfterMs === "number" ? result.retryAfterMs : 0
+                    return
+                }
+                if (result.status === "cooldown") {
+                    clearSafetyTimer()
+                    requestInFlightRef.current = false
+                    setRequesting(false)
+                    const retryAfterMs =
+                        typeof result.retryAfterMs === "number" && Number.isFinite(result.retryAfterMs)
+                            ? Math.max(0, result.retryAfterMs)
+                            : 0
                     const secs = retryAfterMs > 0 ? Math.max(1, Math.ceil(retryAfterMs / 1000)) : 0
                     setCooldownNote(secs > 1 ? `Checked just now · available in ${secs}s` : "Checked just now")
-                    const clearAfterMs = Math.min(Math.max(retryAfterMs || 3500, 2500), 5000)
+                    const cooldownMs = retryAfterMs > 0 ? retryAfterMs : 3500
+                    cooldownUntilRef.current = Date.now() + cooldownMs
+                    setCoolingDown(true)
                     cooldownTimerRef.current = setTimeout(() => {
                         cooldownTimerRef.current = null
-                        if (requestSeqRef.current === seq) setCooldownNote(null)
-                    }, clearAfterMs)
+                        if (requestSeqRef.current === seq) {
+                            cooldownUntilRef.current = 0
+                            setCoolingDown(false)
+                            setCooldownNote(null)
+                        }
+                    }, cooldownMs)
                 }
             })
             .catch(() => {
@@ -261,6 +292,7 @@ function usePermissionCheck({
         serverId,
         connected,
         isBusy,
+        coolingDown,
         check?.state,
         check?.checkedAt,
         check?.requestedAt,
@@ -297,6 +329,7 @@ function usePermissionCheck({
         showFailed,
         hasProblems,
         isOk,
+        coolingDown,
         cooldownNote,
         requestError,
         detailsOpen,
@@ -326,6 +359,7 @@ function PermissionCheckStrip({ model }: { model: PermissionCheckModel }) {
         showFailed,
         hasProblems,
         isOk,
+        coolingDown,
         cooldownNote,
         requestError,
         detailsOpen,
@@ -430,7 +464,7 @@ function PermissionCheckStrip({ model }: { model: PermissionCheckModel }) {
                                 ? "true"
                                 : undefined
                         }
-                        disabled={isBusy || !connected}
+                        disabled={isBusy || coolingDown || !connected}
                         onClick={requestCheck}
                     >
                         <svg
@@ -778,7 +812,7 @@ export function OverviewSection({
                 >
                     <div className="feature-card-top">
                         {item.id === "logs" ? (
-                            <LiveObject name="logs-scroll" size={40} />
+                            <LiveObject name="logs-scroll" size={42} />
                         ) : (
                             <ArtEmblem src={art.src} motion={art.motion} size={42} />
                         )}

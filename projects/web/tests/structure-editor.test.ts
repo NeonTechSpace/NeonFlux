@@ -698,11 +698,22 @@ test("A draft marks its changes immediately, per-row revert restores one row, re
     assert.deepEqual(treeNames(ui), ["Chat", "general", "hello"])
     assert.deepEqual(stagedNotes(ui), [["hello", "was welcome"]])
 
-    // Per-row Revert restores welcome cleanly and leaves zero changes
+    // Per-row Revert restores welcome cleanly while kept rows stay visible under Changes only
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Revert changes to welcome" }))
     })
     assert.deepEqual(stagedNotes(ui), [])
+    assert.deepEqual(treeNames(ui), ["Chat", "general", "welcome"])
+    assert.equal(ui.queryByText("No changes yet"), null)
+
+    // Re-entering Changes only with zero remaining changes leaves zero visible rows and renders No changes yet
+    await act(async () => {
+        fireEvent.click(ui.getByRole("checkbox", { name: /Changes only/ }))
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("checkbox", { name: /Changes only/ }))
+    })
+    assert.deepEqual(treeNames(ui), [])
     assert.ok(ui.getByText("No changes yet"))
 })
 

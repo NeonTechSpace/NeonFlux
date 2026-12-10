@@ -2,6 +2,7 @@ import type { ConvexReactClient } from "convex/react"
 import {
     useEffect,
     useImperativeHandle,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -10,15 +11,25 @@ import {
     type Ref,
 } from "react"
 import type { DashboardAnalyticsSnapshot, DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { useAnimatedMount } from "./neonflux-art"
 import { SearchPicker } from "./search-picker"
 import { SectionSkeleton } from "./section-skeleton"
 import { SettingsForm } from "./settings-form"
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+
+function clampTipX(rawX: number, containerWidth: number, tipWidth: number): number {
+    const halfW = tipWidth > 0 ? tipWidth / 2 : 10
+    const minX = halfW + 6
+    const maxX = containerWidth - halfW - 6
+    if (minX >= maxX) return containerWidth / 2
+    return Math.max(minX, Math.min(maxX, rawX))
+}
+
 interface ChartTooltipHandle {
-    show: (label: string, x: number, y: number) => void
+    show: (label: string, rawX: number, y: number, containerWidth: number) => void
     hide: () => void
 }
 
@@ -26,18 +37,30 @@ function ChartTooltip({ ref }: { ref: Ref<ChartTooltipHandle> }) {
     const [open, setOpen] = useState(false)
     const presence = useAnimatedMount(open, 140)
     const nodeRef = useRef<HTMLDivElement>(null)
-    const stateRef = useRef({ label: "", x: 0, y: 0 })
+    const stateRef = useRef({ label: "", rawX: 0, x: 0, y: 0, containerWidth: 0 })
+    const widthCacheRef = useRef<{ label: string; width: number }>({ label: "", width: 0 })
 
     useImperativeHandle(
         ref,
         () => ({
-            show(label: string, x: number, y: number) {
-                stateRef.current = { label, x, y }
+            show(label: string, rawX: number, y: number, containerWidth: number) {
                 const node = nodeRef.current
+                let tipWidth = widthCacheRef.current.label === label ? widthCacheRef.current.width : 0
+                if (node) {
+                    if (node.textContent !== label) {
+                        node.textContent = label
+                        tipWidth = 0
+                    }
+                    if (tipWidth === 0) {
+                        tipWidth = node.offsetWidth || node.getBoundingClientRect().width
+                        widthCacheRef.current = { label, width: tipWidth }
+                    }
+                }
+                const x = clampTipX(rawX, containerWidth, tipWidth)
+                stateRef.current = { label, rawX, x, y, containerWidth }
                 if (node) {
                     node.style.setProperty("--tip-x", `${x}px`)
                     node.style.setProperty("--tip-y", `${y}px`)
-                    if (node.textContent !== label) node.textContent = label
                 }
                 setOpen(true)
             },
@@ -47,6 +70,21 @@ function ChartTooltip({ ref }: { ref: Ref<ChartTooltipHandle> }) {
         }),
         [],
     )
+
+    useIsomorphicLayoutEffect(() => {
+        if (!presence.mounted) return
+        const node = nodeRef.current
+        if (!node) return
+        const { label, rawX, containerWidth } = stateRef.current
+        const tipWidth = node.offsetWidth || node.getBoundingClientRect().width
+        if (tipWidth <= 0) return
+        widthCacheRef.current = { label, width: tipWidth }
+        const clampedX = clampTipX(rawX, containerWidth, tipWidth)
+        if (clampedX !== stateRef.current.x) {
+            stateRef.current.x = clampedX
+            node.style.setProperty("--tip-x", `${clampedX}px`)
+        }
+    }, [presence.mounted])
 
     if (!presence.mounted) return null
     const { label, x, y } = stateRef.current
@@ -70,9 +108,9 @@ function useChartTooltip() {
     const rectRef = useRef<DOMRect | null>(null)
     const position = (label: string, event: ReactPointerEvent<SVGGElement | SVGRectElement>, rect: DOMRect | null) => {
         if (!rect || rect.width <= 0 || rect.height <= 0) return
-        const x = Math.max(16, Math.min(rect.width - 16, event.clientX - rect.left))
+        const rawX = event.clientX - rect.left
         const y = Math.max(8, event.clientY - rect.top)
-        tipRef.current?.show(label, x, y)
+        tipRef.current?.show(label, rawX, y, rect.width)
     }
     const enter = (label: string, event: ReactPointerEvent<SVGGElement | SVGRectElement>) => {
         const wrap = wrapRef.current
@@ -110,7 +148,7 @@ function barPath(x: number, base: number, length: number, width: number, up: boo
 }
 
 const WIDTH = 600,
-    PLOT_LEFT = 44
+    PLOT_LEFT = 56
 function MemberChart({ days }: { days: DashboardAnalyticsSnapshot["members"] }) {
     const { wrapRef, tipRef, enter, move, hide } = useChartTooltip()
     const height = 180,
@@ -344,8 +382,8 @@ const formatAverage = (value: number) => value.toLocaleString("en-US", { maximum
 // Monday first. Days are UTC
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 const weekday = (day: number) => (new Date(day).getUTCDay() + 6) % 7
-// One blue hue in five steps from dim to bright, each at least 2:1 against the panel. Hours without messages use the empty cell color
-const HEAT = ["#184f95", "#256abf", "#3987e5", "#6da7ec", "#b7d3f6"]
+// One blue hue in five steps from dim to bright, each at least 3:1 against the panel. Hours without messages use the empty cell color
+const HEAT = ["#2466ba", "#256abf", "#3987e5", "#6da7ec", "#b7d3f6"]
 type HourDays = DashboardAnalyticsSnapshot["hours"]
 
 function HourChart({ totals, range }: { totals: number[]; range: 7 | 30 }) {
@@ -626,6 +664,24 @@ export function AnalyticsSection({
         range,
         ...(channelId ? { channelId } : {}),
     })
+    const settingsScope = `${serverId}:${sessionIdentity(sessionToken)}`
+    const [freshEntry, setFreshEntry] = useState<{ client: ConvexReactClient; scope: string } | null>(() =>
+        fresh ? { client, scope: settingsScope } : null,
+    )
+    useEffect(() => {
+        if (fresh) {
+            setFreshEntry((current) =>
+                current?.client === client && current.scope === settingsScope
+                    ? current
+                    : { client, scope: settingsScope },
+            )
+        }
+    }, [fresh, client, settingsScope])
+    useEffect(() => {
+        if (error) setFreshEntry(null)
+    }, [error])
+    const settingsFresh =
+        fresh || (remote !== undefined && !error && freshEntry?.client === client && freshEntry.scope === settingsScope)
     const channelName = (id: string) => {
         const name = catalog?.channels.find((channel) => channel.id === id)?.name
         return name ? `#${name}` : id
@@ -646,18 +702,14 @@ export function AnalyticsSection({
     const [rangeDim, setRangeDim] = useState(false)
     const [hoursDim, setHoursDim] = useState(false)
     useEffect(() => {
-        if (!rangeStale) {
-            setRangeDim(false)
-            return
-        }
+        setRangeDim(false)
+        if (!rangeStale) return
         const timer = window.setTimeout(() => setRangeDim(true), 150)
         return () => window.clearTimeout(timer)
     }, [rangeStale, range])
     useEffect(() => {
-        if (!hoursStale) {
-            setHoursDim(false)
-            return
-        }
+        setHoursDim(false)
+        if (!hoursStale) return
         const timer = window.setTimeout(() => setHoursDim(true), 150)
         return () => window.clearTimeout(timer)
     }, [hoursStale, range, channelId])
@@ -681,7 +733,7 @@ export function AnalyticsSection({
                         }}
                         fieldLabels={{ enabled: "Count server activity" }}
                         connected={connected && !error}
-                        fresh={fresh}
+                        fresh={settingsFresh}
                         save={(values, expectedRevision, meta) => {
                             const expectedFieldRevs =
                                 remote.fieldMeta?.enabled !== undefined && meta.baseFieldRevs.enabled !== undefined
@@ -738,7 +790,7 @@ export function AnalyticsSection({
                         <div className="panel-heading">
                             <div className="panel-heading-title">
                                 <h2>Top channels</h2>
-                                {rangeStale && (
+                                {rangeDim && (
                                     <span className="muted panel-heading-status" role="status">
                                         Loading the selected range…
                                     </span>
@@ -782,7 +834,7 @@ export function AnalyticsSection({
                         <div className="panel-heading">
                             <div className="panel-heading-title">
                                 <h2>Busiest hours</h2>
-                                {channelStale && (
+                                {hoursDim && channelStale && (
                                     <span className="muted panel-heading-status" role="status">
                                         Loading the selected channel…
                                     </span>

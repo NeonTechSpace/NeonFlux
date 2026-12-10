@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import type { RolePickerMemberOperation, RolePickerRoleDisplay } from "@neonflux/contracts/role-picker"
 import { colors } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
+import { readableRoleColor } from "./fluxer-glyphs"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
@@ -33,9 +34,19 @@ export function RolePickerMember({
             priorSettled: ReadonlySet<string>
             priorObservedAt: number | undefined
         } | null>(null),
+        [pendingOps, setPendingOps] = useState<
+            Array<{ jobId?: string | undefined; menu: string; roleId: string; type: "claim" | "drop"; at: number }>
+        >([]),
         [notice, setNotice] = useState("")
     const looked = useRef(false)
     const sendingRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
     const pendingLookup =
         remote?.requests.some((row) => row.state === "queued" && row.operation.type === "lookup") ?? false
     const lookupFinished = Boolean(
@@ -51,9 +62,53 @@ export function RolePickerMember({
         lookupPending && remote?.snapshot && remote.snapshot.observedAt !== lookupPending.priorObservedAt,
     )
     const lookupRequested = lookupPending !== null && !lookupFinished && !snapshotUpdated
+    const activePendingOps = pendingOps.filter(
+        (item) => !(item.jobId && (remote?.requests.some((row) => row.id === item.jobId) ?? false)),
+    )
+    useEffect(() => {
+        if (activePendingOps.length !== pendingOps.length) {
+            setPendingOps(activePendingOps)
+        }
+    }, [activePendingOps.length, pendingOps.length])
+    useEffect(() => {
+        if (!pendingOps.length) return
+        const now = Date.now()
+        const earliest = Math.min(...pendingOps.map((item) => item.at + REQUEST_SAFETY_MS))
+        const delay = Math.max(0, earliest - now)
+        const timer = setTimeout(() => {
+            if (!mountedRef.current) return
+            const cutoff = Date.now() - REQUEST_SAFETY_MS
+            setPendingOps((current) => current.filter((item) => item.at > cutoff))
+        }, delay)
+        return () => clearTimeout(timer)
+    }, [pendingOps])
+    const isRolePending = (roleId: string) =>
+        (remote?.requests.some(
+            (row) => row.state === "queued" && row.operation.type !== "lookup" && row.operation.roleId === roleId,
+        ) ??
+            false) ||
+        activePendingOps.some((item) => item.roleId === roleId)
+    const isMenuPending = (menuName: string, menuRoleIds: readonly string[]) =>
+        (remote?.requests.some(
+            (row) =>
+                row.state === "queued" &&
+                row.operation.type !== "lookup" &&
+                (row.operation.menu === menuName || menuRoleIds.includes(row.operation.roleId)),
+        ) ??
+            false) ||
+        activePendingOps.some((item) => item.menu === menuName || menuRoleIds.includes(item.roleId))
     async function send(operation: RolePickerMemberOperation) {
         if (!connected || sendingRef.current) return
         if (operation.type === "lookup" && (pendingLookup || lookupRequested)) return
+        if (operation.type !== "lookup") {
+            const targetMenu = remote?.menus.find((item) => item.name === operation.menu)
+            if (
+                targetMenu?.mode === "single"
+                    ? isMenuPending(operation.menu, targetMenu.roleIds)
+                    : isRolePending(operation.roleId)
+            )
+                return
+        }
         sendingRef.current = true
         setSending(true)
         setNotice("")
@@ -72,15 +127,32 @@ export function RolePickerMember({
                 requestId: crypto.randomUUID(),
                 operation,
             })
+            if (!mountedRef.current) return
             if (operation.type === "lookup") {
                 setLookupPending((current) => (current ? { ...current, jobId: result?.jobId } : null))
+            } else {
+                const jobId =
+                    result && typeof result === "object" && "jobId" in result
+                        ? (result as { jobId?: unknown }).jobId
+                        : undefined
+                setPendingOps((current) => [
+                    ...current,
+                    {
+                        jobId: typeof jobId === "string" && jobId ? jobId : undefined,
+                        menu: operation.menu,
+                        roleId: operation.roleId,
+                        type: operation.type,
+                        at: Date.now(),
+                    },
+                ])
             }
         } catch (cause) {
+            if (!mountedRef.current) return
             if (operation.type === "lookup") setLookupPending(null)
             setNotice(requestError(cause))
         } finally {
             sendingRef.current = false
-            setSending(false)
+            if (mountedRef.current) setSending(false)
         }
     }
     // One lookup when the view opens without fresh roles, so the menus can show what you hold
@@ -109,19 +181,9 @@ export function RolePickerMember({
     const name = (roleId: string) => roles.get(roleId)?.name ?? "Unnamed role"
     const swatch = (roleId: string) => {
         const color = roles.get(roleId)?.color ?? 0
-        return color ? (
-            <span
-                aria-hidden="true"
-                style={{
-                    display: "inline-block",
-                    width: "0.75em",
-                    height: "0.75em",
-                    borderRadius: "50%",
-                    marginRight: "0.4em",
-                    background: colors.toHex(color),
-                }}
-            />
-        ) : null
+        const dotColor =
+            color > 0 && colors.tryParse(color).ok ? readableRoleColor(colors.toHex(color)) : "var(--surface-3)"
+        return <span className="role-swatch-dot" aria-hidden="true" style={{ background: dotColor }} />
     }
     const label = (operation: RolePickerMemberOperation) =>
         operation.type === "lookup"
@@ -157,46 +219,52 @@ export function RolePickerMember({
                     </p>
                 )}
                 {!remote.menus.length && <p className="muted">No menus are set up yet</p>}
-                {remote.menus.map((menu) => (
-                    <fieldset className="mapping-row" key={menu.name}>
-                        <legend>{menu.name}</legend>
-                        {menu.description && <p>{menu.description}</p>}
-                        <p className="field-help">
-                            {menu.mode === "single"
-                                ? "Choose one. Claiming a role drops the other role of this menu"
-                                : "Choose any number"}
-                        </p>
-                        <ul className="request-list">
-                            {menu.roleIds.map((roleId) => {
-                                const held = snapshot?.roleIds.includes(roleId) ?? false
-                                const pending = remote.requests.some(
-                                    (row) =>
-                                        row.state === "queued" &&
-                                        row.operation.type !== "lookup" &&
-                                        row.operation.roleId === roleId,
-                                )
-                                return (
-                                    <li key={roleId}>
-                                        {swatch(roleId)}
-                                        {name(roleId)}
-                                        {held && <span className="muted"> · You have this role</span>}{" "}
-                                        <button
-                                            type="button"
-                                            className={held ? "secondary" : undefined}
-                                            disabled={!usable || pending}
-                                            aria-label={`${held ? "Drop" : "Claim"} ${name(roleId)}`}
-                                            onClick={() =>
-                                                void send({ type: held ? "drop" : "claim", menu: menu.name, roleId })
-                                            }
-                                        >
-                                            {pending ? "Pending…" : held ? "Drop" : "Claim"}
-                                        </button>
-                                    </li>
-                                )
-                            })}
-                        </ul>
-                    </fieldset>
-                ))}
+                {remote.menus.map((menu) => {
+                    const menuPending = menu.mode === "single" && isMenuPending(menu.name, menu.roleIds)
+                    return (
+                        <fieldset className="mapping-row" key={menu.name}>
+                            <legend>{menu.name}</legend>
+                            {menu.description && <p>{menu.description}</p>}
+                            <p className="field-help">
+                                {menu.mode === "single"
+                                    ? "Choose one. Claiming a role drops the other role of this menu"
+                                    : "Choose any number"}
+                            </p>
+                            <ul className="request-list">
+                                {menu.roleIds.map((roleId) => {
+                                    const held = snapshot?.roleIds.includes(roleId) ?? false
+                                    const rolePending = isRolePending(roleId)
+                                    return (
+                                        <li key={roleId} className="list-action-row">
+                                            <span className="role-swatch-label">
+                                                {swatch(roleId)}
+                                                <span>
+                                                    {name(roleId)}
+                                                    {held && <span className="muted"> · You have this role</span>}
+                                                </span>
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className={held ? "secondary" : undefined}
+                                                disabled={!usable || rolePending || menuPending}
+                                                aria-label={`${held ? "Drop" : "Claim"} ${name(roleId)}`}
+                                                onClick={() =>
+                                                    void send({
+                                                        type: held ? "drop" : "claim",
+                                                        menu: menu.name,
+                                                        roleId,
+                                                    })
+                                                }
+                                            >
+                                                {rolePending ? "Pending…" : held ? "Drop" : "Claim"}
+                                            </button>
+                                        </li>
+                                    )
+                                })}
+                            </ul>
+                        </fieldset>
+                    )
+                })}
                 <div className="actions">
                     <button
                         type="button"

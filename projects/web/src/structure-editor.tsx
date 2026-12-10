@@ -291,14 +291,20 @@ export function StructureSection({
 
     // Optimistic 0ms refresh & closed-threads states
     const [requesting, setRequesting] = useState(false)
+    const [saving, setSaving] = useState(false)
     const [cooldownNote, setCooldownNote] = useState(false)
     const [loadingThreadsFor, setLoadingThreadsFor] = useState<string | null>(null)
     const mountedRef = useRef(true)
     const requestInFlightRef = useRef(false)
     const requestSeqRef = useRef(0)
+    const autoRequestSeqRef = useRef(0)
+    const cooldownSeqRef = useRef(0)
     const threadsInFlightRef = useRef(false)
     const threadsSeqRef = useRef(0)
+    const reviewInFlightRef = useRef(false)
     const reviews = useRef(0)
+    const saveInFlightRef = useRef(false)
+    const saveSeqRef = useRef(0)
     const requestBaselineReadAtRef = useRef<number | null>(null)
     const requestBaselineStateRef = useRef<string | null>(null)
     const requestBaselineRequestedAtRef = useRef<number | null>(null)
@@ -356,9 +362,14 @@ export function StructureSection({
             mountedRef.current = false
             requestInFlightRef.current = false
             threadsInFlightRef.current = false
+            reviewInFlightRef.current = false
+            saveInFlightRef.current = false
             requestSeqRef.current++
+            autoRequestSeqRef.current++
+            cooldownSeqRef.current++
             threadsSeqRef.current++
             reviews.current++
+            saveSeqRef.current++
             clearRequestTimer()
             clearCooldownTimer()
             clearThreadsTimer()
@@ -372,9 +383,14 @@ export function StructureSection({
         prevScopeRef.current = scopeIdentity
         requestInFlightRef.current = false
         threadsInFlightRef.current = false
+        reviewInFlightRef.current = false
+        saveInFlightRef.current = false
         requestSeqRef.current++
+        autoRequestSeqRef.current++
+        cooldownSeqRef.current++
         threadsSeqRef.current++
         reviews.current++
+        saveSeqRef.current++
         pendingFocusRowIdRef.current = null
         inlineClosedRef.current = true
         clearRequestTimer()
@@ -391,6 +407,7 @@ export function StructureSection({
         setPreview(undefined)
         setProblem("")
         setRequesting(false)
+        setSaving(false)
         setCooldownNote(false)
         setLoadingThreadsFor(null)
         setKept(undefined)
@@ -404,7 +421,8 @@ export function StructureSection({
     const sendRequest = useCallback(
         (manual: boolean): Promise<boolean> => {
             if (manual) {
-                if (requestInFlightRef.current || requesting || busy || !connected) return Promise.resolve(false)
+                if (requestInFlightRef.current || requesting || busy || saving || !connected)
+                    return Promise.resolve(false)
                 requestInFlightRef.current = true
                 setProblem("")
                 clearCooldownTimer()
@@ -433,9 +451,10 @@ export function StructureSection({
                                 setRequesting(false)
                                 setCooldownNote(true)
                                 clearCooldownTimer()
+                                const cooldownSeq = ++cooldownSeqRef.current
                                 cooldownTimerRef.current = setTimeout(() => {
                                     cooldownTimerRef.current = null
-                                    if (!mountedRef.current || requestSeqRef.current !== seq) return
+                                    if (!mountedRef.current || cooldownSeqRef.current !== cooldownSeq) return
                                     setCooldownNote(false)
                                 }, COOLDOWN_NOTE_MS)
                             }
@@ -454,17 +473,21 @@ export function StructureSection({
                     )
             }
 
+            if (requestInFlightRef.current || requesting || busy || saving || !connected) return Promise.resolve(false)
+            requestInFlightRef.current = true
             setProblem("")
-            const seq = ++requestSeqRef.current
+            const seq = ++autoRequestSeqRef.current
             return client
                 .mutation(dashboardApi.requestStructure, { sessionToken: sessionTokenRef.current, serverId })
                 .then(
                     () => {
-                        if (!mountedRef.current || requestSeqRef.current !== seq) return false
+                        if (!mountedRef.current || autoRequestSeqRef.current !== seq) return false
+                        requestInFlightRef.current = false
                         return true
                     },
                     () => {
-                        if (!mountedRef.current || requestSeqRef.current !== seq) return false
+                        if (!mountedRef.current || autoRequestSeqRef.current !== seq) return false
+                        requestInFlightRef.current = false
                         setProblem("NeonFlux could not be asked to read the server. Refresh your sign-in or try again")
                         return false
                     },
@@ -475,6 +498,7 @@ export function StructureSection({
             serverId,
             requesting,
             busy,
+            saving,
             connected,
             read?.readAt,
             data?.state,
@@ -525,6 +549,7 @@ export function StructureSection({
         const scopeKey = `${sessionKey}:${serverId}`
         if (autoRequestedRef.current === scopeKey) return
         autoRequestedRef.current = scopeKey
+        if (requestInFlightRef.current || requesting || saving) return
         if (data?.state === "queued" || data?.state === "applying") return
         const now = Date.now()
         if (data?.state !== "failed") {
@@ -541,28 +566,43 @@ export function StructureSection({
             }
             clientMap.set(scopeKey, Date.now())
         })
-    }, [connected, fresh, data?.state, data?.read?.readAt, client, sessionKey, serverId, sendRequest])
+    }, [
+        connected,
+        fresh,
+        requesting,
+        saving,
+        data?.state,
+        data?.read?.readAt,
+        client,
+        sessionKey,
+        serverId,
+        sendRequest,
+    ])
 
     // A sent draft ends once its results arrive, and stays to send again when the save failed before it was claimed
     const { clear: clearBase, set: storeBase, value: started } = base
     const { clear: clearDraft, set: storeDraft, value: drafted } = draft
     useEffect(() => {
         if (sent === undefined) return
-        if (data?.save?.requestedAt === sent) {
+        if (data?.save && data.save.requestedAt >= sent) {
             clearBase()
             clearDraft()
             setSent(undefined)
             setUndoStack([])
             setKept(undefined)
-        } else if (data?.requestedAt === sent && data.state === "failed") {
+        } else if (data && data.requestedAt >= sent && data.state === "failed") {
             if (started && drafted) {
                 storeBase(started)
                 storeDraft(drafted)
             }
             setSent(undefined)
+        } else if (!busy && data && data.requestedAt > sent) {
+            setSent(undefined)
         }
     }, [
         sent,
+        busy,
+        data,
         data?.save?.requestedAt,
         data?.requestedAt,
         data?.state,
@@ -581,8 +621,8 @@ export function StructureSection({
 
     const nameOf = useCallback((id: string) => current.get(id)?.name ?? byId.get(id)?.name ?? id, [current, byId])
     const editable = useCallback(
-        (id: string) => connected && !busy && sent === undefined && Boolean(current.get(id)?.manage),
-        [connected, busy, sent, current],
+        (id: string) => connected && !busy && !saving && sent === undefined && Boolean(current.get(id)?.manage),
+        [connected, busy, saving, sent, current],
     )
 
     // Keep an active selection whenever channels are loaded
@@ -607,6 +647,7 @@ export function StructureSection({
     // An edit or a discard ends the review, and the answer to a review asked before it is ignored
     const endReview = useCallback(() => {
         reviews.current++
+        reviewInFlightRef.current = false
         setPreview(undefined)
     }, [])
 
@@ -631,7 +672,7 @@ export function StructureSection({
     )
 
     const undo = useCallback(() => {
-        if (undoStack.length === 0 || !connected || busy || sent !== undefined) return
+        if (undoStack.length === 0 || !connected || busy || saving || sent !== undefined) return
         const previous = undoStack[undoStack.length - 1] ?? null
         setUndoStack((prev) => prev.slice(0, -1))
         lastCoalesceRef.current = null
@@ -647,7 +688,7 @@ export function StructureSection({
         }
         endReview()
         setAnnouncement("Undid last change")
-    }, [undoStack, connected, busy, sent, base, draft, endReview])
+    }, [undoStack, connected, busy, saving, sent, base, draft, endReview])
 
     const move = useCallback(
         (id: string, parentId: string | null, index: number) => {
@@ -670,6 +711,7 @@ export function StructureSection({
     )
 
     const discard = useCallback(() => {
+        if (saving || sent !== undefined) return
         base.clear()
         draft.clear()
         endReview()
@@ -680,7 +722,7 @@ export function StructureSection({
         pendingFocusRowIdRef.current = null
         setEditingId(null)
         lastCoalesceRef.current = null
-    }, [base, draft, endReview])
+    }, [saving, sent, base, draft, endReview])
 
     const startInlineRename = useCallback(
         (entry: StructureEntry) => {
@@ -851,15 +893,23 @@ export function StructureSection({
     useFlipOrder(treeRef, orderKey)
 
     const review = useCallback(() => {
-        if (!base.value || !named) return
+        if (!base.value || !named || !connected || busy || saving || sent !== undefined || reviewInFlightRef.current)
+            return
+        reviewInFlightRef.current = true
         const ticket = ++reviews.current
         setPreview("loading")
         setProblem("")
         client
-            .query(dashboardApi.structurePreview, { sessionToken, serverId, base: base.value.entries, draft: named })
+            .query(dashboardApi.structurePreview, {
+                sessionToken: sessionTokenRef.current,
+                serverId,
+                base: base.value.entries,
+                draft: named,
+            })
             .then(
                 (result) => {
-                    if (ticket !== reviews.current) return
+                    if (!mountedRef.current || ticket !== reviews.current) return
+                    reviewInFlightRef.current = false
                     if (result) setPreview(result)
                     else {
                         setPreview(undefined)
@@ -867,20 +917,33 @@ export function StructureSection({
                     }
                 },
                 () => {
-                    if (ticket !== reviews.current) return
+                    if (!mountedRef.current || ticket !== reviews.current) return
+                    reviewInFlightRef.current = false
                     setPreview(undefined)
                     setProblem("The review could not be loaded. Refresh your sign-in or try again")
                 },
             )
-    }, [base.value, named, client, sessionToken, serverId])
+    }, [base.value, named, connected, busy, saving, sent, client, serverId])
 
     const save = useCallback(() => {
-        if (!base.value || !named) return
+        if (!base.value || !named || !connected || busy || saving || sent !== undefined || saveInFlightRef.current)
+            return
+        saveInFlightRef.current = true
+        setSaving(true)
         setProblem("")
+        const seq = ++saveSeqRef.current
         client
-            .mutation(dashboardApi.saveStructure, { sessionToken, serverId, base: base.value.entries, draft: named })
+            .mutation(dashboardApi.saveStructure, {
+                sessionToken: sessionTokenRef.current,
+                serverId,
+                base: base.value.entries,
+                draft: named,
+            })
             .then(
                 (result) => {
+                    if (!mountedRef.current || saveSeqRef.current !== seq) return
+                    saveInFlightRef.current = false
+                    setSaving(false)
                     if (!result.queued) {
                         setProblem("NeonFlux is still working on your last request. Save again when it finishes")
                         return
@@ -891,15 +954,22 @@ export function StructureSection({
                     setPreview(undefined)
                     setSent(result.requestedAt)
                 },
-                () => setProblem("The changes could not be saved. Refresh your sign-in or try again"),
+                () => {
+                    if (!mountedRef.current || saveSeqRef.current !== seq) return
+                    saveInFlightRef.current = false
+                    setSaving(false)
+                    setProblem("The changes could not be saved. Refresh your sign-in or try again")
+                },
             )
-    }, [base, draft, named, client, sessionToken, serverId])
+    }, [base, draft, named, connected, busy, saving, sent, client, serverId])
 
     const requestClosedThreads = useCallback(
         (channelId: string) => {
-            if (busy || !connected || loadingThreadsFor !== null || threadsInFlightRef.current) return
+            if (busy || saving || !connected || loadingThreadsFor !== null || threadsInFlightRef.current) return
             threadsInFlightRef.current = true
             setProblem("")
+            clearCooldownTimer()
+            setCooldownNote(false)
             threadsBaselineRequestedAtRef.current = data?.requestedAt ?? null
             setLoadingThreadsFor(channelId)
             clearThreadsTimer()
@@ -917,9 +987,22 @@ export function StructureSection({
                     channelId,
                 })
                 .then(
-                    () => {
+                    (rawResult: unknown) => {
                         if (!mountedRef.current || threadsSeqRef.current !== seq) return
-                        threadsInFlightRef.current = false
+                        const result = readRequestResult(rawResult)
+                        if (result.status === "cooldown") {
+                            threadsInFlightRef.current = false
+                            clearThreadsTimer()
+                            setLoadingThreadsFor((currentId) => (currentId === channelId ? null : currentId))
+                            setCooldownNote(true)
+                            clearCooldownTimer()
+                            const cooldownSeq = ++cooldownSeqRef.current
+                            cooldownTimerRef.current = setTimeout(() => {
+                                cooldownTimerRef.current = null
+                                if (!mountedRef.current || cooldownSeqRef.current !== cooldownSeq) return
+                                setCooldownNote(false)
+                            }, COOLDOWN_NOTE_MS)
+                        }
                     },
                     () => {
                         if (!mountedRef.current || threadsSeqRef.current !== seq) return
@@ -930,7 +1013,17 @@ export function StructureSection({
                     },
                 )
         },
-        [busy, connected, loadingThreadsFor, data?.requestedAt, client, serverId, clearThreadsTimer],
+        [
+            busy,
+            saving,
+            connected,
+            loadingThreadsFor,
+            data?.requestedAt,
+            client,
+            serverId,
+            clearThreadsTimer,
+            clearCooldownTimer,
+        ],
     )
 
     // Reasons name channels and roles as mentions
@@ -1009,12 +1102,12 @@ export function StructureSection({
 
     const revertRow = useCallback(
         (id: string) => {
-            if (!base.value || !connected || busy || sent !== undefined) return
+            if (!base.value || !connected || busy || saving || sent !== undefined) return
             const next = revertSingleEntry(base.value.entries, layout, id)
             edit(next)
             setAnnouncement(`Reverted changes to ${nameOf(id)}`)
         },
-        [base.value, connected, busy, sent, layout, edit, nameOf],
+        [base.value, connected, busy, saving, sent, layout, edit, nameOf],
     )
 
     const handleWorkbenchKeyDown = useCallback(
@@ -1211,7 +1304,7 @@ export function StructureSection({
         const onDragOver = (event: DragEvent<HTMLDivElement>) => {
             if (!dragged || dragged === entry.id) return
             const moving = byId.get(dragged)
-            if (!moving) return
+            if (!moving || !editable(moving.id)) return
             if (moving.type === "category" && entry.parentId === moving.id) return
             event.preventDefault()
             if (event.dataTransfer) event.dataTransfer.dropEffect = "move"
@@ -1231,7 +1324,7 @@ export function StructureSection({
             event.preventDefault()
             if (dragged && dragged !== entry.id) {
                 const moving = byId.get(dragged)
-                if (moving) {
+                if (moving && editable(moving.id)) {
                     const rect = event.currentTarget.getBoundingClientRect()
                     const pos =
                         rect.height > 0 && Number.isFinite(event.clientY) && event.clientY > 0
@@ -1504,7 +1597,7 @@ export function StructureSection({
                                 type="button"
                                 className="ghost-action fx-refresh-btn"
                                 data-refreshing={isChecking ? "true" : undefined}
-                                disabled={isChecking || busy || !connected}
+                                disabled={isChecking || busy || saving || !connected}
                                 onClick={() => void sendRequest(true)}
                             >
                                 <RefreshIcon />
@@ -1559,7 +1652,7 @@ export function StructureSection({
                             type="button"
                             className="secondary fx-stale-btn"
                             data-refreshing={isChecking ? "true" : undefined}
-                            disabled={isChecking || busy || !connected}
+                            disabled={isChecking || busy || saving || !connected}
                             onClick={() => void sendRequest(true)}
                         >
                             <RefreshIcon />
@@ -1662,7 +1755,10 @@ export function StructureSection({
                                     }}
                                     onDrop={(event) => {
                                         event.preventDefault()
-                                        if (dragged) move(dragged, null, 0)
+                                        if (dragged) {
+                                            const moving = byId.get(dragged)
+                                            if (moving && editable(moving.id)) move(moving.id, null, 0)
+                                        }
                                         setDragged(undefined)
                                         setDropTarget(undefined)
                                     }}
@@ -1677,8 +1773,6 @@ export function StructureSection({
                         </p>
 
                         <div className="fx-sidebar-body">
-                            {only && marks.size === 0 && <p className="fx-empty-state">No changes yet</p>}
-
                             {visibleRows.length === 0 ? (
                                 normalizedSearch ? (
                                     <div className="fx-empty-state">
@@ -1691,6 +1785,8 @@ export function StructureSection({
                                             Clear filter
                                         </button>
                                     </div>
+                                ) : only && marks.size === 0 ? (
+                                    <p className="fx-empty-state">No changes yet</p>
                                 ) : !only ? (
                                     <p className="fx-empty-state">No categories or channels were returned for you</p>
                                 ) : null
@@ -1953,7 +2049,9 @@ export function StructureSection({
                                                     className="secondary fx-load-threads-btn"
                                                     aria-label={`Show closed threads of ${nameOf(selectedEntry.id)}`}
                                                     data-refreshing={isLoadingSelectedThreads ? "true" : undefined}
-                                                    disabled={busy || !connected || loadingThreadsFor !== null}
+                                                    disabled={
+                                                        busy || saving || !connected || loadingThreadsFor !== null
+                                                    }
                                                     onClick={() => requestClosedThreads(selectedEntry.id)}
                                                 >
                                                     {isLoadingSelectedThreads && <RefreshIcon />}
@@ -1987,7 +2085,7 @@ export function StructureSection({
                                         <button
                                             type="button"
                                             className="ghost-action fx-mini-btn"
-                                            disabled={!connected || busy || sent !== undefined}
+                                            disabled={!connected || busy || saving || sent !== undefined}
                                             onClick={undo}
                                         >
                                             Undo
@@ -1997,7 +2095,7 @@ export function StructureSection({
                                         <button
                                             type="button"
                                             className="ghost-action fx-mini-btn"
-                                            disabled={sent !== undefined}
+                                            disabled={saving || sent !== undefined}
                                             onClick={discard}
                                         >
                                             Discard draft
@@ -2083,7 +2181,9 @@ export function StructureSection({
                                                             className="fx-staged-revert"
                                                             aria-label={`Revert changes to ${nameOf(rowDiff.id)}`}
                                                             title={`Revert ${nameOf(rowDiff.id)}`}
-                                                            disabled={!connected || busy || sent !== undefined}
+                                                            disabled={
+                                                                !connected || busy || saving || sent !== undefined
+                                                            }
                                                             onClick={() => revertRow(rowDiff.id)}
                                                         >
                                                             ×
@@ -2110,6 +2210,7 @@ export function StructureSection({
                                                 preview === "loading" ||
                                                 !connected ||
                                                 busy ||
+                                                saving ||
                                                 sent !== undefined
                                             }
                                             onClick={review}
@@ -2158,13 +2259,14 @@ export function StructureSection({
                                                     <button
                                                         type="button"
                                                         data-saving={
-                                                            sent !== undefined || data?.state === "applying"
+                                                            saving || sent !== undefined || data?.state === "applying"
                                                                 ? "true"
                                                                 : undefined
                                                         }
                                                         disabled={
                                                             !connected ||
                                                             busy ||
+                                                            saving ||
                                                             sent !== undefined ||
                                                             shownPreview.items.length > STRUCTURE_CHANGES ||
                                                             !shownPreview.items.some(

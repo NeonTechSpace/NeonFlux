@@ -35,23 +35,56 @@ const room = (fields: Partial<DashboardVoiceMember["rooms"][number]> = {}) => ({
     view,
     ...fields,
 })
-function open(remote: DashboardVoiceMember, connected = true) {
-    const requests: VoiceMemberOperation[] = []
+function open(initial: DashboardVoiceMember, connected = true) {
+    let current = initial,
+        nextJob = 0
+    const requests: VoiceMemberOperation[] = [],
+        listeners = new Set<() => void>()
+    const publish = (next: DashboardVoiceMember) => {
+        current = next
+        listeners.forEach((listener) => listener())
+    }
+    const settle = async () => {
+        const operation = requests.at(-1)
+        if (!operation) return
+        await act(async () => {
+            publish({
+                ...current,
+                requests: [
+                    {
+                        id: `job${nextJob}`,
+                        actorId: "20",
+                        operation,
+                        state: "applied",
+                        createdAt: 1,
+                        expiresAt: 2,
+                    },
+                    ...current.requests,
+                ],
+            })
+        })
+    }
     const client = {
         connectionState: () => ({ isWebSocketConnected: true }),
         subscribeToConnectionState: () => () => {},
         watchQuery: (ref: unknown) => {
             assert.equal(getFunctionName(ref as never), "voice:member")
-            return { localQueryResult: () => remote, onUpdate: () => () => {} }
+            return {
+                localQueryResult: () => current,
+                onUpdate: (listener: () => void) => {
+                    listeners.add(listener)
+                    return () => listeners.delete(listener)
+                },
+            }
         },
         mutation: async (ref: unknown, args: { operation: VoiceMemberOperation }) => {
             assert.equal(getFunctionName(ref as never), "voice:request")
             requests.push(args.operation)
-            return { jobId: "job1" }
+            return { jobId: `job${++nextJob}` }
         },
     } as unknown as ConvexReactClient
     const ui = render(createElement(VoiceRoomMember, { client, sessionToken: "token", serverId: "5", connected }))
-    return { ui, requests }
+    return { ui, requests, publish, settle }
 }
 const click = async (ui: ReturnType<typeof render>, name: string) => {
     await act(async () => {
@@ -79,19 +112,32 @@ test("A room the bot has not read yet asks for one read when the page opens, and
 })
 
 test("Every control sends its request, and the bot decides the rest", async () => {
-    const { ui, requests } = open({ serverId: "5", rooms: [room()], requests: [] })
+    const { ui, requests, settle } = open({ serverId: "5", rooms: [room()], requests: [] })
     await click(ui, "Lock")
+    // Pending-job latch disables follow-up controls until remote.requests settles the queued job
+    assert.equal((ui.getByRole("button", { name: "Hide" }) as HTMLButtonElement).disabled, true)
     await click(ui, "Hide")
+    assert.equal(requests.length, 1)
+    await settle()
+    assert.equal((ui.getByRole("button", { name: "Hide" }) as HTMLButtonElement).disabled, false)
+    await click(ui, "Hide")
+    await settle()
     fireEvent.change(ui.getByLabelText("Room name"), { target: { value: " Late night " } })
     await click(ui, "Rename")
+    await settle()
     fireEvent.change(ui.getByLabelText("Member limit, 0 for none"), { target: { value: "0" } })
     await click(ui, "Set limit")
+    await settle()
     fireEvent.change(ui.getByLabelText("Voice region, empty for automatic"), { target: { value: "eu-west" } })
     await click(ui, "Set region")
+    await settle()
     fireEvent.change(ui.getByLabelText("Member ID"), { target: { value: "<@100000000000002>" } })
     await click(ui, "Allow")
+    await settle()
     await click(ui, "Block")
+    await settle()
     await click(ui, "Give room")
+    await settle()
     const roomId = "100",
         userId = "100000000000002"
     assert.deepEqual(requests, [
@@ -107,14 +153,18 @@ test("Every control sends its request, and the bot decides the rest", async () =
 })
 
 test("A locked and hidden room offers unlock and show, and bad values send nothing", async () => {
-    const { ui, requests } = open({
+    const { ui, requests, settle } = open({
         serverId: "5",
         rooms: [room({ view: { ...view, locked: true, hidden: true, region: "eu-west" } })],
         requests: [],
     })
     assert.ok(ui.getByText(/Locked, hidden, up to 4 members, region eu-west/))
     await click(ui, "Unlock")
+    assert.equal((ui.getByRole("button", { name: "Show" }) as HTMLButtonElement).disabled, true)
+    await settle()
+    assert.equal((ui.getByRole("button", { name: "Show" }) as HTMLButtonElement).disabled, false)
     await click(ui, "Show")
+    await settle()
     assert.deepEqual(requests, [
         { type: "unlock", roomId: "100" },
         { type: "show", roomId: "100" },

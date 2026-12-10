@@ -129,12 +129,17 @@ export function useConfigurationState(
         windows: Partial<Record<DashboardConfigurationCollection, PageWindow>>
     }>({ client, scopeKey, windows: {} })
     const [loadingPage, setLoadingPage] = useState(false)
+    const loadingPageRef = useRef(false)
+    // Tracks the last fully settled (client, scopeKey, paging window) so 3m capability token rotation resubscribes silently
+    const settledScopeRef = useRef<{ client: ConvexReactClient; scopeKey: string; key: string } | undefined>(undefined)
     // The cursor of each loaded later page, so the window can move one page on
     const chains = useRef<Partial<Record<DashboardConfigurationCollection, string[]>>>({})
     const windows = paging.client === client && paging.scopeKey === scopeKey ? paging.windows : {}
     const key = JSON.stringify(windows)
     useEffect(() => {
         chains.current = {}
+        loadingPageRef.current = false
+        settledScopeRef.current = undefined
         setPaging((current) =>
             current.client === client && current.scopeKey === scopeKey ? current : { client, scopeKey, windows: {} },
         )
@@ -156,7 +161,12 @@ export function useConfigurationState(
     }, [client, scopeKey])
     useEffect(() => {
         let disposed = false,
-            pending = false
+            pending = false,
+            silentResubscribe =
+                settledScopeRef.current !== undefined &&
+                settledScopeRef.current.client === client &&
+                settledScopeRef.current.scopeKey === scopeKey &&
+                settledScopeRef.current.key === key
         const subscriptions = new Map<
             string,
             { watch: ReturnType<ConvexReactClient["watchQuery"]>; unsubscribe?: () => void }
@@ -210,7 +220,10 @@ export function useConfigurationState(
                         }
                         const result = read({ [collection]: cursor }, used)
                         if (!result || result.configRevision !== first.configRevision) {
-                            setLoadingPage(true)
+                            if (!silentResubscribe) {
+                                loadingPageRef.current = true
+                                setLoadingPage(true)
+                            }
                             return
                         }
                         all.push(result)
@@ -226,6 +239,8 @@ export function useConfigurationState(
                         subscription.unsubscribe?.()
                         subscriptions.delete(id)
                     }
+                silentResubscribe = false
+                settledScopeRef.current = { client, scopeKey, key }
                 setState({
                     client,
                     scopeKey,
@@ -233,14 +248,17 @@ export function useConfigurationState(
                     fresh: true,
                     error: false,
                 })
+                loadingPageRef.current = false
                 setLoadingPage(false)
             } catch {
+                silentResubscribe = false
                 dropCachedConfig(client, scopeKey)
                 setState((current) =>
                     current.client === client && current.scopeKey === scopeKey
                         ? { ...current, fresh: false, error: true }
                         : { client, scopeKey, fresh: false, error: true },
                 )
+                loadingPageRef.current = false
                 setLoadingPage(false)
             }
         }
@@ -255,7 +273,8 @@ export function useConfigurationState(
     const fresh = sameScope ? state.fresh : false
     const error = sameScope ? state.error : false
     function loadPage(collection: DashboardConfigurationCollection, cursor?: string) {
-        if (!cursor || loadingPage || cursor !== remote?.nextCursors?.[collection]) return
+        if (!cursor || loadingPageRef.current || loadingPage || cursor !== remote?.nextCursors?.[collection]) return
+        loadingPageRef.current = true
         setLoadingPage(true)
         setPaging((current) => {
             const activeWindows = current.client === client && current.scopeKey === scopeKey ? current.windows : {}

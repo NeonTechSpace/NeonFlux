@@ -146,19 +146,25 @@ export function McpSection({
     const [channelFilterMode, setChannelFilterMode] = useState<McpChannelFilterMode>("allowlist")
     const [channelIds, setChannelIds] = useState<string[]>([])
     const [creating, setCreating] = useState(false)
-    const [revokingId, setRevokingId] = useState<string | null>(null)
+    const [revokingIds, setRevokingIds] = useState<ReadonlySet<string>>(() => new Set())
     const [formError, setFormError] = useState<string | null>(null)
     const [revealedToken, setRevealedToken] = useState<RevealedToken | null>(null)
     const [copied, setCopied] = useState<"endpoint" | "card-endpoint" | "token" | "snippet" | null>(null)
     const modeRefs = useRef<Partial<Record<TokenMode, HTMLButtonElement | null>>>({})
     const copyTimerRef = useRef<number | null>(null)
+    const mountedRef = useRef(true)
+    const creatingRef = useRef(false)
+    const revokingIdsRef = useRef(new Set<string>())
 
-    useEffect(
-        () => () => {
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            creatingRef.current = false
+            revokingIdsRef.current.clear()
             if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-        },
-        [],
-    )
+        }
+    }, [])
 
     const tokenPresence = useAnimatedMount(Boolean(revealedToken), 220)
     const lastTokenRef = useRef<RevealedToken | null>(null)
@@ -191,14 +197,15 @@ export function McpSection({
     const copyText = async (kind: "endpoint" | "card-endpoint" | "token" | "snippet", value: string) => {
         try {
             await navigator.clipboard.writeText(value)
+            if (!mountedRef.current) return
             setCopied(kind)
             if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
             copyTimerRef.current = window.setTimeout(() => {
                 copyTimerRef.current = null
-                setCopied((current) => (current === kind ? null : current))
+                if (mountedRef.current) setCopied((current) => (current === kind ? null : current))
             }, 2000)
         } catch {
-            setFormError("Copy failed. Select the text and copy it manually")
+            if (mountedRef.current) setFormError("Copy failed. Select the text and copy it manually")
         }
     }
 
@@ -219,6 +226,7 @@ export function McpSection({
 
     const handleCreate = async (event: FormEvent) => {
         event.preventDefault()
+        if (creatingRef.current || !connected) return
         setFormError(null)
         const trimmed = name.trim()
         if (!trimmed) {
@@ -229,6 +237,7 @@ export function McpSection({
             setFormError(`Select at most ${MCP_MAX_FILTER_CHANNELS} channels or categories`)
             return
         }
+        creatingRef.current = true
         setCreating(true)
         try {
             const created = await client.action(dashboardApi.mcpCreate, {
@@ -239,6 +248,7 @@ export function McpSection({
                 ttlDays,
                 ...(readMessages ? { readMessages: true, channelFilterMode, channelIds } : { readMessages: false }),
             })
+            if (!mountedRef.current) return
             setRevealedToken({
                 token: created.token,
                 name: created.record.name,
@@ -248,15 +258,22 @@ export function McpSection({
             setName("")
             setChannelIds([])
         } catch (err) {
-            setFormError(requestError(err, "Could not create MCP token"))
+            if (mountedRef.current) setFormError(requestError(err, "Could not create MCP token"))
         } finally {
-            setCreating(false)
+            creatingRef.current = false
+            if (mountedRef.current) setCreating(false)
         }
     }
 
     const handleRevoke = async (row: McpTokenSummary) => {
+        if (!connected || revokingIdsRef.current.has(row.id)) return
+        revokingIdsRef.current.add(row.id)
         setFormError(null)
-        setRevokingId(row.id)
+        setRevokingIds((prev) => {
+            const next = new Set(prev)
+            next.add(row.id)
+            return next
+        })
         try {
             await client.action(dashboardApi.mcpRevoke, {
                 sessionToken,
@@ -264,9 +281,17 @@ export function McpSection({
                 tokenId: row.id,
             })
         } catch (err) {
-            setFormError(requestError(err, "Could not revoke MCP token"))
+            if (mountedRef.current) setFormError(requestError(err, "Could not revoke MCP token"))
         } finally {
-            setRevokingId(null)
+            revokingIdsRef.current.delete(row.id)
+            if (mountedRef.current) {
+                setRevokingIds((prev) => {
+                    if (!prev.has(row.id)) return prev
+                    const next = new Set(prev)
+                    next.delete(row.id)
+                    return next
+                })
+            }
         }
     }
 
@@ -607,6 +632,7 @@ export function McpSection({
                                       : "state-tag off"
                             const statusLabel = status[0]!.toUpperCase() + status.slice(1)
                             const msgBadge = tokenMessageBadge(row)
+                            const isRevoking = revokingIds.has(row.id)
                             return (
                                 <li key={row.id} className="list-row">
                                     <div>
@@ -626,11 +652,11 @@ export function McpSection({
                                         <button
                                             type="button"
                                             className="secondary danger-secondary"
-                                            data-saving={revokingId === row.id ? "true" : undefined}
-                                            disabled={!connected || revokingId === row.id}
+                                            data-saving={isRevoking ? "true" : undefined}
+                                            disabled={!connected || isRevoking}
                                             onClick={() => void handleRevoke(row)}
                                         >
-                                            {revokingId === row.id ? "Revoking…" : "Revoke"}
+                                            {isRevoking ? "Revoking…" : "Revoke"}
                                         </button>
                                     )}
                                 </li>

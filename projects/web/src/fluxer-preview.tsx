@@ -532,6 +532,35 @@ function ChannelHashIcon({ muted }: { muted: boolean }): JSX.Element {
     )
 }
 
+function PreviewImage({
+    src,
+    alt,
+    className,
+    width,
+    height,
+}: {
+    src: string
+    alt: string
+    className: string
+    width?: number | undefined
+    height?: number | undefined
+}): JSX.Element | null {
+    const [failedSrc, setFailedSrc] = useState<string | null>(null)
+    if (failedSrc === src) return null
+    return (
+        <img
+            className={className}
+            src={src}
+            alt={alt}
+            width={width}
+            height={height}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedSrc(src)}
+        />
+    )
+}
+
 export function FluxerMessagePreview({
     message,
     profile = "publishing",
@@ -666,11 +695,12 @@ export function FluxerMessagePreview({
                                                 {hasAuthor && embed.author && (
                                                     <div className="preview-author">
                                                         {authorIconUrl && (
-                                                            <img
+                                                            <PreviewImage
                                                                 className="preview-author-icon"
                                                                 src={authorIconUrl}
                                                                 alt=""
-                                                                referrerPolicy="no-referrer"
+                                                                width={20}
+                                                                height={20}
                                                             />
                                                         )}
                                                         {embed.author.name &&
@@ -715,11 +745,12 @@ export function FluxerMessagePreview({
                                             </div>
                                         )}
                                         {thumbnailUrl && (
-                                            <img
+                                            <PreviewImage
                                                 className="preview-thumbnail fx-embed-thumb"
                                                 src={thumbnailUrl}
                                                 alt={embed.thumbnail?.description ?? "Embed thumbnail"}
-                                                referrerPolicy="no-referrer"
+                                                width={80}
+                                                height={80}
                                             />
                                         )}
                                         {hasFields && embed.fields && (
@@ -744,22 +775,22 @@ export function FluxerMessagePreview({
                                         )}
                                         {imageUrl && (
                                             <div className="fx-embed-media">
-                                                <img
+                                                <PreviewImage
                                                     className="preview-image fx-embed-image"
                                                     src={imageUrl}
                                                     alt={embed.image?.description ?? "Embed image"}
-                                                    referrerPolicy="no-referrer"
                                                 />
                                             </div>
                                         )}
                                         {hasFooterRow && (
                                             <div className="preview-footer fx-embed-footer">
                                                 {footerIconUrl && (
-                                                    <img
+                                                    <PreviewImage
                                                         className="preview-footer-icon"
                                                         src={footerIconUrl}
                                                         alt=""
-                                                        referrerPolicy="no-referrer"
+                                                        width={20}
+                                                        height={20}
                                                     />
                                                 )}
                                                 {embed.footer?.text && (

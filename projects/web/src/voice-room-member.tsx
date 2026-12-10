@@ -11,6 +11,7 @@ import { localTime } from "./time"
 
 /** A room's state is read again when the page opens after this long */
 const STALE_MS = 600000
+const REQUEST_SAFETY_MS = 10_000
 function memberId(value: string): string {
     const trimmed = value.trim()
     const parsed = format.tryParseMention(trimmed)
@@ -209,29 +210,59 @@ export function VoiceRoomMember({
 }) {
     const { data: remote, error } = useLiveQuery(client, dashboardApi.voiceMember, { sessionToken, serverId })
     const [sending, setSending] = useState(false),
-        [notice, setNotice] = useState("")
+        [notice, setNotice] = useState(""),
+        [pendingJobId, setPendingJobId] = useState<string | null>(null)
     const looked = useRef<string | undefined>(undefined)
+    const sendingRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
+    const room = remote?.rooms[0],
+        remotePending = remote?.requests.some((row) => row.state === "queued") ?? false,
+        pendingObserved = Boolean(pendingJobId && remote?.requests.some((row) => row.id === pendingJobId)),
+        pendingLatch = Boolean(pendingJobId && !pendingObserved),
+        pending = remotePending || pendingLatch
+    useEffect(() => {
+        if (pendingObserved) setPendingJobId(null)
+    }, [pendingObserved])
+    useEffect(() => {
+        if (!pendingJobId) return
+        const timer = setTimeout(() => {
+            if (mountedRef.current) setPendingJobId(null)
+        }, REQUEST_SAFETY_MS)
+        return () => clearTimeout(timer)
+    }, [pendingJobId])
     async function send(operation: VoiceMemberOperation) {
+        if (!connected || sendingRef.current || pending) return
+        sendingRef.current = true
         setSending(true)
         setNotice("")
         try {
-            await client.mutation(dashboardApi.voiceRequest, {
+            const result = await client.mutation(dashboardApi.voiceRequest, {
                 sessionToken,
                 serverId,
                 requestId: crypto.randomUUID(),
                 operation,
             })
+            const jobId =
+                result && typeof result === "object" && "jobId" in result
+                    ? (result as { jobId?: unknown }).jobId
+                    : undefined
+            if (mountedRef.current && typeof jobId === "string" && jobId) setPendingJobId(jobId)
         } catch (cause) {
-            setNotice(requestError(cause))
+            if (mountedRef.current) setNotice(requestError(cause))
         } finally {
-            setSending(false)
+            sendingRef.current = false
+            if (mountedRef.current) setSending(false)
         }
     }
-    const room = remote?.rooms[0],
-        pending = remote?.requests.some((row) => row.state === "queued") ?? false
     // One read of the room when the page opens without a recent one
     useEffect(() => {
-        if (!room || !connected || looked.current === room.channelId || pending) return
+        if (!room || !connected || looked.current === room.channelId || pending || sendingRef.current) return
         looked.current = room.channelId
         if (!room.view || Date.now() - room.view.observedAt > STALE_MS) void send({ type: "lookup" })
     }, [room, connected, pending])

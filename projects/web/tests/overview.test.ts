@@ -359,9 +359,9 @@ test("PermissionCheck gives synchronous Frame-0 optimistic feedback before setup
     assert.equal(within(failedDock).getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
 })
 
-test("PermissionCheck clears requesting and shows calm cooldown feedback when setupCheck:request returns cooldown", async () => {
+test("PermissionCheck clears requesting, disables Check again during cooldown, and re-enables once retryAfterMs elapses", async (context) => {
     const now = 500_000
-    mock.method(Date, "now", () => now)
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now })
     let resolveRequest: ((value: unknown) => void) | undefined
     const cooled = mountOverview({
         connected: true,
@@ -380,18 +380,34 @@ test("PermissionCheck clears requesting and shows calm cooldown feedback when se
         resolveRequest?.({ status: "cooldown", retryAfterMs: 6500 })
     })
     const btn = within(dock).getByRole("button", { name: "Check again" }) as HTMLButtonElement
-    assert.equal(btn.disabled, false)
+    assert.equal(btn.disabled, true)
     assert.equal(btn.getAttribute("data-refreshing"), null)
     assert.match(dock.querySelector(".health-summary")?.textContent ?? "", /Checked just now · available in 7s/)
-
-    // Sub-second / 1-second remaining cooldown shows concise Checked just now without a countdown
+    // Spam-clicking during cooldown does not fire another mutation
     fireEvent.click(btn)
+    assert.equal(cooled.mutations.length, 1)
+
+    // Advancing past retryAfterMs re-enables Check again and clears the cooldown note
+    await act(async () => {
+        context.mock.timers.tick(6500)
+    })
+    assert.equal(btn.disabled, false)
+    assert.equal((dock.querySelector(".health-summary")?.textContent ?? "").includes("Checked just now"), false)
+
+    // Sub-second / 1-second remaining cooldown shows concise Checked just now without a countdown and re-enables on expiry
+    fireEvent.click(btn)
+    assert.equal(cooled.mutations.length, 2)
     await act(async () => {
         resolveRequest?.({ status: "cooldown", retryAfterMs: 800 })
     })
+    assert.equal(btn.disabled, true)
     const summaryText = dock.querySelector(".health-summary")?.textContent ?? ""
     assert.match(summaryText, /Checked just now/)
     assert.equal(summaryText.includes("available in"), false)
+    await act(async () => {
+        context.mock.timers.tick(800)
+    })
+    assert.equal(btn.disabled, false)
 })
 
 test("SSR OverviewLoadingShell renders the overview skeleton grid below the dock and hydrates into OverviewSection with zero mismatches", async () => {

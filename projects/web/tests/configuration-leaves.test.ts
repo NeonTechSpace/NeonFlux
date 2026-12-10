@@ -2025,14 +2025,24 @@ test("Schedule forget supports selecting recent settled occurrences, typing occu
         confirm: "forget",
         occurrenceNos: [10, 15, 18],
     })
-    // Blank input and no checkboxes forget the whole schedule
+    // Default occurrences scope refuses empty submits so aged-out runs never wipe the whole schedule
     ui.unmount()
     const whole = setup(ScheduleSettings, "schedules", {
         settings: { enabled: true, revision: 1, activatedAt: 1 },
         schedules: [schedule],
     })
     const wholeForm = section(whole.ui, "Forget schedule weekly")
+    const scopeSelect = wholeForm.getByLabelText("What to forget") as HTMLSelectElement
+    const forgetButton = () =>
+        wholeForm.getByRole("button", { name: "Forget schedule", hidden: true }) as HTMLButtonElement
+    assert.equal(scopeSelect.value, "occurrences")
     fireEvent.click(wholeForm.getByLabelText("Confirm forget schedule"))
+    assert.equal(forgetButton().disabled, true)
+    await submit(wholeForm)
+    assert.equal(whole.calls.length, 0)
+    // Explicitly choosing the entire schedule enables forgetting the schedule and its history
+    fireEvent.change(scopeSelect, { target: { value: "schedule" } })
+    assert.equal(forgetButton().disabled, false)
     await submit(wholeForm)
     assert.deepEqual(whole.calls[0]?.operation, {
         type: "forget",
@@ -2317,6 +2327,17 @@ test("Track C Commit 2 leaf UI forms queue leveling XP ops, ticket panels, sugge
         ],
     })
     const editPost = section(pub.ui, "Edit post #10")
+    const editSource = editPost.getByLabelText("Draft or template for post #10") as HTMLSelectElement
+    const editButton = () =>
+        editPost.getByRole("button", { name: "Edit published post", hidden: true }) as HTMLButtonElement
+    assert.equal(editSource.value, "")
+    assert.equal(editButton().disabled, true)
+    await submit(editPost)
+    assert.equal(pub.calls.length, 0)
+    fireEvent.change(editSource, {
+        target: { value: JSON.stringify({ kind: "draft", name: "announcement", revision: 2 }) },
+    })
+    assert.equal(editButton().disabled, false)
     await submit(editPost)
     assert.deepEqual(pub.calls[0]?.operation, {
         type: "edit",

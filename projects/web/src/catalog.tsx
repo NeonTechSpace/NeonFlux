@@ -42,13 +42,13 @@ const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffec
 
 interface CatalogRequestHandle {
     promise: Promise<DashboardCatalog>
-    cancel: () => void
+    cancel: (reason?: unknown) => void
 }
 
 interface InFlightCatalogEntry {
     promise: Promise<DashboardCatalog>
     consumers: number
-    cancel: () => void
+    cancel: (reason?: unknown) => void
 }
 
 // Deduplicates simultaneous catalog reads for the same client, session and server
@@ -67,7 +67,7 @@ function fetchCatalogFromBot(
             cancel: () => {},
         }
     }
-    let cancel = () => {}
+    let cancel: (reason?: unknown) => void = () => {}
     const promise = new Promise<DashboardCatalog>((resolve, reject) => {
         let settled = false
         let requested = false
@@ -92,10 +92,11 @@ function fetchCatalogFromBot(
             else reject(outcome.error)
         }
 
-        cancel = () => {
+        cancel = (reason?: unknown) => {
             if (settled) return
             settled = true
             teardown()
+            if (reason !== undefined) reject(reason)
         }
 
         const armTimeout = (ms: number) => {
@@ -160,7 +161,7 @@ function fetchCatalogFromBot(
                                 return
                             }
                             targetRequestedAt = result.requestedAt
-                            armTimeout(result.expiresAt - clock.now())
+                            armTimeout(Math.max(10_000, result.expiresAt - clock.now()))
                             inspect()
                         },
                         (error) => finish({ ok: false, error }),
@@ -202,12 +203,16 @@ function fetchCatalogDeduped(
         map = new Map()
         inFlightCatalogs.set(client, map)
     }
-    const existing = !bypassInFlight ? map.get(key) : undefined
+    const existing = map.get(key)
     let entry: InFlightCatalogEntry
-    if (existing) {
+    if (existing && !bypassInFlight) {
         existing.consumers += 1
         entry = existing
     } else {
+        if (existing && bypassInFlight) {
+            map.delete(key)
+            existing.cancel(new Error("Catalog request superseded"))
+        }
         const raw = fetchCatalogFromBot(client, sessionToken, serverId, bypassInFlight, clock)
         entry = {
             promise: raw.promise,
@@ -223,13 +228,13 @@ function fetchCatalogDeduped(
     let released = false
     return {
         promise: entry.promise,
-        cancel: () => {
+        cancel: (reason?: unknown) => {
             if (released) return
             released = true
             entry.consumers -= 1
             if (entry.consumers <= 0) {
                 if (map?.get(key) === entry) map.delete(key)
-                entry.cancel()
+                entry.cancel(reason)
             }
         },
     }
@@ -241,17 +246,38 @@ export async function ensureFreshCatalog(
     sessionToken: string,
     serverId: string,
     clock: CatalogClock = systemClock,
+    signal?: AbortSignal,
 ): Promise<void> {
-    if (!sessionToken || !serverId) return
+    if (!sessionToken || !serverId || signal?.aborted) return
     if (typeof client.watchQuery !== "function" || typeof client.mutation !== "function") return
     const cached = readCachedCatalog(sessionToken, serverId, clock.now())
     if (cached?.fresh) return
     const clearGeneration = catalogCacheGeneration
+    const handle = fetchCatalogDeduped(client, sessionToken, serverId, false, clock)
+    let onAbort: (() => void) | undefined
+    const pending = signal
+        ? Promise.race([
+              handle.promise,
+              new Promise<never>((_, reject) => {
+                  onAbort = () => {
+                      handle.cancel()
+                      reject(new Error("Catalog request aborted"))
+                  }
+                  if (signal.aborted) onAbort()
+                  else signal.addEventListener("abort", onAbort, { once: true })
+              }),
+          ])
+        : handle.promise
     try {
-        const result = await fetchCatalogDeduped(client, sessionToken, serverId, false, clock).promise
-        if (catalogCacheGeneration === clearGeneration) writeCachedCatalog(sessionToken, serverId, result, clock.now())
+        const result = await pending
+        if (!signal?.aborted && catalogCacheGeneration === clearGeneration) {
+            writeCachedCatalog(sessionToken, serverId, result, clock.now())
+        }
     } catch {
         // Offline bots fall back cleanly to the backend's Fluxer OAuth lookup
+    } finally {
+        if (onAbort) signal?.removeEventListener("abort", onAbort)
+        handle.cancel()
     }
 }
 
@@ -437,6 +463,9 @@ export function useCatalog(
                 current.serverId === serverId &&
                 current.sessionKey === sessionKey &&
                 current.catalog &&
+                !current.loading &&
+                !current.refreshing &&
+                !current.waiting &&
                 !current.error
             ) {
                 return current
@@ -494,7 +523,7 @@ export function useCatalog(
                     if (catalogCacheGeneration !== clearGeneration) {
                         setState((current) =>
                             current.serverId === serverId && current.sessionKey === sessionKey
-                                ? { ...current, loading: false, refreshing: false }
+                                ? { ...current, loading: false, refreshing: false, waiting: false }
                                 : current,
                         )
                         return
@@ -518,7 +547,7 @@ export function useCatalog(
                     if (catalogCacheGeneration !== clearGeneration) {
                         setState((current) =>
                             current.serverId === serverId && current.sessionKey === sessionKey
-                                ? { ...current, loading: false, refreshing: false }
+                                ? { ...current, loading: false, refreshing: false, waiting: false }
                                 : current,
                         )
                         return
@@ -527,6 +556,7 @@ export function useCatalog(
                         ...current,
                         loading: false,
                         refreshing: false,
+                        waiting: false,
                         error: true,
                         refreshed: false,
                     }))
@@ -583,6 +613,12 @@ export function useCatalog(
                     waiting: false,
                 }
             })
+        } else if (!accessAvailable) {
+            setState((current) =>
+                current.loading || current.refreshing || current.waiting
+                    ? { ...current, loading: false, refreshing: false, waiting: false }
+                    : current,
+            )
         } else if (serverId && accessAvailable && call.current.startedAt === -Infinity && !call.current.inFlight) {
             const cached = readCachedCatalog(sessionKey, serverId, clock.now())
             if (cached) {
@@ -593,6 +629,8 @@ export function useCatalog(
                     current.sessionKey === sessionKey &&
                     current.catalog &&
                     !current.loading &&
+                    !current.refreshing &&
+                    !current.waiting &&
                     !current.error
                         ? current
                         : {
@@ -601,10 +639,20 @@ export function useCatalog(
                               sessionKey,
                               catalog: cached.catalog,
                               loading: false,
+                              refreshing: false,
+                              waiting: false,
                               error: false,
                           },
                 )
+            } else {
+                setState((current) =>
+                    current.refreshing || current.waiting ? { ...current, refreshing: false, waiting: false } : current,
+                )
             }
+        } else if (!call.current.inFlight) {
+            setState((current) =>
+                current.refreshing || current.waiting ? { ...current, refreshing: false, waiting: false } : current,
+            )
         }
         if (client && serverId && accessAvailable && !freshHit && call.current.startedAt === -Infinity) {
             load(false)

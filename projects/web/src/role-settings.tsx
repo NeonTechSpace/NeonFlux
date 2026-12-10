@@ -1,6 +1,6 @@
 import { isId, isName } from "@neonflux/contracts/common"
 import type { ConvexReactClient } from "convex/react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import {
     ROLES_AUTOROLES,
@@ -203,11 +203,28 @@ function panelPatch(draft: FormValues, panel: RolesPanel, section: RoleSection, 
     return { patch, expectedBase }
 }
 
+const WITHDRAWAL_SAFETY_MS = 10_000
+
+function useRowKeys(length: number) {
+    const nextIdRef = useRef(0)
+    const keysRef = useRef<string[]>([])
+    const mint = () => `row-${++nextIdRef.current}`
+    while (keysRef.current.length < length) keysRef.current.push(mint())
+    if (keysRef.current.length > length) keysRef.current = keysRef.current.slice(0, length)
+    const addKey = () => {
+        keysRef.current = [...keysRef.current, mint()]
+    }
+    const removeKey = (index: number) => {
+        keysRef.current = keysRef.current.filter((_, i) => i !== index)
+    }
+    return { keys: keysRef.current, addKey, removeKey }
+}
+
 export function RoleSettings(props: Props) {
     const { section, remote, sessionToken, client, connected, fresh = true } = props
     const scope = useDraftScope(),
         drafts = useDraftVersion()
-    const requestRef = useRef<{ key: string; id: string } | undefined>(undefined)
+    const requestRefs = useRef(new Map<string, { key: string; id: string }>())
     const { settings, panels: livePanels, revision, jobs } = remote.roles
     const [remembered, setRemembered] = useState({ source: livePanels, drafts, panels: livePanels })
     const currentNames = new Set(livePanels.map((panel) => panel.name))
@@ -224,6 +241,7 @@ export function RoleSettings(props: Props) {
     const missingNames = new Set(missing.map((panel) => panel.name))
     const names = { reaction: "Reaction roles", autorole: "Autorole", verification: "Verification" }
     async function queue(
+        formKey: string,
         operation: DashboardRoleOperation,
         expectedRevision: number,
         publication?: { channelId: string; content: PublishingContent; edit?: true },
@@ -231,20 +249,21 @@ export function RoleSettings(props: Props) {
         expectedFieldRevs?: Record<string, number>,
     ): Promise<FormSaveResult> {
         const key = JSON.stringify({ section, expectedRevision, operation, publication: publication ?? null })
-        if (requestRef.current?.key !== key) requestRef.current = { key, id: crypto.randomUUID() }
-        const requestId = requestRef.current.id
+        const existing = requestRefs.current.get(formKey)
+        const entry = existing?.key === key ? existing : { key, id: crypto.randomUUID() }
+        requestRefs.current.set(formKey, entry)
         const result = await client.action(dashboardApi.queueRole, {
             sessionToken,
             serverId: remote.serverId,
             section,
-            requestId,
+            requestId: entry.id,
             expectedRevision,
             operation,
             ...(expectedBase && Object.keys(expectedBase).length ? { expectedBase } : {}),
             ...(expectedFieldRevs && Object.keys(expectedFieldRevs).length ? { expectedFieldRevs } : {}),
             ...(publication ? { publication } : {}),
         })
-        requestRef.current = undefined
+        if (requestRefs.current.get(formKey)?.id === entry.id) requestRefs.current.delete(formKey)
         if (result.conflict)
             return {
                 saved: false,
@@ -272,7 +291,30 @@ export function RoleSettings(props: Props) {
                 }
               : { enabled: settings.verificationEnabled, advanced: settings.advancedVerificationEnabled ?? false }),
     }
-    const pending = jobs.some((job) => job.state === "queued" || job.state === "configured")
+    const [resumeError, setResumeError] = useState(""),
+        [resumingId, setResumingId] = useState(""),
+        [pendingWithdrawalJobId, setPendingWithdrawalJobId] = useState<string | null>(null)
+    const resumingRef = useRef(false)
+    const mountedRef = useRef(true)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
+    const withdrawalObserved = Boolean(pendingWithdrawalJobId && jobs.some((job) => job.id === pendingWithdrawalJobId))
+    useEffect(() => {
+        if (withdrawalObserved) setPendingWithdrawalJobId(null)
+    }, [withdrawalObserved])
+    useEffect(() => {
+        if (!pendingWithdrawalJobId) return
+        const timer = setTimeout(() => {
+            if (mountedRef.current) setPendingWithdrawalJobId(null)
+        }, WITHDRAWAL_SAFETY_MS)
+        return () => clearTimeout(timer)
+    }, [pendingWithdrawalJobId])
+    const pendingWithdrawalLatch = Boolean(pendingWithdrawalJobId && !withdrawalObserved)
+    const pending = jobs.some((job) => job.state === "queued" || job.state === "configured") || pendingWithdrawalLatch
     const sectionPanelNames = new Set(
         livePanels
             .filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification"))
@@ -283,9 +325,9 @@ export function RoleSettings(props: Props) {
             ? row.scope === "autorole"
             : row.scope === "panel" && (!row.panelName || sectionPanelNames.has(row.panelName)),
     )
-    const [resumeError, setResumeError] = useState(""),
-        [resumingId, setResumingId] = useState("")
-    const resumeWithdrawal = (withdrawal: NonNullable<DashboardRolesView["roles"]["withdrawals"]>[number]) => {
+    const resumeWithdrawal = async (withdrawal: NonNullable<DashboardRolesView["roles"]["withdrawals"]>[number]) => {
+        if (!connected || pending || resumingRef.current) return
+        resumingRef.current = true
         setResumeError("")
         setResumingId(withdrawal.withdrawalId)
         const operation: DashboardRoleOperation =
@@ -294,9 +336,20 @@ export function RoleSettings(props: Props) {
                 : withdrawal.deletePanel
                   ? { type: "panel-delete", name: withdrawal.panelName ?? "" }
                   : { type: "panel-retire", name: withdrawal.panelName ?? "" }
-        queue(operation, revision)
-            .catch(() => setResumeError("Could not queue role removal. Try again"))
-            .finally(() => setResumingId(""))
+        try {
+            const result = await queue(`withdrawal:${withdrawal.withdrawalId}`, operation, revision)
+            if (!mountedRef.current) return
+            if ("conflict" in result && result.conflict) {
+                setResumeError("Role settings changed elsewhere. Review the current state, then try again")
+            } else if ("queued" in result && result.queued && result.jobId) {
+                setPendingWithdrawalJobId(result.jobId)
+            }
+        } catch {
+            if (mountedRef.current) setResumeError("Could not queue role removal. Try again")
+        } finally {
+            resumingRef.current = false
+            if (mountedRef.current) setResumingId("")
+        }
     }
     return (
         <div className="role-section">
@@ -305,16 +358,18 @@ export function RoleSettings(props: Props) {
                     <h2>Role removal in progress</h2>
                     <ul className="request-list">
                         {sectionWithdrawals.map((row) => (
-                            <li key={row.withdrawalId}>
-                                {row.scope === "autorole"
-                                    ? `Autorole revision ${row.revision}`
-                                    : `Panel ${row.panelName ?? "unknown"} revision ${row.revision}${row.deletePanel ? " (deleting panel)" : ""}`}
-                                : {row.status === "blocked" ? "Blocked, needs retry" : "Pending"}{" "}
+                            <li key={row.withdrawalId} className="list-action-row">
+                                <span>
+                                    {row.scope === "autorole"
+                                        ? `Autorole revision ${row.revision}`
+                                        : `Panel ${row.panelName ?? "unknown"} revision ${row.revision}${row.deletePanel ? " (deleting panel)" : ""}`}
+                                    : {row.status === "blocked" ? "Blocked, needs retry" : "Pending"}
+                                </span>
                                 <button
                                     type="button"
                                     className="secondary"
-                                    disabled={!connected || pending || resumingId === row.withdrawalId}
-                                    onClick={() => resumeWithdrawal(row)}
+                                    disabled={!connected || pending || Boolean(resumingId)}
+                                    onClick={() => void resumeWithdrawal(row)}
                                 >
                                     Continue removal
                                 </button>
@@ -370,6 +425,7 @@ export function RoleSettings(props: Props) {
                         if (Object.keys(picked).length) expectedFieldRevs = picked
                     }
                     return queue(
+                        "settings",
                         { type: "settings", patch },
                         expectedRevision,
                         undefined,
@@ -463,7 +519,7 @@ export function RoleSettings(props: Props) {
                     submitLabel="Retire autorole"
                     save={(draft, expectedRevision) => {
                         if (!draft.confirm) throw new FormInputError("Confirm retiring autorole")
-                        return queue({ type: "autorole-retire" }, expectedRevision)
+                        return queue("autorole-retire", { type: "autorole-retire" }, expectedRevision)
                     }}
                     fields={(draft, edit, disabled) => (
                         <label>
@@ -541,6 +597,7 @@ export function RoleSettings(props: Props) {
                                                 "Switching to one choice needs a new panel message",
                                             )
                                         return queue(
+                                            `panel:${panel.name}`,
                                             {
                                                 type: "panel-update",
                                                 name: panel.name,
@@ -598,6 +655,7 @@ export function RoleSettings(props: Props) {
                                                     if (!draft.confirm)
                                                         throw new FormInputError(`Confirm retiring panel ${panel.name}`)
                                                     return queue(
+                                                        `panel-retire:${panel.name}`,
                                                         { type: "panel-retire", name: panel.name },
                                                         expectedRevision,
                                                     )
@@ -632,6 +690,7 @@ export function RoleSettings(props: Props) {
                                                     if (!draft.confirm)
                                                         throw new FormInputError(`Confirm deleting panel ${panel.name}`)
                                                     return queue(
+                                                        `panel-delete:${panel.name}`,
                                                         { type: "panel-delete", name: panel.name },
                                                         expectedRevision,
                                                     )
@@ -673,6 +732,7 @@ export function RoleSettings(props: Props) {
                                         "Use a panel name with up to thirty-two lowercase letters, digits, underscores or hyphens",
                                     )
                                 return queue(
+                                    "panel-create",
                                     {
                                         type: "panel-create",
                                         name,
@@ -754,6 +814,7 @@ function ReservationFields({
     catalogError?: boolean | undefined
 }) {
     const reservations = JSON.parse(String(values.reservations)) as RoleReservation[]
+    const { keys, addKey, removeKey } = useRowKeys(reservations.length)
     const change = (rows: RoleReservation[]) => edit("reservations", JSON.stringify(rows))
     const patch = (index: number, row: Partial<RoleReservation>) =>
         change(reservations.map((reservation, i) => (i === index ? { ...reservation, ...row } : reservation)))
@@ -771,7 +832,7 @@ function ReservationFields({
             </p>
             {reservations.length === 0 && <p className="muted">No reserved users configured</p>}
             {reservations.map((reservation, index) => (
-                <fieldset className="mapping-row" key={index}>
+                <fieldset className="mapping-row" key={keys[index]}>
                     <legend>Reservation {index + 1}</legend>
                     <label>
                         Reserved user ID {index + 1}
@@ -800,7 +861,10 @@ function ReservationFields({
                         type="button"
                         className="secondary"
                         disabled={disabled}
-                        onClick={() => change(reservations.filter((_, i) => i !== index))}
+                        onClick={() => {
+                            removeKey(index)
+                            change(reservations.filter((_, i) => i !== index))
+                        }}
                     >
                         Remove reservation {index + 1}
                     </button>
@@ -810,7 +874,10 @@ function ReservationFields({
                 type="button"
                 className="secondary"
                 disabled={disabled || reservations.length >= ROLES_RESERVATIONS}
-                onClick={() => change([...reservations, { userId: "", roleIds: [] }])}
+                onClick={() => {
+                    addKey()
+                    change([...reservations, { userId: "", roleIds: [] }])
+                }}
             >
                 Add reserved user
             </button>
@@ -849,6 +916,7 @@ function PanelFields({
     catalogError?: boolean | undefined
 }) {
     const mappings = JSON.parse(String(values.mappings)) as RolesMapping[]
+    const { keys, addKey, removeKey } = useRowKeys(mappings.length)
     const changeMappings = (rows: RolesMapping[]) => edit("mappings", JSON.stringify(rows))
     const patch = (index: number, row: Partial<RolesMapping>) =>
         changeMappings(mappings.map((mapping, i) => (i === index ? { ...mapping, ...row } : mapping)))
@@ -879,7 +947,7 @@ function PanelFields({
             )}
             <h3>{section === "verification" ? "Access role mapping" : "Role mappings"}</h3>
             {mappings.map((mapping, index) => (
-                <fieldset className="mapping-row" key={index}>
+                <fieldset className="mapping-row" key={keys[index]}>
                     <legend>Mapping {index + 1}</legend>
                     <label>
                         Emoji for mapping {index + 1}
@@ -931,7 +999,10 @@ function PanelFields({
                             type="button"
                             className="secondary"
                             disabled={disabled || mappings.length <= 1}
-                            onClick={() => changeMappings(mappings.filter((_, i) => i !== index))}
+                            onClick={() => {
+                                removeKey(index)
+                                changeMappings(mappings.filter((_, i) => i !== index))
+                            }}
                         >
                             Remove mapping {index + 1}
                         </button>
@@ -944,7 +1015,10 @@ function PanelFields({
                         type="button"
                         className="secondary"
                         disabled={disabled || mappings.length >= 20}
-                        onClick={() => changeMappings([...mappings, newMapping()])}
+                        onClick={() => {
+                            addKey()
+                            changeMappings([...mappings, newMapping()])
+                        }}
                     >
                         Add role mapping
                     </button>

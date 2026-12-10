@@ -343,8 +343,10 @@ function createFaceLife(random) {
 
     return {
         blink(at) {
+            if (at - blinkAt < 0.28) return false
             blinkAt = at
             blinkDouble = false
+            return true
         },
         update({ time: t, wake, gaze, attention, joy, breath, charge }) {
             const step = Math.min(0.1, Math.max(0, t - last))
@@ -962,10 +964,16 @@ function createFaceRenderer(slot) {
                 }
             }
             gl.bindVertexArray(vao)
-            slot.append(canvas)
-            resize()
             ready = true
             return true
+        },
+        attach() {
+            if (released || !ready) return
+            if (!canvas.isConnected) slot.append(canvas)
+            resize()
+        },
+        setVisible(on) {
+            canvas.style.display = on ? "block" : "none"
         },
         render(frame) {
             if (released || !ready) return
@@ -1087,8 +1095,14 @@ function createCapLayer(conductor) {
             foldEl = makeLayer(fold, "49.7% 33.5%")
             makeLayer(seat, "49.7% 33.5%").style.willChange = ""
             box.append(fanEl, foldEl, seat)
-            conductor.append(box)
             return true
+        },
+        attach() {
+            if (released || !fanEl || !foldEl) return
+            if (!box.isConnected) conductor.append(box)
+        },
+        setVisible(on) {
+            box.style.display = on ? "" : "none"
         },
         setActive(on) {
             active = on
@@ -1176,12 +1190,18 @@ function createBowLayer(conductor, mascot) {
                 pointerEvents: "none",
             })
             bowEl = bowImg
-            mascot.after(body)
-            conductor.append(bowEl)
-            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
-            if (released) return false
-            mascot.style.visibility = "hidden"
             return true
+        },
+        attach() {
+            if (released || !bowEl) return
+            if (!body.isConnected) mascot.after(body)
+            if (!bowEl.isConnected) conductor.append(bowEl)
+            mascot.style.visibility = "hidden"
+        },
+        setVisible(on) {
+            body.style.display = on ? "" : "none"
+            if (bowEl) bowEl.style.display = on ? "" : "none"
+            mascot.style.visibility = on ? "hidden" : ""
         },
         setActive(on) {
             active = on
@@ -1220,6 +1240,12 @@ export function mountFluxerlyMascot(section) {
 
     let disposed = false
     let running = false
+    let paused = false
+    let mounted = false
+    let faceAttached = false
+    let capAttached = false
+    let bowAttached = false
+    let attachRaf = 0
     let inView = false
     let rafId = 0
     let ptrRaf = 0
@@ -1314,7 +1340,7 @@ export function mountFluxerlyMascot(section) {
     conductor.addEventListener(
         "click",
         () => {
-            life.blink(sceneTime)
+            if (!mounted || paused || !life.blink(sceneTime)) return
             chargeAt = sceneTime
             joyAt = sceneTime
         },
@@ -1402,7 +1428,7 @@ export function mountFluxerlyMascot(section) {
     }
 
     const start = () => {
-        if (running || disposed || document.hidden || !inView) return
+        if (running || disposed || paused || document.hidden || !inView) return
         running = true
         lastTime = -1
         conductor.style.willChange = "transform"
@@ -1420,6 +1446,31 @@ export function mountFluxerlyMascot(section) {
         conductor.style.willChange = ""
         cap.setActive(false)
         bow.setActive(false)
+    }
+
+    const applyPaused = (on) => {
+        paused = on
+        if (on) {
+            stop()
+            conductor.style.transform = ""
+            if (mounted) {
+                if (faceAttached) face?.setVisible(false)
+                if (capAttached) cap.setVisible(false)
+                if (bowAttached) bow.setVisible(false)
+                else mascot.style.visibility = ""
+            }
+            return
+        }
+        if (mounted) {
+            if (faceAttached) {
+                face?.setVisible(true)
+                face?.resize()
+                face?.render(faceFrame)
+            }
+            if (capAttached) cap.setVisible(true)
+            if (bowAttached) bow.setVisible(true)
+        }
+        if (inView && !document.hidden) start()
     }
 
     const viewObserver = new IntersectionObserver((entries) => {
@@ -1448,17 +1499,56 @@ export function mountFluxerlyMascot(section) {
         face ? face.load().catch(() => false) : Promise.resolve(false),
         cap.load().catch(() => false),
         bow.load().catch(() => false),
-    ]).then(() => {
+    ]).then(([faceOk, capOk, bowOk]) => {
         if (disposed) return
-        faceFrom = sceneTime
-        face?.resize()
-        if (inView && !document.hidden) start()
+        attachRaf = requestAnimationFrame(() => {
+            attachRaf = 0
+            if (disposed) return
+            mounted = true
+            if (faceOk && face) {
+                face.attach()
+                faceAttached = true
+                faceFrame.time = sceneTime
+                faceFrame.wake = 0
+                faceFrame.state = life.update(faceMood)
+                faceFrame.glow = 0
+                faceFrame.charge = 0
+                faceFrame.chargeLevel = 0
+                faceFrame.viewX = 0
+                faceFrame.viewY = 0
+                face.render(faceFrame)
+            }
+            if (capOk) {
+                cap.attach()
+                capAttached = true
+            }
+            if (bowOk) {
+                bow.attach()
+                bowAttached = true
+            }
+            faceFrom = sceneTime
+            if (paused) {
+                applyPaused(true)
+                return
+            }
+            if (inView && !document.hidden) start()
+        })
     })
 
     return {
+        setPaused(on) {
+            if (disposed) return
+            const next = Boolean(on)
+            if (next === paused) return
+            applyPaused(next)
+        },
         dispose() {
             if (disposed) return
             disposed = true
+            if (attachRaf) {
+                cancelAnimationFrame(attachRaf)
+                attachRaf = 0
+            }
             if (ptrRaf) {
                 cancelAnimationFrame(ptrRaf)
                 ptrRaf = 0

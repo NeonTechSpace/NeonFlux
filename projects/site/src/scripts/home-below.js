@@ -1,6 +1,7 @@
 // Lazy-loaded below-the-fold homepage sections: #wk, #try, #board, #more, #stp, #faq, #end
 import {
     FE_META as FE,
+    FEATURE_ART_SIZE,
     FEATURE_LIVE_ART,
     FEATURE_TINT as TINT,
     art,
@@ -321,15 +322,36 @@ export function initBelowFold(ctx) {
         )
     }
 
+    let feaImg = null,
+        feaLink = null,
+        feaDesc = null
+
     function wShow(i, instant) {
         wi = i
         const s = SC[i],
-            f = byK[s[1]]
+            f = byK[s[1]],
+            [w, h] = FEATURE_ART_SIZE[f.k]
         SC.forEach((x, k) => {
             x.el.classList.toggle("done", x[0] <= s[0])
             x.el.classList.toggle("now", k === i)
         })
-        fea.innerHTML = `<img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"><div><a href="${featurePath(f)}">${s[1] === "msg" && i === 10 ? "Live alerts" : f.n}</a><p>${SAY[i]}</p></div>`
+        if (!feaImg || !feaImg.isConnected) {
+            feaImg = document.createElement("img")
+            feaImg.alt = ""
+            feaImg.decoding = "sync"
+            const wrap = document.createElement("div")
+            feaLink = document.createElement("a")
+            feaDesc = document.createElement("p")
+            wrap.append(feaLink, feaDesc)
+            fea.replaceChildren(feaImg, wrap)
+        }
+        const nextSrc = art(f.k)
+        if (feaImg.getAttribute("src") !== nextSrc) feaImg.src = nextSrc
+        feaImg.width = w
+        feaImg.height = h
+        feaLink.href = featurePath(f)
+        feaLink.textContent = s[1] === "msg" && i === 10 ? "Live alerts" : f.n
+        feaDesc.textContent = SAY[i]
         scene(i, feed, instant || !ctx.getMotion())
     }
 
@@ -372,6 +394,7 @@ export function initBelowFold(ctx) {
                 best = i
             }
         })
+        if (best === wi) return
         wt = SC[best][0]
         wShow(best)
         wHold = 3.4
@@ -379,6 +402,10 @@ export function initBelowFold(ctx) {
     }
 
     let drag = false
+    const endDrag = () => {
+        drag = false
+        railRect = null
+    }
     rail.addEventListener("pointerdown", (e) => {
         drag = true
         railRect = rail.getBoundingClientRect()
@@ -397,10 +424,9 @@ export function initBelowFold(ctx) {
         },
         { passive: true },
     )
-    rail.addEventListener("pointerup", () => {
-        drag = false
-        railRect = null
-    })
+    rail.addEventListener("pointerup", endDrag)
+    rail.addEventListener("pointercancel", endDrag)
+    rail.addEventListener("lostpointercapture", endDrag)
     rail.addEventListener("keydown", (e) => {
         if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
             e.preventDefault()
@@ -433,7 +459,6 @@ export function initBelowFold(ctx) {
         }
         if (!wVis0 && ctx.getMotion()) {
             wVis0 = 1
-            wShow(0)
             wHold = 3.6
         } else if (!sceneDone && wi >= 0) {
             scene(wi, feed, !wPlay || !ctx.getMotion())
@@ -443,6 +468,11 @@ export function initBelowFold(ctx) {
 
     /* ---------- try it ---------- */
     let deckGen = 0
+    let demoCleanup = null
+    const cleanupDemo = () => {
+        demoCleanup?.()
+        demoCleanup = null
+    }
     const rail2 = $("rail2")
     const initDeckK = ctx.getDeckK()
     rail2.innerHTML = [
@@ -463,6 +493,7 @@ export function initBelowFold(ctx) {
         .join("")
 
     function deckShow(k, initial = false) {
+        if (!initial && k === ctx.getDeckK() && $("stage")?.firstChild) return Promise.resolve()
         ctx.setDeckK(k)
         const gen = ++deckGen
         const pick = rail2.querySelector(`button[data-k="${k}"]`)
@@ -477,11 +508,12 @@ export function initBelowFold(ctx) {
         const f = byK[k],
             st = $("stage"),
             mv = FEATURE_LIVE_ART[k]
-        ctx.loadDemos().then((demos) => {
+        return ctx.loadDemos().then((demos) => {
             if (gen !== deckGen || !ctx.homeOn()) return
+            cleanupDemo()
             ctx.unbindPills(st)
-            st.innerHTML = `<div class="scn" style="--tc:${TINT[k]}"><div class="scnd"><div class="scna">${mv ? lv(mv, "ic") : `<img src="${art(k)}" alt="" ${artSize(k)} loading="lazy" decoding="async">`}</div><div class="scnh"><div><h3>${f.n}</h3><p>${f.l}</p></div><a class="more" href="${featurePath(f)}">More about ${f.n}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>${demos.demoMarkup(k)}</div></div>`
-            demos.initDemo(k, ctx)
+            st.innerHTML = `<div class="scn" style="--tc:${TINT[k]}"><div class="scnd"><div class="scna">${mv ? lv(mv, "ic", true) : `<img src="${art(k)}" alt="" ${artSize(k)} decoding="sync">`}</div><div class="scnh"><div><h3>${f.n}</h3><p>${f.l}</p></div><a class="more" href="${featurePath(f)}">More about ${f.n}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>${demos.demoMarkup(k)}</div></div>`
+            demoCleanup = demos.initDemo(k, ctx) ?? null
             ctx.watch(st)
             ctx.enhance(st)
         })
@@ -613,22 +645,29 @@ export function initBelowFold(ctx) {
         b.className = "cpy"
         b.textContent = "Copy"
         let copyTimer = 0
+        let copyGen = 0
         b.addEventListener("click", () => {
+            const turn = ++copyGen
             clearTimeout(copyTimer)
             navigator.clipboard
                 .writeText(rawCode)
                 .then(() => {
+                    if (turn !== copyGen) return
                     b.textContent = "Copied"
                     b.dataset.copied = "true"
                     delete b.dataset.error
                 })
                 .catch(() => {
+                    if (turn !== copyGen) return
                     b.textContent = "Select it"
                     b.dataset.error = "true"
                     delete b.dataset.copied
                 })
                 .finally(() => {
+                    if (turn !== copyGen) return
+                    clearTimeout(copyTimer)
                     copyTimer = setTimeout(() => {
+                        if (turn !== copyGen) return
                         b.textContent = "Copy"
                         delete b.dataset.copied
                         delete b.dataset.error
@@ -642,21 +681,9 @@ export function initBelowFold(ctx) {
     const faqQs = faqSec?.querySelector(".qs")
     const faqItems = [...document.querySelectorAll("#faq details")]
     const faqAnims = new WeakMap()
-    let faqAnchorRaf = 0
-    let faqAnchorStop = null
     let lastFaqWidth = 0
     let pendingFaqMeasure = false
     let faqSeen = false
-    const stopFaqAnchor = () => {
-        if (faqAnchorRaf) {
-            cancelAnimationFrame(faqAnchorRaf)
-            faqAnchorRaf = 0
-        }
-        if (faqAnchorStop) {
-            faqAnchorStop()
-            faqAnchorStop = null
-        }
-    }
     const measureFaq = (force = false) => {
         if (!faqQs || !faqItems.length) return
         const width = faqQs.getBoundingClientRect().width
@@ -706,6 +733,16 @@ export function initBelowFold(ctx) {
         if (faqSeen) return
         faqSeen = true
         measureFaq(true)
+        const restCss = $("rest-css")
+        if (restCss && restCss.media !== "all") {
+            restCss.addEventListener(
+                "load",
+                () => {
+                    if (faqSeen) measureFaq(true)
+                },
+                { once: true },
+            )
+        }
         if (faqQs && "ResizeObserver" in window) {
             new ResizeObserver(() => {
                 if (faqSeen) measureFaq(false)
@@ -765,7 +802,7 @@ export function initBelowFold(ctx) {
                 { height: `${from}px`, opacity: fromOpacity },
                 { height: "0px", opacity: 0 },
             ],
-            { duration: FAQ_DURATION, easing, fill: "forwards" },
+            { duration: FAQ_DURATION, easing, fill: "both" },
         )
         faqAnims.set(d, a)
         a.finished.then(
@@ -781,19 +818,15 @@ export function initBelowFold(ctx) {
         )
         return a
     }
-    faqItems.forEach((d, idx) =>
+    faqItems.forEach((d) =>
         d.querySelector("summary").addEventListener("click", (e) => {
             e.preventDefault()
             if (!faqSeen) activateFaqMeasure()
-            stopFaqAnchor()
             if (d.classList.contains("on")) return void shutFaq(d)
-            const beforeTop = d.getBoundingClientRect().top
-            const aboveClosing = []
-            for (let i = 0; i < faqItems.length; i++) {
-                const o = faqItems[i]
+            for (const o of faqItems) {
                 if (o === d || !o.open) continue
-                const anim = shutFaq(o, false, FAQ_OPEN_EASE)
-                if (i < idx) aboveClosing.push(anim)
+                if (o.classList.contains("closing") && faqAnims.has(o)) continue
+                shutFaq(o, false, FAQ_OPEN_EASE)
             }
             const qa = d.querySelector(".qa")
             const prev = faqAnims.get(d)
@@ -808,20 +841,14 @@ export function initBelowFold(ctx) {
             d.classList.remove("closing")
             d.open = true
             d.classList.add("on")
-            if (!ctx.getMotion() || !qa) {
-                if (aboveClosing.length) {
-                    const delta = d.getBoundingClientRect().top - beforeTop
-                    if (Math.abs(delta) > 0.5) window.scrollBy(0, delta)
-                }
-                return
-            }
+            if (!ctx.getMotion() || !qa) return
             const to = qa.getBoundingClientRect().height
             const a = qa.animate(
                 [
                     { height: `${from}px`, opacity: fromOpacity },
                     { height: `${to}px`, opacity: 1 },
                 ],
-                { duration: FAQ_DURATION, easing: FAQ_OPEN_EASE },
+                { duration: FAQ_DURATION, easing: FAQ_OPEN_EASE, fill: "backwards" },
             )
             faqAnims.set(d, a)
             a.finished.then(
@@ -833,28 +860,6 @@ export function initBelowFold(ctx) {
                 },
                 () => {},
             )
-            const activeAbove = aboveClosing.filter(Boolean)
-            if (activeAbove.length) {
-                const abort = () => stopFaqAnchor()
-                addEventListener("wheel", abort, { passive: true, once: true })
-                addEventListener("touchstart", abort, { passive: true, once: true })
-                faqAnchorStop = () => {
-                    removeEventListener("wheel", abort)
-                    removeEventListener("touchstart", abort)
-                }
-                const track = () => {
-                    const delta = d.getBoundingClientRect().top - beforeTop
-                    if (Math.abs(delta) > 0.25) window.scrollBy(0, delta)
-                    faqAnchorRaf = requestAnimationFrame(track)
-                }
-                faqAnchorRaf = requestAnimationFrame(track)
-                void Promise.allSettled(activeAbove.map((anim) => anim.finished)).then(() => {
-                    if (!faqAnchorRaf) return
-                    stopFaqAnchor()
-                    const delta = d.getBoundingClientRect().top - beforeTop
-                    if (Math.abs(delta) > 0.25) window.scrollBy(0, delta)
-                })
-            }
         }),
     )
 
@@ -904,5 +909,6 @@ export function initBelowFold(ctx) {
             }
         },
         deckShow,
+        cleanupDemo,
     }
 }

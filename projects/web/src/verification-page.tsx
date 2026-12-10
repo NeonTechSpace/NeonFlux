@@ -127,6 +127,15 @@ function VerificationSession({
     const motion = useMotionPreference()
     const [signingOut, setSigningOut] = useState(false)
     const [logoutError, setLogoutError] = useState("")
+    const mountedRef = useRef(true)
+    const signingOutRef = useRef(false)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            signingOutRef.current = false
+        }
+    }, [])
     const resolvedAuthError = parseAuthError(authError)
     const clearAuthErrorRef = useRef(onClearAuthError)
     clearAuthErrorRef.current = onClearAuthError
@@ -155,7 +164,8 @@ function VerificationSession({
         return result.data === null
     }, [session.refetch])
     const signOut = async () => {
-        if (signingOut) return
+        if (signingOutRef.current || signingOut) return
+        signingOutRef.current = true
         setSigningOut(true)
         setLogoutError("")
         try {
@@ -166,9 +176,10 @@ function VerificationSession({
             const result = await session.refetch()
             if (result.isError) queryClient.setQueryData(["session"], null)
         } catch {
-            setLogoutError("Sign-out failed. Try again")
+            if (mountedRef.current) setLogoutError("Sign-out failed. Try again")
         } finally {
-            setSigningOut(false)
+            signingOutRef.current = false
+            if (mountedRef.current) setSigningOut(false)
         }
     }
     return (
@@ -226,7 +237,12 @@ function VerificationSession({
                     {session.isError && (
                         <p className="notice error" role="alert">
                             <span>Sign-in is temporarily unavailable</span>
-                            <button type="button" className="secondary" onClick={() => void session.refetch()}>
+                            <button
+                                type="button"
+                                className="secondary"
+                                disabled={session.isFetching}
+                                onClick={() => void session.refetch({ cancelRefetch: false })}
+                            >
                                 Try again
                             </button>
                         </p>
@@ -268,8 +284,29 @@ export function VerificationChallenge({
         [turnstileReset, setTurnstileReset] = useState(0)
     const [now, setNow] = useState(Date.now()),
         [assistanceOpen, setAssistanceOpen] = useState(false)
-    async function request(operation: "inspect" | "start" | "answer", trace = path) {
+    const mountedRef = useRef(true)
+    const inFlightRef = useRef(false)
+    const seqRef = useRef(0)
+    const abortRef = useRef<AbortController | null>(null)
+    const prevTokenRef = useRef(token)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            inFlightRef.current = false
+            seqRef.current++
+            abortRef.current?.abort()
+            abortRef.current = null
+        }
+    }, [])
+    async function request(operation: "inspect" | "start" | "answer", trace = path, options?: { force?: boolean }) {
+        if (!options?.force && (inFlightRef.current || busy)) return
         if (operation === "start" && !turnstileToken) return
+        abortRef.current?.abort()
+        const controller = new AbortController()
+        abortRef.current = controller
+        inFlightRef.current = true
+        const seq = ++seqRef.current
         setBusy(true)
         setError("")
         setFailedOperation(null)
@@ -277,18 +314,21 @@ export function VerificationChallenge({
             const response = await fetch("/api/verification", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                signal: controller.signal,
                 body: JSON.stringify(
                     operation === "answer"
                         ? { operation, challengeId: view?.challengeId, path: trace }
                         : { operation, linkToken: token, ...(operation === "start" ? { turnstileToken } : {}) },
                 ),
             })
+            if (!mountedRef.current || seqRef.current !== seq) return
             if (!response.ok) {
                 const body = (await response.json().catch(() => ({}))) as { error?: string; final?: boolean }
+                if (!mountedRef.current || seqRef.current !== seq) return
                 if (response.status === 401) {
                     if (onSessionExpired) {
                         const expired = await onSessionExpired()
-                        if (expired) return
+                        if (!mountedRef.current || seqRef.current !== seq || expired) return
                     }
                     setFinal(body.error ?? "Your sign-in expired. Sign in again, then reopen the verification link")
                     return
@@ -305,6 +345,8 @@ export function VerificationChallenge({
                 throw new Error()
             }
             const next = (await response.json()) as VerificationPageView
+            if (!mountedRef.current || seqRef.current !== seq) return
+            setNow(Date.now())
             setView(next)
             if (
                 operation !== "inspect" ||
@@ -315,6 +357,7 @@ export function VerificationChallenge({
             )
                 setPath([])
         } catch {
+            if (!mountedRef.current || seqRef.current !== seq || controller.signal.aborted) return
             setFailedOperation(operation)
             setError(
                 operation === "start"
@@ -324,15 +367,43 @@ export function VerificationChallenge({
                           "Check your account, link and connection, then try again",
             )
         } finally {
-            if (operation === "start") {
-                setTurnstileToken("")
-                setTurnstileReset((value) => value + 1)
+            if (abortRef.current === controller) abortRef.current = null
+            if (seqRef.current === seq) {
+                inFlightRef.current = false
+                if (mountedRef.current) {
+                    if (operation === "start") {
+                        setTurnstileToken("")
+                        setTurnstileReset((value) => value + 1)
+                    }
+                    setBusy(false)
+                }
             }
-            setBusy(false)
         }
     }
     useEffect(() => {
-        void request("inspect")
+        if (prevTokenRef.current !== token) {
+            prevTokenRef.current = token
+            abortRef.current?.abort()
+            abortRef.current = null
+            seqRef.current++
+            inFlightRef.current = false
+            setView(undefined)
+            setPath([])
+            setBusy(false)
+            setError("")
+            setFailedOperation(null)
+            setFinal("")
+            setTurnstileToken("")
+            setTurnstileReset((value) => value + 1)
+            setNow(Date.now())
+        }
+        void request("inspect", [], { force: true })
+        return () => {
+            abortRef.current?.abort()
+            abortRef.current = null
+            seqRef.current++
+            inFlightRef.current = false
+        }
     }, [token])
     const remaining = view
         ? Math.max(0, Math.ceil(((view.status === "issued" ? view.linkExpiresAt : view.expiresAt) - now) / 1000))
@@ -428,6 +499,7 @@ export function VerificationChallenge({
                         </p>
                     )}
                     <button
+                        type="button"
                         className="verification-action"
                         disabled={busy || !turnstileToken}
                         onClick={() => request("start")}
@@ -462,7 +534,12 @@ export function VerificationChallenge({
                         </span>
                     </div>
                     {path.length > 0 && !busy && (
-                        <button className="verification-action" onClick={() => request("answer")}>
+                        <button
+                            type="button"
+                            className="verification-action"
+                            disabled={busy}
+                            onClick={() => request("answer")}
+                        >
                             Submit path again
                         </button>
                     )}
@@ -520,7 +597,7 @@ export function VerificationChallenge({
                     </p>
                 </div>
             )}
-            {solved && !view.deliveryOutcome && (
+            {solved && !view.deliveryOutcome && !final && (
                 <button
                     type="button"
                     disabled={busy}

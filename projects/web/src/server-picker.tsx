@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
 import { dashboardHref, type SectionId } from "./dashboard-location"
@@ -44,14 +44,12 @@ export function ServerIcon({
     compact?: boolean
     className?: string | undefined
 }) {
-    const [failed, setFailed] = useState(false)
+    const [failedUrl, setFailedUrl] = useState<string | undefined>(undefined)
     const className = ["server-icon", large ? "large" : compact ? "compact" : "", extraClassName ?? ""]
         .filter(Boolean)
         .join(" ")
     const iconUrl = safeServerIconUrl(server.icon)
-    useEffect(() => {
-        setFailed(false)
-    }, [iconUrl])
+    const failed = Boolean(iconUrl && failedUrl === iconUrl)
     const compactStyle: CSSProperties | undefined = compact
         ? { width: 20, height: 20, borderRadius: 6, fontSize: 10 }
         : undefined
@@ -67,7 +65,7 @@ export function ServerIcon({
                 decoding="async"
                 alt=""
                 referrerPolicy="no-referrer"
-                onError={() => setFailed(true)}
+                onError={() => setFailedUrl(iconUrl)}
             />
         )
     }
@@ -119,6 +117,33 @@ export function ServerPicker({
     const id = useId(),
         [query, setQuery] = useState(""),
         [invited, setInvited] = useState(false)
+    const checkingRef = useRef(false)
+    const checkingPropRef = useRef(checking)
+    checkingPropRef.current = checking
+    const checkFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useEffect(() => {
+        if (checkFallbackTimerRef.current !== null) {
+            clearTimeout(checkFallbackTimerRef.current)
+            checkFallbackTimerRef.current = null
+        }
+        if (!checking) checkingRef.current = false
+    }, [checking])
+    useEffect(
+        () => () => {
+            if (checkFallbackTimerRef.current !== null) clearTimeout(checkFallbackTimerRef.current)
+        },
+        [],
+    )
+    const handleCheckServers = () => {
+        if (checkingRef.current || checking || !onCheckServers) return
+        checkingRef.current = true
+        if (checkFallbackTimerRef.current !== null) clearTimeout(checkFallbackTimerRef.current)
+        checkFallbackTimerRef.current = setTimeout(() => {
+            checkFallbackTimerRef.current = null
+            if (!checkingPropRef.current) checkingRef.current = false
+        }, 250)
+        onCheckServers()
+    }
     const noticePresence = useAnimatedMount(Boolean(invited && onCheckServers), 220)
     const searchable = servers.length + memberServers.length >= SERVER_SEARCH_FROM
     const filter = <T extends Server>(list: T[]) =>
@@ -237,7 +262,7 @@ export function ServerPicker({
                                     className="secondary"
                                     data-refreshing={checking ? "true" : undefined}
                                     disabled={checking}
-                                    onClick={onCheckServers}
+                                    onClick={handleCheckServers}
                                 >
                                     <svg
                                         className="picker-refresh-icon"

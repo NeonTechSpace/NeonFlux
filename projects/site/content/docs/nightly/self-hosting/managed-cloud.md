@@ -13,7 +13,7 @@ Only `:nightly` (and commit tags such as `:sha-<7>`) are published on GitHub Con
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
 | Convex Cloud (`dashboard.convex.dev`)      | Managed database and backend function host with HTTPS built in. NeonFlux pushes `projects/backend/convex/` to it from a local terminal                       | Yes                               |
 | Railway (`railway.com`)                    | Managed container host that pulls `ghcr.io/neontechspace/neonflux-bot:nightly` directly from GitHub Container Registry and keeps the bot connected to Fluxer | Yes                               |
-| Cloudflare Workers (`dash.cloudflare.com`) | Managed edge host that runs the optional NeonFlux dashboard on a custom HTTPS domain or `workers.dev` address                                                | No, chat commands work without it |
+| Cloudflare Workers (`dash.cloudflare.com`) | Managed edge host that runs the optional NeonFlux dashboard on a custom HTTPS domain                                                                         | No, chat commands work without it |
 
 ## What is needed before starting
 
@@ -21,7 +21,7 @@ Only `:nightly` (and commit tags such as `:sha-<7>`) are published on GitHub Con
 - A [Convex](https://dashboard.convex.dev) account
 - A [Railway](https://railway.com) account
 - Git, Node.js 26 (exact version in `projects/.node-version`) and pnpm 12 installed without Corepack on a local computer to push NeonFlux's backend functions (and optionally deploy the dashboard)
-- Optional for the web dashboard: A [Cloudflare](https://dash.cloudflare.com) account and a domain managed in Cloudflare (or a `workers.dev` subdomain)
+- Optional for the web dashboard: A [Cloudflare](https://dash.cloudflare.com) account and a domain managed in Cloudflare
 
 ## Step 1: Create the Fluxer bot application and invite the bot
 
@@ -165,7 +165,7 @@ To deploy a separate staging Worker without touching production, set `CLOUDFLARE
 3. Set **Build command** to `pnpm --filter @neonflux/web run build:cloudflare`
 4. Set **Deploy command** to `pnpm --dir web dlx wrangler deploy`
 
-The generated Wrangler configuration sets `keep_vars: true` so later redeploys keep variables entered in the Cloudflare dashboard
+The generated Wrangler configuration sets `keep_vars: true`, `workers_dev: false` and `preview_urls: false` so later redeploys keep variables entered in the Cloudflare dashboard and keep the dashboard off public `workers.dev` and preview URLs
 
 ### Configure Worker variables, domain and WAF rate limiting
 

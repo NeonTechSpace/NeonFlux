@@ -129,8 +129,13 @@ test("Unknown dashboard paths trigger root not-found instead of mounting a broke
     }
 })
 
-test("Root route head links never preconnect to Cloudflare so non-verification pages avoid unsolicited third-party traffic", () => {
-    const head = RootRoute.options.head?.({} as never) as { links?: Array<{ rel?: string; href?: string }> } | undefined
+test("Root route head links avoid unsolicited Cloudflare preconnects and emit meta robots noindex, nofollow", () => {
+    const head = RootRoute.options.head?.({} as never) as
+        | {
+              links?: Array<{ rel?: string; href?: string }>
+              meta?: Array<{ name?: string; content?: string }>
+          }
+        | undefined
     const links = head?.links ?? []
     assert.equal(
         links.some((link) => typeof link.href === "string" && link.href.includes("challenges.cloudflare.com")),
@@ -139,6 +144,11 @@ test("Root route head links never preconnect to Cloudflare so non-verification p
     assert.equal(
         links.some((link) => link.rel === "preconnect" && link.href === "https://fluxerusercontent.com"),
         true,
+    )
+    assert.equal(
+        (head?.meta ?? []).some((entry) => entry.name === "robots" && entry.content === "noindex, nofollow"),
+        true,
+        "Root dashboard route head must emit meta robots noindex, nofollow",
     )
 })
 

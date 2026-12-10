@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import {
     METADATA_CHANNEL_LIMIT,
     auditActionCategory,
@@ -406,23 +407,27 @@ export function LogsSection({
 }
 
 function GroupColorLegend() {
-    const shades = ["#93c5fd", "#60a5fa", "#3b82f6", "#1d4ed8"]
+    const shades = ["#bfdbfe", "#93c5fd", "#60a5fa", "#2563eb"]
     return (
         <ul aria-label="Log color legend" className="request-list">
             {["Addition", "Neutral", "Change", "Deletion or failure"].map((label, index) => (
                 <li key={label}>
-                    <span
-                        aria-hidden="true"
-                        style={{
-                            display: "inline-block",
-                            width: 14,
-                            height: 14,
-                            marginRight: 8,
-                            backgroundColor: shades[index],
-                            borderRadius: 3,
-                        }}
-                    />
-                    {label}
+                    <span className="role-swatch-label">
+                        <span
+                            aria-hidden="true"
+                            style={{
+                                display: "inline-block",
+                                width: 14,
+                                height: 14,
+                                flexShrink: 0,
+                                verticalAlign: "middle",
+                                backgroundColor: shades[index],
+                                borderRadius: 3,
+                                boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 22%)",
+                            }}
+                        />
+                        <span>{label}</span>
+                    </span>
                 </li>
             ))}
         </ul>
@@ -432,6 +437,10 @@ function GroupColorLegend() {
 export function LogSettings(props: LogSettingsProps) {
     const { settings, jobs } = props.remote
     const { configRevision: revision } = settings
+    const moduleRevByConfigRev = useRef(new Map<number, number>())
+    moduleRevByConfigRev.current.set(settings.configRevision, settings.revision)
+    const moduleRevisionFor = (baseRevision: number) =>
+        moduleRevByConfigRev.current.get(baseRevision) ?? settings.revision
     const common = { connected: props.connected, fresh: props.fresh ?? true, jobs, queue: props.queue }
     const picker = {
         options: messageChannels(props.catalog),
@@ -482,9 +491,9 @@ export function LogSettings(props: LogSettingsProps) {
                     ...(props.remote.fieldMeta ? { fieldMeta: props.remote.fieldMeta } : {}),
                 }}
                 submitLabel="Request logging change"
-                operation={(values) => ({
+                operation={(values, meta) => ({
                     type: "module",
-                    expectedRevision: settings.revision,
+                    expectedRevision: moduleRevisionFor(meta.baseRevision),
                     enabled: Boolean(values.enabled),
                 })}
                 expectedBase={(meta) => ({ enabled: Boolean(meta.baseValues.enabled) })}
@@ -509,24 +518,25 @@ export function LogSettings(props: LogSettingsProps) {
                 {...common}
                 title="Log routing"
                 description="Pick a preset or choose a channel for each log category"
-                snapshot={{ revision, values: routeValues }}
+                snapshot={{ revision, values: { enabled: settings.enabled, ...routeValues } }}
+                fieldLabels={{ enabled: "Logging enabled" }}
                 submitLabel="Save log routes"
-                operation={(values) => {
+                operation={(values, meta) => {
                     const { preset, routes } = buildBatchRoutes(values)
                     const anyEnabled = routes.some((route) => route.enabled)
                     if (preset !== "custom" && !anyEnabled)
                         throw new FormInputError("Select at least one destination channel for this preset")
                     return {
                         type: "routes-batch",
-                        expectedRevision: settings.configRevision,
-                        ...(preset !== "custom" && !settings.enabled ? { enabled: true } : {}),
+                        expectedRevision: meta.baseRevision,
+                        ...(preset !== "custom" && !meta.baseValues.enabled ? { enabled: true } : {}),
                         preset,
                         routes,
                         syncModerationLogChannel: true,
                     }
                 }}
                 expectedBase={(meta) => ({
-                    enabled: settings.enabled,
+                    enabled: Boolean(meta.baseValues.enabled),
                     ...Object.fromEntries(
                         metadataGroupCategories.map((category) => {
                             const ch = String(meta.baseValues[`route:${category}`] ?? "")
@@ -630,9 +640,9 @@ export function LogSettings(props: LogSettingsProps) {
                 description="Also log what webhooks post. Their edits and deletions are logged whatever this says, at most 30 at once and then one a minute per server"
                 snapshot={{ revision, values: { webhookPosts: settings.webhookPosts } }}
                 submitLabel="Request webhook posts change"
-                operation={(values) => ({
+                operation={(values, meta) => ({
                     type: "webhook-posts",
-                    expectedRevision: settings.revision,
+                    expectedRevision: moduleRevisionFor(meta.baseRevision),
                     enabled: Boolean(values.webhookPosts),
                 })}
                 expectedBase={(meta) => ({ webhookPosts: Boolean(meta.baseValues.webhookPosts) })}
@@ -667,9 +677,9 @@ export function LogSettings(props: LogSettingsProps) {
                     },
                 }}
                 submitLabel="Request filter change"
-                operation={(values) => ({
+                operation={(values, meta) => ({
                     type: "channels",
-                    expectedRevision: settings.revision,
+                    expectedRevision: moduleRevisionFor(meta.baseRevision),
                     allChannels: values.scope === "all",
                     messageChannelIds:
                         values.scope === "all"
@@ -751,18 +761,18 @@ export function LogSettings(props: LogSettingsProps) {
                                                 description={`${auditAction ? `An override here wins over ${metadataEventLabel("audit-entry")} and the ${group.title} group` : eventType === "audit-entry" ? "Sets where audit actions without their own override post" : `An override here wins over the ${group.title} group`}. Chat commands take this name or the code ${eventType}`}
                                                 snapshot={{ revision, values }}
                                                 submitLabel={`Request ${title.toLowerCase()} change`}
-                                                operation={(values) => {
+                                                operation={(values, meta) => {
                                                     if (values.mode === "inherit")
                                                         return {
                                                             type: "event-clear",
                                                             eventType,
-                                                            expectedRevision: settings.configRevision,
+                                                            expectedRevision: meta.baseRevision,
                                                         }
                                                     if (values.mode === "disabled")
                                                         return {
                                                             type: "event-route",
                                                             eventType,
-                                                            expectedRevision: settings.configRevision,
+                                                            expectedRevision: meta.baseRevision,
                                                             enabled: false,
                                                         }
                                                     const resolvedOwner = optionalOwnerId(
@@ -772,7 +782,7 @@ export function LogSettings(props: LogSettingsProps) {
                                                     return {
                                                         type: "event-route",
                                                         eventType,
-                                                        expectedRevision: settings.configRevision,
+                                                        expectedRevision: meta.baseRevision,
                                                         enabled: true,
                                                         channelId: idValue(values.channelId, "destination channel"),
                                                         ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),

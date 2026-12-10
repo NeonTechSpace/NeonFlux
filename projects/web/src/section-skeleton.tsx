@@ -2,16 +2,20 @@ import type { ReactNode } from "react"
 import type { SectionId } from "./dashboard-location"
 import { LiveObject, NeonFluxMascot } from "./neonflux-art"
 
-export type SectionSkeletonVariant = "form" | "table" | "cards" | "presets" | "analytics" | "structure" | "compact"
+export type SectionSkeletonVariant =
+    "form" | "table" | "cards" | "presets" | "analytics" | "structure" | "compact" | "list" | "messages"
 
-const TABLE_SECTIONS = new Set<SectionId>(["audit", "private", "recovery"])
-const CARD_SECTIONS = new Set<SectionId>(["backup", "export"])
+const TABLE_SECTIONS = new Set<SectionId>(["audit", "private"])
+const CARD_SECTIONS = new Set<SectionId>(["backup"])
 
 /** Maps each dashboard section to the skeleton layout that matches its rendered structure */
 export function sectionSkeletonVariant(section: SectionId): SectionSkeletonVariant {
     if (section === "presets") return "presets"
     if (section === "analytics") return "analytics"
     if (section === "structure") return "structure"
+    if (section === "messages") return "messages"
+    if (section === "recovery") return "list"
+    if (section === "export") return "compact"
     if (TABLE_SECTIONS.has(section)) return "table"
     if (CARD_SECTIONS.has(section)) return "cards"
     return "form"
@@ -110,6 +114,13 @@ const CARD_ITEMS: ReadonlyArray<{ title: string; line1: string; line2: string; s
 const COMPACT_ROWS: ReadonlyArray<{ primary: string; secondary: string; pill: string }> = [
     { primary: "62%", secondary: "42%", pill: "64px" },
     { primary: "54%", secondary: "36%", pill: "56px" },
+]
+
+const LIST_ROWS: ReadonlyArray<{ primary: string; secondary: string; pill: string }> = [
+    { primary: "68%", secondary: "48%", pill: "74px" },
+    { primary: "58%", secondary: "40%", pill: "64px" },
+    { primary: "74%", secondary: "52%", pill: "70px" },
+    { primary: "52%", secondary: "36%", pill: "60px" },
 ]
 
 const OVERVIEW_SKELETON_CARDS: ReadonlyArray<{ title: string; line1: string; line2: string; meta: string }> = [
@@ -488,6 +499,69 @@ function CompactSkeletonBody() {
     )
 }
 
+function ListSkeletonBody({ inline }: { inline: boolean }) {
+    return (
+        <div className="skeleton-form">
+            {!inline && (
+                <div className="skeleton-panel-head">
+                    <span className="skeleton-bar skeleton-heading-bar" />
+                    <span className="skeleton-bar skeleton-subtitle-bar" />
+                </div>
+            )}
+            <div className="skeleton-compact-list">
+                {LIST_ROWS.map((row, index) => (
+                    <div className="skeleton-compact-row" key={index}>
+                        <span className="skeleton-circle skeleton-compact-icon" />
+                        <div className="skeleton-compact-copy">
+                            <span className="skeleton-bar" style={{ width: row.primary, height: "12px" }} />
+                            <span className="skeleton-bar" style={{ width: row.secondary, height: "10px" }} />
+                        </div>
+                        <span className="skeleton-pill" style={{ width: row.pill }} />
+                    </div>
+                ))}
+            </div>
+        </div>
+    )
+}
+
+function MessagesSkeletonBody() {
+    return (
+        <div className="role-section">
+            <section className="panel">
+                <div className="skeleton-form">
+                    <div className="skeleton-panel-head">
+                        <span className="skeleton-bar skeleton-heading-bar" style={{ width: "152px" }} />
+                        <span className="skeleton-bar skeleton-subtitle-bar" style={{ width: "min(280px, 76%)" }} />
+                    </div>
+                    <div className="skeleton-picker-field">
+                        <span className="skeleton-bar skeleton-field-label" style={{ width: "126px" }} />
+                        <div className="skeleton-well">
+                            <span className="skeleton-bar skeleton-well-placeholder" style={{ width: "48%" }} />
+                        </div>
+                    </div>
+                    <div className="skeleton-field">
+                        <span className="skeleton-bar skeleton-field-label" style={{ width: "96px" }} />
+                        <div className="skeleton-well" style={{ minHeight: "108px", alignItems: "flex-start" }}>
+                            <span className="skeleton-bar skeleton-well-placeholder" style={{ width: "62%" }} />
+                        </div>
+                    </div>
+                    <div className="skeleton-form-footer">
+                        <span className="skeleton-bar skeleton-button" />
+                    </div>
+                </div>
+            </section>
+            <section className="panel">
+                <div className="skeleton-form">
+                    <div className="skeleton-panel-head">
+                        <span className="skeleton-bar skeleton-heading-bar" style={{ width: "144px" }} />
+                    </div>
+                    <CompactSkeletonBody />
+                </div>
+            </section>
+        </div>
+    )
+}
+
 /** Accessible, layout-accurate loading skeleton matching each dashboard section's real geometry */
 export function SectionSkeleton({
     label = "Loading…",
@@ -512,6 +586,8 @@ export function SectionSkeleton({
                 {variant === "structure" && <StructureSkeletonBody inline={inline} />}
                 {variant === "cards" && <CardsSkeletonBody />}
                 {variant === "compact" && <CompactSkeletonBody />}
+                {variant === "list" && <ListSkeletonBody inline={inline} />}
+                {variant === "messages" && <MessagesSkeletonBody />}
             </div>
         </>
     )
@@ -522,7 +598,7 @@ export function SectionSkeleton({
             </div>
         )
     }
-    if (variant === "presets" || variant === "analytics" || variant === "structure") {
+    if (variant === "presets" || variant === "analytics" || variant === "structure" || variant === "messages") {
         return (
             <div className={`section-skeleton is-${variant}`} aria-busy="true">
                 {content}
@@ -547,27 +623,32 @@ export function OverviewGridSkeleton() {
                 </div>
                 <span className="skeleton-bar overview-skeleton-link" />
             </div>
-            <div className="feature-grid active-switchboard-grid">
+            <ul className="feature-grid active-switchboard-grid">
                 {OVERVIEW_SKELETON_CARDS.map((card, index) => (
-                    <div className="feature-card is-skeleton" key={index}>
-                        <div className="feature-card-top">
-                            <span className="skeleton-block overview-skeleton-icon" />
-                            <span className="overview-skeleton-title-wrap">
-                                <span className="skeleton-bar overview-skeleton-title" style={{ width: card.title }} />
-                            </span>
-                            <span className="skeleton-pill overview-skeleton-tag" />
+                    <li key={index}>
+                        <div className="feature-card is-skeleton">
+                            <div className="feature-card-top">
+                                <span className="skeleton-block overview-skeleton-icon" />
+                                <span className="overview-skeleton-title-wrap">
+                                    <span
+                                        className="skeleton-bar overview-skeleton-title"
+                                        style={{ width: card.title }}
+                                    />
+                                </span>
+                                <span className="skeleton-pill overview-skeleton-tag" />
+                            </div>
+                            <div className="overview-skeleton-desc">
+                                <span className="skeleton-bar" style={{ width: card.line1, height: "12px" }} />
+                                <span className="skeleton-bar" style={{ width: card.line2, height: "12px" }} />
+                            </div>
+                            <div className="feature-card-foot">
+                                <span className="skeleton-bar overview-skeleton-meta" style={{ width: card.meta }} />
+                                <span className="skeleton-bar overview-skeleton-action" />
+                            </div>
                         </div>
-                        <div className="overview-skeleton-desc">
-                            <span className="skeleton-bar" style={{ width: card.line1, height: "12px" }} />
-                            <span className="skeleton-bar" style={{ width: card.line2, height: "12px" }} />
-                        </div>
-                        <div className="feature-card-foot">
-                            <span className="skeleton-bar overview-skeleton-meta" style={{ width: card.meta }} />
-                            <span className="skeleton-bar overview-skeleton-action" />
-                        </div>
-                    </div>
+                    </li>
                 ))}
-            </div>
+            </ul>
         </section>
     )
 }
@@ -665,7 +746,7 @@ export function OverviewLoadingShell({
                                 <span className="skeleton-bar bench-rail-skeleton" />
                             </div>
                         </div>
-                        <NeonFluxMascot size="compact" interactive />
+                        <NeonFluxMascot size="compact" />
                     </div>
                 </div>
                 <progress className="visually-hidden" max={1} value={0} aria-label="Features on">

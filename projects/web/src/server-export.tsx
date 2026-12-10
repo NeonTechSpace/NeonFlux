@@ -1,9 +1,11 @@
 import { appendServerExportPage, emptyServerExportFile, type ServerExportFile } from "@neonflux/contracts/server-export"
 import { useEffect, useRef, useState } from "react"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { dmCommand } from "./dm-command"
 import { useLiveQuery } from "./live-query"
+
+const CHECKING_TIMEOUT_MS = 30_000
 
 type Phase =
     | { phase: "idle" | "refused" | "failed" | "error" }
@@ -28,32 +30,63 @@ export function ServerExportSection({
 }: Pick<SectionProps, "client" | "sessionToken" | "serverId" | "multi">) {
     const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
     const [state, setState] = useState<Phase>({ phase: "idle" })
-    const run = useRef<{ cursor: string | null; file: ServerExportFile }>(undefined),
+    const sessionScope = `${sessionIdentity(sessionToken)}:${serverId}`
+    const scopeRef = useRef({ sessionToken, serverId, sessionScope })
+    scopeRef.current = { sessionToken, serverId, sessionScope }
+    const run = useRef<{ seq: number; cursor: string | null; file: ServerExportFile }>(undefined),
+        runSeqRef = useRef(0),
+        busyRef = useRef(false),
         mounted = useRef(true)
     const check = access.data?.check,
-        checkKey = check ? `${check.state}:${check.checkedAt ?? check.requestedAt}` : "none"
+        answered =
+            check && check.state !== "queued" ? `${check.state}:${check.checkedAt ?? check.requestedAt}` : undefined
+    const [answerKey, setAnswerKey] = useState("none")
+    if (answered && answered !== answerKey) setAnswerKey(answered)
     // React may unmount and mount the section again, as StrictMode does in development, so mounting sets it back
     useEffect(() => {
         mounted.current = true
         return () => {
             mounted.current = false
+            runSeqRef.current++
+            busyRef.current = false
         }
     }, [])
+    const prevScopeRef = useRef(sessionScope)
+    useEffect(() => {
+        if (prevScopeRef.current === sessionScope) return
+        prevScopeRef.current = sessionScope
+        runSeqRef.current++
+        busyRef.current = false
+        run.current = undefined
+        setAnswerKey("none")
+        setState({ phase: "idle" })
+    }, [sessionScope])
     useEffect(
         () => () => {
             if (state.phase === "ready") URL.revokeObjectURL(state.url)
         },
         [state],
     )
-    const read = async () => {
-        const current = run.current!
+    useEffect(() => {
+        if (!access.error) return
+        if (state.phase === "checking" || state.phase === "reading") {
+            runSeqRef.current++
+            busyRef.current = false
+            run.current = undefined
+            setState({ phase: "error" })
+        }
+    }, [access.error, state.phase])
+    const read = async (seq: number) => {
+        const current = run.current
+        if (!current || current.seq !== seq) return
         do {
+            const { sessionToken: token, serverId: activeServerId } = scopeRef.current
             const answer = await client.query(dashboardApi.exportPage, {
-                sessionToken,
-                serverId,
+                sessionToken: token,
+                serverId: activeServerId,
                 cursor: current.cursor,
             })
-            if (!mounted.current) return
+            if (!mounted.current || runSeqRef.current !== seq) return
             if (answer.status === "expired") {
                 setState({ phase: "checking", resume: true })
                 return
@@ -62,7 +95,9 @@ export function ServerExportSection({
             current.cursor = answer.page.cursor
             setState({ phase: "reading", records: count(current.file) })
         } while (current.cursor)
-        const name = `neonflux-server-export-${serverId}.json`
+        if (!mounted.current || runSeqRef.current !== seq) return
+        busyRef.current = false
+        const name = `neonflux-server-export-${scopeRef.current.serverId}.json`
         setState({
             phase: "ready",
             name,
@@ -72,37 +107,78 @@ export function ServerExportSection({
             ),
         })
     }
-    // A start that waits for the bot's check asks again when the check answers
+    // A start that waits for the bot's check asks again only once the check reaches a terminal state
     const resume = state.phase === "checking" && state.resume
     useEffect(() => {
-        if (state.phase !== "checking") return
+        if (state.phase !== "checking" || access.error) return
+        const seq = runSeqRef.current
+        const currentRun = run.current
+        if (!currentRun || currentRun.seq !== seq) return
         let active = true
-        client.mutation(dashboardApi.exportStart, { sessionToken, serverId, ...(resume ? { resume } : {}) }).then(
-            (result) => {
-                if (!active) return
-                if (result.status === "ok") {
-                    setState({ phase: "reading", records: count(run.current!.file) })
-                    read().catch(() => {
-                        if (mounted.current) setState({ phase: "error" })
-                    })
-                } else if (result.status !== "checking") setState({ phase: result.status })
-            },
-            () => {
-                if (active) setState({ phase: "error" })
-            },
-        )
+        const { sessionToken: token, serverId: activeServerId } = scopeRef.current
+        client
+            .mutation(dashboardApi.exportStart, {
+                sessionToken: token,
+                serverId: activeServerId,
+                ...(resume ? { resume } : {}),
+            })
+            .then(
+                (result) => {
+                    if (!active || !mounted.current || runSeqRef.current !== seq) return
+                    if (result.status === "ok") {
+                        setState({ phase: "reading", records: count(currentRun.file) })
+                        read(seq).catch(() => {
+                            if (mounted.current && runSeqRef.current === seq) {
+                                busyRef.current = false
+                                setState({ phase: "error" })
+                            }
+                        })
+                    } else if (result.status !== "checking") {
+                        busyRef.current = false
+                        setState({ phase: result.status })
+                    }
+                },
+                () => {
+                    if (active && mounted.current && runSeqRef.current === seq) {
+                        busyRef.current = false
+                        setState({ phase: "error" })
+                    }
+                },
+            )
         return () => {
             active = false
         }
-    }, [state.phase, resume, checkKey])
+    }, [state.phase, resume, answerKey, access.error, client])
+    useEffect(() => {
+        if (state.phase !== "checking") return
+        const seq = runSeqRef.current
+        const timer = window.setTimeout(() => {
+            if (!mounted.current || runSeqRef.current !== seq) return
+            runSeqRef.current++
+            busyRef.current = false
+            run.current = undefined
+            setState({ phase: "failed" })
+        }, CHECKING_TIMEOUT_MS)
+        return () => window.clearTimeout(timer)
+    }, [state.phase, resume, answerKey])
+    const busy = state.phase === "checking" || state.phase === "reading"
     const begin = () => {
+        if (busyRef.current || busy) return
+        busyRef.current = true
+        const seq = ++runSeqRef.current
         run.current = {
+            seq,
             cursor: null,
             file: emptyServerExportFile(serverId, Date.now(), 1),
         }
         setState({ phase: "checking", resume: false })
     }
-    const busy = state.phase === "checking" || state.phase === "reading"
+    const cancel = () => {
+        runSeqRef.current++
+        busyRef.current = false
+        run.current = undefined
+        setState({ phase: "idle" })
+    }
     return (
         <section className="panel" aria-labelledby="export-title">
             <h2 id="export-title">Server export</h2>
@@ -138,19 +214,26 @@ export function ServerExportSection({
                         </p>
                     )}
                     {state.phase === "ready" && (
-                        <p role="status">
-                            The export is ready with {state.records} {state.records === 1 ? "record" : "records"}{" "}
+                        <div className="actions" role="status">
+                            <span>
+                                The export is ready with {state.records} {state.records === 1 ? "record" : "records"}
+                            </span>{" "}
                             <a className="button" href={state.url} download={state.name}>
                                 Save {state.name}
                             </a>
-                        </p>
+                        </div>
                     )}
                 </div>
             )}
             <div className="actions">
                 <button type="button" disabled={busy} data-saving={busy ? "true" : undefined} onClick={begin}>
-                    {state.phase === "idle" ? "Export server data" : "Export again"}
+                    {busy ? "Exporting…" : state.phase === "idle" ? "Export server data" : "Export again"}
                 </button>
+                {busy && (
+                    <button type="button" className="secondary" onClick={cancel}>
+                        Cancel
+                    </button>
+                )}
             </div>
         </section>
     )

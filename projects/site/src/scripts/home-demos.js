@@ -22,7 +22,7 @@ function makeMsg(who, t, c) {
     e.className = "m " + (c || "")
     e.innerHTML =
         (who
-            ? `<i class="av${bot ? " bot" : ""}" style="--h:${HUES[who] ?? 240}">${bot ? '<img src="/art/neonflux-bot.webp" alt="" width="80" height="88" loading="lazy" decoding="async">' : esc(who[0])}</i>`
+            ? `<i class="av${bot ? " bot" : ""}" style="--h:${HUES[who] ?? 240}">${bot ? '<img src="/art/neonflux-bot.webp" alt="" width="80" height="88" decoding="sync">' : esc(who[0])}</i>`
             : "") + `<div>${who ? `<b>${esc(who)}${bot ? "<em>Bot</em>" : ""}</b>` : ""}<span>${t}</span></div>`
     return e
 }
@@ -45,22 +45,59 @@ function seedMsgs(b, list) {
     b.scrollTop = b.scrollHeight
 }
 
-const later = (fn, ms, getMotion) => (getMotion() ? setTimeout(() => fn(), ms) : fn())
+function createScope() {
+    const timers = new Set()
+    let gen = 0
+    return {
+        get gen() {
+            return gen
+        },
+        after(fn, ms) {
+            const turn = gen
+            const id = setTimeout(() => {
+                timers.delete(id)
+                if (turn === gen) fn()
+            }, ms)
+            timers.add(id)
+            return id
+        },
+        later(fn, ms, getMotion) {
+            if (!getMotion()) {
+                fn()
+                return 0
+            }
+            return this.after(fn, ms)
+        },
+        cancel(id) {
+            if (!id) return
+            clearTimeout(id)
+            timers.delete(id)
+        },
+        clear() {
+            gen++
+            for (const id of timers) clearTimeout(id)
+            timers.clear()
+        },
+    }
+}
 
 function demoBlock() {
     return `<section class="sec"><p class="exm">Example</p><div class="dm" id="dm"></div></section>`
 }
 
-function room(d, k, task, ctrl, head, body, ctx) {
+function room(d, k, task, ctrl, head, body, ctx, scope) {
     ctx.unbindPills(d)
     d.className = "dm dm2"
     d.innerHTML = `<div class="dc"><p class="dtask">${task}</p>${ctrl}<button class="again" id="dag">Start again</button></div><div class="cw"><div class="cwh">${head}</div><div class="cwb" id="dlg">${body || ""}</div></div>`
     ctx.enhance(d)
-    $("dag").onclick = () => DEMO[k](d, ctx)
+    $("dag").onclick = () => {
+        scope.clear()
+        DEMO[k](d, ctx, scope)
+    }
     return $("dlg")
 }
 
-function steps(d, k, task, head, seed, list, ctx) {
+function steps(d, k, task, head, seed, list, ctx, scope) {
     const lg = room(
         d,
         k,
@@ -69,9 +106,18 @@ function steps(d, k, task, head, seed, list, ctx) {
         head,
         "",
         ctx,
+        scope,
     )
     seedMsgs(lg, seed)
     let i = 0
+    const pending = []
+    const clearPending = (flush) => {
+        while (pending.length) {
+            const item = pending.shift()
+            scope.cancel(item.id)
+            if (flush && lg.isConnected && $("dlg") === lg) M(lg, item.msg[0], item.msg[1], item.msg[2])
+        }
+    }
     const go = $("dgo"),
         items = [...d.querySelectorAll(".dsteps li")],
         paint = () => {
@@ -84,19 +130,33 @@ function steps(d, k, task, head, seed, list, ctx) {
         }
     paint()
     go.onclick = () => {
+        if (i >= list.length) return
         const cur = list[i]
+        clearPending(!cur[3])
         i++
         paint()
         if (cur[3]) {
             d.querySelector(".cwh").innerHTML = cur[3]
             lg.innerHTML = ""
         }
-        cur[2].forEach((x, n) => later(() => $("dlg") === lg && M(lg, x[0], x[1], x[2]), n * 420, ctx.getMotion))
+        cur[2].forEach((x, n) => {
+            if (n === 0 || !ctx.getMotion()) {
+                if (lg.isConnected && $("dlg") === lg) M(lg, x[0], x[1], x[2])
+                return
+            }
+            const item = { id: 0, msg: x }
+            pending.push(item)
+            item.id = scope.after(() => {
+                const at = pending.indexOf(item)
+                if (at >= 0) pending.splice(at, 1)
+                if (lg.isConnected && $("dlg") === lg) M(lg, x[0], x[1], x[2])
+            }, n * 420)
+        })
     }
 }
 
 const DEMO = {
-    auto(d, ctx) {
+    auto(d, ctx, scope) {
         const lg = room(
             d,
             "auto",
@@ -105,6 +165,7 @@ const DEMO = {
             "<span>#</span> general",
             "",
             ctx,
+            scope,
         )
         seedMsgs(lg, [
             ["Mia", "Anyone up for a match tonight?"],
@@ -112,6 +173,7 @@ const DEMO = {
             ["Lea", "Same here, save me a spot"],
         ])
         let dry = false
+        const go = $("dgo")
         const set = (v) => {
             dry = v
             $("mE").setAttribute("aria-pressed", String(!v))
@@ -119,11 +181,16 @@ const DEMO = {
         }
         $("mE").onclick = () => set(false)
         $("mD").onclick = () => set(true)
-        $("dgo").onclick = () => {
+        go.onclick = () => {
+            if (go.disabled) return
+            const isDry = dry
+            go.disabled = true
             const e = M(lg, "xX_deals", "free nitro here spam.example")
-            later(
+            scope.later(
                 () => {
-                    if (dry)
+                    if (!lg.isConnected || $("dlg") !== lg) return
+                    go.disabled = false
+                    if (isDry)
                         M(lg, "NeonFlux", "Dry run: This would be removed. Nothing was touched, and it's in the log")
                     else {
                         e.classList.add("struck")
@@ -135,7 +202,7 @@ const DEMO = {
             )
         }
     },
-    guard(d, ctx) {
+    guard(d, ctx, scope) {
         const lg = room(
             d,
             "guard",
@@ -144,32 +211,62 @@ const DEMO = {
             "<span>#</span> staff-log",
             "",
             ctx,
+            scope,
         )
         let enforce = false,
             owner = false,
             running = false
+        const mD = $("mD"),
+            mE = $("mE"),
+            wS = $("wS"),
+            wO = $("wO"),
+            go = $("dgo"),
+            toggles = [mD, mE, wS, wO]
         const pick = (on, off, value) => {
             on.setAttribute("aria-pressed", "true")
             off.setAttribute("aria-pressed", "false")
             return value
         }
-        $("mD").onclick = () => (enforce = pick($("mD"), $("mE"), false))
-        $("mE").onclick = () => (enforce = pick($("mE"), $("mD"), true))
-        $("wS").onclick = () => (owner = pick($("wS"), $("wO"), false))
-        $("wO").onclick = () => (owner = pick($("wO"), $("wS"), true))
-        $("dgo").onclick = () => {
+        mD.onclick = () => {
+            if (!running) enforce = pick(mD, mE, false)
+        }
+        mE.onclick = () => {
+            if (!running) enforce = pick(mE, mD, true)
+        }
+        wS.onclick = () => {
+            if (!running) owner = pick(wS, wO, false)
+        }
+        wO.onclick = () => {
+            if (!running) owner = pick(wO, wS, true)
+        }
+        go.onclick = () => {
             if (running) return
             running = true
-            const who = owner ? "Riley, the owner," : "Sam"
+            go.dataset.busy = "true"
+            toggles.forEach((b) => (b.disabled = true))
+            const isOwner = owner,
+                isEnforce = enforce,
+                who = isOwner ? "Riley, the owner," : "Sam"
             M(lg, "", `${who} deleted #general`, "sys")
-            later(() => M(lg, "", `${who} deleted #help`, "sys"), 350, ctx.getMotion)
-            later(() => M(lg, "", `${who} deleted #memes`, "sys"), 700, ctx.getMotion)
-            later(
+            scope.later(
+                () => lg.isConnected && $("dlg") === lg && M(lg, "", `${who} deleted #help`, "sys"),
+                350,
+                ctx.getMotion,
+            )
+            scope.later(
+                () => lg.isConnected && $("dlg") === lg && M(lg, "", `${who} deleted #memes`, "sys"),
+                700,
+                ctx.getMotion,
+            )
+            scope.later(
                 () => {
                     running = false
-                    if (owner)
+                    delete go.dataset.busy
+                    toggles.forEach((b) => (b.disabled = false))
+                    if (!lg.isConnected || $("dlg") !== lg) return
+                    if (isOwner)
                         M(lg, "NeonFlux", "Alert only: I can't act on the server owner, so staff need to step in")
-                    else if (enforce)
+                    else if (isEnforce)
                         M(
                             lg,
                             "NeonFlux",
@@ -182,7 +279,7 @@ const DEMO = {
             )
         }
     },
-    ver(d, ctx) {
+    ver(d, ctx, scope) {
         const lg = room(
             d,
             "ver",
@@ -191,6 +288,7 @@ const DEMO = {
             "<span>#</span> verify",
             "",
             ctx,
+            scope,
         )
         seedMsgs(lg, [
             ["", "Riley joined the server", "sys"],
@@ -214,6 +312,10 @@ const DEMO = {
                 M(lg, "NeonFlux", "Verified, Riley. You now have the Member role")
             }
         }
+        const endDrag = () => {
+            dr = false
+            spkRect = null
+        }
         s.addEventListener("pointerdown", (e) => {
             dr = true
             spkRect = a.getBoundingClientRect()
@@ -229,10 +331,9 @@ const DEMO = {
             },
             { passive: true },
         )
-        s.addEventListener("pointerup", () => {
-            dr = false
-            spkRect = null
-        })
+        s.addEventListener("pointerup", endDrag)
+        s.addEventListener("pointercancel", endDrag)
+        s.addEventListener("lostpointercapture", endDrag)
         s.addEventListener("keydown", (e) => {
             const k = {
                 ArrowLeft: [-0.03, 0],
@@ -247,9 +348,14 @@ const DEMO = {
                 put()
             }
         })
-        $("dhelp").onclick = () => M(lg, "NeonFlux", "No problem. Ask staff here and they can let you in")
+        const helpBtn = $("dhelp")
+        helpBtn.onclick = () => {
+            if (helpBtn.disabled) return
+            helpBtn.disabled = true
+            M(lg, "NeonFlux", "No problem. Ask staff here and they can let you in")
+        }
     },
-    wel(d, ctx) {
+    wel(d, ctx, scope) {
         const it = [
             ["Read the rules", ["", "Riley read the rules", "sys"]],
             ["Pick your roles", ["", "Riley picked Game nights", "sys"]],
@@ -263,6 +369,7 @@ const DEMO = {
             "<span>#</span> welcome",
             "",
             ctx,
+            scope,
         )
         seedMsgs(lg, [
             ["", "Riley joined the server", "sys"],
@@ -280,12 +387,19 @@ const DEMO = {
                 $("wb").style.setProperty("--v", (n / 3) * 100 + "%")
                 if (n === 3 && !said) {
                     said = true
-                    later(() => M(lg, "NeonFlux", "That's everything, Riley. You're all set"), 400, ctx.getMotion)
+                    scope.later(
+                        () =>
+                            lg.isConnected &&
+                            $("dlg") === lg &&
+                            M(lg, "NeonFlux", "That's everything, Riley. You're all set"),
+                        400,
+                        ctx.getMotion,
+                    )
                 }
             }
         })
     },
-    tic(d, ctx) {
+    tic(d, ctx, scope) {
         steps(
             d,
             "tic",
@@ -342,9 +456,10 @@ const DEMO = {
                 ],
             ],
             ctx,
+            scope,
         )
     },
-    help(d, ctx) {
+    help(d, ctx, scope) {
         steps(
             d,
             "help",
@@ -374,9 +489,10 @@ const DEMO = {
                 ],
             ],
             ctx,
+            scope,
         )
     },
-    lev(d, ctx) {
+    lev(d, ctx, scope) {
         let xp = 1570
         const lg = room(
             d,
@@ -386,6 +502,7 @@ const DEMO = {
             "<span>#</span> general",
             "",
             ctx,
+            scope,
         )
         seedMsgs(lg, [
             ["Mia", "Good game last night"],
@@ -393,7 +510,17 @@ const DEMO = {
             ["You", "Same time this week?"],
         ])
         const say = ["I'll bring the snacks", "Who's hosting?", "See you all then", "Count me in"]
-        let n = 0
+        let n = 0,
+            pendingLevel = null
+        const levelText = (l) =>
+            l === 4 ? "You reached level 4 and earned the Regular role" : `You reached level ${l}`
+        const flushLevel = () => {
+            if (!pendingLevel) return
+            const cur = pendingLevel
+            pendingLevel = null
+            scope.cancel(cur.id)
+            if (lg.isConnected && $("dlg") === lg) M(lg, "NeonFlux", levelText(cur.level))
+        }
         const up = () => {
             const l = Math.floor(Math.sqrt(xp / 100)),
                 a = 100 * l * l,
@@ -404,16 +531,27 @@ const DEMO = {
         }
         up()
         $("dgo").onclick = () => {
+            flushLevel()
             const was = Math.floor(Math.sqrt(xp / 100))
             xp += 15
             M(lg, "You", say[n++ % say.length])
             up()
             const l = Math.floor(Math.sqrt(xp / 100))
-            if (l > was)
-                later(() => M(lg, "NeonFlux", `You reached level ${l} and earned the Regular role`), 300, ctx.getMotion)
+            if (l > was) {
+                if (!ctx.getMotion()) {
+                    M(lg, "NeonFlux", levelText(l))
+                } else {
+                    const entry = { level: l, id: 0 }
+                    pendingLevel = entry
+                    entry.id = scope.after(() => {
+                        if (pendingLevel === entry) pendingLevel = null
+                        if (lg.isConnected && $("dlg") === lg) M(lg, "NeonFlux", levelText(l))
+                    }, 300)
+                }
+            }
         }
     },
-    eve(d, ctx) {
+    eve(d, ctx, scope) {
         const lg = room(
             d,
             "eve",
@@ -422,6 +560,7 @@ const DEMO = {
             "<span>#</span> events",
             "",
             ctx,
+            scope,
         )
         seedMsgs(lg, [
             [
@@ -433,35 +572,59 @@ const DEMO = {
         ])
         let me = null
         const base = ["Mia", "Ben", "Lea"],
-            up = () => {
-                const g = me === "going" ? ["You", ...base] : base
-                $("who").innerHTML =
-                    g.map((w) => `<i class="av" style="--h:${HUES[w]}" title="${w}">${w[0]}</i>`).join("") +
-                    `<span>${g.length} going${me === "maybe" ? ", you might" : ""}</span>`
-            }
+            whoEl = $("who"),
+            youChip = document.createElement("i"),
+            whoTxt = document.createElement("span")
+        youChip.className = "av"
+        youChip.style.setProperty("--h", String(HUES.You))
+        youChip.title = "You"
+        youChip.textContent = "Y"
+        whoEl.replaceChildren(
+            ...base.map((w) => {
+                const av = document.createElement("i")
+                av.className = "av"
+                av.style.setProperty("--h", String(HUES[w]))
+                av.title = w
+                av.textContent = w[0]
+                return av
+            }),
+            whoTxt,
+        )
+        const up = () => {
+            const going = me === "going"
+            if (going && !youChip.isConnected) whoEl.prepend(youChip)
+            else if (!going && youChip.isConnected) youChip.remove()
+            const count = base.length + (going ? 1 : 0)
+            whoTxt.textContent = `${count} going${me === "maybe" ? ", you might" : ""}`
+        }
         up()
         d.querySelectorAll(".seg button").forEach((b) => {
             b.onclick = () => {
+                if (me === b.dataset.v) return
                 me = b.dataset.v
                 d.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
                 up()
                 M(lg, "You", `<code>!event rsvp gamenight ${me}</code>`)
             }
         })
-        $("dgo").onclick = () => {
+        const remBtn = $("dgo")
+        remBtn.onclick = () => {
+            if (remBtn.disabled) return
+            remBtn.disabled = true
             M(lg, "", "Saturday, 19:30", "sys")
             M(lg, "NeonFlux", "Reminder: Game night starts in 30 minutes")
         }
     },
-    pro(d, ctx) {
+    pro(d, ctx, scope) {
         const lg = room(
             d,
             "pro",
             "Change Ana's page and watch",
             '<label class="sl">Bio<input type="text" id="pa" value="I build tiny robots" maxlength="120"></label><label class="sl">Link<input type="text" id="pl" value="ana.example" maxlength="60"></label><div class="row seg" role="group" aria-label="Accent color"><button data-c="#6ea0ff" aria-pressed="true">Blue</button><button data-c="#b07fff" aria-pressed="false">Purple</button><button data-c="#ff7ac0" aria-pressed="false">Pink</button></div>',
             "Ana's page",
-            '<div class="pfc" id="pfc"><i class="av big" style="--h:230">A</i><b>Ana</b><span id="pA"></span><a id="pL"></a><div class="pfm"><em>Showcase</em><div class="pfg"><i style="background-image:url(/art/neonflux-bot.webp)">Tiny robot</i><i style="background-image:url(/art/b-18-api-book.webp)">Code notebook</i><i style="background-image:url(/art/b-13-events-bell.webp)">Brass bell</i></div></div></div>',
+            '<div class="pfc" id="pfc"><i class="av big" style="--h:230">A</i><b>Ana</b><span id="pA"></span><a id="pL"></a><div class="pfm"><em>Showcase</em><div class="pfg"><i style="background-image:url(/art/neonflux-bot.webp)"><span>Tiny robot</span></i><i style="background-image:url(/art/b-18-api-book.webp)"><span>Code notebook</span></i><i style="background-image:url(/art/b-13-events-bell.webp)"><span>Brass bell</span></i></div></div></div>',
             ctx,
+            scope,
         )
         const up = () => {
             $("pA").textContent = $("pa").value
@@ -472,12 +635,13 @@ const DEMO = {
         up()
         d.querySelectorAll(".seg button").forEach((b) => {
             b.onclick = () => {
+                if (b.getAttribute("aria-pressed") === "true") return
                 d.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
                 lg.style.setProperty("--pc", b.dataset.c)
             }
         })
     },
-    msg(d, ctx) {
+    msg(d, ctx, scope) {
         const lg = room(
             d,
             "msg",
@@ -486,6 +650,7 @@ const DEMO = {
             "<span>#</span> announcements",
             "",
             ctx,
+            scope,
         )
         seedMsgs(lg, [
             ["NeonFlux", "The server is moving to new rules on Monday"],
@@ -508,7 +673,7 @@ const DEMO = {
             }
         }
     },
-    voi(d, ctx) {
+    voi(d, ctx, scope) {
         const owners = ["Mia", "Sam", "Ben"]
         let rooms = ["Mia", "Sam"]
         const lg = room(
@@ -519,31 +684,45 @@ const DEMO = {
             "Voice channels",
             "",
             ctx,
+            scope,
         )
         lg.classList.add("vt")
-        const draw = () => {
-            lg.innerHTML =
-                '<div class="vc gen">Join to create</div>' +
-                rooms
-                    .map(
-                        (r) =>
-                            `<div class="vc"><span>${esc(r + "'s room")}</span><i class="av" style="--h:${HUES[r] ?? 240}">${r[0]}</i></div>`,
-                    )
-                    .join("") +
-                (rooms.length ? "" : '<p class="vn">No rooms right now</p>')
+        const genEl = document.createElement("div")
+        genEl.className = "vc gen"
+        genEl.textContent = "Join to create"
+        const emptyEl = document.createElement("p")
+        emptyEl.className = "vn"
+        emptyEl.textContent = "No rooms right now"
+        const makeRoom = (r) => {
+            const row = document.createElement("div")
+            row.className = "vc"
+            row.dataset.room = r
+            row.innerHTML = `<span>${esc(r + "'s room")}</span><i class="av" style="--h:${HUES[r] ?? 240}">${r[0]}</i>`
+            return row
         }
-        draw()
-        $("dgo").onclick = () => {
-            if (rooms.length < 3) rooms.push(owners[rooms.length])
-            $("dgo").textContent = rooms.length < 3 ? `${owners[rooms.length]} joins` : "All three have rooms"
-            $("dgo").disabled = rooms.length >= 3
-            draw()
+        lg.append(genEl, ...rooms.map(makeRoom))
+        const goBtn = $("dgo"),
+            exBtn = $("dex")
+        const syncBtns = () => {
+            goBtn.textContent = rooms.length < owners.length ? `${owners[rooms.length]} joins` : "All three have rooms"
+            goBtn.disabled = rooms.length >= owners.length
+            exBtn.disabled = rooms.length === 0
         }
-        $("dex").onclick = () => {
+        syncBtns()
+        goBtn.onclick = () => {
+            if (rooms.length >= owners.length) return
+            const next = owners[rooms.length]
+            rooms.push(next)
+            if (emptyEl.isConnected) emptyEl.remove()
+            lg.append(makeRoom(next))
+            syncBtns()
+        }
+        exBtn.onclick = () => {
+            if (!rooms.length) return
             rooms = []
-            $("dgo").textContent = "Mia joins"
-            $("dgo").disabled = false
-            draw()
+            lg.querySelectorAll(".vc:not(.gen)").forEach((el) => el.remove())
+            if (!emptyEl.isConnected) lg.append(emptyEl)
+            syncBtns()
         }
     },
 }
@@ -555,7 +734,7 @@ function modBlock() {
 <div class="steps" id="steps"><div class="st">Your permission is checked first</div><div class="st">The case is saved with your reason</div><div class="st">Sam gets a DM saying why</div><div class="st">It goes to the staff log</div></div></section>`
 }
 
-function modInit(ctx) {
+function modInit(ctx, scope) {
     const T_ = [
         ["10m", "10 minutes"],
         ["30m", "30 minutes"],
@@ -568,21 +747,38 @@ function modInit(ctx) {
         cs = 41,
         out = false,
         busy = false,
-        modGen = 0
+        modGen = 0,
+        lastN = -1
     const iW = $("iW"),
         iD = $("iD"),
         iT = $("iT"),
-        ring = $("ring")
+        ring = $("ring"),
+        segs = $("segs"),
+        feed = $("mfeed"),
+        warnBtn = $("warn"),
+        resetBtn = $("reset")
+    let segCircles = []
     const draw = () => {
-        const N = +iW.value,
-            C = 2 * Math.PI * 44,
-            gap = N > 10 ? 1.2 : 2.4,
-            len = C / N - gap
-        $("segs").innerHTML = Array.from(
-            { length: N },
-            (_, i) =>
-                `<circle cx="50" cy="50" r="44" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-i * (C / N)}" class="${i < n ? "on" : ""}"/>`,
-        ).join("")
+        const N = +iW.value
+        if (N !== lastN) {
+            lastN = N
+            const C = 2 * Math.PI * 44,
+                gap = N > 10 ? 1.2 : 2.4,
+                len = C / N - gap
+            const frag = document.createDocumentFragment()
+            segCircles = Array.from({ length: N }, (_, i) => {
+                const c = document.createElementNS("http://www.w3.org/2000/svg", "circle")
+                c.setAttribute("cx", "50")
+                c.setAttribute("cy", "50")
+                c.setAttribute("r", "44")
+                c.setAttribute("stroke-dasharray", `${len} ${C - len}`)
+                c.setAttribute("stroke-dashoffset", String(-i * (C / N)))
+                frag.append(c)
+                return c
+            })
+            segs.replaceChildren(frag)
+        }
+        for (let i = 0; i < segCircles.length; i++) segCircles[i].classList.toggle("on", i < n)
         $("oW").textContent = N
         $("oD").textContent = iD.value
         $("oT").textContent = T_[+iT.value][1]
@@ -592,9 +788,9 @@ function modInit(ctx) {
         $("samst").textContent = out ? `Timed out, ${out}` : n ? `${n} of ${N} warnings` : "No warnings"
     }
     const stepEls = [...$("steps").children]
-    const say = (who, t) => M($("mfeed"), who, t)
+    const say = (who, t) => M(feed, who, t)
     const seedLog = () => {
-        seedMsgs($("mfeed"), [
+        seedMsgs(feed, [
             ["NeonFlux", "Case #39: Timeout of @Alex for 10 minutes. Reason: Arguing in #general"],
             ["NeonFlux", "Case #40: Warning of @Alex. Reason: Spam in #general"],
             ["Mod", "Alex has been told. Keeping an eye on it"],
@@ -603,45 +799,61 @@ function modInit(ctx) {
     seedLog()
     const warn = () => {
         if (busy || out) return
-        const turn = modGen
+        const turn = ++modGen
         busy = true
+        warnBtn.dataset.busy = "true"
         stepEls.forEach((s) => s.classList.remove("on"))
         const d = ctx.getMotion() ? 260 : 0
         stepEls.forEach((s, i) =>
-            setTimeout(() => {
-                if (turn !== modGen) return
-                s.classList.add("on")
-            }, i * d),
+            scope.later(
+                () => {
+                    if (turn !== modGen || !s.isConnected) return
+                    s.classList.add("on")
+                },
+                i * d,
+                ctx.getMotion,
+            ),
         )
-        setTimeout(() => {
-            if (turn !== modGen) return
-            busy = false
-            if (!$("mfeed")) return
-            n++
-            const hit = n >= +iW.value
-            say(
-                "NeonFlux",
-                `Case #${cs}: Warning of @Sam. Reason: Spam in #general. Sam got a DM saying why${hit ? `. Warning limit reached, see case #${cs + 1}` : ""}`,
-            )
-            cs++
-            if (hit) {
-                out = T_[+iT.value][1]
-                ring.classList.add("out")
+        scope.later(
+            () => {
+                if (turn !== modGen || !feed.isConnected) return
+                n++
+                const hit = n >= +iW.value
                 say(
                     "NeonFlux",
-                    `Case #${cs}: Timeout of @Sam for ${T_[+iT.value][1]}. Reason: Automatic: ${iW.value} warnings in ${iD.value} day${iD.value == 1 ? "" : "s"}`,
+                    `Case #${cs}: Warning of @Sam. Reason: Spam in #general. Sam got a DM saying why${hit ? `. Warning limit reached, see case #${cs + 1}` : ""}`,
                 )
                 cs++
-            }
-            if (ctx.getMotion()) {
-                ring.classList.remove("boom")
-                const r = ring.getBoundingClientRect()
-                ring.classList.add("boom")
-                ctx.ripple(r.left + r.width / 2, r.top + r.height / 2)
-            }
-            draw()
-            $("warn").disabled = Boolean(out)
-        }, d * 2)
+                if (hit) {
+                    out = T_[+iT.value][1]
+                    ring.classList.add("out")
+                    say(
+                        "NeonFlux",
+                        `Case #${cs}: Timeout of @Sam for ${T_[+iT.value][1]}. Reason: Automatic: ${iW.value} warnings in ${iD.value} day${iD.value == 1 ? "" : "s"}`,
+                    )
+                    cs++
+                }
+                if (ctx.getMotion()) {
+                    ring.classList.remove("boom")
+                    const r = ring.getBoundingClientRect()
+                    ring.classList.add("boom")
+                    ctx.ripple(r.left + r.width / 2, r.top + r.height / 2)
+                }
+                draw()
+                warnBtn.disabled = Boolean(out)
+            },
+            d * 2,
+            ctx.getMotion,
+        )
+        scope.later(
+            () => {
+                if (turn !== modGen) return
+                busy = false
+                delete warnBtn.dataset.busy
+            },
+            d * 3,
+            ctx.getMotion,
+        )
     }
     ;[iW, iD, iT].forEach((x) =>
         x.addEventListener("input", () => {
@@ -649,17 +861,19 @@ function modInit(ctx) {
             draw()
         }),
     )
-    $("warn").addEventListener("click", warn)
-    $("reset").addEventListener("click", () => {
+    warnBtn.addEventListener("click", warn)
+    resetBtn.addEventListener("click", () => {
+        scope.clear()
         modGen++
         busy = false
+        delete warnBtn.dataset.busy
         n = 0
         out = false
         ring.classList.remove("out", "boom")
-        $("mfeed").innerHTML = ""
+        feed.innerHTML = ""
         seedLog()
         stepEls.forEach((s) => s.classList.remove("on"))
-        $("warn").disabled = false
+        warnBtn.disabled = false
         draw()
     })
     draw()
@@ -675,17 +889,35 @@ function rolesBlock() {
 <button class="again" id="rag">Start again</button><p class="alt2">Prefer chat? Members can react to a message to get the role instead</p></section>`
 }
 
-function rolesInit(ctx) {
+function rolesInit(ctx, scope) {
     const tc = { Europe: "#6ea0ff", Americas: "#b07fff", Asia: "#ff7ac0" }
     const chips = $("chips")
     let gen = 0
+    const groupGen = new WeakMap()
+    const groupTimer = new WeakMap()
     const sync = () => {
         const on = [...document.querySelectorAll(".rl button.on")]
-        chips.innerHTML = on.map((b) => `<em>${esc(b.dataset.r)}</em>`).join("")
+        const wanted = new Set(on.map((b) => b.dataset.r))
+        const existing = new Map()
+        for (const el of [...chips.children]) {
+            const name = el.dataset.r
+            if (!wanted.has(name)) el.remove()
+            else existing.set(name, el)
+        }
+        for (const b of on) {
+            const name = b.dataset.r
+            if (!existing.has(name)) {
+                const em = document.createElement("em")
+                em.dataset.r = name
+                em.textContent = name
+                chips.append(em)
+            }
+        }
         const reg = on.find((b) => tc[b.dataset.r])
         $("me").style.setProperty("--tc", reg ? tc[reg.dataset.r] : "#5a57e8")
     }
     $("rag").onclick = () => {
+        scope.clear()
         gen++
         document.querySelectorAll(".rl button").forEach((b) => {
             b.disabled = false
@@ -701,12 +933,24 @@ function rolesInit(ctx) {
             const wrap = b.closest("[data-s]"),
                 single = wrap.dataset.s === "1",
                 was = b.classList.contains("on")
+            let gTurn = 0
+            if (single) {
+                gTurn = (groupGen.get(wrap) || 0) + 1
+                groupGen.set(wrap, gTurn)
+                scope.cancel(groupTimer.get(wrap))
+                wrap.querySelectorAll("button.wait").forEach((x) => {
+                    x.disabled = false
+                    x.classList.remove("wait")
+                    x.textContent = x.classList.contains("on") ? "Drop" : "Claim"
+                })
+            }
             b.disabled = true
             b.classList.add("wait")
             b.textContent = "Waiting"
-            setTimeout(
+            const id = scope.later(
                 () => {
                     if (turn !== gen || !b.isConnected) return
+                    if (single && groupGen.get(wrap) !== gTurn) return
                     b.disabled = false
                     b.classList.remove("wait")
                     if (single && !was)
@@ -718,8 +962,10 @@ function rolesInit(ctx) {
                     b.textContent = was ? "Claim" : "Drop"
                     sync()
                 },
-                ctx.getMotion() ? 520 : 0,
+                520,
+                ctx.getMotion,
             )
+            if (single) groupTimer.set(wrap, id)
         }),
     )
 }
@@ -729,7 +975,9 @@ export function demoMarkup(k) {
 }
 
 export function initDemo(k, ctx) {
-    if (k === "mod") modInit(ctx)
-    else if (k === "roles") rolesInit(ctx)
-    else if (DEMO[k]) DEMO[k]($("dm"), ctx)
+    const scope = createScope()
+    if (k === "mod") modInit(ctx, scope)
+    else if (k === "roles") rolesInit(ctx, scope)
+    else if (DEMO[k]) DEMO[k]($("dm"), ctx, scope)
+    return () => scope.clear()
 }

@@ -1,4 +1,45 @@
 import type { JSX } from "react"
+import { colors } from "@neontechspace/fluxerly/core"
+
+const MIN_ROLE_LUMINANCE = 0.22
+const LIGHT_MIX_TARGET = [238, 242, 255] as const
+
+function srgbToLinear(channel: number): number {
+    const normalized = channel / 255
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+    return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
+}
+
+function mixChannel(base: number, target: number, ratio: number): number {
+    return Math.round(base + (target - base) * ratio)
+}
+
+/** Lifts very dark role colors toward light indigo-white so labels, dots and avatars stay readable on dark surfaces */
+export function readableRoleColor(hex: string): string {
+    const trimmed = hex.trim()
+    if (!trimmed.startsWith("#")) return trimmed
+    const parsed = colors.tryParse(trimmed)
+    if (!parsed.ok) return trimmed
+    const [r, g, b] = colors.toRgb(parsed.value)
+    if (relativeLuminance(r, g, b) >= MIN_ROLE_LUMINANCE) return colors.toHex(parsed.value)
+    let lo = 0
+    let hi = 1
+    for (let step = 0; step < 12; step += 1) {
+        const mid = (lo + hi) / 2
+        const mr = mixChannel(r, LIGHT_MIX_TARGET[0], mid)
+        const mg = mixChannel(g, LIGHT_MIX_TARGET[1], mid)
+        const mb = mixChannel(b, LIGHT_MIX_TARGET[2], mid)
+        if (relativeLuminance(mr, mg, mb) >= MIN_ROLE_LUMINANCE) hi = mid
+        else lo = mid
+    }
+    const nr = mixChannel(r, LIGHT_MIX_TARGET[0], hi)
+    const ng = mixChannel(g, LIGHT_MIX_TARGET[1], hi)
+    const nb = mixChannel(b, LIGHT_MIX_TARGET[2], hi)
+    return colors.toHex(colors.parse([nr, ng, nb]))
+}
 
 export type FluxerChannelGlyphKind =
     "category" | "text" | "voice" | "stage" | "announcement" | "forum" | "media" | "link" | "thread"
@@ -179,7 +220,15 @@ export function FluxerBotBadge({
 }): JSX.Element {
     return (
         <span className={`fx-bot-badge${className ? ` ${className}` : ""}`}>
-            <svg viewBox="0 0 12 12" width="10" height="10" fill="none" aria-hidden="true" focusable="false">
+            <svg
+                className="fx-bot-badge-check"
+                viewBox="0 0 12 12"
+                width="10"
+                height="10"
+                fill="none"
+                aria-hidden="true"
+                focusable="false"
+            >
                 <path
                     d="M2.4 6.3 4.8 8.7 9.6 3.5"
                     stroke="currentColor"

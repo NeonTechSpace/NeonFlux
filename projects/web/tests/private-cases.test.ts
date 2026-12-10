@@ -519,11 +519,26 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     })
     assert.equal(views.length, viewsBeforeApplied + 1)
 
-    // Void warning
+    // Void warning locks subsequent actions while job-2 is queued until live access.actions settles it
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Void warning" }))
     })
     assert.deepEqual(queuedActions[1], { type: "case-void", caseNo: 3 })
+    assert.equal((ui.getByRole("button", { name: "Void warning" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByLabelText("Decision reason for appeal #7") as HTMLInputElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Approve appeal #7" }) as HTMLButtonElement).disabled, true)
+    await publish({
+        actions: [
+            {
+                id: "job-2",
+                actorId: "99",
+                operation: { type: "case-void", caseNo: 3 },
+                state: "applied",
+                createdAt: 20,
+                expiresAt: 1000,
+            },
+        ],
+    })
 
     // Appeal decision requires reason and queues accept/reject
     const acceptBtn = ui.getByRole("button", { name: "Approve appeal #7" }) as HTMLButtonElement
@@ -538,9 +553,24 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
         reason: "Reviewed evidence",
     })
 
-    // Owner sees Erase case and must type ERASE
-    await publish({ check: { ...passed, owner: true }, actions: [] })
+    // Owner sees Erase case locked while job-3 is pending, then unlocked once settled and requiring ERASE
+    await publish({ check: { ...passed, owner: true } })
     const eraseBtn = ui.getByRole("button", { name: "Erase case" }) as HTMLButtonElement
+    assert.equal((ui.getByLabelText("Type ERASE to erase case text") as HTMLInputElement).disabled, true)
+    assert.equal(eraseBtn.disabled, true)
+    await publish({
+        actions: [
+            {
+                id: "job-3",
+                actorId: "99",
+                operation: { type: "appeal-approve", appealNo: 7, reason: "Reviewed evidence" },
+                state: "applied",
+                createdAt: 30,
+                expiresAt: 1000,
+            },
+        ],
+    })
+    assert.equal((ui.getByLabelText("Type ERASE to erase case text") as HTMLInputElement).disabled, false)
     assert.equal(eraseBtn.disabled, true)
     fireEvent.change(ui.getByLabelText("Type ERASE to erase case text"), { target: { value: "ERASE" } })
     assert.equal(eraseBtn.disabled, false)
@@ -548,6 +578,18 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
         fireEvent.click(eraseBtn)
     })
     assert.deepEqual(queuedActions[3], { type: "case-erase", caseNo: 3, confirm: "erase" })
+    await publish({
+        actions: [
+            {
+                id: "job-4",
+                actorId: "99",
+                operation: { type: "case-erase", caseNo: 3, confirm: "erase" },
+                state: "applied",
+                createdAt: 40,
+                expiresAt: 1000,
+            },
+        ],
+    })
 
     // Disconnected state disables destructive and mutation controls
     ui.rerender(
@@ -562,7 +604,8 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     assert.equal((ui.getByRole("button", { name: "Erase case" }) as HTMLButtonElement).disabled, true)
 })
 
-test("Switching tabs in PrivateCasesSection keeps previous rows visible with inline Updating status instead of flashing Loading", async () => {
+test("Switching tabs in PrivateCasesSection keeps previous rows visible and debounces inline Updating status past 150ms instead of flashing Loading", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] })
     let resolveAppeals: ((value: DashboardPrivateResult) => void) | undefined
     const client = {
         watchQuery: () => ({
@@ -590,9 +633,21 @@ test("Switching tabs in PrivateCasesSection keeps previous rows visible with inl
     assert.ok(ui.getByRole("button", { name: "Case 10" }))
 
     fireEvent.click(ui.getByRole("button", { name: "Appeals" }))
-    // Previous table stays visible with inline Updating… status and zero Loading… collapse
+    // Previous table stays visible at 0ms without flashing Loading… or Updating… before the 150ms debounce
     assert.ok(ui.getByRole("button", { name: "Case 10" }))
+    assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status"), null)
+    assert.equal(ui.queryByText("Loading…"), null)
+
+    await act(async () => {
+        context.mock.timers.tick(149)
+    })
+    assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status"), null)
+
+    await act(async () => {
+        context.mock.timers.tick(1)
+    })
     assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status")?.textContent, "Updating…")
+    assert.equal(ui.container.querySelector(".private-view-stage")?.getAttribute("data-stale"), "true")
     assert.equal(ui.queryByText("Loading…"), null)
 
     await act(async () => {

@@ -1,6 +1,7 @@
+import { useContext } from "react"
 import { LOCKDOWN_CHANNEL_LIMIT } from "@neonflux/contracts/lockdown"
 import type { LockdownFeatureToggle, LockdownView } from "@neonflux/contracts/lockdown"
-import { ConfigForm } from "./configuration-form"
+import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { confirmValue } from "./configuration-values"
 import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
@@ -58,7 +59,10 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
     const nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
     const reason = (values: Record<string, string | boolean>) =>
         typeof values.reason === "string" && values.reason.trim() ? { reason: values.reason.trim() } : {}
-    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const fresh = useContext(ConfigurationFreshContext)
+    const awaitingQueuedOrConfigured = Boolean(
+        jobs?.some((job) => job.state === "queued" || (job.state as string) === "configured"),
+    )
     const presetGroup = useFeaturePresetGroup<LockdownPresetValues>({
         pauseInvites: Boolean(data.settings.pauseInvites),
         pauseMemberDms: Boolean(data.settings.pauseMemberDms),
@@ -100,6 +104,9 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
             {!restoring && (
                 <ConfigForm<"lockdown">
                     {...common}
+                    key={lifts ? "lift" : "start"}
+                    draftKey={lifts ? "lockdown-lift" : "lockdown-start"}
+                    persistDraft={false}
                     title={lifts ? "Lift the lockdown" : "Start a lockdown"}
                     description={
                         on
@@ -109,7 +116,11 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                               : "Saving locks the channels at once. Needs the server owner, an Administrator or security staff. NeonFlux needs Manage roles"
                     }
                     submitLabel={on ? "Lift lockdown" : lifts ? "Repeat restoring channels" : "Start lockdown"}
-                    snapshot={{ revision, values: { confirm: false, reason: "" } }}
+                    snapshot={{
+                        revision,
+                        values: { confirm: false, reason: "" },
+                        context: { lifts, state: row?.state ?? "none" },
+                    }}
                     operation={(values) => {
                         confirmValue(values.confirm, lifts ? "lifting the lockdown" : "locking the server")
                         return { type: lifts ? "off" : "on", ...reason(values) }
@@ -175,7 +186,7 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     presets={LOCKDOWN_PRESETS}
                     values={presetGroup.values}
                     apply={presetGroup.apply}
-                    disabled={awaiting}
+                    disabled={!props.connected || !fresh || awaitingQueuedOrConfigured}
                     hint="Fill starter values into the pause and live-stage forms below without changing exempt channels, then save when ready"
                 />
             </div>

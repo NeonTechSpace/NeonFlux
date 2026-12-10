@@ -3,7 +3,7 @@ title: First steps
 description: Check permissions, set a command prefix, inspect feature states and configure NeonFlux on a new Fluxer server with !setup and !health
 ---
 
-NeonFlux answers commands that start with a prefix, `!` by default. Most features start off, so a new server needs a few minutes of setup before much happens. Analytics and publishing start on. The steps below show how to find out what is on, what is missing and where to change it
+NeonFlux answers commands that start with a prefix, `!` by default. Most features start off, so a new server needs a few minutes of setup before much happens. Analytics and publishing start on. The steps below show how to find out what is on, what is missing and where to change it, and the [documentation overview](../index.md) links every feature and self-hosting guide
 
 ## How it works
 

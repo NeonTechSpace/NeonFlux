@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import { ONBOARDING_STEPS, ONBOARDING_TEXT } from "@neonflux/contracts/onboarding"
 import { isName } from "@neonflux/contracts/common"
 import type { OnboardingStep } from "@neonflux/contracts/onboarding"
@@ -39,6 +40,116 @@ function stepsValue(value: string | boolean | undefined): OnboardingStep[] {
             throw new FormInputError(`${position}: Enter the ${row.type === "panel" ? "panel" : "menu"} name`)
         return { type: row.type, name }
     })
+}
+
+function OnboardingStepsField({
+    value,
+    onChange,
+    disabled,
+    channels,
+    picks,
+}: {
+    value: string
+    onChange: (next: string) => void
+    disabled: boolean
+    channels: ReturnType<typeof publicationChannels>
+    picks: { loading?: boolean | undefined; allowManual?: boolean | undefined; catalog?: boolean | undefined }
+}) {
+    const rows = JSON.parse(value) as Row[]
+    const nextIdRef = useRef(0)
+    const keysRef = useRef<string[]>([])
+    const mint = () => `step-${++nextIdRef.current}`
+    while (keysRef.current.length < rows.length) keysRef.current.push(mint())
+    if (keysRef.current.length > rows.length) keysRef.current = keysRef.current.slice(0, rows.length)
+    const change = (next: Row[]) => onChange(JSON.stringify(next))
+    const patch = (index: number, patchValue: Partial<Row>) =>
+        change(rows.map((row, i) => (i === index ? { ...row, ...patchValue } : row)))
+    const changeType = (index: number, nextType: Row["type"]) => {
+        if (nextType === "rules") {
+            patch(index, { type: nextType, name: "", channelId: "", text: "" })
+        } else if (nextType === "link") {
+            patch(index, { type: nextType, name: "" })
+        } else {
+            patch(index, { type: nextType, channelId: "", text: "" })
+        }
+    }
+    return (
+        <fieldset className="mapping-row">
+            <legend>Steps</legend>
+            {rows.map((row, index) => (
+                <div className="list-row" key={keysRef.current[index]}>
+                    <ChoiceField
+                        label={`Step ${index + 1}`}
+                        value={row.type}
+                        onChange={(nextType) => changeType(index, nextType as Row["type"])}
+                        disabled={disabled}
+                        options={kinds}
+                    />
+                    {(row.type === "panel" || row.type === "menu") && (
+                        <label>
+                            {row.type === "panel" ? "Panel name" : "Menu name"}
+                            <input
+                                required
+                                maxLength={32}
+                                value={row.name}
+                                disabled={disabled}
+                                onChange={(event) => patch(index, { name: event.target.value })}
+                            />
+                        </label>
+                    )}
+                    {row.type === "link" && (
+                        <>
+                            <SearchPicker
+                                {...picks}
+                                label={`Step ${index + 1} channel`}
+                                options={channels}
+                                value={row.channelId ? [row.channelId] : []}
+                                disabled={disabled}
+                                onChange={(ids) => patch(index, { channelId: ids[0] ?? "" })}
+                            />
+                            <label>
+                                Line
+                                <input
+                                    required
+                                    maxLength={ONBOARDING_TEXT}
+                                    value={row.text}
+                                    disabled={disabled}
+                                    onChange={(event) => patch(index, { text: event.target.value })}
+                                />
+                            </label>
+                        </>
+                    )}
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={disabled}
+                        onClick={() => {
+                            keysRef.current = keysRef.current.filter((_, i) => i !== index)
+                            change(rows.filter((_, i) => i !== index))
+                        }}
+                    >
+                        Remove step {index + 1}
+                    </button>
+                </div>
+            ))}
+            {!rows.length && <p className="muted">No steps yet</p>}
+            <button
+                type="button"
+                className="secondary"
+                disabled={disabled || rows.length >= ONBOARDING_STEPS}
+                onClick={() => {
+                    keysRef.current = [...keysRef.current, mint()]
+                    change([...rows, { type: "rules", name: "", channelId: "", text: "" }])
+                }}
+            >
+                Add step
+            </button>
+            <p className="field-help">
+                A link step is guidance that never needs finishing. A panel, menu or rules step that is not published or
+                turned off is left out until it is
+            </p>
+        </fieldset>
+    )
 }
 
 export function OnboardingSettings(props: ConfigSectionProps<"onboarding">) {
@@ -101,83 +212,15 @@ export function OnboardingSettings(props: ConfigSectionProps<"onboarding">) {
                 description={`Up to ${ONBOARDING_STEPS} steps, in order. Panel and menu steps name an existing reaction panel or role picker menu`}
                 snapshot={{ revision, values: { steps: JSON.stringify(settings.steps.map(toRow)) } }}
                 operation={(values) => ({ type: "steps", steps: stepsValue(values.steps) })}
-                fields={(values, edit, disabled) => {
-                    const rows = JSON.parse(String(values.steps)) as Row[],
-                        change = (next: Row[]) => edit("steps", JSON.stringify(next))
-                    const patch = (index: number, value: Partial<Row>) =>
-                        change(rows.map((row, i) => (i === index ? { ...row, ...value } : row)))
-                    return (
-                        <fieldset className="mapping-row">
-                            <legend>Steps</legend>
-                            {rows.map((row, index) => (
-                                <div className="list-row" key={index}>
-                                    <ChoiceField
-                                        label={`Step ${index + 1}`}
-                                        value={row.type}
-                                        onChange={(value) => patch(index, { type: value as Row["type"] })}
-                                        disabled={disabled}
-                                        options={kinds}
-                                    />
-                                    {(row.type === "panel" || row.type === "menu") && (
-                                        <label>
-                                            {row.type === "panel" ? "Panel name" : "Menu name"}
-                                            <input
-                                                required
-                                                maxLength={32}
-                                                value={row.name}
-                                                disabled={disabled}
-                                                onChange={(event) => patch(index, { name: event.target.value })}
-                                            />
-                                        </label>
-                                    )}
-                                    {row.type === "link" && (
-                                        <>
-                                            <SearchPicker
-                                                {...picks}
-                                                label={`Step ${index + 1} channel`}
-                                                options={channels}
-                                                value={row.channelId ? [row.channelId] : []}
-                                                disabled={disabled}
-                                                onChange={(ids) => patch(index, { channelId: ids[0] ?? "" })}
-                                            />
-                                            <label>
-                                                Line
-                                                <input
-                                                    required
-                                                    maxLength={ONBOARDING_TEXT}
-                                                    value={row.text}
-                                                    disabled={disabled}
-                                                    onChange={(event) => patch(index, { text: event.target.value })}
-                                                />
-                                            </label>
-                                        </>
-                                    )}
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={disabled}
-                                        onClick={() => change(rows.filter((_, i) => i !== index))}
-                                    >
-                                        Remove step {index + 1}
-                                    </button>
-                                </div>
-                            ))}
-                            {!rows.length && <p className="muted">No steps yet</p>}
-                            <button
-                                type="button"
-                                className="secondary"
-                                disabled={disabled || rows.length >= ONBOARDING_STEPS}
-                                onClick={() => change([...rows, { type: "rules", name: "", channelId: "", text: "" }])}
-                            >
-                                Add step
-                            </button>
-                            <p className="field-help">
-                                A link step is guidance that never needs finishing. A panel, menu or rules step that is
-                                not published or turned off is left out until it is
-                            </p>
-                        </fieldset>
-                    )
-                }}
+                fields={(values, edit, disabled) => (
+                    <OnboardingStepsField
+                        value={String(values.steps)}
+                        onChange={(next) => edit("steps", next)}
+                        disabled={disabled}
+                        channels={channels}
+                        picks={picks}
+                    />
+                )}
             />
             <ConfigForm<"onboarding">
                 {...common}

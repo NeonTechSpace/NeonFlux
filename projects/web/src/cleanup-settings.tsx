@@ -69,6 +69,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
         values: Record<string, string | boolean>,
         edit: (key: string, value: string | boolean) => void,
         disabled: boolean,
+        defaultOwnerId?: string,
     ) => (
         <>
             <FeaturePresetsBar
@@ -107,9 +108,10 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
             <label>
                 Responsible admin ID
                 <input
-                    required
+                    required={!defaultOwnerId}
                     inputMode="numeric"
                     maxLength={19}
+                    placeholder={defaultOwnerId || undefined}
                     value={String(values.ownerId)}
                     disabled={disabled}
                     onChange={(event) => edit("ownerId", event.target.value)}
@@ -148,14 +150,17 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                 resetAfterApplied
                 snapshot={{
                     revision,
-                    values: { channelId: "", ...ageDraft(86400000), ownerId: props.defaultOwnerId ?? "" },
+                    values: { channelId: "", ...ageDraft(86400000), ownerId: "" },
                 }}
                 operation={(values) => ({
                     type: "configure",
                     channelId: idValue(values.channelId, "cleanup channel"),
                     expectedRevision: 0,
                     ageMs: ageValue(values),
-                    ownerId: idValue(values.ownerId, "cleanup action owner ID"),
+                    ownerId: idValue(
+                        String(values.ownerId || "").trim() || props.defaultOwnerId,
+                        "cleanup action owner ID",
+                    ),
                 })}
                 fields={(values, edit, disabled) => (
                     <>
@@ -169,7 +174,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                             disabled={disabled}
                             onChange={(ids) => edit("channelId", ids[0] ?? "")}
                         />
-                        {ageFields(values, edit, disabled)}
+                        {ageFields(values, edit, disabled, props.defaultOwnerId)}
                     </>
                 )}
             />
@@ -230,7 +235,10 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                                                 type="checkbox"
                                                 checked={Boolean(values.enabled)}
                                                 disabled={disabled}
-                                                onChange={(event) => edit("enabled", event.target.checked)}
+                                                onChange={(event) => {
+                                                    edit("enabled", event.target.checked)
+                                                    if (!event.target.checked) edit("confirm", false)
+                                                }}
                                             />
                                             Channel cleanup enabled
                                         </label>

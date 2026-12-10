@@ -236,13 +236,24 @@ export function BackupSection({
         requestTokenRef = useRef(0),
         quietRequestTokenRef = useRef(0),
         requestInFlightRef = useRef(false),
+        actionInFlightRef = useRef(false),
+        actionTokenRef = useRef(0),
+        actionPlanIdRef = useRef<string | null>(null),
         mountedRef = useRef(true),
         prevScopeRef = useRef(scopeKey)
+    const [retainedPage, setRetainedPage] = useState<{
+        planId: string
+        pageKey: string
+        items: DashboardBackupChangedItem[]
+    }>()
     useEffect(() => {
         mountedRef.current = true
         return () => {
             mountedRef.current = false
             requestInFlightRef.current = false
+            actionInFlightRef.current = false
+            actionTokenRef.current++
+            actionPlanIdRef.current = null
         }
     }, [])
     useEffect(() => {
@@ -250,8 +261,17 @@ export function BackupSection({
         prevScopeRef.current = scopeKey
         requestTokenRef.current++
         quietRequestTokenRef.current++
+        actionTokenRef.current++
         requestInFlightRef.current = false
+        actionInFlightRef.current = false
+        actionPlanIdRef.current = null
         setRequesting(null)
+        setConfirming(false)
+        setForgetting(false)
+        setReconcilingAction(false)
+        setConfirmFailed(false)
+        setActionFailed("")
+        setRetainedPage(undefined)
         setWait(0)
         setFailed(false)
     }, [scopeKey])
@@ -308,10 +328,54 @@ export function BackupSection({
         }, REQUEST_SAFETY_MS)
         return () => clearTimeout(timer)
     }, [requesting])
+    // Clear latched plan actions once the live subscription reflects confirmation, plan removal, or running work
+    useEffect(() => {
+        if (!confirming) return
+        if (
+            plan?.confirmedAt !== undefined ||
+            !plan ||
+            (actionPlanIdRef.current !== null && plan.planId !== actionPlanIdRef.current) ||
+            busy
+        ) {
+            actionInFlightRef.current = false
+            actionPlanIdRef.current = null
+            setConfirming(false)
+        }
+    }, [confirming, plan, busy])
+    useEffect(() => {
+        if (!forgetting) return
+        if (!plan || (actionPlanIdRef.current !== null && plan.planId !== actionPlanIdRef.current) || busy) {
+            actionInFlightRef.current = false
+            actionPlanIdRef.current = null
+            setForgetting(false)
+        }
+    }, [forgetting, plan, busy])
+    useEffect(() => {
+        if (!reconcilingAction) return
+        if (busy || !plan || (actionPlanIdRef.current !== null && plan.planId !== actionPlanIdRef.current)) {
+            actionInFlightRef.current = false
+            actionPlanIdRef.current = null
+            setReconcilingAction(false)
+        }
+    }, [reconcilingAction, busy, plan])
+    useEffect(() => {
+        if (!confirming && !forgetting && !reconcilingAction) return
+        const token = actionTokenRef.current
+        const timer = setTimeout(() => {
+            if (!mountedRef.current || token !== actionTokenRef.current) return
+            actionInFlightRef.current = false
+            actionPlanIdRef.current = null
+            setConfirming(false)
+            setForgetting(false)
+            setReconcilingAction(false)
+        }, REQUEST_SAFETY_MS)
+        return () => clearTimeout(timer)
+    }, [confirming, forgetting, reconcilingAction])
     // Manual clicks show Checking on Frame 0 and calm cooldown feedback if skipped
     const request = useCallback(
         (match?: boolean): Promise<boolean> => {
-            if (!connected || liveBusyRef.current || requestInFlightRef.current) return Promise.resolve(false)
+            if (!connected || liveBusyRef.current || requestInFlightRef.current || actionInFlightRef.current)
+                return Promise.resolve(false)
             requestInFlightRef.current = true
             setRequesting(liveBaselineRef.current)
             setWait(0)
@@ -347,7 +411,7 @@ export function BackupSection({
         if (!connected || !fresh || !data) return
         if (askedForRef.current === scopeKey) return
         askedForRef.current = scopeKey
-        if (requestInFlightRef.current) return
+        if (requestInFlightRef.current || actionInFlightRef.current) return
         if (plan?.confirmedAt !== undefined) return
         if (
             data.state === "queued" ||
@@ -362,12 +426,20 @@ export function BackupSection({
             const seen = lastAutoCheckByClient.get(client)?.get(scopeKey)
             if (seen !== undefined && now - seen < AUTO_CHECK_COOLDOWN_MS) return
         }
+        requestInFlightRef.current = true
         const quietToken = ++quietRequestTokenRef.current
         const manualToken = requestTokenRef.current
         setFailed(false)
         void client
             .mutation(dashboardApi.requestBackupRestore, { sessionToken, serverId })
             .then((result) => {
+                if (
+                    mountedRef.current &&
+                    quietToken === quietRequestTokenRef.current &&
+                    manualToken === requestTokenRef.current
+                ) {
+                    requestInFlightRef.current = false
+                }
                 if (!result) return
                 let clientMap = lastAutoCheckByClient.get(client)
                 if (!clientMap) {
@@ -383,28 +455,64 @@ export function BackupSection({
                     manualToken !== requestTokenRef.current
                 )
                     return
+                requestInFlightRef.current = false
                 setFailed(true)
             })
     }, [connected, fresh, data, plan, client, scopeKey, sessionToken, serverId])
     // A new check is a new list
     useEffect(() => setCursors([]), [planId, identical])
     // Nothing else shows the section again when a check reaches its confirmation cutoff, so a timer turns the button off then
-    const [, setCutoff] = useState(0),
+    const [cutoffState, setCutoffState] = useState<{ before: number | undefined; tick: number }>({
+            before: undefined,
+            tick: 0,
+        }),
         confirmBefore = plan?.confirmedAt === undefined ? plan?.confirmBefore : undefined
     useEffect(() => {
-        if (confirmBefore === undefined || confirmBefore <= Date.now()) return
-        const timer = setTimeout(() => setCutoff(confirmBefore), confirmBefore - Date.now())
+        if (confirmBefore === undefined) return
+        const remaining = confirmBefore - Date.now()
+        if (remaining <= 0) return
+        const rearm = cutoffState.before === confirmBefore
+        const timer = setTimeout(
+            () => setCutoffState((prev) => ({ before: confirmBefore, tick: prev.tick + 1 })),
+            rearm ? remaining + 50 : remaining,
+        )
         return () => clearTimeout(timer)
-    }, [confirmBefore])
+    }, [confirmBefore, cutoffState])
     const page = useLiveQuery(
         client,
         dashboardApi.backupItems,
         planId ? { sessionToken, serverId, planId, identical, cursor: cursors.at(-1) ?? null } : undefined,
     )
-    const items = page.current ? page.data?.items : undefined,
-        next = page.current ? page.data?.nextCursor : undefined
+    const pageKey = `${planId ?? ""}:${identical}:${cursors.length}`
+    if (planId && page.current && page.data) {
+        if (
+            retainedPage?.planId !== planId ||
+            retainedPage.pageKey !== pageKey ||
+            retainedPage.items !== page.data.items
+        ) {
+            setRetainedPage({ planId, pageKey, items: page.data.items })
+        }
+    }
+    const samePlanRetained = retainedPage?.planId === planId ? retainedPage : undefined
+    const items = page.current ? page.data?.items : samePlanRetained?.items
+    const renderedPageKey = page.current ? pageKey : (samePlanRetained?.pageKey ?? pageKey)
+    const next = page.current ? page.data?.nextCursor : undefined
+    const pageLoading = Boolean(planId) && !page.current && !page.error
+    const [showPageDim, setShowPageDim] = useState(false)
+    useEffect(() => {
+        if (!pageLoading || items === undefined) {
+            setShowPageDim(false)
+            return
+        }
+        const timer = window.setTimeout(() => setShowPageDim(true), 150)
+        return () => window.clearTimeout(timer)
+    }, [pageLoading, items !== undefined, pageKey])
     const confirm = () => {
-        if (!plan) return
+        if (!plan || !connected || liveBusyRef.current || requestInFlightRef.current || actionInFlightRef.current)
+            return
+        actionInFlightRef.current = true
+        actionPlanIdRef.current = plan.planId
+        const token = ++actionTokenRef.current
         setConfirming(true)
         setConfirmFailed(false)
         client
@@ -414,11 +522,20 @@ export function BackupSection({
                 planId: plan.planId,
                 planHash: plan.planHash,
             })
-            .catch(() => setConfirmFailed(true))
-            .finally(() => setConfirming(false))
+            .catch(() => {
+                if (!mountedRef.current || token !== actionTokenRef.current) return
+                actionInFlightRef.current = false
+                actionPlanIdRef.current = null
+                setConfirming(false)
+                setConfirmFailed(true)
+            })
     }
     const forget = () => {
-        if (!plan) return
+        if (!plan || !connected || liveBusyRef.current || requestInFlightRef.current || actionInFlightRef.current)
+            return
+        actionInFlightRef.current = true
+        actionPlanIdRef.current = plan.planId
+        const token = ++actionTokenRef.current
         setForgetting(true)
         setActionFailed("")
         client
@@ -428,13 +545,20 @@ export function BackupSection({
                 planId: plan.planId,
                 planHash: plan.planHash,
             })
-            .catch(() =>
-                setActionFailed("This check could not be forgotten. Wait for running or unconfirmed items to settle"),
-            )
-            .finally(() => setForgetting(false))
+            .catch(() => {
+                if (!mountedRef.current || token !== actionTokenRef.current) return
+                actionInFlightRef.current = false
+                actionPlanIdRef.current = null
+                setForgetting(false)
+                setActionFailed("This check could not be forgotten. Wait for running or unconfirmed items to settle")
+            })
     }
     const reconcile = () => {
-        if (!plan) return
+        if (!plan || !connected || liveBusyRef.current || requestInFlightRef.current || actionInFlightRef.current)
+            return
+        actionInFlightRef.current = true
+        actionPlanIdRef.current = plan.planId
+        const token = ++actionTokenRef.current
         setReconcilingAction(true)
         setActionFailed("")
         setWait(0)
@@ -446,11 +570,23 @@ export function BackupSection({
                 planHash: plan.planHash,
             })
             .then((result) => {
-                if (!result && !liveBusyRef.current) setWait((n) => n + 1)
+                if (!mountedRef.current || token !== actionTokenRef.current) return
+                if (!result) {
+                    actionInFlightRef.current = false
+                    actionPlanIdRef.current = null
+                    setReconcilingAction(false)
+                    if (!liveBusyRef.current) setWait((n) => n + 1)
+                }
             })
-            .catch(() => setActionFailed("Could not start reconciling unconfirmed channels. Check again"))
-            .finally(() => setReconcilingAction(false))
+            .catch(() => {
+                if (!mountedRef.current || token !== actionTokenRef.current) return
+                actionInFlightRef.current = false
+                actionPlanIdRef.current = null
+                setReconcilingAction(false)
+                setActionFailed("Could not start reconciling unconfirmed channels. Check again")
+            })
     }
+    const controlsDisabled = busy || checking || confirming || forgetting || reconcilingAction || !connected
     const uncertainCount = plan?.states.uncertain ?? 0
     const forgettable =
         Boolean(plan) &&
@@ -589,27 +725,28 @@ export function BackupSection({
                                         </ul>
                                     </div>
                                 )}
-                                <div className="actions">
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            checked={plan.match}
-                                            disabled={busy || checking || !connected}
-                                            onChange={(event) => void request(event.target.checked)}
-                                        />
-                                        <span>
-                                            Match fully
-                                            <span className="field-help">
-                                                Also delete the channels and categories that the archive does not hold.
-                                                Changing this makes a new check
-                                            </span>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        className="confirm-check"
+                                        checked={plan.match}
+                                        disabled={controlsDisabled}
+                                        onChange={(event) => void request(event.target.checked)}
+                                    />
+                                    <span>
+                                        Match fully
+                                        <span className="field-help">
+                                            Also delete the channels and categories that the archive does not hold.
+                                            Changing this makes a new check
                                         </span>
-                                    </label>
+                                    </span>
+                                </label>
+                                <div className="actions">
                                     <button
                                         type="button"
                                         className="secondary"
                                         data-refreshing={checking ? "true" : undefined}
-                                        disabled={busy || checking || !connected}
+                                        disabled={controlsDisabled}
                                         onClick={() => void request()}
                                     >
                                         <RefreshIcon />
@@ -620,7 +757,7 @@ export function BackupSection({
                                             type="button"
                                             className="secondary"
                                             data-saving={reconcilingAction ? "true" : undefined}
-                                            disabled={busy || !connected || reconcilingAction}
+                                            disabled={controlsDisabled}
                                             onClick={reconcile}
                                         >
                                             Check unconfirmed channels
@@ -631,7 +768,7 @@ export function BackupSection({
                                             type="button"
                                             className="secondary"
                                             data-saving={forgetting ? "true" : undefined}
-                                            disabled={busy || !connected || forgetting}
+                                            disabled={controlsDisabled}
                                             onClick={forget}
                                         >
                                             Forget check
@@ -661,7 +798,7 @@ export function BackupSection({
                                     type="button"
                                     className="secondary"
                                     data-refreshing={checking ? "true" : undefined}
-                                    disabled={busy || checking || !connected}
+                                    disabled={controlsDisabled}
                                     onClick={() => void request()}
                                 >
                                     <RefreshIcon />
@@ -679,7 +816,11 @@ export function BackupSection({
                     {items === undefined ? (
                         <SectionSkeleton inline variant="table" label="Loading…" />
                     ) : (
-                        <ol key={`${planId}:${identical}:${cursors.length}`} className="restore-list">
+                        <ol
+                            key={renderedPageKey}
+                            className="restore-list"
+                            data-loading={showPageDim ? "true" : undefined}
+                        >
                             {items.map((item, index) => (
                                 <Row
                                     key={item.itemNo}
@@ -696,8 +837,8 @@ export function BackupSection({
                         <button
                             type="button"
                             className="secondary"
-                            disabled={cursors.length === 0}
-                            onClick={() => setCursors(cursors.slice(0, -1))}
+                            disabled={cursors.length === 0 || pageLoading}
+                            onClick={() => setCursors((prev) => prev.slice(0, -1))}
                         >
                             Previous
                         </button>
@@ -705,7 +846,7 @@ export function BackupSection({
                             type="button"
                             className="secondary"
                             disabled={!next}
-                            onClick={() => next && setCursors([...cursors, next])}
+                            onClick={() => next && setCursors((prev) => [...prev, next])}
                         >
                             Next
                         </button>
@@ -764,7 +905,7 @@ export function BackupSection({
                                     type="button"
                                     className={deletes > 0 ? "danger-button" : undefined}
                                     data-saving={confirming ? "true" : undefined}
-                                    disabled={blocker !== null || confirming}
+                                    disabled={blocker !== null || controlsDisabled}
                                     onClick={confirm}
                                 >
                                     {changes + deletes === 0

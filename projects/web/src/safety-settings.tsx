@@ -1048,14 +1048,16 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 )}
             />
             {remote.nextCursors?.rules && (
-                <button
-                    type="button"
-                    className="secondary"
-                    disabled={props.loadingPage}
-                    onClick={() => props.loadPage?.("rules", remote.nextCursors!.rules!)}
-                >
-                    Load more rules
-                </button>
+                <div className="actions">
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={props.loadingPage}
+                        onClick={() => props.loadPage?.("rules", remote.nextCursors!.rules!)}
+                    >
+                        Load more rules
+                    </button>
+                </div>
             )}
             <section className="panel">
                 <h2>User watchlist</h2>
@@ -1148,14 +1150,16 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                 )}
             />
             {remote.nextCursors?.watchlist && (
-                <button
-                    type="button"
-                    className="secondary"
-                    disabled={props.loadingPage}
-                    onClick={() => props.loadPage?.("watchlist", remote.nextCursors!.watchlist!)}
-                >
-                    Load more watchlist users
-                </button>
+                <div className="actions">
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={props.loadingPage}
+                        onClick={() => props.loadPage?.("watchlist", remote.nextCursors!.watchlist!)}
+                    >
+                        Load more watchlist users
+                    </button>
+                </div>
             )}
         </div>
     )

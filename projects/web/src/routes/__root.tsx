@@ -7,6 +7,7 @@ export const Route = createRootRoute({
         meta: [
             { charSet: "utf-8" },
             { name: "viewport", content: "width=device-width, initial-scale=1" },
+            { name: "robots", content: "noindex, nofollow" },
             { title: "NeonFlux dashboard" },
         ],
         links: [
@@ -48,7 +49,7 @@ export const Route = createRootRoute({
 })
 
 const motionInitScript =
-    '(()=>{try{var s=localStorage.getItem("nf.motion"),still=s?s!=="on":matchMedia("(prefers-reduced-motion: reduce)").matches;document.documentElement.toggleAttribute("data-still",still);document.documentElement.dataset.motion=still?"off":"on"}catch{}})()'
+    '(()=>{try{var r=document.documentElement,s=localStorage.getItem("nf.motion"),still=s?s!=="on":matchMedia("(prefers-reduced-motion: reduce)").matches;r.toggleAttribute("data-still",still);r.dataset.motion=still?"off":"on";var c=localStorage.getItem("neonflux:sidebar-collapsed");if(c===null)c=localStorage.getItem("nf.sidebar");r.toggleAttribute("data-sidebar-collapsed",c==="1")}catch{}})()'
 
 function Root() {
     return (

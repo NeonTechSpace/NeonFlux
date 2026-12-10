@@ -154,7 +154,7 @@ test("Busiest hours shows hour totals and weekday averages for the range, and a 
     // Ten messages take the second step, five the first and thirty, the busiest, the last
     assert.deepEqual(
         cells.filter((cell) => cell.style.fill !== "var(--surface-3)").map((cell) => cell.style.fill),
-        ["rgb(37, 106, 191)", "rgb(24, 79, 149)", "rgb(183, 211, 246)"],
+        ["rgb(37, 106, 191)", "rgb(36, 102, 186)", "rgb(183, 211, 246)"],
     )
     assert.equal(weekChart.querySelectorAll("title").length, 0)
     assert.ok(
@@ -262,7 +262,7 @@ test("Chart hover tooltip caches wrap rect on pointerenter and updates via CSS v
     assert.equal(membersRegion.querySelector(".chart-tooltip"), null)
 })
 
-test("Analytics renders inline range loading status inside panel-heading and delays data-stale dim by 150ms", async (context) => {
+test("Analytics delays inline range loading status inside panel-heading and data-stale dim by 150ms", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] })
     let monthReady = false
     let monthListener: (() => void) | undefined
@@ -287,14 +287,17 @@ test("Analytics renders inline range loading status inside panel-heading and del
     const topRegion = ui.getByRole("region", { name: "Top channels" })
     fireEvent.change(within(topRegion).getByLabelText("Range"), { target: { value: "30" } })
 
-    // Inline status sits inside .panel-heading-title and data-stale does not flash before 150ms
-    const inlineStatus = topRegion.querySelector(".panel-heading .panel-heading-status")
-    assert.equal(inlineStatus?.textContent, "Loading the selected range…")
+    // Neither inline status nor data-stale flashes at 0ms before the 150ms debounce
+    assert.equal(topRegion.querySelector(".panel-heading .panel-heading-status"), null)
     assert.equal(topRegion.querySelector(".top-channels")?.getAttribute("data-stale"), null)
 
     await act(async () => {
         context.mock.timers.tick(150)
     })
+    assert.equal(
+        topRegion.querySelector(".panel-heading .panel-heading-status")?.textContent,
+        "Loading the selected range…",
+    )
     assert.equal(topRegion.querySelector(".top-channels")?.getAttribute("data-stale"), "true")
 
     await act(async () => {

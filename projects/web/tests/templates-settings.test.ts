@@ -164,7 +164,8 @@ async function uploadToInput(input: HTMLInputElement, file: File) {
     })
 }
 
-test("Export flow calls templateExport, downloads JSON and displays exported counts and stripped fields", async () => {
+test("Export flow calls templateExport, downloads JSON, delays blob revocation by 1000ms, and displays exported counts and stripped fields", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] })
     const blobs: Blob[] = []
     const revoked: string[] = []
     const clickedDownloads: Array<{ href: string; download: string }> = []
@@ -200,9 +201,6 @@ test("Export flow calls templateExport, downloads JSON and displays exported cou
         await act(async () => {
             fireEvent.click(ui.getByRole("button", { name: "Export settings template" }))
         })
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 10))
-        })
 
         assert.equal(calls.length, 1)
         assert.deepEqual(calls[0], {
@@ -215,6 +213,15 @@ test("Export flow calls templateExport, downloads JSON and displays exported cou
                 download: `neonflux-settings-template-${PROD_SERVER_ID}.json`,
             },
         ])
+        // Blob URL stays alive for 1000ms so browser download startup never races revocation
+        assert.deepEqual(revoked, [])
+        await act(async () => {
+            context.mock.timers.tick(999)
+        })
+        assert.deepEqual(revoked, [])
+        await act(async () => {
+            context.mock.timers.tick(1)
+        })
         assert.deepEqual(revoked, ["blob:synthetic-template-export"])
         assert.equal(blobs.length, 1)
         const downloaded = JSON.parse(await blobs[0]!.text()) as SettingsTemplateFile
@@ -235,6 +242,14 @@ test("Export flow calls templateExport, downloads JSON and displays exported cou
         assert.equal(exportIdx, templatesIdx + 1)
         assert.equal(insights[1][templatesIdx]![1], "Settings templates")
         assert.ok(sectionIcons.templates.length > 0)
+
+        // Unmounting before 1000ms revokes pending blob URL immediately
+        await act(async () => {
+            fireEvent.click(ui.getByRole("button", { name: "Export settings template" }))
+        })
+        assert.equal(revoked.length, 1)
+        ui.unmount()
+        assert.equal(revoked.length, 2)
     } finally {
         dom.window.HTMLAnchorElement.prototype.click = originalClick
         Object.assign(URL, {

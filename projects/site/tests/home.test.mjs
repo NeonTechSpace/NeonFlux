@@ -177,3 +177,20 @@ test("Every image across the homepage, feature pages and 404 page declares expli
         }
     }
 })
+
+test("Homepage FAQ keeps viewport scroll stationary across viewports and avoids scroll-anchoring jumps", () => {
+    const homeBelowAsset = assetFiles.find((name) => /^home-below\.[^.]+\.js$/.test(name))
+    assert.ok(homeBelowAsset, "Built home-below bundle is missing")
+    const homeBelowJs = readFileSync(join(astroDir, homeBelowAsset), "utf8")
+    assert.doesNotMatch(homeBelowJs, /\bscrollBy\s*\(/, "Homepage FAQ script must not call scrollBy")
+
+    const allHomeCss = `${page}\n${cssAssets}`
+    assert.match(allHomeCss, /#faq\{[^}]*overflow-anchor:none/, "#faq must disable browser scroll anchoring")
+    assert.match(
+        allHomeCss,
+        /#faq \.qs\{[^}]*min-height:var\(--faq-min-h,auto\)[^}]*overflow-anchor:none|#faq \.qs\{[^}]*overflow-anchor:none[^}]*min-height:var\(--faq-min-h,auto\)/,
+        "#faq .qs must reserve --faq-min-h at all viewport widths and disable browser scroll anchoring",
+    )
+    assert.match(allHomeCss, /#run\{contain-intrinsic-block-size:auto 554px\}/)
+    assert.match(allHomeCss, /#fluxerly\{contain-intrinsic-block-size:auto 476px\}/)
+})

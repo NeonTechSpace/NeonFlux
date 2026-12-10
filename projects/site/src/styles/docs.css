@@ -497,7 +497,7 @@ a {
     .bar .tog:hover {
         color: var(--bright);
         background: rgb(110 160 255 / 0.14);
-        box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.24);
+        box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.64);
     }
     .bar .tog:hover i {
         border-color: var(--link);
@@ -577,7 +577,7 @@ html[data-still] .bar .logo:hover .nf-mark {
     background: linear-gradient(180deg, rgb(110 160 255 / 0.16), rgb(124 75 230 / 0.12));
     box-shadow:
         inset 0 1px 0 rgb(255 255 255 / 0.2),
-        inset 0 0 0 1px rgb(157 188 255 / 0.34);
+        inset 0 0 0 1px rgb(157 188 255 / 0.54);
 }
 @media (hover: hover) {
     .bar .bar-cta:hover {
@@ -593,7 +593,7 @@ html[data-still] .bar .logo:hover .nf-mark {
     padding: 5px 12px 5px 9px;
     border-radius: 999px;
     background: rgb(255 255 255 / 0.045);
-    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.2);
+    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.52);
 }
 .bar-end {
     margin-left: auto;
@@ -614,7 +614,7 @@ html[data-still] .bar .logo:hover .nf-mark {
     padding: 5px 8px 5px 12px;
     border-radius: 10px;
     background: var(--well) !important;
-    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.48);
+    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.54);
     transition:
         background-color 180ms var(--ease),
         box-shadow 180ms var(--ease),
@@ -662,7 +662,7 @@ html[data-still] .bar .logo:hover .nf-mark {
     border-radius: 999px;
     font-size: calc(16px * var(--fs));
     color: var(--ink);
-    box-shadow: inset 0 0 0 1px #6c5bd066;
+    box-shadow: inset 0 0 0 1px rgb(138 120 240 / 0.75);
     background: #6c5bd01f;
     white-space: nowrap;
 }
@@ -824,6 +824,7 @@ html[data-bar-hidden] .outline {
     background: linear-gradient(180deg, #2a2c5c, #212349);
     box-shadow:
         inset 0 1px 0 #ffffff1f,
+        inset 0 0 0 1px rgb(157 188 255 / 0.56),
         0 2px 8px #00000059;
     transition: translate 320ms var(--spring);
 }
@@ -966,7 +967,7 @@ html[data-bar-hidden] .outline {
     width: 13px;
     height: 13px;
     margin-top: -6.5px;
-    border: 1.5px solid #ffffff4d;
+    border: 1.5px solid #ffffff66;
     border-radius: 50%;
     z-index: 1;
     background: #0f1630;
@@ -1231,7 +1232,7 @@ main {
     padding: 5px 0 5px 13px;
     color: var(--soft);
     text-decoration: none;
-    box-shadow: inset 1px 0 0 var(--line);
+    box-shadow: inset 1px 0 0 #585d99;
     transition:
         color 160ms var(--ease),
         box-shadow 160ms var(--ease);
@@ -1314,7 +1315,7 @@ main {
     font-weight: 500;
     text-decoration: none;
     background: rgb(110 160 255 / 0.1);
-    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.24);
+    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.5);
     transition:
         color 160ms var(--ease),
         background-color 160ms var(--ease),
@@ -1328,7 +1329,7 @@ main {
     .prose .prose-overview a:hover {
         color: var(--bright);
         background: rgb(110 160 255 / 0.18);
-        box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.48);
+        box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.66);
     }
     .prose .prose-overview a:hover svg {
         transform: translateX(3px);
@@ -1361,7 +1362,7 @@ html[data-still] .prose .prose-overview a:hover svg {
     font-weight: 500;
     text-decoration: none;
     background: rgb(110 160 255 / 0.08);
-    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.22);
+    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.5);
     transition:
         color 160ms var(--ease),
         background-color 160ms var(--ease),
@@ -1371,7 +1372,7 @@ html[data-still] .prose .prose-overview a:hover svg {
     .prose .hub-overviews a:hover {
         color: var(--bright);
         background: rgb(110 160 255 / 0.18);
-        box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.48);
+        box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.66);
     }
 }
 .prose h1 {
@@ -1631,7 +1632,7 @@ html[data-still] .prose .prose-overview a:hover svg {
     width: 100%;
     padding: 10px 16px;
     border: 0;
-    border-top: 1px solid #ffffff12;
+    border-top: 1px solid rgb(157 188 255 / 0.5);
     background: var(--more-bg);
     color: var(--link);
     font: 500 calc(16px * var(--fs)) var(--body);
@@ -1788,7 +1789,7 @@ html[data-still] .copy[data-state="copied"] {
     box-shadow:
         inset 0 1px 0 rgb(206 226 255 / 0.16),
         inset 0 -1px 0 rgb(0 0 0 / 0.5),
-        inset 0 0 0 1px rgb(157 188 255 / 0.15),
+        inset 0 0 0 1px rgb(157 188 255 / 0.5),
         0 2px 6px rgb(0 0 0 / 0.48),
         0 18px 34px -18px rgb(0 0 0 / 0.78);
     transition:
@@ -1966,7 +1967,7 @@ html[data-still] .search::backdrop {
     border-radius: 10px;
     color: var(--ink);
     background: var(--well);
-    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.48);
+    box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.56);
     font: inherit;
     transition: box-shadow 160ms var(--ease);
 }
@@ -2039,7 +2040,7 @@ html[data-still] .search::backdrop {
     background: rgb(110 160 255 / 0.18);
     box-shadow:
         inset 2px 0 0 var(--link),
-        inset 0 0 0 1px rgb(157 188 255 / 0.36);
+        inset 0 0 0 1px rgb(157 188 255 / 0.56);
 }
 @media (hover: hover) {
     .hits a:not([data-active="true"]):hover {
@@ -2142,7 +2143,7 @@ html[data-still] .search::backdrop {
             visibility 200ms;
     }
     @supports (backdrop-filter: blur(4px)) {
-        .side-scrim.open {
+        .side-scrim {
             backdrop-filter: blur(4px);
         }
     }

@@ -535,6 +535,8 @@ export function useCardTilt<T extends HTMLElement>(containerRef: RefObject<T | n
             container.addEventListener("pointermove", onPointerMove, { passive: true })
             container.addEventListener("pointerout", onPointerOut, { passive: true })
             container.addEventListener("pointerleave", onPointerLeave, { passive: true })
+            container.addEventListener("pointercancel", resetActive, { passive: true })
+            window.addEventListener("scroll", resetActive, { passive: true, capture: true })
             window.addEventListener("blur", resetActive)
         }
 
@@ -544,6 +546,8 @@ export function useCardTilt<T extends HTMLElement>(containerRef: RefObject<T | n
             container.removeEventListener("pointermove", onPointerMove)
             container.removeEventListener("pointerout", onPointerOut)
             container.removeEventListener("pointerleave", onPointerLeave)
+            container.removeEventListener("pointercancel", resetActive)
+            window.removeEventListener("scroll", resetActive, true)
             window.removeEventListener("blur", resetActive)
             resetActive()
         }
@@ -965,22 +969,27 @@ function createCanvas2DRenderer(canvas: HTMLCanvasElement): Renderer | null {
         bcb[i] = color[2]
     }
 
-    let gridW = 144
-    let gridH = 90
+    let gridW = 0
+    let gridH = 0
     let imageData: ImageData | null = null
-    let pXTable = new Float32Array(gridW)
-    let warpYTable = new Float32Array(gridW)
-    let laneTable = new Float32Array(gridW)
-    let coilXFactorTable = new Float32Array(gridW)
-    let coilColRTable = new Float32Array(gridW)
-    let coilColGTable = new Float32Array(gridW)
-    let coilColBTable = new Float32Array(gridW)
+    let pXTable = new Float32Array(0)
+    let warpYTable = new Float32Array(0)
+    let laneTable = new Float32Array(0)
+    let coilXFactorTable = new Float32Array(0)
+    let coilColRTable = new Float32Array(0)
+    let coilColGTable = new Float32Array(0)
+    let coilColBTable = new Float32Array(0)
 
     return {
         resize(width, height) {
             const aspect = Math.max(0.4, width / Math.max(height, 1))
-            gridW = aspect >= 1 ? 144 : 96
-            gridH = Math.max(64, Math.round(gridW / aspect))
+            const nextW = aspect >= 1 ? 144 : 96
+            const nextH = Math.max(64, Math.round(nextW / aspect))
+            if (imageData && nextW === gridW && nextH === gridH && canvas.width === nextW && canvas.height === nextH) {
+                return
+            }
+            gridW = nextW
+            gridH = nextH
             canvas.width = gridW
             canvas.height = gridH
             imageData = ctx!.createImageData(gridW, gridH)
@@ -1131,7 +1140,7 @@ function createCanvas2DRenderer(canvas: HTMLCanvasElement): Renderer | null {
     }
 }
 
-const WEBGL_FRAME_INTERVAL_MS = 15
+const WEBGL_FRAME_INTERVAL_MS = 12
 const SOFTWARE_FRAME_INTERVAL_MS = 50
 const SLOW_FRAME_THRESHOLD_MS = 28
 const SLOW_FRAME_STREAK_LIMIT = 30
@@ -1173,6 +1182,7 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
         let lastDraw = 0
         let qualityScale = 1
         let slowFrameStreak = 0
+        let skippedFrame = false
 
         const measureViewport = () => ({
             width: canvas.clientWidth || document.documentElement.clientWidth || window.innerWidth || 1280,
@@ -1180,9 +1190,26 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
         })
 
         let resizeRaf = 0
-        const syncSize = () => {
+        let lastWidth = 0
+        let lastHeight = 0
+        let lastQualityScale = 0
+        let hasDrawnOnce = false
+        const syncSize = (force = false) => {
             if (!renderer || contextLost) return
             const { width, height } = measureViewport()
+            if (
+                !force &&
+                hasDrawnOnce &&
+                width === lastWidth &&
+                height === lastHeight &&
+                qualityScale === lastQualityScale
+            ) {
+                return
+            }
+            lastWidth = width
+            lastHeight = height
+            lastQualityScale = qualityScale
+            hasDrawnOnce = true
             renderer.resize(width, height, qualityScale)
             renderer.draw(sim)
             setReady(true)
@@ -1198,7 +1225,7 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
                 syncSize()
             }
         }
-        syncSize()
+        syncSize(true)
         const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleResize) : null
         if (observer) observer.observe(canvas)
         else window.addEventListener("resize", scheduleResize)
@@ -1214,21 +1241,27 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
             raf = 0
             if (!renderer || contextLost || !enabledRef.current || document.visibilityState === "hidden") return
             if (minFrameInterval > 0 && now - lastDraw < minFrameInterval) {
+                skippedFrame = true
                 raf = window.requestAnimationFrame(tick)
                 return
             }
+            const wasThrottled = skippedFrame
+            skippedFrame = false
             const frameMs = now - lastFrame
             const dt = Math.min(0.1, Math.max(0, frameMs / 1000))
             lastFrame = now
             lastDraw = now
 
-            if (rendererMode === "webgl" && qualityScale > 0.65) {
+            if (rendererMode === "webgl" && qualityScale > 0.65 && !wasThrottled) {
                 if (frameMs > SLOW_FRAME_THRESHOLD_MS && frameMs < 250) {
                     slowFrameStreak++
                     if (slowFrameStreak >= SLOW_FRAME_STREAK_LIMIT) {
                         slowFrameStreak = 0
                         qualityScale = Math.max(0.6, qualityScale * 0.78)
                         const { width, height } = measureViewport()
+                        lastWidth = width
+                        lastHeight = height
+                        lastQualityScale = qualityScale
                         renderer.resize(width, height, qualityScale)
                     }
                 } else {
@@ -1246,6 +1279,7 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
             lastFrame = performance.now()
             lastDraw = 0
             slowFrameStreak = 0
+            skippedFrame = false
             raf = window.requestAnimationFrame(tick)
         }
 
@@ -1274,7 +1308,7 @@ function AmbientLavaCanvas({ enabled }: { enabled: boolean }) {
                 setRendererMode("2d")
                 return
             }
-            syncSize()
+            syncSize(true)
             syncLoop()
         }
 

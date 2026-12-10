@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { isId } from "@neonflux/contracts/common"
 import { format } from "@neontechspace/fluxerly/core"
 import { LEVELING_LIMITS as limits, LEVELING_XP_CAP, levelingRewardMode } from "@neonflux/contracts/leveling"
@@ -249,78 +249,15 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                         throw new FormInputError("Each reward needs a distinct level and role")
                     return { type: "mappings", expectedMappingRevision: settings.mappingRevision, mappings }
                 }}
-                fields={(values, edit, disabled) => {
-                    const rows = JSON.parse(String(values.mappings)) as Array<{
-                            level: number | string
-                            roleId: string
-                        }>,
-                        change = (next: typeof rows) => edit("mappings", JSON.stringify(next))
-                    return (
-                        <>
-                            {rows.map((row, index) => (
-                                <fieldset className="mapping-row" key={index}>
-                                    <legend>Reward {index + 1}</legend>
-                                    <NumberField
-                                        label={`Reward level ${index + 1}`}
-                                        value={String(row.level)}
-                                        onChange={(level) =>
-                                            change(
-                                                rows.map((current, i) =>
-                                                    i === index ? { ...current, level } : current,
-                                                ),
-                                            )
-                                        }
-                                        disabled={disabled}
-                                        min={1}
-                                        max={limits.level}
-                                    />
-                                    <SearchPicker
-                                        {...picks}
-                                        label={`Reward role ${index + 1}`}
-                                        options={selectableRoles(props.catalog)}
-                                        value={row.roleId ? [row.roleId] : []}
-                                        disabled={disabled}
-                                        onChange={(ids) =>
-                                            change(
-                                                rows.map((current, i) =>
-                                                    i === index ? { ...current, roleId: ids[0] ?? "" } : current,
-                                                ),
-                                            )
-                                        }
-                                    />
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={disabled}
-                                        onClick={() => change(rows.filter((_, i) => i !== index))}
-                                    >
-                                        Remove reward {index + 1}
-                                    </button>
-                                </fieldset>
-                            ))}
-                            <button
-                                type="button"
-                                className="secondary"
-                                disabled={disabled || rows.length >= limits.rewards}
-                                onClick={() => change([...rows, { level: 1, roleId: "" }])}
-                            >
-                                Add level reward
-                            </button>
-                            <PasteRewards rows={rows} disabled={disabled} onChange={change} />
-                            {rows.length > 0 && (
-                                <button
-                                    type="button"
-                                    className="secondary"
-                                    disabled={disabled}
-                                    onClick={() => change([])}
-                                >
-                                    Remove all level rewards
-                                </button>
-                            )}
-                            <p className="field-help">Up to {limits.rewards} rewards, as many as a server has roles</p>
-                        </>
-                    )
-                }}
+                fields={(values, edit, disabled) => (
+                    <LevelRewardFields
+                        value={String(values.mappings)}
+                        onChange={(next) => edit("mappings", next)}
+                        disabled={disabled}
+                        roles={selectableRoles(props.catalog)}
+                        picks={picks}
+                    />
+                )}
             />
             <ConfigForm<"leveling">
                 {...common}
@@ -477,6 +414,104 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
     )
 }
 type RewardRow = { level: number | string; roleId: string }
+function LevelRewardFields({
+    value,
+    onChange,
+    disabled,
+    roles,
+    picks,
+}: {
+    value: string
+    onChange: (next: string) => void
+    disabled: boolean
+    roles: ReturnType<typeof selectableRoles>
+    picks: { loading?: boolean | undefined; allowManual?: boolean | undefined; catalog?: boolean | undefined }
+}) {
+    const rows = JSON.parse(value) as RewardRow[]
+    const nextIdRef = useRef(0)
+    const keysRef = useRef<string[]>([])
+    const mint = () => `reward-${++nextIdRef.current}`
+    while (keysRef.current.length < rows.length) keysRef.current.push(mint())
+    if (keysRef.current.length > rows.length) keysRef.current = keysRef.current.slice(0, rows.length)
+    const change = (next: RewardRow[]) => onChange(JSON.stringify(next))
+    return (
+        <>
+            {rows.map((row, index) => (
+                <fieldset className="mapping-row" key={keysRef.current[index]}>
+                    <legend>Reward {index + 1}</legend>
+                    <NumberField
+                        label={`Reward level ${index + 1}`}
+                        value={String(row.level)}
+                        onChange={(level) =>
+                            change(rows.map((current, i) => (i === index ? { ...current, level } : current)))
+                        }
+                        disabled={disabled}
+                        min={1}
+                        max={limits.level}
+                    />
+                    <SearchPicker
+                        {...picks}
+                        label={`Reward role ${index + 1}`}
+                        options={roles}
+                        value={row.roleId ? [row.roleId] : []}
+                        disabled={disabled}
+                        onChange={(ids) =>
+                            change(
+                                rows.map((current, i) =>
+                                    i === index ? { ...current, roleId: ids[0] ?? "" } : current,
+                                ),
+                            )
+                        }
+                    />
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={disabled}
+                        onClick={() => {
+                            keysRef.current = keysRef.current.filter((_, i) => i !== index)
+                            change(rows.filter((_, i) => i !== index))
+                        }}
+                    >
+                        Remove reward {index + 1}
+                    </button>
+                </fieldset>
+            ))}
+            <button
+                type="button"
+                className="secondary"
+                disabled={disabled || rows.length >= limits.rewards}
+                onClick={() => {
+                    keysRef.current = [...keysRef.current, mint()]
+                    change([...rows, { level: 1, roleId: "" }])
+                }}
+            >
+                Add level reward
+            </button>
+            <PasteRewards
+                rows={rows}
+                disabled={disabled}
+                onChange={(next, replace) => {
+                    if (replace) keysRef.current = Array.from({ length: next.length }, () => mint())
+                    change(next)
+                }}
+            />
+            {rows.length > 0 && (
+                <button
+                    type="button"
+                    className="secondary"
+                    disabled={disabled}
+                    onClick={() => {
+                        keysRef.current = []
+                        change([])
+                    }}
+                >
+                    Remove all level rewards
+                </button>
+            )}
+            <p className="field-help">Up to {limits.rewards} rewards, as many as a server has roles</p>
+        </>
+    )
+}
 /**
  * Adds many rewards at once from pasted text, each a level and a role ID or mention, split by commas or lines, or replaces the list with
  * them. Rewards that are invalid, repeat a level or role, or pass the limit stay in the box
@@ -488,7 +523,7 @@ function PasteRewards({
 }: {
     rows: RewardRow[]
     disabled?: boolean | undefined
-    onChange: (next: RewardRow[]) => void
+    onChange: (next: RewardRow[], replace: boolean) => void
 }) {
     const [text, setText] = useState(""),
         [note, setNote] = useState("")
@@ -513,7 +548,7 @@ function PasteRewards({
                 left.push(entry)
             else next.push({ level, roleId })
         }
-        onChange(next)
+        onChange(next, replace)
         setText(left.join("\n"))
         setNote(
             `The list now holds ${next.length}` +
@@ -769,14 +804,17 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                 description="Choose the suggestion channel. In a forum or media channel, each suggestion becomes its own post with a status tag"
                 snapshot={{
                     revision,
-                    values: { channelId: settings.channelId ?? "", ownerId: props.defaultOwnerId ?? "" },
+                    values: { channelId: settings.channelId ?? "", ownerId: "" },
                 }}
-                operation={(values) => ({
-                    type: "configure",
-                    expectedRevision: settings.revision,
-                    channelId: idValue(values.channelId, "suggestion channel"),
-                    ownerId: idValue(values.ownerId, "suggestion owner ID"),
-                })}
+                operation={(values) => {
+                    const rawOwner = String(values.ownerId ?? "").trim()
+                    return {
+                        type: "configure",
+                        expectedRevision: settings.revision,
+                        channelId: idValue(values.channelId, "suggestion channel"),
+                        ownerId: idValue(rawOwner || props.defaultOwnerId, "suggestion owner ID"),
+                    }
+                }}
                 fields={(values, edit, disabled) => (
                     <>
                         <SearchPicker
@@ -792,9 +830,10 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                         <label>
                             Confirming admin ID
                             <input
-                                required
+                                required={!props.defaultOwnerId}
                                 inputMode="numeric"
                                 maxLength={19}
+                                placeholder={props.defaultOwnerId || "Server owner (automatic)"}
                                 value={String(values.ownerId)}
                                 disabled={disabled}
                                 onChange={(event) => edit("ownerId", event.target.value)}

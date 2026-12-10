@@ -39,17 +39,9 @@ export function nonDefaultDocsPrefixes(targets = docsTargets()) {
     return [...prefixes].toSorted(compareStrings)
 }
 
-export const defaultRobotsDisallows = [
-    "/cdn-cgi/",
-    "/pagefind/",
-    "/404",
-    "/404.html",
-    "/llms.txt",
-    "/llms-full.txt",
-    "/*.md$",
-]
+export const defaultRobotsDisallows = ["/cdn-cgi/", "/pagefind/"]
 
-export function buildRobotsTxt(site, disallows = [...defaultRobotsDisallows, ...nonDefaultDocsPrefixes()]) {
+export function buildRobotsTxt(site, disallows = [...defaultRobotsDisallows]) {
     const rules = [...new Set(disallows.filter(Boolean))].map((prefix) => `Disallow: ${prefix}`)
     const lines = ["User-agent: *", ...rules]
     return `${lines.join("\n")}\n\nSitemap: ${new URL("sitemap.xml", site).href}\n`
@@ -142,7 +134,7 @@ export function appendDocsNoindexHeaders(headersText, prefixes = nonDefaultDocsP
         for (const pattern of [bare, wildcard]) {
             if (!pattern || added.has(pattern) || hasNoindexRule(headersText, pattern)) continue
             added.add(pattern)
-            blocks.push(`${pattern}\n  X-Robots-Tag: noindex`)
+            blocks.push(`${pattern}\n  X-Robots-Tag: noindex, nofollow`)
         }
     }
     const base = headersText.trimEnd()
@@ -303,6 +295,18 @@ function collectInlineScriptTokens(htmlFiles, contents) {
     return tokens
 }
 
+function hasNoindexMeta(html) {
+    for (const match of html.matchAll(/<meta\b([^>]*)>/gi)) {
+        const attrs = match[1] ?? ""
+        const name = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs)
+        const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs)
+        const nameValue = (name?.[1] ?? name?.[2] ?? name?.[3] ?? "").trim().toLowerCase()
+        const contentValue = (content?.[1] ?? content?.[2] ?? content?.[3] ?? "").toLowerCase()
+        if (nameValue === "robots" && /\bnoindex\b/.test(contentValue)) return true
+    }
+    return false
+}
+
 // Writes sitemap.xml, robots.txt, _redirects and hashed CSP _headers after every build. The sitemap lists the pages
 // that were built and allowed in search, so no page is ever listed by hand, and redirects, the 404 page and docs
 // versions other than the main one stay out
@@ -320,7 +324,7 @@ export default function searchFiles() {
                     pages.map(async ({ pathname }) => {
                         const file = new URL(`${pathname.replace(/^\//, "")}index.html`, dir)
                         const html = await readFile(file, "utf8").catch(() => "")
-                        return html && !/<meta name="robots" content="noindex"/.test(html) ? pathname : null
+                        return html && !hasNoindexMeta(html) ? pathname : null
                     }),
                 )
                 const listedPathnames = pageChecks.filter((pathname) => pathname !== null)
@@ -333,10 +337,7 @@ export default function searchFiles() {
                 const resolveLastmod = routeLastmodResolver(fileDates, defaultDocsFolder, fallback)
 
                 await writeFile(new URL("sitemap.xml", dir), buildSitemap(site, listedPathnames, resolveLastmod))
-                await writeFile(
-                    new URL("robots.txt", dir),
-                    buildRobotsTxt(site, [...defaultRobotsDisallows, ...nonDefaultPrefixes]),
-                )
+                await writeFile(new URL("robots.txt", dir), buildRobotsTxt(site, [...defaultRobotsDisallows]))
                 await writeFile(new URL("_redirects", dir), buildRedirects(targets))
 
                 const distPath = fileURLToPath(dir)

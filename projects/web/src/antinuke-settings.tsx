@@ -1,3 +1,4 @@
+import { useContext } from "react"
 import {
     ANTI_NUKE_MAX_COUNT,
     ANTI_NUKE_MAX_SECONDS,
@@ -6,7 +7,7 @@ import {
     ANTI_NUKE_TRUST_LIMIT,
 } from "@neonflux/contracts/anti-nuke"
 import type { AntiNukeLimitName } from "@neonflux/contracts/anti-nuke"
-import { ConfigForm } from "./configuration-form"
+import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, IdList, NumberField } from "./configuration-fields"
 import { idsValue, numberValue } from "./configuration-values"
@@ -114,7 +115,10 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         settings = data.settings
-    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const fresh = useContext(ConfigurationFreshContext)
+    const awaitingQueuedOrConfigured = Boolean(
+        jobs?.some((job) => job.state === "queued" || (job.state as string) === "configured"),
+    )
     const presetGroup = useFeaturePresetGroup<AntiNukePresetValues>({
         enabled: settings.enabled,
         mode: settings.mode,
@@ -141,7 +145,7 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                     presets={ANTINUKE_PRESETS}
                     values={presetGroup.values}
                     apply={presetGroup.apply}
-                    disabled={awaiting}
+                    disabled={!props.connected || !fresh || awaitingQueuedOrConfigured}
                     hint="Fill starter values into the forms below without changing trusted accounts, then save when ready"
                 />
             </section>

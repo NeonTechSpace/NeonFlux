@@ -116,6 +116,7 @@ function cleanDraft(snapshot: Snapshot, hydrated = true): Draft {
     }
 }
 const VOLATILE_CONFIRM_KEYS = new Set(["confirm", "confirmText"])
+const QUEUED_JOB_SAFETY_TIMEOUT_MS = 135_000
 function stripConfirmKeys(values: Values): Values {
     const stripped: Values = {}
     for (const [key, value] of Object.entries(values)) {
@@ -490,23 +491,27 @@ export function SettingsForm({
         [error, setError] = useState(""),
         [feedback, setFeedback] = useState<"idle" | "saved" | "error" | "discarded">("idle"),
         [errorTick, setErrorTick] = useState(0)
+    const savingRef = useRef(false)
+    const mountedRef = useRef(true)
+    const seenQueuedJobRef = useRef<string | undefined>(undefined)
     const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const triggerFeedback = (next: "saved" | "error" | "discarded") => {
-        if (!canAnimateUi()) return
+        if (!mountedRef.current || !canAnimateUi()) return
         if (next === "error") setErrorTick((tick) => tick + 1)
         if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current)
         setFeedback(next)
         feedbackTimerRef.current = setTimeout(() => {
             feedbackTimerRef.current = null
-            setFeedback("idle")
+            if (mountedRef.current) setFeedback("idle")
         }, 850)
     }
-    useEffect(
-        () => () => {
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
             if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current)
-        },
-        [],
-    )
+        }
+    }, [])
     // A change sent before the form was left keeps waiting for its result while the bot still lists it
     const [queued, setQueued] = useState<{ id: string; values: Values } | undefined>(() =>
         effectiveFresh && stored?.queued && jobs?.some((job) => job.id === stored.queued!.id)
@@ -570,33 +575,63 @@ export function SettingsForm({
     useEffect(() => () => reportPresence?.(key, null), [reportPresence, key])
     const job = jobs?.find((value) => value.id === queued?.id)
     useEffect(() => {
-        if (!queued || !job || job.state === "queued" || job.state === "configured") return
-        if (job.state === "applied") {
-            if (resetAfterApplied || equal(snapshot.values, queued.values)) {
+        if (!queued) {
+            seenQueuedJobRef.current = undefined
+            return
+        }
+        if (job) {
+            seenQueuedJobRef.current = queued.id
+            if (job.state === "queued" || job.state === "configured") return
+            if (job.state === "applied") {
+                if (resetAfterApplied || equal(snapshot.values, queued.values)) {
+                    dispatch({ type: "saved", snapshot })
+                    setMessage("Change applied")
+                } else setMessage("Change applied. Review the current settings and your draft")
+                triggerFeedback("saved")
+            } else if (job.saved) {
+                dispatch({ type: "saved", snapshot })
+                setError(`Saved, but not finished: ${job.error ?? "the bot could not finish the change"}`)
+                triggerFeedback("error")
+            } else if (job.state === "conflict") {
+                const fieldsText = job.conflictKeys?.length
+                    ? ` (${job.conflictKeys.map((item) => fieldLabel(item, fieldLabels)).join(", ")})`
+                    : ""
+                setError(
+                    `Not applied: The settings changed elsewhere before the bot applied this change${fieldsText}. Your draft has been kept. Review the current settings, then save again`,
+                )
+                triggerFeedback("error")
+            } else {
+                setError(
+                    `Not applied: ${job.error ?? "The bot could not apply this change"}. Your draft has been kept. Fix the cause, then save again`,
+                )
+                triggerFeedback("error")
+            }
+            seenQueuedJobRef.current = undefined
+            setQueued(undefined)
+            return
+        }
+        // If the job was previously listed in jobs and got evicted before a terminal state, unlock the form cleanly
+        if (jobs !== undefined && seenQueuedJobRef.current === queued.id) {
+            seenQueuedJobRef.current = undefined
+            if (equal(snapshot.values, queued.values)) {
                 dispatch({ type: "saved", snapshot })
                 setMessage("Change applied")
-            } else setMessage("Change applied. Review the current settings and your draft")
-            triggerFeedback("saved")
-        } else if (job.saved) {
-            dispatch({ type: "saved", snapshot })
-            setError(`Saved, but not finished: ${job.error ?? "the bot could not finish the change"}`)
-            triggerFeedback("error")
-        } else if (job.state === "conflict") {
-            const fieldsText = job.conflictKeys?.length
-                ? ` (${job.conflictKeys.map((item) => fieldLabel(item, fieldLabels)).join(", ")})`
-                : ""
-            setError(
-                `Not applied: The settings changed elsewhere before the bot applied this change${fieldsText}. Your draft has been kept. Review the current settings, then save again`,
-            )
-            triggerFeedback("error")
-        } else {
-            setError(
-                `Not applied: ${job.error ?? "The bot could not apply this change"}. Your draft has been kept. Fix the cause, then save again`,
-            )
-            triggerFeedback("error")
+            } else {
+                setMessage("The queued change is no longer listed. Check the current settings before saving again")
+            }
+            setQueued(undefined)
         }
-        setQueued(undefined)
-    }, [job?.state, queued, snapshotKey, resetAfterApplied])
+    }, [job, jobs, queued, snapshotKey, resetAfterApplied])
+    useEffect(() => {
+        if (!queued) return
+        const timer = setTimeout(() => {
+            if (!mountedRef.current) return
+            seenQueuedJobRef.current = undefined
+            setQueued(undefined)
+            setMessage("Waiting for the bot timed out. Check Recent changes or current settings before saving again")
+        }, QUEUED_JOB_SAFETY_TIMEOUT_MS)
+        return () => clearTimeout(timer)
+    }, [queued?.id])
     useEffect(() => {
         const listener = (event: BeforeUnloadEvent) => {
             if (effectiveFresh && dirty) {
@@ -829,7 +864,17 @@ export function SettingsForm({
                 data-syncing={!effectiveFresh ? "true" : undefined}
                 onSubmit={async (event) => {
                     event.preventDefault()
-                    if (!submittable || changed || saving || awaitingBot || !connected || !effectiveFresh) return
+                    if (
+                        savingRef.current ||
+                        !submittable ||
+                        changed ||
+                        saving ||
+                        awaitingBot ||
+                        !connected ||
+                        !effectiveFresh
+                    )
+                        return
+                    savingRef.current = true
                     setSaving(true)
                     setError("")
                     setMessage("")
@@ -840,7 +885,9 @@ export function SettingsForm({
                             dirtyKeys: draft.dirtyKeys,
                             baseFieldRevs: draft.baseFieldRevs,
                         })
+                        if (!mountedRef.current) return
                         if ("queued" in result) {
+                            seenQueuedJobRef.current = undefined
                             setQueued({ id: result.jobId, values: draft.values })
                             setMessage("Waiting for the bot to apply this change")
                         } else if (result.saved) {
@@ -859,6 +906,7 @@ export function SettingsForm({
                             triggerFeedback("error")
                         }
                     } catch (saveError) {
+                        if (!mountedRef.current) return
                         setError(
                             saveError instanceof FormInputError
                                 ? saveError.message
@@ -869,7 +917,8 @@ export function SettingsForm({
                         )
                         triggerFeedback("error")
                     } finally {
-                        setSaving(false)
+                        savingRef.current = false
+                        if (mountedRef.current) setSaving(false)
                     }
                 }}
             >

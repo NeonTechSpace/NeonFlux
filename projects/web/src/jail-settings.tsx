@@ -44,6 +44,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
             </section>
             <ConfigForm<"jail">
                 {...common}
+                connected={common.connected && setup?.state !== "running"}
                 draftKey="setup"
                 title="Set up jail"
                 description="Makes the Jailed role and a jail channel when none is set, or uses the channel named here, then denies the role every other channel, one at a time. Needs the owner or an Administrator, and NeonFlux needs Manage roles and Manage channels"

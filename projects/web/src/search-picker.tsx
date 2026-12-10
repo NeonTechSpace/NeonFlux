@@ -32,13 +32,33 @@ export function SearchPicker({
         [query, setQuery] = useState(""),
         [opened, setOpen] = useState(false),
         [active, setActive] = useState(0)
-    const optionRefs = useRef<Array<HTMLButtonElement | null>>([]),
+    const rootRef = useRef<HTMLDivElement | null>(null),
+        optionRefs = useRef<Array<HTMLButtonElement | null>>([]),
         keyboardNavRef = useRef(false),
         chipsRef = useRef<HTMLDivElement | null>(null),
         lastSelectedRef = useRef<string[]>(value)
     if (value.length > 0) lastSelectedRef.current = value
     const refresh = useCatalogRefresh()
+    useEffect(() => {
+        if (disabled || loading) setOpen(false)
+    }, [disabled, loading])
     const open = opened && !disabled && !loading
+    useEffect(() => {
+        if (!open || typeof document === "undefined") return
+        const onPointerDown = (event: PointerEvent) => {
+            const target = event.target as Node | null
+            if (target && !rootRef.current?.contains(target)) setOpen(false)
+        }
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") setOpen(false)
+        }
+        document.addEventListener("pointerdown", onPointerDown)
+        document.addEventListener("keydown", onKeyDown)
+        return () => {
+            document.removeEventListener("pointerdown", onPointerDown)
+            document.removeEventListener("keydown", onKeyDown)
+        }
+    }, [open])
     const listPresence = useAnimatedMount(open, 180)
     const chipsPresence = useAnimatedMount(value.length > 0, 180)
     const displayedSelected = value.length > 0 ? value : lastSelectedRef.current
@@ -51,10 +71,15 @@ export function SearchPicker({
         !value.includes(query.trim())
     )
         results.push({ id: query.trim(), name: `Use ID ${query.trim()}` })
-    const lastResultsRef = useRef(results)
-    if (open) lastResultsRef.current = results
-    const displayedResults = open ? results : lastResultsRef.current
     const clampedActive = results.length ? Math.min(active, results.length - 1) : -1
+    const lastResultsRef = useRef(results)
+    const lastActiveRef = useRef(clampedActive)
+    if (open) {
+        lastResultsRef.current = results
+        lastActiveRef.current = clampedActive
+    }
+    const displayedResults = open ? results : lastResultsRef.current
+    const displayedActive = open ? clampedActive : lastActiveRef.current
     optionRefs.current.length = results.length
     useEffect(() => {
         if (!open || !keyboardNavRef.current || clampedActive < 0) return
@@ -62,13 +87,23 @@ export function SearchPicker({
         optionRefs.current[clampedActive]?.scrollIntoView?.({ block: "nearest" })
     }, [open, clampedActive])
     const select = (option: PickerOption) => {
-        onChange(multiple ? [...value, option.id] : [option.id])
+        if (multiple) {
+            if (!value.includes(option.id)) onChange([...value, option.id])
+        } else {
+            onChange([option.id])
+        }
         setQuery("")
         setActive(0)
         setOpen(false)
     }
     return (
-        <div className="search-picker">
+        <div
+            ref={rootRef}
+            className="search-picker"
+            onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
+            }}
+        >
             <div className="picker-label">
                 <label htmlFor={`${id}-input`}>{label}</label>
                 {catalog && refresh && (
@@ -151,9 +186,6 @@ export function SearchPicker({
                 disabled={disabled || loading}
                 placeholder={loading ? "Loading choices…" : "Type to search…"}
                 onFocus={() => setOpen(true)}
-                onBlur={(event) => {
-                    if (!event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)) setOpen(false)
-                }}
                 onChange={(event) => {
                     setQuery(event.target.value)
                     setActive(0)
@@ -223,7 +255,7 @@ export function SearchPicker({
                                             id={`${id}-option-${index}`}
                                             role="option"
                                             aria-label={hint ? `${option.name} ${hint}` : option.name}
-                                            aria-selected={clampedActive === index}
+                                            aria-selected={displayedActive === index}
                                             key={option.id}
                                             type="button"
                                             onMouseDown={(event) => event.preventDefault()}

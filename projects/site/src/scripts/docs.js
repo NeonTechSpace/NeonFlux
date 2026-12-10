@@ -106,31 +106,8 @@ window.addEventListener("pagehide", () => {
 /* ---------- the two parts of the docs. Arrow keys move between the tabs ---------- */
 const partsBar = side.querySelector(".parts")
 const tabs = [...partsBar.querySelectorAll("[role=tab]")]
-requestAnimationFrame(() => {
-    // Docs home belongs to both parts, so it keeps the one the reader came from
-    let savedPart = null
-    try {
-        savedPart = sessionStorage.getItem("nf.part")
-    } catch {}
-    const part = savedPart !== null ? tabs[Number(savedPart)] : null
-    if (part && side.querySelector(".course .home-row[aria-current]")) {
-        for (const other of tabs) {
-            const selected = other === part
-            other.setAttribute("aria-selected", String(selected))
-            other.tabIndex = selected ? 0 : -1
-            $(other.getAttribute("aria-controls")).hidden = !selected
-        }
-        partsBar.dataset.at = String(tabs.indexOf(part))
-    }
-    try {
-        scrollBox.scrollTop = Number(sessionStorage.getItem("nf.side")) || 0
-    } catch {}
-    const here = scrollBox.querySelector(".course:not([hidden]) [aria-current=page]")
-    if (!here) return
-    const top = here.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top
-    if (top < 40 || top > scrollBox.clientHeight - 60) scrollBox.scrollTop += top - scrollBox.clientHeight / 2
-})
 const choosePart = (tab) => {
+    if (tab.getAttribute("aria-selected") === "true") return
     for (const other of tabs) {
         const selected = other === tab
         other.setAttribute("aria-selected", String(selected))
@@ -207,20 +184,27 @@ for (const pre of document.querySelectorAll(".prose pre")) {
     button.className = "copy"
     button.textContent = "Copy"
     let copyTimer = 0
+    let copyGen = 0
     button.addEventListener("click", () => {
+        const gen = ++copyGen
         clearTimeout(copyTimer)
         navigator.clipboard
             .writeText(code)
             .then(() => {
+                if (gen !== copyGen) return
                 button.textContent = "Copied"
                 button.dataset.state = "copied"
             })
             .catch(() => {
+                if (gen !== copyGen) return
                 button.textContent = "Select it"
                 button.dataset.state = "error"
             })
             .finally(() => {
+                if (gen !== copyGen) return
+                clearTimeout(copyTimer)
                 copyTimer = setTimeout(() => {
+                    if (gen !== copyGen) return
                     button.textContent = "Copy"
                     delete button.dataset.state
                 }, 1500)
@@ -337,14 +321,25 @@ window.addEventListener(
 bar.addEventListener("focusin", () => setBar(false))
 
 if (outline) {
+    let outlineTimer = 0
+    let activeSettle = null
     outline.addEventListener("click", (event) => {
         const link = event.target instanceof Element ? event.target.closest("a") : null
         if (!link || still()) return
+        clearTimeout(outlineTimer)
+        if (activeSettle) window.removeEventListener("scrollend", activeSettle)
         // Set for this one move, so arriving at a heading from another page never scrolls slowly into place
         root.style.scrollBehavior = "smooth"
-        const settle = () => (root.style.scrollBehavior = "")
+        const settle = () => {
+            clearTimeout(outlineTimer)
+            outlineTimer = 0
+            if (activeSettle === settle) activeSettle = null
+            window.removeEventListener("scrollend", settle)
+            root.style.scrollBehavior = ""
+        }
+        activeSettle = settle
         window.addEventListener("scrollend", settle, { once: true })
-        setTimeout(settle, 1500)
+        outlineTimer = setTimeout(settle, 1500)
     })
 }
 

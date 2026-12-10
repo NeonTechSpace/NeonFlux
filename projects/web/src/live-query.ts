@@ -220,14 +220,32 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
     }, [client, key, sessionScope, cacheKey, normalizedArgsKey])
     const sameSession = args !== undefined && state.client === client && state.sessionScope === sessionScope
     const sameQueryScope =
-        state.key === key ||
-        (cacheKey !== undefined
-            ? state.cacheKey === cacheKey
-            : state.query === query && state.normalizedArgsKey === normalizedArgsKey)
+        sameSession &&
+        (state.key === key ||
+            (cacheKey !== undefined
+                ? state.cacheKey === cacheKey
+                : state.query === query && state.normalizedArgsKey === normalizedArgsKey))
+    if (sameQueryScope) {
+        return {
+            data: state.data,
+            error: state.error,
+            current: state.data !== undefined,
+            fresh: state.fresh && state.data !== undefined,
+        }
+    }
+    const cached = args !== undefined ? readCachedQuery<FunctionReturnType<Query>>(client, cacheKey) : undefined
+    if (cached !== undefined) {
+        return {
+            data: cached,
+            error: false,
+            current: true,
+            fresh: false,
+        }
+    }
     return {
         data: sameSession ? state.data : undefined,
         error: sameSession ? state.error : false,
-        current: sameSession && sameQueryScope && state.data !== undefined,
-        fresh: sameSession && sameQueryScope && state.fresh && state.data !== undefined,
+        current: false,
+        fresh: false,
     }
 }

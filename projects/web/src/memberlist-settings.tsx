@@ -1,13 +1,15 @@
-import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import type { DashboardCatalog, DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import { colors } from "@neontechspace/fluxerly/core"
 import { useEffect, useRef, useState } from "react"
 import type { CSSProperties, DragEvent } from "react"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { FluxerDragGrip } from "./fluxer-glyphs"
+import { FluxerDragGrip, readableRoleColor } from "./fluxer-glyphs"
 import { canAnimateUi, useFlipOrder } from "./neonflux-art"
 import { SectionSkeleton } from "./section-skeleton"
 import { FormInputError } from "./settings-form"
+
+export { readableRoleColor }
 
 type Role = DashboardCatalog["roles"][number]
 type RoleWithOptionalColor = Role & { color?: number | string | null | undefined }
@@ -15,47 +17,8 @@ type RoleStyle = CSSProperties & { "--fx-role-color": string }
 
 const ROLE_ACCENTS = ["#78a8ff", "#b88cff", "#5de0b2", "#ff82c4", "#f5c25e", "#66d9ff"] as const
 const SAMPLE_MEMBERS = ["Alex", "Maya", "Devon", "Sora", "Toby", "Nadia"] as const
-const MIN_ROLE_LUMINANCE = 0.22
-const LIGHT_MIX_TARGET = [238, 242, 255] as const
 
 const display = (role: Role) => role.hoistPosition ?? role.position
-
-function srgbToLinear(channel: number): number {
-    const normalized = channel / 255
-    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4
-}
-
-function relativeLuminance(r: number, g: number, b: number): number {
-    return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
-}
-
-function mixChannel(base: number, target: number, ratio: number): number {
-    return Math.round(base + (target - base) * ratio)
-}
-
-/** Lifts very dark role colors toward light indigo-white so labels and avatars stay readable on dark surfaces */
-export function readableRoleColor(hex: string): string {
-    const trimmed = hex.trim()
-    if (!trimmed.startsWith("#")) return trimmed
-    const parsed = colors.tryParse(trimmed)
-    if (!parsed.ok) return trimmed
-    const [r, g, b] = colors.toRgb(parsed.value)
-    if (relativeLuminance(r, g, b) >= MIN_ROLE_LUMINANCE) return colors.toHex(parsed.value)
-    let lo = 0
-    let hi = 1
-    for (let step = 0; step < 12; step += 1) {
-        const mid = (lo + hi) / 2
-        const mr = mixChannel(r, LIGHT_MIX_TARGET[0], mid)
-        const mg = mixChannel(g, LIGHT_MIX_TARGET[1], mid)
-        const mb = mixChannel(b, LIGHT_MIX_TARGET[2], mid)
-        if (relativeLuminance(mr, mg, mb) >= MIN_ROLE_LUMINANCE) hi = mid
-        else lo = mid
-    }
-    const nr = mixChannel(r, LIGHT_MIX_TARGET[0], hi)
-    const ng = mixChannel(g, LIGHT_MIX_TARGET[1], hi)
-    const nb = mixChannel(b, LIGHT_MIX_TARGET[2], hi)
-    return colors.toHex(colors.parse([nr, ng, nb]))
-}
 
 /** Hoisted roles as Fluxer shows them in the member list, top first */
 export function memberListOrder(catalog?: DashboardCatalog) {
@@ -130,6 +93,11 @@ function MemberOrderList({
         },
         [],
     )
+    useEffect(() => {
+        if (!disabled) return
+        setDraggedId(null)
+        setDropTarget(null)
+    }, [disabled])
 
     const highlightMoved = (id: string) => {
         if (!canAnimateUi()) return
@@ -288,26 +256,98 @@ function MemberOrderList({
     )
 }
 
+const sameOrder = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((id, index) => id === b[index])
+
+function resetHierarchyOrder(roles: readonly Role[]): string[] {
+    return [...roles]
+        .sort((a, b) => b.position - a.position || (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+        .map((role) => role.id)
+}
+
 export function MemberListSettings(
     props: ConfigSectionProps<"memberlist"> & { refreshCatalog?: (() => void) | undefined },
 ) {
     const { configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
     const order = memberListOrder(props.catalog),
+        catalogOrderIds = order.map((role) => role.id),
+        catalogIdSet = new Set(catalogOrderIds),
         roleOf = (id: string) =>
             props.catalog?.roles.find((role) => role.id === id) as RoleWithOptionalColor | undefined,
         nameOf = (id: string) => roleOf(id)?.name ?? `Role ${id}`
-    // The order lives in Fluxer, so an applied change reloads the role list once to show it
-    const applied = jobs.find((job) => job.state === "applied")?.id,
+    // The order lives in Fluxer, so an applied change reloads the role list once and holds the applied order until refresh finishes
+    const latestApplied = jobs.find((job) => job.state === "applied"),
+        applied = latestApplied?.id,
         seen = useRef(applied),
-        refreshCatalog = props.refreshCatalog
+        initialAppliedIdsRef = useRef<Set<string> | null>(null)
+    if (initialAppliedIdsRef.current === null) {
+        initialAppliedIdsRef.current = new Set(jobs.filter((job) => job.state === "applied").map((job) => job.id))
+    }
+    const clearedJobIdsRef = useRef(new Set<string>())
+    const [heldOrder, setHeldOrder] = useState<{
+        jobId: string
+        roleIds: string[]
+        baseCatalog: DashboardCatalog | undefined
+    } | null>(null)
+    const refreshCatalog = props.refreshCatalog
+    const appliedRoleIdsFor = (job: (typeof jobs)[number]): string[] | undefined => {
+        if (job.family !== "memberlist") return undefined
+        const op = job.operation as DashboardConfigurationOperationMap["memberlist"]
+        if (op.type === "set") {
+            const ids = op.roleIds
+            if (ids.length === catalogOrderIds.length && ids.every((id) => catalogIdSet.has(id))) return [...ids]
+            return undefined
+        }
+        if (op.type === "reset") return resetHierarchyOrder(order)
+        return undefined
+    }
+    const newlyApplied =
+        latestApplied &&
+        !initialAppliedIdsRef.current.has(latestApplied.id) &&
+        !clearedJobIdsRef.current.has(latestApplied.id)
+            ? latestApplied
+            : undefined
+    const candidateHeld =
+        heldOrder ??
+        (newlyApplied
+            ? (() => {
+                  const roleIds = appliedRoleIdsFor(newlyApplied)
+                  return roleIds ? { jobId: newlyApplied.id, roleIds, baseCatalog: props.catalog } : null
+              })()
+            : null)
+    const heldStillValid = Boolean(
+        candidateHeld &&
+        candidateHeld.roleIds.length === catalogOrderIds.length &&
+        candidateHeld.roleIds.every((id) => catalogIdSet.has(id)) &&
+        !sameOrder(catalogOrderIds, candidateHeld.roleIds) &&
+        (props.catalog === candidateHeld.baseCatalog || props.catalogLoading),
+    )
     useEffect(() => {
         if (applied && applied !== seen.current) {
             seen.current = applied
             refreshCatalog?.()
+            if (latestApplied) {
+                const roleIds = appliedRoleIdsFor(latestApplied)
+                if (roleIds && !sameOrder(catalogOrderIds, roleIds)) {
+                    setHeldOrder({ jobId: latestApplied.id, roleIds, baseCatalog: props.catalog })
+                }
+            }
         }
-    }, [applied, refreshCatalog])
-    const snapshot = JSON.stringify(order.map((role) => role.id))
+    }, [applied, latestApplied, refreshCatalog, props.catalog])
+    useEffect(() => {
+        if (!heldOrder) return
+        if (
+            sameOrder(catalogOrderIds, heldOrder.roleIds) ||
+            (props.catalog !== heldOrder.baseCatalog && !props.catalogLoading) ||
+            heldOrder.roleIds.length !== catalogOrderIds.length
+        ) {
+            clearedJobIdsRef.current.add(heldOrder.jobId)
+            setHeldOrder(null)
+        }
+    }, [heldOrder, catalogOrderIds.join(","), props.catalog, props.catalogLoading])
+    const displayedOrderIds = heldStillValid && candidateHeld ? candidateHeld.roleIds : catalogOrderIds
+    const snapshot = JSON.stringify(displayedOrderIds)
     return (
         <div className="role-section">
             <section className="panel">

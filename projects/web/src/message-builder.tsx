@@ -70,9 +70,18 @@ export function MessageBuilder({
     const id = useId(),
         [json, setJson] = useState(""),
         [jsonOpen, setJsonOpen] = useState(false),
-        [error, setError] = useState("")
+        [error, setError] = useState(""),
+        [embedInstanceId, setEmbedInstanceId] = useState(0)
     const message = JSON.parse(value) as PublishingContent,
         embed = message.embed
+    const nextFieldIdRef = useRef(0)
+    const fieldKeysRef = useRef<string[]>([])
+    const mintFieldKey = () => `field-${++nextFieldIdRef.current}`
+    const fieldCount = embed?.fields?.length ?? 0
+    while (fieldKeysRef.current.length < fieldCount) fieldKeysRef.current.push(mintFieldKey())
+    if (fieldKeysRef.current.length > fieldCount) fieldKeysRef.current = fieldKeysRef.current.slice(0, fieldCount)
+    const lastFieldKeysRef = useRef<string[]>(fieldKeysRef.current)
+    if (fieldCount > 0) lastFieldKeysRef.current = fieldKeysRef.current
     const change = (next: PublishingContent) => {
         onChange(JSON.stringify(next))
         setError("")
@@ -138,8 +147,13 @@ export function MessageBuilder({
                                 if (embed) {
                                     const next = { ...message }
                                     delete next.embed
+                                    fieldKeysRef.current = []
                                     change(next)
-                                } else change({ ...message, embed: { color: 0x648ccc } })
+                                } else {
+                                    fieldKeysRef.current = []
+                                    setEmbedInstanceId((current) => current + 1)
+                                    change({ ...message, embed: { color: 0x648ccc } })
+                                }
                             }}
                         >
                             {embed ? "Remove embed" : "Add embed"}
@@ -158,8 +172,23 @@ export function MessageBuilder({
                         value={embed}
                         render={(shownEmbed, embedClosing) => {
                             const embedDisabled = disabled || embedClosing
+                            const accentColorField = (
+                                <label>
+                                    Accent color
+                                    <input
+                                        type="color"
+                                        value={
+                                            shownEmbed.color !== undefined && colors.tryParse(shownEmbed.color).ok
+                                                ? colors.toHex(shownEmbed.color)
+                                                : "#000000"
+                                        }
+                                        disabled={embedDisabled}
+                                        onChange={(event) => patchEmbed({ color: colors.parse(event.target.value) })}
+                                    />
+                                </label>
+                            )
                             return (
-                                <fieldset className="builder-embed">
+                                <fieldset className="builder-embed" key={embedInstanceId}>
                                     <legend>Embed</legend>
                                     {input(
                                         "Embed title",
@@ -177,9 +206,9 @@ export function MessageBuilder({
                                         true,
                                         embedDisabled,
                                     )}
-                                    <div className="builder-columns">
-                                        {profile === "publishing" &&
-                                            input(
+                                    {profile === "publishing" ? (
+                                        <div className="builder-columns">
+                                            {input(
                                                 "Title URL",
                                                 shownEmbed.url ?? "",
                                                 EmbedLimits.url,
@@ -190,23 +219,11 @@ export function MessageBuilder({
                                                 false,
                                                 embedDisabled,
                                             )}
-                                        <label>
-                                            Accent color
-                                            <input
-                                                type="color"
-                                                value={
-                                                    shownEmbed.color !== undefined &&
-                                                    colors.tryParse(shownEmbed.color).ok
-                                                        ? colors.toHex(shownEmbed.color)
-                                                        : "#000000"
-                                                }
-                                                disabled={embedDisabled}
-                                                onChange={(event) =>
-                                                    patchEmbed({ color: colors.parse(event.target.value) })
-                                                }
-                                            />
-                                        </label>
-                                    </div>
+                                            {accentColorField}
+                                        </div>
+                                    ) : (
+                                        accentColorField
+                                    )}
                                     {profile === "publishing" &&
                                         input(
                                             "Timestamp (ISO, optional)",
@@ -366,11 +383,35 @@ export function MessageBuilder({
                                                 value={shownEmbed.fields?.length ? shownEmbed.fields : undefined}
                                                 render={(fields, partClosing) => {
                                                     const partDisabled = embedDisabled || partClosing
+                                                    const activeKeys = partClosing
+                                                        ? lastFieldKeysRef.current
+                                                        : fieldKeysRef.current
                                                     return (
                                                         <>
                                                             {fields.map((field, index) => (
-                                                                <fieldset className="builder-part" key={index}>
+                                                                <fieldset
+                                                                    className="builder-part"
+                                                                    key={activeKeys[index] ?? `field-closing-${index}`}
+                                                                >
                                                                     <legend>Field {index + 1}</legend>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="secondary remove-part"
+                                                                        disabled={partDisabled}
+                                                                        onClick={() => {
+                                                                            fieldKeysRef.current =
+                                                                                fieldKeysRef.current.filter(
+                                                                                    (_, i) => i !== index,
+                                                                                )
+                                                                            patchEmbed({
+                                                                                fields: fields.filter(
+                                                                                    (_, i) => i !== index,
+                                                                                ),
+                                                                            })
+                                                                        }}
+                                                                    >
+                                                                        Remove field {index + 1}
+                                                                    </button>
                                                                     {input(
                                                                         `Field ${index + 1} name`,
                                                                         field.name,
@@ -422,20 +463,6 @@ export function MessageBuilder({
                                                                         />
                                                                         Inline field {index + 1}
                                                                     </label>
-                                                                    <button
-                                                                        type="button"
-                                                                        className="secondary"
-                                                                        disabled={partDisabled}
-                                                                        onClick={() =>
-                                                                            patchEmbed({
-                                                                                fields: fields.filter(
-                                                                                    (_, i) => i !== index,
-                                                                                ),
-                                                                            })
-                                                                        }
-                                                                    >
-                                                                        Remove field {index + 1}
-                                                                    </button>
                                                                 </fieldset>
                                                             ))}
                                                         </>
@@ -463,14 +490,15 @@ export function MessageBuilder({
                                                         embedDisabled ||
                                                         (shownEmbed.fields?.length ?? 0) >= EmbedLimits.fields
                                                     }
-                                                    onClick={() =>
+                                                    onClick={() => {
+                                                        fieldKeysRef.current = [...fieldKeysRef.current, mintFieldKey()]
                                                         patchEmbed({
                                                             fields: [
                                                                 ...(shownEmbed.fields ?? []),
                                                                 { name: "", value: "", inline: false },
                                                             ],
                                                         })
-                                                    }
+                                                    }}
                                                 >
                                                     Add field
                                                 </button>
@@ -505,11 +533,16 @@ export function MessageBuilder({
                                         onClick={() => {
                                             try {
                                                 const next = importMessage(json)
-                                                change(
-                                                    profile === "response"
-                                                        ? validateResponseMessage(next, false)
-                                                        : next,
+                                                const validated =
+                                                    profile === "response" ? validateResponseMessage(next, false) : next
+                                                if (!embed && validated.embed) {
+                                                    setEmbedInstanceId((current) => current + 1)
+                                                }
+                                                fieldKeysRef.current = Array.from(
+                                                    { length: validated.embed?.fields?.length ?? 0 },
+                                                    () => mintFieldKey(),
                                                 )
+                                                change(validated)
                                                 setError("")
                                             } catch (error) {
                                                 setError(

@@ -25,7 +25,7 @@ const structured = normalizedGraph.length
 
 <title>{title}</title>
 <meta name="description" content={description} />
-{noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={address} />}
+{noindex ? <meta name="robots" content="noindex, nofollow" /> : <link rel="canonical" href={address} />}
 <meta property="og:type" content={type} />
 <meta property="og:site_name" content={siteName} />
 <meta property="og:locale" content="en_US" />

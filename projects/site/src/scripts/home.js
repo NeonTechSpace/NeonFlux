@@ -870,6 +870,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     prevScale: 0.85,
                     warmup: 6,
                     justUpscaled: 0,
+                    rescaleCooldown: 0,
+                    rescaleCount: 0,
                     w: 0,
                     h: 0,
                     cssW: 0,
@@ -1892,28 +1894,41 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
 
     /* ---------- feature pages ---------- */
-    let featureDemoGen = 0
+    let featureDemoGen = 0,
+        featureDemoCleanup = null,
+        slamTimer = 0
+    const cleanupFeatureDemo = () => {
+        featureDemoCleanup?.()
+        featureDemoCleanup = null
+    }
     function mountFeatureDemo(k, mount, defer = false) {
         const gen = ++featureDemoGen
-        const runMount = () => {
+        const runMount = () =>
             loadDemos().then((demos) => {
                 if (gen !== featureDemoGen || !mount.isConnected || pageFeature() !== k) return
+                cleanupFeatureDemo()
                 unbindPills(mount)
                 mount.innerHTML = `<div class="scnd" style="--tc:${TINT[k]}">${demos.demoMarkup(k)}</div>`
-                demos.initDemo(k, demoCtx)
+                featureDemoCleanup = demos.initDemo(k, demoCtx) ?? null
                 watch(mount)
                 enhance(mount)
             })
-        }
-        if (demosMod || !defer) runMount()
-        else requestAnimationFrame(runMount)
+        if (demosMod || !defer) return runMount()
+        return new Promise((resolve) => {
+            requestAnimationFrame(() => {
+                runMount().then(resolve, resolve)
+            })
+        })
     }
     function feature(k, instant = false) {
+        clearTimeout(slamTimer)
+        slamTimer = 0
         const f = fullByK?.[k] ?? byK[k]
-        if (!f) return
+        if (!f) return Promise.resolve()
         const v = $("v-f")
         const alreadyRendered = !!v.querySelector(`.fh[data-feature="${k}"]`) && !!$("f-demo")
         if (!alreadyRendered) {
+            cleanupFeatureDemo()
             unbindPills(v)
             const i = FE.findIndex((item) => item.k === k),
                 nx = FE[(i + 1) % FE.length],
@@ -1933,7 +1948,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             v.innerHTML = `<div class="fh pad ${f.cls || "floaty"}" data-feature="${k}" style="--len:${f.n.length};--tc:${TINT[k]}"><nav class="fcrumb" aria-label="Breadcrumb"><a class="fback" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Home</a><span class="fsep" aria-hidden="true">/</span><span class="fcur" aria-current="page">${esc(f.n)}</span></nav><h1><span class="sr-only">${esc(f.n)}</span><span aria-hidden="true">${letters}</span></h1><p>${esc(f.l)}</p>${liveArt ? lv(liveArt, "ic", true) : `<img class="ic" src="${art(k)}" alt="" ${artSize(k)} decoding="async">`}</div><section class="sec pad fov"><h2>How ${esc(f.n.toLowerCase())} works</h2><div class="fov-lead">${f.overview.map((paragraph) => `<p>${esc(paragraph)}</p>`).join("")}</div><div class="fgrid">${f.pillars.map(([heading, body]) => `<article class="fcard"><h3>${esc(heading)}</h3><p>${esc(body)}</p></article>`).join("")}</div></section><section class="sec pad fcv"><h2>What it covers</h2><div class="two"><div><ul class="facts">${f.f.map((x, idx) => `<li style="--fi:${idx}">${esc(x)}</li>`).join("")}</ul><div class="src">${links}</div><div class="acts"><a class="main" href="${dashboardUrl}">Open dashboard</a></div></div></div></section><section class="pad fdm"><div id="f-demo" class="fdm-mount" data-demo-k="${k}"></div></section><nav class="nxs pad" aria-label="Other features"><a class="nx" href="${featurePath(pv)}"><img src="${art(pv.k)}" alt="" ${artSize(pv.k)} loading="lazy" decoding="async"><span><small>Previous</small><b>${esc(pv.n)}</b></span></a><a class="nx nt" href="${featurePath(nx)}"><span><small>Next</small><b>${esc(nx.n)}</b></span><img src="${art(nx.k)}" alt="" ${artSize(nx.k)} loading="lazy" decoding="async"></a></nav><footer class="foot pad"><nav class="foot-feats" aria-label="Features"><span class="foot-eyebrow">Features</span><ul class="foot-feat-list">${footFeats}</ul></nav><div class="foot-meta"><strong class="foot-brand"><span class="nf-mark" aria-hidden="true" style="--mark-size:20px"><img src="/brand-mark.webp" alt="" width="20" height="20" decoding="async"></span><span>NeonFlux, open source under Apache 2.0</span></strong><a href="${dashboardUrl}">Dashboard</a><a href="/docs/">Docs</a><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a><a href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md">Security</a></div><p class="lgl">NeonFlux is an independent project. It is not affiliated with, endorsed by or sponsored by Fluxer</p></footer>`
         }
         const mount = $("f-demo")
-        if (mount) mountFeatureDemo(k, mount, instant && alreadyRendered)
+        const demoPromise = mount ? mountFeatureDemo(k, mount, instant && alreadyRendered) : Promise.resolve()
         if (!alreadyRendered) {
             watch(v)
             enhance(v)
@@ -1941,10 +1956,13 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             markLinks(v)
         }
         if (f.cls === "slam" && motion)
-            setTimeout(() => {
+            slamTimer = setTimeout(() => {
+                slamTimer = 0
+                if (pageFeature() !== k) return
                 const r = v.querySelector(".ic")?.getBoundingClientRect()
                 if (r) ripple(r.left + r.width / 2, r.top + r.height * 0.8)
             }, 800)
+        return demoPromise
     }
 
     const canonical = document.querySelector('link[rel="canonical"]')
@@ -1955,7 +1973,15 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         routeGen = 0
     // Moving inside the page keeps the animation running, while the address stays a real one that can be shared and indexed
     const go = (place) => {
-        history.pushState(null, "", place)
+        const target = new URL(place, location.href)
+        const next = target.pathname + target.hash
+        if (next === location.pathname + location.hash) {
+            navLink = false
+            fmSet(false)
+            if (next === "/" && scrollY > 0) window.scrollTo({ top: 0, behavior: motion ? "smooth" : "auto" })
+            return
+        }
+        history.pushState(null, "", next)
         route()
     }
     const placeChanged = () => {
@@ -1998,14 +2024,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const v = $("v-f")
         const needEssays = !!k && !fullByK && !(v.querySelector(`.fh[data-feature="${k}"]`) && $("f-demo"))
         if (needEssays) {
-            loadFullFeatures().then(() => {
-                if (gen === routeGen) commitRoute(instant, h, k, na, link)
-            })
+            void Promise.all([loadFullFeatures(), loadDemos().catch(() => null)]).then(
+                () => {
+                    if (gen === routeGen) commitRoute(instant, h, k, na, link, gen)
+                },
+                () => {},
+            )
             return
         }
-        commitRoute(instant, h, k, na, link)
+        commitRoute(instant, h, k, na, link, gen)
     }
-    function commitRoute(instant, h, k, na, link) {
+    function commitRoute(instant, h, k, na, link, gen) {
+        clearTimeout(slamTimer)
+        slamTimer = 0
         lastPlace = location.pathname + location.hash
         activeFeature = k
         activeNa = na
@@ -2013,11 +2044,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         document.title = shown ? featureTitle(shown) : homeTitle
         document.querySelector('meta[name="description"]').content = shown ? featureDescription(shown) : homeDescription
         canonical.href = new URL(location.pathname, canonical.href).href
-        const run = () => {
+        const run = async () => {
             const vf = $("v-f"),
-                away = NA || vf.classList.contains("on")
+                away = NA || vf.classList.contains("on"),
+                directHash = !k && !na && h && h !== "home" && h !== "main" && $(h)
             snapState = [!k, !na]
-            root.classList.toggle("snap", motion && !k && !na)
+            root.classList.toggle("snap", motion && !k && !na && !directHash)
             topBar.classList.remove("hide")
             fmb.toggleAttribute("data-active", !!k)
             if (na !== NA && hasHome) {
@@ -2041,14 +2073,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             vHome?.classList.toggle("on", !k)
             vf.classList.toggle("on", !!k)
             if (k) {
+                belowCtrl?.cleanupDemo?.()
                 const st = $("stage")
                 if (st) {
                     unbindPills(st)
                     st.innerHTML = ""
                 }
-                feature(k, instant)
-                if (!instant) window.scrollTo(0, 0)
-                if (!instant) $("main")?.focus({ preventScroll: true })
+                const demoDone = feature(k, instant)
+                if (!instant) {
+                    await demoDone.catch(() => {})
+                    if (gen !== routeGen) return
+                    window.scrollTo(0, 0)
+                    $("main")?.focus({ preventScroll: true })
+                }
                 const finishFeature = () => {
                     measureLayout()
                     if (ready) ensureBG()
@@ -2065,13 +2102,22 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     finishFeature()
                 }
             } else {
+                cleanupFeatureDemo()
                 if (vf.firstChild) {
                     unbindPills(vf)
                     vf.innerHTML = ""
                 }
                 const targetHash = h && h !== "home" && h !== "main" && !na && $(h)
                 if (targetHash) ensureBelowFold()
-                if (belowCtrl && !$("stage")?.firstChild) belowCtrl.deckShow(deckK)
+                if (belowCtrl && !$("stage")?.firstChild) {
+                    const deckDone = belowCtrl.deckShow(deckK)
+                    if (!instant) {
+                        await deckDone.catch(() => {})
+                        if (gen !== routeGen) return
+                    } else {
+                        void deckDone.catch(() => {})
+                    }
+                }
                 if (na) window.scrollTo(0, 0)
                 else if (h && h !== "home" && h !== "main" && away && !link) window.scrollTo(0, homeY)
                 else if (targetHash) targetHash.scrollIntoView()
@@ -2094,6 +2140,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     startFrame()
                 }
                 if (instant) {
+                    if (targetHash) measureLayout()
                     syncTop()
                     snapSync()
                     syncHeroWheel()
@@ -2106,7 +2153,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!instant && document.startViewTransition && motion) {
             // A quick second move skips the first one's animation, which is fine
             document.startViewTransition(run).ready.catch(() => {})
-        } else run()
+        } else {
+            void run()
+        }
     }
     addEventListener("hashchange", placeChanged)
     addEventListener("popstate", placeChanged)
@@ -2152,39 +2201,63 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     })
 
     /* ---------- demo action flourish without synchronous reflow ---------- */
-    const activeFlushes = new WeakMap()
-    document.addEventListener("click", (e) => {
-        if (!motion) return
-        const b = e.target.closest(".scnd .main,.scnd .chk2 button,.scnd .rl button")
-        const pn = b && b.closest(".scnd")
-        if (!pn) return
-        const prev = activeFlushes.get(pn)
-        if (prev) cancelAnimationFrame(prev)
-        pn.classList.remove("sw")
-        const key = pageFeature() ?? deckK,
-            obj = pn.querySelector(".scna > *") || document.querySelector("#v-f .fh .ic"),
-            kind =
-                {
-                    mod: "strike",
-                    auto: "strike",
-                    ver: "strike",
-                    eve: "swing",
-                    msg: "swing",
-                    voi: "swing",
-                    lev: "swing",
-                    tic: "spin",
-                }[key] || "lift"
-        if (obj) obj.classList.remove("act-strike", "act-swing", "act-spin", "act-lift")
-        const id1 = requestAnimationFrame(() => {
-            const id2 = requestAnimationFrame(() => {
-                activeFlushes.delete(pn)
-                if (pn.isConnected) pn.classList.add("sw")
-                if (obj?.isConnected) obj.classList.add("act-" + kind)
-            })
-            activeFlushes.set(pn, id2)
-        })
-        activeFlushes.set(pn, id1)
-    })
+    const flourishTimers = new WeakMap()
+    document.addEventListener(
+        "click",
+        (e) => {
+            if (!motion) return
+            const b = e.target.closest(".scnd .main,.scnd .chk2 button,.scnd .rl button")
+            if (!b) return
+            if (
+                b.disabled ||
+                b.getAttribute("aria-disabled") === "true" ||
+                b.classList.contains("wait") ||
+                b.dataset.busy === "true" ||
+                b.getAttribute("aria-pressed") === "true"
+            )
+                return
+            const pn = b.closest(".scnd")
+            if (!pn || pn.classList.contains("sw")) return
+            const key = pageFeature() ?? deckK,
+                obj = pn.querySelector(".scna > *") || document.querySelector("#v-f .fh .ic"),
+                kind =
+                    {
+                        mod: "strike",
+                        auto: "strike",
+                        ver: "strike",
+                        eve: "swing",
+                        msg: "swing",
+                        voi: "swing",
+                        lev: "swing",
+                        tic: "spin",
+                    }[key] || "lift"
+            pn.classList.add("sw")
+            clearTimeout(flourishTimers.get(pn))
+            flourishTimers.set(
+                pn,
+                setTimeout(() => {
+                    pn.classList.remove("sw")
+                    flourishTimers.delete(pn)
+                }, 440),
+            )
+            if (
+                obj &&
+                !obj.classList.contains("act-strike") &&
+                !obj.classList.contains("act-swing") &&
+                !obj.classList.contains("act-spin") &&
+                !obj.classList.contains("act-lift")
+            ) {
+                const cls = "act-" + kind
+                obj.classList.add(cls)
+                const clearObj = () => {
+                    obj.classList.remove(cls)
+                }
+                obj.addEventListener("animationend", clearObj, { once: true })
+                setTimeout(clearObj, 700)
+            }
+        },
+        true,
+    )
 
     markLinks(nf)
 
@@ -2276,13 +2349,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function syncFluxerlyMascot() {
         if (!fxSection) return
         if (!motion) {
-            if (fxMascot) {
-                fxMascot.dispose()
-                fxMascot = null
-            }
+            fxMascot?.setPaused(true)
             return
         }
-        if (fxMascot || fxLoading || !fxNear || !fxInteracted) return
+        if (fxMascot) {
+            fxMascot.setPaused(false)
+            return
+        }
+        if (fxLoading || !fxNear || !fxInteracted) return
         fxLoading = true
         ;(fxMod ? Promise.resolve(fxMod) : import("./fluxerly-mascot.js"))
             .then((mod) => {
@@ -2466,7 +2540,13 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     addEventListener(
         "scroll",
         () => {
-            tiltRect = null
+            if (tiltRaf) {
+                cancelAnimationFrame(tiltRaf)
+                tiltRaf = 0
+            }
+            tiltPendingCard = null
+            if (tiltCard) clearTiltCard()
+            else tiltRect = null
             markScrolling()
             if (scrollRaf) return
             scrollRaf = requestAnimationFrame(() => {
@@ -2790,28 +2870,43 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 G.warmup--
             } else {
                 if (G.justUpscaled > 0) G.justUpscaled--
-                if (dt > 0.028) slow++
-                else if (dt <= 0.02) okf++
-                if (slow > 8 && G.scale > 0.55) {
-                    const nextScale =
-                        G.justUpscaled > 0 && G.prevScale != null
-                            ? G.prevScale
-                            : Math.max(0.55, +(G.scale - 0.15).toFixed(2))
-                    if (G.justUpscaled > 0) G.maxScale = Math.min(G.maxScale, nextScale)
-                    G.scale = nextScale
-                    G.justUpscaled = 0
-                    slow = 0
-                    okf = 0
-                    rescaleGL()
-                } else if (okf > 45) {
-                    if (G.scale < G.maxScale && dt <= 0.02) {
-                        G.prevScale = G.scale
-                        G.scale = Math.min(G.maxScale, +(G.scale + 0.15).toFixed(2))
-                        G.justUpscaled = 30
-                        rescaleGL()
+                if (G.rescaleCooldown > 0) {
+                    G.rescaleCooldown--
+                } else {
+                    if (dt > 0.028) {
+                        slow++
+                        okf = Math.max(0, okf - 2)
+                    } else if (dt <= 0.02) {
+                        okf++
+                        slow = Math.max(0, slow - 1)
                     }
-                    slow = 0
-                    okf = 0
+                    if (slow > 10 && G.scale > 0.55) {
+                        const nextScale =
+                            G.justUpscaled > 0 && G.prevScale != null
+                                ? G.prevScale
+                                : Math.max(0.55, +(G.scale - 0.15).toFixed(2))
+                        if (G.justUpscaled > 0) G.maxScale = Math.min(G.maxScale, nextScale)
+                        G.scale = nextScale
+                        G.justUpscaled = 0
+                        G.rescaleCooldown = 120
+                        G.rescaleCount++
+                        slow = 0
+                        okf = 0
+                        rescaleGL()
+                    } else if (okf > 120) {
+                        if (G.scale < G.maxScale && G.rescaleCount < 4 && dt <= 0.02) {
+                            G.prevScale = G.scale
+                            G.scale = Math.min(G.maxScale, +(G.scale + 0.15).toFixed(2))
+                            G.justUpscaled = 90
+                            G.rescaleCooldown = 120
+                            G.rescaleCount++
+                            rescaleGL()
+                        } else if (G.rescaleCount >= 4) {
+                            G.maxScale = G.scale
+                        }
+                        slow = 0
+                        okf = 0
+                    }
                 }
             }
             drawHero()

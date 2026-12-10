@@ -229,11 +229,9 @@ function safeAvatarUrl(raw: string | null | undefined): string | undefined {
 }
 
 function UserAvatar({ name, avatar }: { name: string; avatar?: string | null | undefined }) {
-    const [failed, setFailed] = useState(false)
+    const [failedUrl, setFailedUrl] = useState<string | undefined>(undefined)
     const avatarUrl = safeAvatarUrl(avatar)
-    useEffect(() => {
-        setFailed(false)
-    }, [avatarUrl])
+    const failed = Boolean(avatarUrl && failedUrl === avatarUrl)
     if (avatarUrl && !failed) {
         return (
             <img
@@ -244,7 +242,7 @@ function UserAvatar({ name, avatar }: { name: string; avatar?: string | null | u
                 height={22}
                 decoding="async"
                 referrerPolicy="no-referrer"
-                onError={() => setFailed(true)}
+                onError={() => setFailedUrl(avatarUrl)}
             />
         )
     }
@@ -443,6 +441,7 @@ function DashboardSession({
         [revalidatingTab, setRevalidatingTab] = useState(false),
         [hidingStaleReturn, setHidingStaleReturn] = useState(false)
     const hadSessionRef = useRef(Boolean(session.data))
+    const signingOutRef = useRef(false)
     const hiddenAtRef = useRef<number | undefined>(undefined)
     const checkBaselineRef = useRef(0)
     const updatedAtRef = useRef(0)
@@ -480,26 +479,23 @@ function DashboardSession({
     const sessionAccount = session.data
         ? `${session.data.user.id}:${sessionIdentity(session.data.sessionToken)}`
         : undefined
-    const lastAccountRef = useRef<string | undefined>(undefined)
-    if (session.data === null) {
-        if (lastAccountRef.current !== undefined) {
-            lastAccountRef.current = undefined
-            clearCatalogCache()
-            clearOverviewModeHints()
-            if (client) clearLiveQueryCache(client)
-        }
-    } else if (session.data && sessionAccount) {
-        if (lastAccountRef.current !== sessionAccount) {
-            if (lastAccountRef.current !== undefined) {
+    const latestSessionAccountRef = useRef<string | undefined>(sessionAccount)
+    latestSessionAccountRef.current = sessionAccount
+    const sessionTokenRef = useRef<string | undefined>(session.data?.sessionToken)
+    sessionTokenRef.current = session.data?.sessionToken
+    const lastClientRef = useRef<ConvexReactClient | undefined>(client)
+    if (client) lastClientRef.current = client
+    useEffect(() => {
+        if (!sessionAccount) return
+        if (sessionTokenRef.current) clearOtherCatalogCaches(sessionTokenRef.current)
+        return () => {
+            if (latestSessionAccountRef.current !== sessionAccount) {
                 clearCatalogCache()
                 clearOverviewModeHints()
-                if (client) clearLiveQueryCache(client)
-            } else {
-                clearOtherCatalogCaches(session.data.sessionToken)
+                if (lastClientRef.current) clearLiveQueryCache(lastClientRef.current)
             }
-            lastAccountRef.current = sessionAccount
         }
-    }
+    }, [sessionAccount])
     const resolvedAuthError =
         authError !== undefined ? parseAuthError(authError) : navigate ? undefined : readWindowAuthError()
     const navigateRef = useRef(navigate)
@@ -592,7 +588,8 @@ function DashboardSession({
                 onNavigateHome={navigate ? () => navigate({}) : undefined}
                 signingOut={signingOut}
                 onSignOut={async () => {
-                    if (signingOut) return
+                    if (signingOutRef.current || signingOut) return
+                    signingOutRef.current = true
                     setSigningOut(true)
                     setLogoutError("")
                     try {
@@ -604,6 +601,7 @@ function DashboardSession({
                         if (client) clearLiveQueryCache(client)
                         window.location.replace("/")
                     } catch {
+                        signingOutRef.current = false
                         setLogoutError("Sign-out failed. Try again")
                         setSigningOut(false)
                     }
@@ -620,7 +618,12 @@ function DashboardSession({
                 {session.isError && !verifyingReturn && (
                     <div role="alert" className="notice error">
                         <span>Unable to refresh your sign-in. Your drafts stay in this tab</span>
-                        <button type="button" className="secondary" onClick={() => void session.refetch()}>
+                        <button
+                            type="button"
+                            className="secondary"
+                            disabled={session.isFetching}
+                            onClick={() => void session.refetch({ cancelRefetch: false })}
+                        >
                             Try again
                         </button>
                     </div>
@@ -644,7 +647,7 @@ function DashboardSession({
                         client={client}
                         clientManaged
                         accessAvailable={!session.isError && !revalidatingTab}
-                        refreshSession={() => void session.refetch()}
+                        refreshSession={() => void session.refetch({ cancelRefetch: false })}
                         refreshingSession={session.isFetching}
                         clientFactory={clientFactory}
                         catalogClock={catalogClock}
@@ -782,25 +785,33 @@ const CONNECTION_LABELS: Record<Exclude<ConnectionStatus, "live">, string> = {
     readonly: "Read only",
 }
 function ServerConnectionLine({ state }: { state: ConnectionStatus }) {
-    if (state === "live") return null
     return (
-        <span className={`server-sync is-${state}`}>
-            <svg className="server-sync-wave" viewBox="0 0 20 11" width="20" height="11" aria-hidden="true">
-                {state === "offline" ? (
-                    <>
-                        <path d="M2 5.5h4.5M13.5 5.5h4.5" />
-                        <path d="M8.4 2.9l3.2 5.2M11.6 2.9l-3.2 5.2" />
-                    </>
-                ) : state === "readonly" ? (
-                    <>
-                        <path d="M2 3.7h16" />
-                        <path d="M2 7.3h16" />
-                    </>
-                ) : (
-                    <path d="M2.5 5.5h2.5M8.75 5.5h2.5M15 5.5h2.5" />
-                )}
-            </svg>
-            <span className="server-sync-label">{CONNECTION_LABELS[state]}</span>
+        <span
+            className="server-sync-slot"
+            data-state={state}
+            aria-hidden={state === "live" || undefined}
+            style={{ display: "inline-flex", alignItems: "center", minHeight: "24px" }}
+        >
+            {state !== "live" && (
+                <span className={`server-sync is-${state}`}>
+                    <svg className="server-sync-wave" viewBox="0 0 20 11" width="20" height="11" aria-hidden="true">
+                        {state === "offline" ? (
+                            <>
+                                <path d="M2 5.5h4.5M13.5 5.5h4.5" />
+                                <path d="M8.4 2.9l3.2 5.2M11.6 2.9l-3.2 5.2" />
+                            </>
+                        ) : state === "readonly" ? (
+                            <>
+                                <path d="M2 3.7h16" />
+                                <path d="M2 7.3h16" />
+                            </>
+                        ) : (
+                            <path d="M2.5 5.5h2.5M8.75 5.5h2.5M15 5.5h2.5" />
+                        )}
+                    </svg>
+                    <span className="server-sync-label">{CONNECTION_LABELS[state]}</span>
+                </span>
+            )}
         </span>
     )
 }
@@ -885,17 +896,23 @@ export function ManagedDashboard({
     const ownedClient = useLiveClient(clientManaged ? undefined : session.convexUrl, clientFactory)
     const client = clientManaged ? providedClient : ownedClient
     const account = `${session.user.id}:${sessionIdentity(session.sessionToken)}`
-    const lastAccountRef = useRef<string | undefined>(undefined)
-    if (!clientManaged && lastAccountRef.current !== account) {
-        if (lastAccountRef.current !== undefined) {
-            if (client) clearLiveQueryCache(client)
-            clearCatalogCache()
-            clearOverviewModeHints()
-        } else {
-            clearOtherCatalogCaches(session.sessionToken)
+    const latestAccountRef = useRef<string>(account)
+    latestAccountRef.current = account
+    const sessionTokenRef = useRef(session.sessionToken)
+    sessionTokenRef.current = session.sessionToken
+    const clientRef = useRef<ConvexReactClient | undefined>(client)
+    if (client) clientRef.current = client
+    useEffect(() => {
+        if (clientManaged) return
+        clearOtherCatalogCaches(sessionTokenRef.current)
+        return () => {
+            if (latestAccountRef.current !== account) {
+                if (clientRef.current) clearLiveQueryCache(clientRef.current)
+                clearCatalogCache()
+                clearOverviewModeHints()
+            }
         }
-        lastAccountRef.current = account
-    }
+    }, [clientManaged, account])
     return (
         <ServerDashboard
             key={account}
@@ -1139,8 +1156,19 @@ export function ServerDashboard({
     const drafts = useDraftSections(session.user.id, serverId)
     const draftSectionIds = useMemo(() => [...drafts].filter((id): id is SectionId => isSectionId(id)), [drafts])
     const draftBarPresence = useAnimatedMount(Boolean(serverId) && drafts.size > 0, 220)
-    const lastDraftsRef = useRef<{ count: number; ids: SectionId[] }>({ count: 0, ids: [] })
-    if (drafts.size > 0) lastDraftsRef.current = { count: drafts.size, ids: draftSectionIds }
+    const closeDraftBarNow = draftBarPresence.closeNow
+    const lastDraftsRef = useRef<{ serverId: string; count: number; ids: SectionId[] }>({
+        serverId,
+        count: 0,
+        ids: [],
+    })
+    if (lastDraftsRef.current.serverId !== serverId) {
+        lastDraftsRef.current = { serverId, count: 0, ids: [] }
+    }
+    if (drafts.size > 0) lastDraftsRef.current = { serverId, count: drafts.size, ids: draftSectionIds }
+    useEffect(() => {
+        closeDraftBarNow()
+    }, [serverId, closeDraftBarNow])
     useEffect(() => {
         if (drafts.size === 0) setConfirmDiscardAll(false)
     }, [drafts.size, serverId])
@@ -1179,7 +1207,11 @@ export function ServerDashboard({
     const initialSectionRef = useRef<SectionId>(here.section ?? "overview")
     // Restore persisted sidebar preferences before paint so SSR and client hydration stay identical without flash
     useIsomorphicLayoutEffect(() => {
-        if (readSidebarCollapsed()) {
+        const collapsed = readSidebarCollapsed()
+        if (typeof document !== "undefined") {
+            document.documentElement.toggleAttribute("data-sidebar-collapsed", collapsed)
+        }
+        if (collapsed) {
             prevSidebarCollapsedRef.current = true
             sidebarCollapsedRef.current = true
             setSidebarCollapsed(true)
@@ -1405,6 +1437,9 @@ export function ServerDashboard({
         const next = !sidebarCollapsedRef.current
         sidebarCollapsedRef.current = next
         setSidebarCollapsed(next)
+        if (typeof document !== "undefined") {
+            document.documentElement.toggleAttribute("data-sidebar-collapsed", next)
+        }
         if (next) {
             pendingFocusGroupRef.current = null
             setSectionQuery("")
@@ -1438,6 +1473,9 @@ export function ServerDashboard({
             pendingFocusGroupRef.current = group
             sidebarCollapsedRef.current = false
             setSidebarCollapsed(false)
+            if (typeof document !== "undefined") {
+                document.documentElement.toggleAttribute("data-sidebar-collapsed", false)
+            }
             try {
                 window.localStorage.setItem(SIDEBAR_STORAGE_KEY, "0")
             } catch {}
@@ -1451,6 +1489,8 @@ export function ServerDashboard({
         },
         [clearRailTipNow],
     )
+    const sectionRef = useRef(section)
+    sectionRef.current = section
     const openSection = useCallback(
         (id: SectionId) => {
             clearRailTipNow()
@@ -1465,9 +1505,11 @@ export function ServerDashboard({
                     return next
                 })
             }
-            if (wasMenuOpenRef.current) skipMenuReturnFocusRef.current = true
+            if (id !== sectionRef.current) {
+                if (wasMenuOpenRef.current) skipMenuReturnFocusRef.current = true
+                focusContent.current = true
+            }
             setMenuOpen(false)
-            focusContent.current = true
             go(place(id))
         },
         [clearRailTipNow, go, place],
@@ -1998,7 +2040,7 @@ export function ServerDashboard({
                 </div>
             </div>
             <SidebarRailTooltip ref={railTipRef} active={Boolean(serverId && sidebarCollapsed)} />
-            {draftBarPresence.mounted && (
+            {draftBarPresence.mounted && shownDrafts.count > 0 && (
                 <aside
                     ref={draftBarRef}
                     className="floating-draft-bar"

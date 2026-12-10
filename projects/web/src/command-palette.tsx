@@ -113,6 +113,18 @@ export function CommandPalette({
 }: CommandPaletteProps) {
     const [query, setQuery] = useState("")
     const [activeIndex, setActiveIndex] = useState(0)
+    const [prevOpen, setPrevOpen] = useState(open)
+    const closingRef = useRef(!open)
+    if (open !== prevOpen) {
+        setPrevOpen(open)
+        if (open) {
+            closingRef.current = false
+            setQuery("")
+            setActiveIndex(0)
+        } else {
+            closingRef.current = true
+        }
+    }
     const inputRef = useRef<HTMLInputElement>(null)
     const dialogRef = useRef<HTMLDivElement>(null)
     const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
@@ -125,8 +137,15 @@ export function CommandPalette({
     const listId = useId()
     const presence = useAnimatedMount(open, 180)
 
+    const runItem = useCallback((action: () => void) => {
+        if (closingRef.current) return
+        closingRef.current = true
+        action()
+    }, [])
+
     useEffect(() => {
         if (!open) return
+        closingRef.current = false
         previousFocusRef.current =
             typeof document !== "undefined" &&
             typeof HTMLElement !== "undefined" &&
@@ -135,12 +154,11 @@ export function CommandPalette({
                 : null
         pointerCoordsRef.current = null
         ignorePointerUntilMoveRef.current = false
-        setQuery("")
-        setActiveIndex(0)
-        inputRef.current?.focus()
+        inputRef.current?.focus({ preventScroll: true })
         const onWindowKeyDown = (event: KeyboardEvent) => {
             if (event.key !== "Escape") return
             event.preventDefault()
+            event.stopPropagation()
             onCloseRef.current()
         }
         window.addEventListener("keydown", onWindowKeyDown)
@@ -148,7 +166,7 @@ export function CommandPalette({
             window.removeEventListener("keydown", onWindowKeyDown)
             const previous = previousFocusRef.current
             previousFocusRef.current = null
-            if (previous?.isConnected) previous.focus()
+            if (previous?.isConnected) previous.focus({ preventScroll: true })
         }
     }, [open])
 
@@ -165,10 +183,11 @@ export function CommandPalette({
                     iconPath: sectionIcons[entry.id],
                     draft: drafts.has(entry.id),
                     active: currentSection === entry.id,
-                    run: () => {
-                        onSelectSection(entry.id)
-                        onClose()
-                    },
+                    run: () =>
+                        runItem(() => {
+                            onSelectSection(entry.id)
+                            onClose()
+                        }),
                 })
             }
         }
@@ -181,10 +200,11 @@ export function CommandPalette({
                     subtitle: server.id === currentServerId ? "Managed" : "Manage server",
                     server,
                     active: server.id === currentServerId,
-                    run: () => {
-                        onSelectServer(server.id)
-                        onClose()
-                    },
+                    run: () =>
+                        runItem(() => {
+                            onSelectServer(server.id)
+                            onClose()
+                        }),
                 })
             }
             for (const server of memberServers) {
@@ -195,10 +215,11 @@ export function CommandPalette({
                     subtitle: server.id === currentServerId ? "Member" : "Member features",
                     server,
                     active: server.id === currentServerId,
-                    run: () => {
-                        onSelectServer(server.id)
-                        onClose()
-                    },
+                    run: () =>
+                        runItem(() => {
+                            onSelectServer(server.id)
+                            onClose()
+                        }),
                 })
             }
         }
@@ -213,6 +234,7 @@ export function CommandPalette({
         onSelectSection,
         onSelectServer,
         onClose,
+        runItem,
     ])
 
     const trimmedQuery = query.trim()
@@ -268,10 +290,6 @@ export function CommandPalette({
         }
         setActiveIndex((current) => (current === index ? current : index))
     }, [])
-
-    useEffect(() => {
-        setActiveIndex(0)
-    }, [query, open])
 
     const clampedIndex = ordered.length ? Math.min(activeIndex, ordered.length - 1) : -1
 
@@ -364,6 +382,8 @@ export function CommandPalette({
                 onKeyDown={(event) => {
                     if (event.key === "Escape") {
                         event.preventDefault()
+                        event.stopPropagation()
+                        event.nativeEvent.stopPropagation()
                         onClose()
                     } else if (event.key === "Tab" && dialogRef.current) {
                         const focusable = Array.from(
@@ -419,7 +439,10 @@ export function CommandPalette({
                         autoComplete="off"
                         value={query}
                         placeholder={`${searchLabel}…`}
-                        onChange={(event) => setQuery(event.target.value)}
+                        onChange={(event) => {
+                            setQuery(event.target.value)
+                            setActiveIndex(0)
+                        }}
                     />
                     <button type="button" className="secondary palette-close" onClick={onClose}>
                         Esc

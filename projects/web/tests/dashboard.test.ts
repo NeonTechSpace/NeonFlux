@@ -601,6 +601,10 @@ test("The overview asks the bot for a fresh permission check on open and on Chec
     assert.deepEqual(mutations, ["setupCheck:request:2"])
     assert.ok(ui.getByText("Moderation and safety: Grant Kick members and Manage community to the NeonFlux role"))
     assert.ok(ui.getByText("Autorole: Move the NeonFlux role above @Member"))
+    // Clicking Check again while the initial auto-check mutation is still in flight does not fire a duplicate
+    fireEvent.click(ui.getByRole("button", { name: "Check again" }))
+    assert.deepEqual(mutations, ["setupCheck:request:2"])
+    await act(async () => {})
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Check again" }))
     })
@@ -1903,7 +1907,7 @@ test("Overview Clockwork Bench renders NeonFluxMascot, bench telemetry, state-aw
         ".active-switchboard-grid .live-object-logs-scroll",
     )
     assert.ok(activeLogsScroll)
-    assert.equal(activeLogsScroll.querySelector("img")?.getAttribute("width"), "40")
+    assert.equal(activeLogsScroll.querySelector("img")?.getAttribute("width"), "42")
     assert.equal(allConfigured.ui.container.querySelectorAll(".active-switchboard-grid .art-emblem").length, 1)
     cleanup()
 

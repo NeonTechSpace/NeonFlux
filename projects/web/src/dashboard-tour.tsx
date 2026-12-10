@@ -42,14 +42,14 @@ export function useDashboardTour(userId?: string) {
     }
 }
 
-/** The tour itself, a non-modal dialog above the open section. Escape or Skip tour closes it, and each step moves focus to its heading */
+/** The tour itself, a non-modal dialog above the open section. Escape or Skip tour closes it, and opening moves focus to its heading */
 export function DashboardTour({ onClose }: { onClose: () => void }) {
     const [index, setIndex] = useState(0),
         [direction, setDirection] = useState<"next" | "prev">("next"),
         heading = useRef<HTMLHeadingElement>(null)
     useEffect(() => {
         heading.current?.focus({ preventScroll: true })
-    }, [index])
+    }, [])
     const goTo = (nextIndex: number) => {
         const clamped = Math.max(0, Math.min(tourSteps.length - 1, nextIndex))
         if (clamped === index) return
@@ -79,15 +79,15 @@ export function DashboardTour({ onClose }: { onClose: () => void }) {
             }}
         >
             <div className="tour-head">
-                <h2
-                    id="tour-title"
-                    className="tour-step-body"
-                    data-dir={direction}
-                    key={step.title}
-                    tabIndex={-1}
-                    ref={heading}
-                >
-                    {step.title}
+                <h2 id="tour-title" tabIndex={-1} ref={heading} aria-live="polite">
+                    <span
+                        className="tour-step-body"
+                        data-dir={direction}
+                        key={step.title}
+                        style={{ display: "inline-block" }}
+                    >
+                        {step.title}
+                    </span>
                 </h2>
                 <div className="tour-head-meta">
                     <p className="tour-step">
@@ -115,8 +115,10 @@ export function DashboardTour({ onClose }: { onClose: () => void }) {
                     />
                 ))}
             </div>
-            <div className="tour-step-body" data-dir={direction} key={step.title}>
-                <p id="tour-text">{step.text}</p>
+            <div aria-live="polite">
+                <div className="tour-step-body" data-dir={direction} key={step.title}>
+                    <p id="tour-text">{step.text}</p>
+                </div>
             </div>
             <div className="actions tour-actions">
                 <button type="button" className="secondary" disabled={!index} onClick={() => goTo(index - 1)}>

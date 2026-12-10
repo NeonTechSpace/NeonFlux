@@ -95,20 +95,21 @@ function animation(
     }
 }
 
-test("Motion canvas decodes frames, draws only when the frame index changes and stops on unmount", (context) => {
+test("Motion canvas paints frame 0 immediately, draws only when the frame index changes, keeps canvas drawn on pause, and stops on unmount", (context) => {
     const motion = animation(context, { ratio: 2 })
+    const frames = payload([
+        [
+            [10, 20, 0],
+            [11, 21, 0],
+            [100, 50, 3],
+        ],
+        [[0, 0, 1]],
+        [[127, 127, 2]],
+    ])
     const ui = render(
         createElement(MotionCanvas, {
             onComplete: () => {},
-            frames: payload([
-                [
-                    [10, 20, 0],
-                    [11, 21, 0],
-                    [100, 50, 3],
-                ],
-                [[0, 0, 1]],
-                [[127, 127, 2]],
-            ]),
+            frames,
         }),
     )
     const canvas = ui.getByRole("application") as HTMLCanvasElement
@@ -117,16 +118,17 @@ test("Motion canvas decodes frames, draws only when the frame index changes and 
     assert.equal(canvas.width, 640)
     assert.equal(canvas.height, 640)
     assert.ok(ui.queryByText(/prefers reduced motion/) === null)
-    assert.deepEqual(motion.draws, [])
-    motion.frame(1000)
-    assert.deepEqual(motion.draws.splice(0), [["#0e121d", 0, 0, 640, 640]])
-    motion.frame(1016)
+    // Frame 0 renders immediately on mount without a blank first-frame flash
     assert.deepEqual(motion.draws.splice(0), [
         ["#0e121d", 0, 0, 640, 640],
         ["#57adbb", 46, 96, 12, 12],
         ["#57adbb", 51, 101, 12, 12],
         ["#aa92c3", 496, 246, 12, 12],
     ])
+    motion.frame(1000)
+    assert.deepEqual(motion.draws, [])
+    motion.frame(1016)
+    assert.deepEqual(motion.draws, [])
     motion.frame(1099)
     assert.deepEqual(motion.draws, [])
     motion.frame(1100)
@@ -142,9 +144,16 @@ test("Motion canvas decodes frames, draws only when the frame index changes and 
     motion.frame(1300)
     assert.equal(motion.draws.splice(0).length, 4)
     assert.equal(motion.pending(), 1)
-    ui.unmount()
+    // Pausing cancels playback without wiping the canvas blank
+    ui.rerender(createElement(MotionCanvas, { onComplete: () => {}, frames, paused: true }))
     assert.equal(motion.pending(), 0)
     assert.equal(motion.cancelled.length, 1)
+    assert.deepEqual(motion.draws, [])
+    ui.rerender(createElement(MotionCanvas, { onComplete: () => {}, frames, paused: false }))
+    assert.equal(motion.pending(), 1)
+    ui.unmount()
+    assert.equal(motion.pending(), 0)
+    assert.equal(motion.cancelled.length, 2)
 })
 
 const rectangles = {
@@ -185,10 +194,10 @@ for (const ratio of [1, 2] as const)
                 ),
             }),
         )
+        assert.deepEqual(motion.draws.splice(0), rectangles[ratio])
         motion.frame(0)
-        assert.deepEqual(motion.draws.splice(0), [rectangles[ratio][0]])
         motion.frame(16)
-        assert.deepEqual(motion.draws, rectangles[ratio])
+        assert.deepEqual(motion.draws, [])
     })
 
 test("Motion canvas follows devicePixelRatio changes during playback and repaints the current frame", (context) => {
@@ -226,6 +235,8 @@ test("Motion canvas follows devicePixelRatio changes during playback and repaint
     ui.unmount()
     assert.deepEqual(motion.watched(), [])
     assert.equal(motion.pending(), 0)
+    // Completing the challenge leaves the last rendered frame visible instead of wiping blank
+    assert.notEqual(motion.draws.at(-1)?.[0], "#0e121d")
 })
 
 test("Motion canvas follows a devicePixelRatio change reported only as a window resize", (context) => {
@@ -249,7 +260,7 @@ test("Motion canvas follows a devicePixelRatio change reported only as a window 
     assert.deepEqual(motion.draws, [])
 })
 
-test("Motion canvas restarts a new payload after one background-only frame and keeps running for an identical one", (context) => {
+test("Motion canvas paints a new payload's first frame immediately and keeps running for an identical one", (context) => {
     const motion = animation(context)
     const ui = render(
         createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]], [[2, 2, 1]]]) }),
@@ -262,22 +273,23 @@ test("Motion canvas restarts a new payload after one background-only frame and k
     ui.rerender(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[64, 64, 3]]], { grid: 256 }) }))
     assert.equal(motion.cancelled.length, 1)
     assert.equal(motion.pending(), 1)
-    motion.frame(5000)
-    assert.deepEqual(motion.draws.splice(0), [["#0e121d", 0, 0, 320, 320]])
-    motion.frame(5016)
-    assert.deepEqual(motion.draws, [
+    assert.deepEqual(motion.draws.splice(0), [
         ["#0e121d", 0, 0, 320, 320],
         ["#aa92c3", 79, 79, 3, 3],
     ])
+    motion.frame(5000)
+    motion.frame(5016)
+    assert.deepEqual(motion.draws, [])
 })
 
 test("Motion canvas keeps animating under reduced motion and points to staff assistance", (context) => {
     const motion = animation(context, { reducedMotion: true })
     const ui = render(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]]]) }))
     assert.ok(ui.getByText(/prefers reduced motion.*request staff assistance/))
+    assert.equal(motion.draws.length, 2)
     motion.frame(0)
     motion.frame(16)
-    assert.equal(motion.draws.length, 3)
+    assert.equal(motion.draws.length, 2)
     assert.equal(motion.pending(), 1)
 })
 
@@ -322,6 +334,8 @@ test("Motion canvas reports malformed payloads and missing canvas support instea
     assert.ok(ui.getByRole("alert"))
     assert.ok(ui.queryByRole("application") === null)
     assert.equal(motion.pending(), 0)
+    // Completing the challenge leaves the last rendered frame visible instead of wiping blank
+    assert.notEqual(motion.draws.at(-1)?.[0], "#0e121d")
 })
 
 test("Arrow keys produce a bounded timed path from the start to the goal", (context) => {
@@ -353,6 +367,8 @@ test("Arrow keys produce a bounded timed path from the start to the goal", (cont
             ),
     )
     assert.equal(motion.pending(), 0)
+    // Completing the challenge leaves the last rendered frame visible instead of wiping blank
+    assert.notEqual(motion.draws.at(-1)?.[0], "#0e121d")
 })
 
 test("Reaching the goal just after a sample includes the final position with an increasing timestamp", (context) => {

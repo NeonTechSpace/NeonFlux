@@ -214,11 +214,10 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                                                 title={`Edit post #${post.postNo}`}
                                                 description="Replace this published message's content with a saved draft or template. Needs Owner or Administrator"
                                                 submitLabel="Edit published post"
-                                                submitUnchanged
                                                 resetAfterApplied
                                                 snapshot={{
                                                     revision,
-                                                    values: { source: draftOptions[0]!.value },
+                                                    values: { source: "" },
                                                     context: post.generation,
                                                 }}
                                                 operation={(values) => {
@@ -238,15 +237,45 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                                                         expectedGeneration: post.generation,
                                                     }
                                                 }}
-                                                fields={(values, edit, disabled) => (
-                                                    <ChoiceField
-                                                        label={`Draft or template for post #${post.postNo}`}
-                                                        value={String(values.source)}
-                                                        onChange={(value) => edit("source", value)}
-                                                        disabled={disabled}
-                                                        options={draftOptions}
-                                                    />
-                                                )}
+                                                fields={(values, edit, disabled) => {
+                                                    const currentSource = String(values.source ?? "")
+                                                    const options = [
+                                                        { value: "", label: "Choose a draft or template" },
+                                                        ...draftOptions,
+                                                    ]
+                                                    if (
+                                                        currentSource &&
+                                                        !draftOptions.some((option) => option.value === currentSource)
+                                                    ) {
+                                                        let fallbackLabel = "Saved selection (superseded version)"
+                                                        try {
+                                                            const parsed = JSON.parse(currentSource) as {
+                                                                kind?: string
+                                                                name?: string
+                                                                revision?: number
+                                                            }
+                                                            if (
+                                                                parsed.name &&
+                                                                parsed.kind &&
+                                                                typeof parsed.revision === "number"
+                                                            ) {
+                                                                fallbackLabel = `${parsed.name} (${parsed.kind}, saved v${parsed.revision}, superseded)`
+                                                            }
+                                                        } catch {
+                                                            // Keep generic fallback label for unreadable draft values
+                                                        }
+                                                        options.push({ value: currentSource, label: fallbackLabel })
+                                                    }
+                                                    return (
+                                                        <ChoiceField
+                                                            label={`Draft or template for post #${post.postNo}`}
+                                                            value={currentSource}
+                                                            onChange={(value) => edit("source", value)}
+                                                            disabled={disabled}
+                                                            options={options}
+                                                        />
+                                                    )
+                                                }}
                                             />
                                         )}
                                         {resolvable && (

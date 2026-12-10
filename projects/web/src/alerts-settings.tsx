@@ -1,7 +1,7 @@
-import { Fragment } from "react"
+import { Fragment, useContext } from "react"
 import { ALERT_EXPECTED_LIMIT, ALERT_INVITE_PAGE } from "@neonflux/contracts/alerts"
 import type { AlertAction, AlertKind } from "@neonflux/contracts/alerts"
-import { ConfigForm } from "./configuration-form"
+import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { IdList } from "./configuration-fields"
 import { idsValue } from "./configuration-values"
@@ -127,7 +127,10 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
     // The invite list shows one page, and a revocation or page change names the page to read next
     const offset = data.invites?.offset ?? 0,
         page = (start: number) => (start > 0 ? { offset: start } : {})
-    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const fresh = useContext(ConfigurationFreshContext)
+    const awaitingQueuedOrConfigured = Boolean(
+        jobs?.some((job) => job.state === "queued" || (job.state as string) === "configured"),
+    )
     const presetGroup = useFeaturePresetGroup<AlertsPresetValues>({
         invites: settings.invites,
         bots: settings.bots,
@@ -150,7 +153,7 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                     presets={ALERTS_PRESETS}
                     values={presetGroup.values}
                     apply={presetGroup.apply}
-                    disabled={awaiting}
+                    disabled={!props.connected || !fresh || awaitingQueuedOrConfigured}
                     hint="Fill starter values into the alert and action forms below without changing expected lists, then save when ready"
                 />
             </section>

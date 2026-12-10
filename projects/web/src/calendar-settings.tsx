@@ -1,3 +1,4 @@
+import { useContext, useEffect, useState } from "react"
 import {
     EVENTS_DESCRIPTION_LIMIT,
     EVENTS_REMINDERS,
@@ -7,9 +8,16 @@ import {
 import type { EventsDefinition } from "@neonflux/contracts/events"
 import { SCHEDULES_BATCH } from "@neonflux/contracts/schedules"
 import type { SchedulesDefinition, SchedulesDeliveryState } from "@neonflux/contracts/schedules"
-import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
+import { ConfigForm, ConfigurationFreshContext, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { CalendarFields, EditorDetails, NumberField, StringList, TemplatePicker } from "./configuration-fields"
+import {
+    CalendarFields,
+    ChoiceField,
+    EditorDetails,
+    NumberField,
+    StringList,
+    TemplatePicker,
+} from "./configuration-fields"
 import { calendarValue, idValue, nameValue, numberValue, stringsValue, templateValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
@@ -63,19 +71,34 @@ function civilCalendar(
 /** What a calendar form says once every date of a counted repeat has started, as chat does */
 const NEW_END = "Every date of this repeat has started. Choose how it ends from its next date before you save"
 type Edit = (key: string, value: string | boolean) => void
-function OwnerField({ value, edit, disabled }: { value: string; edit: Edit; disabled: boolean }) {
+function OwnerField({
+    value,
+    edit,
+    disabled,
+    placeholder,
+    required = true,
+}: {
+    value: string
+    edit: Edit
+    disabled: boolean
+    placeholder?: string | undefined
+    required?: boolean
+}) {
     return (
         <label>
             Responsible admin ID
             <input
-                required
+                required={required}
                 inputMode="numeric"
                 maxLength={19}
+                placeholder={placeholder}
                 value={value}
                 disabled={disabled}
                 onChange={(event) => edit("ownerId", event.target.value)}
             />
-            <span className="field-help">Server owner or admin with access to the selected channel</span>
+            <span className="field-help">
+                Server owner or admin with access to the selected channel. Leave blank for the server owner
+            </span>
         </label>
     )
 }
@@ -158,6 +181,178 @@ function occurrenceNosValue(value: string | boolean | undefined, selected: reado
         throw new FormInputError(`Choose at most ${SCHEDULES_BATCH} occurrences per forget request`)
     return merged.length ? merged : undefined
 }
+function parseSelectedOccurrences(value: string | boolean | undefined): number[] {
+    if (typeof value !== "string" || !value) return []
+    try {
+        const parsed = JSON.parse(value) as unknown
+        return Array.isArray(parsed)
+            ? parsed.filter(
+                  (item): item is number => typeof item === "number" && Number.isSafeInteger(item) && item >= 1,
+              )
+            : []
+    } catch {
+        return []
+    }
+}
+function ForgetReadySync({ ready, onChange }: { ready: boolean; onChange: (value: boolean) => void }) {
+    useEffect(() => {
+        onChange(ready)
+    }, [ready, onChange])
+    return null
+}
+function ScheduleForgetForm({
+    card,
+    revision,
+    schedule,
+    binding,
+}: {
+    card: {
+        queue: ConfigSectionProps<"schedules">["queue"]
+        connected: boolean
+        jobs: ConfigSectionProps<"schedules">["remote"]["jobs"]
+        row: string
+    }
+    revision: number
+    schedule: ConfigSectionProps<"schedules">["remote"]["data"]["schedules"][number]
+    binding: { scheduleNo: number; expectedRevision: number }
+}) {
+    const deliveries = schedule.deliveries ?? []
+    const forgettable = deliveries.filter((delivery) => SETTLED_DELIVERY_STATES.has(delivery.state))
+    const forgettableIds = forgettable.map((delivery) => delivery.occurrenceNo)
+    const forgettableSet = new Set(forgettableIds)
+    const [ready, setReady] = useState(false)
+    return (
+        <ConfigForm<"schedules">
+            {...card}
+            connected={card.connected && ready}
+            title={`Forget schedule ${schedule.name}`}
+            description="Delete this ended schedule and its history, or select specific past runs to clear"
+            snapshot={{
+                revision,
+                values: {
+                    confirm: false,
+                    scope: "occurrences",
+                    selectedOccurrences: "[]",
+                    occurrenceNos: "",
+                },
+                context: { revision: schedule.revision, forgettable: forgettableIds },
+            }}
+            submitLabel="Forget schedule"
+            operation={(values) => {
+                confirm(values.confirm, "forget schedule")
+                const scope = values.scope === "schedule" ? "schedule" : "occurrences"
+                if (scope === "schedule") {
+                    return {
+                        type: "forget",
+                        ...binding,
+                        confirm: "forget",
+                    }
+                }
+                const selected = parseSelectedOccurrences(values.selectedOccurrences)
+                const occurrenceNos = occurrenceNosValue(values.occurrenceNos, selected)
+                if (!occurrenceNos?.length)
+                    throw new FormInputError("Select or enter at least one occurrence to forget")
+                return {
+                    type: "forget",
+                    ...binding,
+                    confirm: "forget",
+                    occurrenceNos,
+                }
+            }}
+            fields={(values, edit, disabled) => {
+                const scope = values.scope === "schedule" ? "schedule" : "occurrences"
+                const selected = parseSelectedOccurrences(values.selectedOccurrences)
+                const selectedSet = new Set(selected)
+                const agedOut = selected.filter((num) => !forgettableSet.has(num))
+                const nextReady =
+                    scope === "schedule" || selected.length > 0 || String(values.occurrenceNos ?? "").trim().length > 0
+                return (
+                    <>
+                        <ForgetReadySync ready={nextReady} onChange={setReady} />
+                        <ChoiceField
+                            label="What to forget"
+                            value={scope}
+                            disabled={disabled}
+                            onChange={(value) => edit("scope", value)}
+                            options={[
+                                { value: "occurrences", label: "Specific past occurrences" },
+                                { value: "schedule", label: "Entire schedule and history" },
+                            ]}
+                        />
+                        <DisclosureCollapse open={scope === "occurrences"}>
+                            {deliveries.length > 0 && (
+                                <fieldset>
+                                    <legend>Recent occurrences</legend>
+                                    {deliveries.map((delivery) => {
+                                        const selectable = SETTLED_DELIVERY_STATES.has(delivery.state)
+                                        const checked = selectedSet.has(delivery.occurrenceNo)
+                                        return (
+                                            <label key={delivery.occurrenceNo}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    disabled={disabled || !selectable}
+                                                    onChange={(input) => {
+                                                        const next = input.target.checked
+                                                            ? [...new Set([...selected, delivery.occurrenceNo])].sort(
+                                                                  (a, b) => a - b,
+                                                              )
+                                                            : selected.filter((num) => num !== delivery.occurrenceNo)
+                                                        edit("selectedOccurrences", JSON.stringify(next))
+                                                    }}
+                                                />
+                                                {`#${delivery.occurrenceNo} (${delivery.localMinute.replace("T", " ")}, ${delivery.state})`}
+                                            </label>
+                                        )
+                                    })}
+                                </fieldset>
+                            )}
+                            {agedOut.length > 0 && (
+                                <p className="field-help" role="status">
+                                    Selected occurrences no longer in the recent list:{" "}
+                                    {agedOut.map((num) => `#${num}`).join(", ")}
+                                </p>
+                            )}
+                            <label>
+                                Occurrence numbers to forget
+                                <input
+                                    type="text"
+                                    placeholder="e.g. 1, 2, 5"
+                                    value={String(values.occurrenceNos ?? "")}
+                                    disabled={disabled}
+                                    onChange={(input) => edit("occurrenceNos", input.target.value)}
+                                />
+                                <span className="field-help">
+                                    Select past runs or enter up to {SCHEDULES_BATCH} occurrence numbers, separated by
+                                    commas or spaces
+                                </span>
+                            </label>
+                            {!nextReady && (
+                                <p className="field-help">
+                                    Choose at least one occurrence above, or switch What to forget to the entire
+                                    schedule
+                                </p>
+                            )}
+                        </DisclosureCollapse>
+                        <DisclosureCollapse open={scope === "schedule"}>
+                            <p className="field-help">Removes this ended schedule and its entire run history</p>
+                        </DisclosureCollapse>
+                        <label>
+                            <input
+                                type="checkbox"
+                                className="confirm-check"
+                                checked={Boolean(values.confirm)}
+                                disabled={disabled}
+                                onChange={(input) => edit("confirm", input.target.checked)}
+                            />
+                            Confirm forget schedule
+                        </label>
+                    </>
+                )
+            }}
+        />
+    )
+}
 export function EventSettings(props: ConfigSectionProps<"events">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
@@ -180,7 +375,8 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
             onChange={(ids) => edit("channelId", ids[0] ?? "")}
         />
     )
-    const awaiting = Boolean(jobs?.some((job) => job.state === "queued"))
+    const fresh = useContext(ConfigurationFreshContext)
+    const awaiting = Boolean(jobs?.some((job) => job.state === "queued" || (job.state as string) === "configured"))
     const presetGroup = useFeaturePresetGroup<EventPresetValues>({
         enabled: data.settings.enabled,
         threads: data.settings.threads,
@@ -192,7 +388,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                     presets={EVENT_PRESETS}
                     values={presetGroup.values}
                     apply={presetGroup.apply}
-                    disabled={awaiting}
+                    disabled={!props.connected || !fresh || awaiting}
                     hint="Fill starter values into the Events and Discussion threads forms below, then save when ready"
                 />
             </div>
@@ -272,22 +468,31 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                         title: "",
                         description: "",
                         channelId: "",
-                        ownerId: props.defaultOwnerId ?? "",
+                        ownerId: "",
                     },
                 }}
-                operation={(values) => ({
-                    type: "create",
-                    name: nameValue(values.name, "event name"),
-                    title: String(values.title).trim(),
-                    description: String(values.description),
-                    channelId: idValue(values.channelId, "event channel"),
-                    ownerId: idValue(values.ownerId, "event action owner ID"),
-                })}
+                operation={(values) => {
+                    const rawOwner = String(values.ownerId ?? "").trim()
+                    return {
+                        type: "create",
+                        name: nameValue(values.name, "event name"),
+                        title: String(values.title).trim(),
+                        description: String(values.description),
+                        channelId: idValue(values.channelId, "event channel"),
+                        ownerId: idValue(rawOwner || props.defaultOwnerId, "event action owner ID"),
+                    }
+                }}
                 fields={(values, edit, disabled) => (
                     <>
                         <EventContent values={values} edit={edit} disabled={disabled} create />
                         {channelField(values, edit, disabled)}
-                        <OwnerField value={String(values.ownerId)} edit={edit} disabled={disabled} />
+                        <OwnerField
+                            value={String(values.ownerId)}
+                            edit={edit}
+                            disabled={disabled}
+                            placeholder={props.defaultOwnerId || "Server owner (automatic)"}
+                            required={!props.defaultOwnerId}
+                        />
                     </>
                 )}
             />
@@ -809,117 +1014,34 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                                     </label>
                                 )}
                             />
-                            {(["cancel", "forget"] as const).map((action) => {
-                                const deliveries = action === "forget" ? (schedule.deliveries ?? []) : []
-                                const forgettable = deliveries.filter((delivery) =>
-                                    SETTLED_DELIVERY_STATES.has(delivery.state),
-                                )
-                                const deliveryDefaults = Object.fromEntries(
-                                    forgettable.map((delivery) => [`occ-${delivery.occurrenceNo}`, false]),
-                                )
-                                return (
-                                    <ConfigForm<"schedules">
-                                        {...card}
-                                        key={action}
-                                        title={`${action === "cancel" ? "Cancel" : "Forget"} schedule ${schedule.name}`}
-                                        description={
-                                            action === "cancel"
-                                                ? "Cancel future scheduled posts"
-                                                : "Delete this ended schedule and its history, or select specific past runs to clear"
-                                        }
-                                        snapshot={{
-                                            revision,
-                                            values: {
-                                                confirm: false,
-                                                ...(action === "forget"
-                                                    ? { occurrenceNos: "", ...deliveryDefaults }
-                                                    : {}),
-                                            },
-                                            context: schedule.revision,
-                                        }}
-                                        submitLabel={`${action === "cancel" ? "Cancel" : "Forget"} schedule`}
-                                        operation={(values) => {
-                                            confirm(values.confirm, `${action} schedule`)
-                                            if (action === "cancel") return { type: "cancel", ...binding }
-                                            const checked = forgettable
-                                                .filter((delivery) => Boolean(values[`occ-${delivery.occurrenceNo}`]))
-                                                .map((delivery) => delivery.occurrenceNo)
-                                            const occurrenceNos = occurrenceNosValue(values.occurrenceNos, checked)
-                                            return {
-                                                type: "forget",
-                                                ...binding,
-                                                confirm: "forget",
-                                                ...(occurrenceNos ? { occurrenceNos } : {}),
-                                            }
-                                        }}
-                                        fields={(values, edit, disabled) => (
-                                            <>
-                                                {action === "forget" && (
-                                                    <>
-                                                        {deliveries.length > 0 && (
-                                                            <fieldset>
-                                                                <legend>Recent occurrences</legend>
-                                                                {deliveries.map((delivery) => {
-                                                                    const selectable = SETTLED_DELIVERY_STATES.has(
-                                                                        delivery.state,
-                                                                    )
-                                                                    return (
-                                                                        <label key={delivery.occurrenceNo}>
-                                                                            <input
-                                                                                type="checkbox"
-                                                                                checked={Boolean(
-                                                                                    values[
-                                                                                        `occ-${delivery.occurrenceNo}`
-                                                                                    ],
-                                                                                )}
-                                                                                disabled={disabled || !selectable}
-                                                                                onChange={(input) =>
-                                                                                    edit(
-                                                                                        `occ-${delivery.occurrenceNo}`,
-                                                                                        input.target.checked,
-                                                                                    )
-                                                                                }
-                                                                            />
-                                                                            {`#${delivery.occurrenceNo} (${delivery.localMinute.replace("T", " ")}, ${delivery.state})`}
-                                                                        </label>
-                                                                    )
-                                                                })}
-                                                            </fieldset>
-                                                        )}
-                                                        <label>
-                                                            Occurrence numbers to forget (optional)
-                                                            <input
-                                                                type="text"
-                                                                placeholder="e.g. 1, 2, 5 (leave blank to forget whole schedule)"
-                                                                value={String(values.occurrenceNos ?? "")}
-                                                                disabled={disabled}
-                                                                onChange={(input) =>
-                                                                    edit("occurrenceNos", input.target.value)
-                                                                }
-                                                            />
-                                                            <span className="field-help">
-                                                                Select past runs or enter up to {SCHEDULES_BATCH}{" "}
-                                                                occurrence numbers, separated by commas or spaces. Leave
-                                                                blank and unchecked to clear the whole schedule
-                                                            </span>
-                                                        </label>
-                                                    </>
-                                                )}
-                                                <label>
-                                                    <input
-                                                        type="checkbox"
-                                                        className="confirm-check"
-                                                        checked={Boolean(values.confirm)}
-                                                        disabled={disabled}
-                                                        onChange={(input) => edit("confirm", input.target.checked)}
-                                                    />
-                                                    Confirm {action} schedule
-                                                </label>
-                                            </>
-                                        )}
-                                    />
-                                )
-                            })}
+                            <ConfigForm<"schedules">
+                                {...card}
+                                title={`Cancel schedule ${schedule.name}`}
+                                description="Cancel future scheduled posts"
+                                snapshot={{
+                                    revision,
+                                    values: { confirm: false },
+                                    context: schedule.revision,
+                                }}
+                                submitLabel="Cancel schedule"
+                                operation={(values) => {
+                                    confirm(values.confirm, "cancel schedule")
+                                    return { type: "cancel", ...binding }
+                                }}
+                                fields={(values, edit, disabled) => (
+                                    <label>
+                                        <input
+                                            type="checkbox"
+                                            className="confirm-check"
+                                            checked={Boolean(values.confirm)}
+                                            disabled={disabled}
+                                            onChange={(input) => edit("confirm", input.target.checked)}
+                                        />
+                                        Confirm cancel schedule
+                                    </label>
+                                )}
+                            />
+                            <ScheduleForgetForm card={card} revision={revision} schedule={schedule} binding={binding} />
                         </div>
                     </details>
                 )

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, globSync, readFileSync } from "node:fs"
+import { join, relative } from "node:path"
 import { test } from "node:test"
 import {
     buildIndexNowPayload,
@@ -73,18 +73,17 @@ test("The sitemap lists the homepage, every feature page and the docs, with last
     assert.doesNotMatch(sitemap, /<changefreq>|<priority>/)
 
     const robots = readFileSync(join(dist, "robots.txt"), "utf8")
-    for (const rule of [
-        "Disallow: /cdn-cgi/",
-        "Disallow: /pagefind/",
-        "Disallow: /404",
-        "Disallow: /404.html",
-        "Disallow: /llms.txt",
-        "Disallow: /llms-full.txt",
-        "Disallow: /*.md$",
-        "Disallow: /docs/nightly/",
-    ]) {
-        assert.ok(robots.split(/\r?\n/).includes(rule), `robots.txt is missing "${rule}"`)
-    }
+    const robotDisallows = robots
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^disallow:/i.test(line))
+        .map((line) => line.replace(/^disallow:\s*/i, ""))
+        .sort()
+    assert.deepEqual(
+        robotDisallows,
+        ["/cdn-cgi/", "/pagefind/"],
+        "robots.txt must disallow only non-page machine paths so 404, AI text files and versioned docs stay crawlable to observe noindex",
+    )
     assert.ok(!robots.includes(`/${indexNowKey}.txt`), "robots.txt must not block the IndexNow verification key file")
     assert.match(robots, new RegExp(`Sitemap: ${site}/sitemap.xml`))
 
@@ -190,7 +189,10 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
         "/docs/nightly",
         "/docs/nightly/*",
     ]) {
-        assert.ok(multiHeaders.includes(`${pattern}\n  X-Robots-Tag: noindex`), `Missing noindex rule for ${pattern}`)
+        assert.ok(
+            multiHeaders.includes(`${pattern}\n  X-Robots-Tag: noindex, nofollow`),
+            `Missing noindex, nofollow rule for ${pattern}`,
+        )
     }
 
     const slugs = new Map([
@@ -254,7 +256,9 @@ test("A feature page has its words in its first HTML, omits hidden homepage DOM,
 })
 
 test("Pages kept out of search say so, and alias docs prefixes redirect instead of emitting stub HTML", () => {
-    assert.match(readFileSync(join(dist, "404.html"), "utf8"), /name="robots" content="noindex"/)
+    const notFoundHtml = readFileSync(join(dist, "404.html"), "utf8")
+    assert.match(notFoundHtml, /name="robots" content="noindex, nofollow"/)
+    assert.doesNotMatch(notFoundHtml, /<link\b[^>]*\brel="canonical"/i)
     for (const target of docsTargets()) {
         if (target.alias) {
             const aliasIndex = join(dist, target.alias.replace(/^\//, ""), "index.html")
@@ -266,7 +270,9 @@ test("Pages kept out of search say so, and alias docs prefixes redirect instead 
         }
         if (!target.isDefault) {
             const versionIndex = join(dist, target.base.replace(/^\//, ""), "index.html")
-            assert.match(readFileSync(versionIndex, "utf8"), /name="robots" content="noindex"/)
+            const versionHtml = readFileSync(versionIndex, "utf8")
+            assert.match(versionHtml, /name="robots" content="noindex, nofollow"/)
+            assert.doesNotMatch(versionHtml, /<link\b[^>]*\brel="canonical"/i)
         }
     }
 })
@@ -315,18 +321,16 @@ test("Cloudflare Workers Static Assets headers set strict hashed CSP, HSTS, cach
     assert.ok(!scriptSrc.includes("__INLINE_SCRIPT_HASHES__"), "script-src placeholder was not expanded")
     assert.ok(scriptSrc.includes("'wasm-unsafe-eval'"), "script-src must retain wasm-unsafe-eval for Pagefind")
     assert.match(headers, /Content-Security-Policy: .*upgrade-insecure-requests/)
-    for (const html of [
-        pageOf(`${site}/`),
-        pageOf(`${site}/docs/`),
-        readFileSync(join(dist, "404.html"), "utf8"),
-        ...FE.map((feature) => pageOf(new URL(featurePath(feature), site).href)),
-    ]) {
+    const allHtmlFiles = globSync("**/*.html", { cwd: dist })
+    assert.ok(allHtmlFiles.length >= listed.length, "Expected built HTML files in dist")
+    for (const rel of allHtmlFiles) {
+        const html = readFileSync(join(dist, rel), "utf8")
         for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
             const attrs = match[1] ?? "",
                 body = match[2] ?? ""
             if (/\bsrc\s*=/i.test(attrs) || /type\s*=\s*["']?application\/ld\+json/i.test(attrs)) continue
             const digest = `'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`
-            assert.ok(scriptSrc.includes(digest), `Missing CSP hash ${digest} for inline script`)
+            assert.ok(scriptSrc.includes(digest), `${rel}: Missing CSP hash ${digest} for inline script`)
         }
     }
     assert.match(headers, /\/_astro\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/)
@@ -335,7 +339,7 @@ test("Cloudflare Workers Static Assets headers set strict hashed CSP, HSTS, cach
     const pagefindBlock = headerBlock(headers, "/pagefind/*")
     assert.ok(pagefindBlock, "Missing /pagefind/* block in _headers")
     assert.match(pagefindBlock, /^\s+Cache-Control: [^\n]*stale-while-revalidate/m)
-    assert.match(pagefindBlock, /^\s+X-Robots-Tag: noindex$/m)
+    assert.match(pagefindBlock, /^\s+X-Robots-Tag: noindex, nofollow$/m)
     for (const route of ["/favicon*", "/icon-*.png", "/apple-touch-icon.png", "/og-image.png", "/site.webmanifest"]) {
         assert.ok(
             headers.includes(`${route}\n  Cache-Control: public, max-age=86400, stale-while-revalidate=604800`),
@@ -345,18 +349,28 @@ test("Cloudflare Workers Static Assets headers set strict hashed CSP, HSTS, cach
     const rootBlock = headerBlock(headers, "/*")
     assert.ok(rootBlock, "Missing root /* block in _headers")
     assert.doesNotMatch(rootBlock, /^\s+x-robots-tag\s*:.*noindex/im)
+    assert.doesNotMatch(headers, /^\/sitemap\.xml\b/m, "sitemap.xml must not carry X-Robots-Tag: noindex")
     for (const path of [
         "/404",
         "/404.html",
-        "/sitemap.xml",
         "/llms.txt",
         "/llms-full.txt",
+        "/*.md",
         `/${indexNowKey}.txt`,
         "/docs/nightly",
         "/docs/nightly/*",
     ]) {
-        assert.ok(headers.includes(`${path}\n  X-Robots-Tag: noindex`), `Missing noindex header rule for ${path}`)
+        assert.ok(
+            headers.includes(`${path}\n  X-Robots-Tag: noindex, nofollow`),
+            `Missing noindex, nofollow header rule for ${path}`,
+        )
     }
+    assert.doesNotMatch(headers, /^\s+X-Robots-Tag:\s*noindex\s*$/im, "Every noindex header must also include nofollow")
+    const headerRules = headers.split(/\r?\n/).filter((line) => line.startsWith("/"))
+    assert.ok(
+        headerRules.length <= 100,
+        `Built _headers has ${headerRules.length} rules, exceeding Cloudflare's 100-rule limit`,
+    )
     assert.equal(appendDocsNoindexHeaders(headers, ["/docs/nightly/"]), headers)
 })
 
@@ -394,6 +408,15 @@ test("Structured data has zero dangling @id refs across every listed page and ma
                 },
                 `${address} BreadcrumbList must start with Home pointing to ${site}/`,
             )
+            for (const step of breadcrumb.itemListElement ?? []) {
+                if (typeof step.item === "string") {
+                    assert.equal(
+                        isExcludedPath(new URL(step.item, site).pathname),
+                        false,
+                        `${address} BreadcrumbList leaks excluded URL ${step.item}`,
+                    )
+                }
+            }
         }
     }
 
@@ -587,4 +610,173 @@ test("The homepage and feature pages each have one h1 and a skip link to main", 
         assert.match(html, /<a class="skip-link" href="#main">Skip to content<\/a>/)
         assert.match(html, /<main id="main"/)
     }
+})
+
+function readTagAttr(attrs, name) {
+    const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrs)
+    return match?.[1] ?? match?.[2] ?? match?.[3]
+}
+
+function hasAlternateTextLink(html) {
+    for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
+        const attrs = match[1] ?? ""
+        const relTokens = (readTagAttr(attrs, "rel") ?? "").toLowerCase().split(/\s+/)
+        const href = (readTagAttr(attrs, "href") ?? "").split(/[?#]/, 1)[0] ?? ""
+        if (relTokens.includes("alternate") && /(?:llms|\.(?:md|txt))$/i.test(href)) return true
+    }
+    return false
+}
+
+function hasRobotsNoindexNofollow(html) {
+    for (const match of html.matchAll(/<meta\b([^>]*)>/gi)) {
+        const attrs = match[1] ?? ""
+        const name = (readTagAttr(attrs, "name") ?? "").trim().toLowerCase()
+        const contentValue = (readTagAttr(attrs, "content") ?? "").trim().toLowerCase()
+        if (name === "robots" && /\bnoindex\b/.test(contentValue) && /\bnofollow\b/.test(contentValue)) return true
+    }
+    return false
+}
+
+function isExcludedPath(pathname) {
+    return (
+        /^\/404(?:\.html|\/)?$/i.test(pathname) ||
+        /^\/docs\/(?:nightly|latest|\d+\.\d+\.\d+(?:-[^/]+)?)(?:\/|$)/i.test(pathname) ||
+        /\.(?:md|txt|json|xml)$/i.test(pathname)
+    )
+}
+
+test("Every sitemap page has substantial unique main content, zero crawler leaks and zero prose orphans", () => {
+    const listedSet = new Set(listed.map((address) => new URL(address).pathname))
+    const shinglesByUrl = new Map()
+    const mainInLinks = new Map([...listedSet].map((pathname) => [pathname, new Set()]))
+
+    for (const address of listed) {
+        const pathname = new URL(address).pathname
+        const html = pageOf(address)
+        assert.equal(
+            hasAlternateTextLink(html),
+            false,
+            `${address} must not emit rel="alternate" links to llms.txt or .md/.txt files`,
+        )
+
+        for (const match of html.matchAll(/<a\b([^>]*)>/gi)) {
+            const attrs = match[1] ?? ""
+            const rawHref = readTagAttr(attrs, "href")
+            if (!rawHref || /^(?:#|mailto:|tel:|javascript:)/i.test(rawHref)) continue
+            if (/^https?:\/\//i.test(rawHref) && !/^https?:\/\/neonflux\.neontechspace\.com(?:\/|$)/i.test(rawHref)) {
+                continue
+            }
+            let targetPath
+            try {
+                targetPath = new URL(rawHref, address).pathname
+            } catch {
+                continue
+            }
+            if (isExcludedPath(targetPath)) {
+                const relTokens = (readTagAttr(attrs, "rel") ?? "").toLowerCase().split(/\s+/)
+                assert.ok(
+                    relTokens.includes("nofollow"),
+                    `${pathname} links excluded target ${rawHref} without rel="nofollow"`,
+                )
+            }
+        }
+
+        const mainHtml = (/<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html)?.[1] ?? "")
+            .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, " ")
+            .replace(
+                /<nav\b[^>]*class="[^"]*\b(?:prose-crumbs|fcrumb|turn|nxs|foot-feats)\b[^"]*"[^>]*>[\s\S]*?<\/nav>/gi,
+                " ",
+            )
+        const words =
+            mainHtml
+                .replace(/<(script|style|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+                .replace(/<[^>]+>/g, " ")
+                .replace(/&[a-z0-9#]+;/gi, " ")
+                .toLowerCase()
+                .match(/[a-z0-9][a-z0-9_-]*/g) ?? []
+        assert.ok(words.length >= 250, `${address} is too thin for sitemap.xml (${words.length} main words)`)
+        const shingles = new Set()
+        for (let i = 0; i <= words.length - 5; i++) shingles.add(words.slice(i, i + 5).join(" "))
+        shinglesByUrl.set(address, shingles)
+
+        for (const match of mainHtml.matchAll(/<a\b([^>]*)>/gi)) {
+            const attrs = match[1] ?? ""
+            const relTokens = (readTagAttr(attrs, "rel") ?? "").toLowerCase().split(/\s+/)
+            if (relTokens.includes("nofollow")) continue
+            const rawHref = readTagAttr(attrs, "href")
+            if (!rawHref || /^(?:#|mailto:|tel:|javascript:)/i.test(rawHref)) continue
+            if (/^https?:\/\//i.test(rawHref) && !/^https?:\/\/neonflux\.neontechspace\.com(?:\/|$)/i.test(rawHref)) {
+                continue
+            }
+            let target
+            try {
+                target = new URL(rawHref, address).pathname
+            } catch {
+                continue
+            }
+            if (!target.endsWith("/")) target = `${target}/`
+            if (target !== pathname && mainInLinks.has(target)) {
+                mainInLinks.get(target).add(pathname)
+            }
+        }
+    }
+
+    const entries = [...shinglesByUrl.entries()]
+    for (let i = 0; i < entries.length; i++) {
+        const [urlA, setA] = entries[i]
+        for (let j = i + 1; j < entries.length; j++) {
+            const [urlB, setB] = entries[j]
+            let intersection = 0
+            const [small, large] = setA.size <= setB.size ? [setA, setB] : [setB, setA]
+            for (const shingle of small) {
+                if (large.has(shingle)) intersection++
+            }
+            const union = setA.size + setB.size - intersection
+            const jaccard = union > 0 ? intersection / union : 0
+            const overlap = small.size > 0 ? intersection / small.size : 0
+            assert.ok(
+                jaccard < 0.35,
+                `Near-duplicate sitemap pair (${jaccard.toFixed(3)} Jaccard): ${urlA} <-> ${urlB}`,
+            )
+            assert.ok(
+                overlap < 0.7,
+                `Subset-duplicate sitemap pair (${overlap.toFixed(3)} overlap): ${urlA} <-> ${urlB}`,
+            )
+        }
+    }
+
+    const orphans = [...mainInLinks.entries()]
+        .filter(([pathname, sources]) => pathname !== "/" && sources.size === 0)
+        .map(([pathname]) => pathname)
+    assert.deepEqual(orphans, [], `Indexable sitemap pages have zero prose <main> in-links: ${orphans.join(", ")}`)
+
+    let nonSitemapCount = 0
+    for (const file of globSync(`${dist}/**/*.html`)) {
+        const rel = relative(dist, file).replaceAll("\\", "/")
+        const pathname =
+            rel === "index.html"
+                ? "/"
+                : rel.endsWith("/index.html")
+                  ? `/${rel.slice(0, -"index.html".length)}`
+                  : `/${rel}`
+        const html = readFileSync(file, "utf8")
+        assert.equal(
+            hasAlternateTextLink(html),
+            false,
+            `${pathname} must not emit rel="alternate" links to llms.txt or .md/.txt`,
+        )
+        if (listedSet.has(pathname)) continue
+        nonSitemapCount++
+        assert.equal(
+            hasRobotsNoindexNofollow(html),
+            true,
+            `Non-sitemap page ${pathname} must carry meta robots noindex, nofollow`,
+        )
+        assert.doesNotMatch(
+            html,
+            /<link\b[^>]*\brel="canonical"/i,
+            `Non-sitemap page ${pathname} must not emit rel="canonical"`,
+        )
+    }
+    assert.ok(nonSitemapCount > 0, "Expected non-sitemap HTML files in dist/ to verify noindex, nofollow coverage")
 })

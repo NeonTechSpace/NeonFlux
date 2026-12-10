@@ -440,12 +440,24 @@ test("The restore page leads with what needs attention, lists each change with t
         args: { sessionToken: "synthetic-session", serverId: "2", planId: "plan-1", planHash: "h".repeat(64) },
     })
     // The switch keeps its name and its help in one block beside it, so a narrow screen does not squeeze the name into a column of its own
-    const match = ui.getByRole("checkbox", { name: /Match fully/ }).closest("label")!
+    const matchCheckbox = ui.getByRole("checkbox", { name: /Match fully/ }) as HTMLInputElement
+    const match = matchCheckbox.closest("label")!
     assert.equal(match.children.length, 2)
     assert.match(text(match.children[1]!)!, /^Match fullyAlso delete the channels and categories/)
+    // Sibling plan controls stay locked by the confirming latch until the live query publishes confirmedAt
+    assert.equal(matchCheckbox.disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Forget check" }) as HTMLButtonElement).disabled, true)
+    const callsWhileConfirming = calls.length
+    await act(async () => {
+        fireEvent.click(matchCheckbox)
+    })
+    assert.equal(calls.length, callsWhileConfirming)
+    await publish({ "backup:restoreView": restore("done", { confirmedAt: CHECKED + 60000 }) })
+    assert.equal(matchCheckbox.disabled, false)
     // Match fully asks for a new check in the other mode, and Check again keeps the mode
     await act(async () => {
-        fireEvent.click(ui.getByRole("checkbox", { name: /Match fully/ }))
+        fireEvent.click(matchCheckbox)
     })
     assert.deepEqual(calls.at(-1), {
         name: "backup:restoreRequest",

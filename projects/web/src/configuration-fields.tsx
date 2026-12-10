@@ -8,7 +8,7 @@ import type {
     DashboardConfigurationJob,
     DashboardConfigurationOperationMap,
 } from "@neonflux/backend/dashboard-contracts"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
@@ -37,16 +37,8 @@ export function EditorDetails({
             open={presence.mounted}
             onToggle={(event) => {
                 if (presence.isClosing) return
-                setOpen(event.currentTarget.open)
-            }}
-            onTransitionEnd={(event) => {
-                if (
-                    !open &&
-                    event.propertyName === "grid-template-rows" &&
-                    event.target instanceof HTMLElement &&
-                    event.target.classList.contains("disclosure-collapse")
-                )
-                    presence.closeNow()
+                const nextOpen = event.currentTarget.open
+                if (nextOpen !== open) setOpen(nextOpen)
             }}
         >
             <summary
@@ -58,9 +50,15 @@ export function EditorDetails({
                 {summary}
             </summary>
             {presence.mounted && (
-                <DisclosureCollapse open={open} exitMs={260}>
-                    {children()}
-                </DisclosureCollapse>
+                <div
+                    className="disclosure-collapse"
+                    data-state={presence.state}
+                    aria-hidden={presence.isClosing || undefined}
+                    inert={presence.isClosing ? true : undefined}
+                    onTransitionEnd={presence.onTransitionEnd}
+                >
+                    <div className="disclosure-collapse-inner">{children()}</div>
+                </div>
             )}
         </details>
     )
@@ -133,12 +131,29 @@ function ListField({
 }: Field & { max: number; maxLength: number; ids?: boolean; paste?: boolean; placeholder?: string | undefined }) {
     const rows = JSON.parse(value || "[]") as string[],
         name = lowerFirst(label)
-    const change = (next: string[]) => onChange(JSON.stringify(next))
+    const nextKeyRef = useRef(0)
+    const keysRef = useRef<number[]>([])
+    const allocKey = () => ++nextKeyRef.current
+    while (keysRef.current.length < rows.length) keysRef.current.push(allocKey())
+    if (keysRef.current.length > rows.length) keysRef.current.length = rows.length
+    const rowKeys = keysRef.current
+
+    const change = (next: string[], nextKeys?: number[]) => {
+        if (nextKeys) keysRef.current = nextKeys
+        onChange(JSON.stringify(next))
+    }
+    const changeFromPaste = (next: string[]) => {
+        const isAppend = next.length >= rows.length && rows.every((entry, i) => next[i] === entry)
+        const nextKeys = isAppend
+            ? [...rowKeys, ...Array.from({ length: next.length - rows.length }, allocKey)]
+            : next.map(allocKey)
+        change(next, nextKeys)
+    }
     return (
         <fieldset className="mapping-row">
             <legend>{label}</legend>
             {rows.map((row, index) => (
-                <div className="list-row list-field-row" key={index}>
+                <div className="list-row list-field-row" key={rowKeys[index]}>
                     <label>
                         {label} {index + 1}
                         <input
@@ -157,7 +172,12 @@ function ListField({
                         type="button"
                         className="secondary"
                         disabled={disabled}
-                        onClick={() => change(rows.filter((_, i) => i !== index))}
+                        onClick={() =>
+                            change(
+                                rows.filter((_, i) => i !== index),
+                                rowKeys.filter((_, i) => i !== index),
+                            )
+                        }
                     >
                         Remove {name} {index + 1}
                     </button>
@@ -168,7 +188,7 @@ function ListField({
                 type="button"
                 className="secondary"
                 disabled={disabled || rows.length >= max}
-                onClick={() => change([...rows, ""])}
+                onClick={() => change([...rows, ""], [...rowKeys, allocKey()])}
             >
                 Add {name}
             </button>
@@ -181,11 +201,11 @@ function ListField({
                     ids={ids}
                     disabled={disabled}
                     placeholder={placeholder}
-                    onChange={change}
+                    onChange={changeFromPaste}
                 />
             )}
             {paste && rows.length > 0 && (
-                <button type="button" className="secondary" disabled={disabled} onClick={() => change([])}>
+                <button type="button" className="secondary" disabled={disabled} onClick={() => change([], [])}>
                     Remove all {name}
                 </button>
             )}

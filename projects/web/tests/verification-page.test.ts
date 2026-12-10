@@ -63,6 +63,7 @@ const motionFrames = (color: number) =>
 test("Start waits for Turnstile, clears expired tokens and resets after a failed submission", async (context) => {
     context.mock.method(Date, "now", () => 100000)
     let callbacks: Parameters<NonNullable<Window["turnstile"]>["render"]>[1] | undefined
+    const renderedOptions: Array<Parameters<NonNullable<Window["turnstile"]>["render"]>[1]> = []
     let resets = 0,
         removals = 0
     window.turnstile = {
@@ -73,6 +74,7 @@ test("Start waits for Turnstile, clears expired tokens and resets after a failed
         },
         render: (_container, options) => {
             callbacks = options
+            renderedOptions.push(options)
             return "synthetic-widget"
         },
         reset: () => {
@@ -107,7 +109,7 @@ test("Start waits for Turnstile, clears expired tokens and resets after a failed
     assert.equal(start.disabled, true)
     assert.equal(callbacks?.action, "verification_start")
     assert.equal(callbacks?.theme, "dark")
-    assert.equal(callbacks?.size, "compact")
+    assert.equal(callbacks?.size, "flexible")
     await act(async () => {
         callbacks?.callback("synthetic-first-token")
     })
@@ -135,6 +137,25 @@ test("Start waits for Turnstile, clears expired tokens and resets after a failed
     assert.equal(start.disabled, false)
     ui.unmount()
     assert.equal(removals, 1)
+
+    // Narrow rendered container (0 < clientWidth < 300) selects compact Turnstile size
+    const originalClientWidth = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, "clientWidth")
+    Object.defineProperty(window.HTMLElement.prototype, "clientWidth", {
+        configurable: true,
+        get: () => 260,
+    })
+    try {
+        let narrowUi!: ReturnType<typeof render>
+        await act(async () => {
+            narrowUi = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+        })
+        assert.equal(renderedOptions.length, 2)
+        assert.equal(renderedOptions[1]?.size, "compact")
+        narrowUi.unmount()
+    } finally {
+        if (originalClientWidth) Object.defineProperty(window.HTMLElement.prototype, "clientWidth", originalClientWidth)
+        else Reflect.deleteProperty(window.HTMLElement.prototype, "clientWidth")
+    }
 })
 
 test("An unconfigured browser check cannot start verification", async (context) => {
@@ -345,6 +366,49 @@ for (const lostResponse of [false, true])
             }
         },
     )
+
+test("Double-clicking Submit path again while in flight sends only one answer request", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    const motion = motionCanvas(context)
+    let answerAttempts = 0
+    let resolveRetry: ((response: Response) => void) | undefined
+    const operations: string[] = []
+    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+        const data = JSON.parse(String(init.body)) as Record<string, unknown>
+        operations.push(String(data.operation))
+        if (data.operation === "answer") {
+            answerAttempts++
+            if (answerAttempts === 1) throw new Error("Synthetic connection failure")
+            return new Promise<Response>((resolve) => {
+                resolveRetry = resolve
+            })
+        }
+        return Response.json(activeView())
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
+    await act(async () => {
+        motion.frame(0)
+        motion.frame(16)
+        for (let t = 116; t <= 5516; t += 100) motion.frame(t)
+    })
+    const submitAgain = ui.getByRole("button", { name: "Submit path again" })
+    act(() => {
+        fireEvent.click(submitAgain)
+        fireEvent.click(submitAgain)
+    })
+    assert.deepEqual(operations, ["inspect", "answer", "answer"])
+    assert.equal(ui.queryByRole("button", { name: "Submit path again" }), null)
+
+    await act(async () => {
+        resolveRetry?.(Response.json({ ...activeView(), status: "solved", motionFrames: undefined }))
+    })
+    assert.deepEqual(operations, ["inspect", "answer", "answer"])
+    assert.ok(ui.getByText("Verification complete"))
+})
 
 test("A final answer rejection stops play", async (context) => {
     context.mock.method(Date, "now", () => 100000)

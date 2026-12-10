@@ -13,6 +13,7 @@ import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
 const COOLDOWN_NOTICE_MS = 3_500
+const ACTION_SAFETY_TIMEOUT_MS = 15_000
 
 function RefreshIcon() {
     return (
@@ -125,15 +126,35 @@ export function PrivateCasesSection({
         [attempt, setAttempt] = useState(0),
         [rechecking, setRechecking] = useState(false),
         [recheckNotice, setRecheckNotice] = useState(0)
+    const mountedRef = useRef(true)
+    const actionInFlightRef = useRef(false)
+    const actionSeqRef = useRef(0)
     const recheckPendingRef = useRef(false)
     const prevScopeRef = useRef(scopeKey)
     const recheckNoticePresence = useAnimatedMount(recheckNotice > 0, 220)
     useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            actionInFlightRef.current = false
+            actionSeqRef.current++
+        }
+    }, [])
+    useEffect(() => {
         if (prevScopeRef.current === scopeKey) return
         prevScopeRef.current = scopeKey
         recheckPendingRef.current = false
+        actionInFlightRef.current = false
+        actionSeqRef.current++
+        setLoadingView(false)
         setRechecking(false)
         setRecheckNotice(0)
+        setSubmittingAction(false)
+        setPendingJobId("")
+        setActionError("")
+        setEraseConfirm("")
+        setEditReason("")
+        setAppealReasons({})
     }, [scopeKey])
     useEffect(() => {
         if (recheckNotice === 0) return
@@ -155,18 +176,44 @@ export function PrivateCasesSection({
     if (answered && answered !== answerKey) setAnswerKey(answered)
     const pendingJob = pendingJobId ? access.data?.actions?.find((row) => row.id === pendingJobId) : undefined
     useEffect(() => {
+        setEraseConfirm("")
+        setEditReason("")
+        setActionError("")
+    }, [viewKey])
+    useEffect(() => {
+        if (!pendingJobId) return
+        const timer = window.setTimeout(() => {
+            setPendingJobId((current) => (current === pendingJobId ? "" : current))
+        }, ACTION_SAFETY_TIMEOUT_MS)
+        return () => window.clearTimeout(timer)
+    }, [pendingJobId])
+    useEffect(() => {
         if (!pendingJob) return
         if (pendingJob.state === "applied") {
             setPendingJobId("")
             setEraseConfirm("")
             setEditReason("")
+            if (pendingJob.operation.type === "appeal-approve" || pendingJob.operation.type === "appeal-reject") {
+                const appealNo = pendingJob.operation.appealNo
+                setAppealReasons((prev) => {
+                    if (!(appealNo in prev)) return prev
+                    const next = { ...prev }
+                    delete next[appealNo]
+                    return next
+                })
+            }
             setAttempt((n) => n + 1)
         } else if (pendingJob.state === "failed") {
             setPendingJobId("")
         }
     }, [pendingJob?.id, pendingJob?.state])
+    const latestAction = access.data?.actions?.[0]
+    const actionBusy = submittingAction || Boolean(pendingJobId) || latestAction?.state === "queued"
+    const actionsDisabled = !connected || actionBusy
     const submitPrivateAction = (operation: PrivateDataActionOperation) => {
-        if (!connected) return
+        if (!connected || actionInFlightRef.current || actionBusy) return
+        actionInFlightRef.current = true
+        const seq = ++actionSeqRef.current
         setActionError("")
         setSubmittingAction(true)
         client
@@ -178,23 +225,27 @@ export function PrivateCasesSection({
             })
             .then(
                 (queued) => {
+                    if (!mountedRef.current || actionSeqRef.current !== seq) return
                     if (queued.status === "queued") setPendingJobId(queued.jobId)
                     else setActionError("Your access check needs to pass before this action can run. Try again")
                 },
                 (cause) => {
+                    if (!mountedRef.current || actionSeqRef.current !== seq) return
                     setActionError(requestError(cause, "This action could not be queued. Try again"))
                 },
             )
-            .finally(() => setSubmittingAction(false))
+            .finally(() => {
+                if (!mountedRef.current || actionSeqRef.current !== seq) return
+                actionInFlightRef.current = false
+                setSubmittingAction(false)
+            })
     }
-    const latestAction = access.data?.actions?.[0]
-    const actionBusy = submittingAction || latestAction?.state === "queued"
-    const actionsDisabled = !connected || actionBusy
     // A view is asked for when it opens and again when the access check answers, so a passed check shows the view at once.
     // The check row is deleted a few minutes later, which must not ask again and record a view nobody made
     useEffect(() => {
         if (!access.data) {
             recheckPendingRef.current = false
+            setLoadingView(false)
             setRechecking(false)
             return
         }
@@ -245,19 +296,22 @@ export function PrivateCasesSection({
         setView(next)
     }
     const back = () => {
+        if (!trail.length) return
         recheckPendingRef.current = false
         setRecheckNotice(0)
         setDir("back")
         setView(trail.at(-1)!)
-        setTrail(trail.slice(0, -1))
+        setTrail((prev) => prev.slice(0, -1))
     }
     const top = (next: DashboardPrivateView) => {
+        const sameView = JSON.stringify(next) === viewKey
+        if (sameView && loadingView) return
         recheckPendingRef.current = false
         setRecheckNotice(0)
         setDir("tab")
         setTrail([])
         // The same view again changes nothing the load follows, so it asks to load again
-        if (JSON.stringify(next) === viewKey) setAttempt(attempt + 1)
+        if (sameView) setAttempt((n) => n + 1)
         setView(next)
     }
     const activeResult = resultState?.scopeKey === scopeKey ? resultState : undefined
@@ -338,7 +392,7 @@ export function PrivateCasesSection({
                             <p>{row.erased ? erased : row.text}</p>
                             {!row.erased && row.decisionReason && <p>Decision: {row.decisionReason}</p>}
                             {row.status === "open" && (
-                                <div className="inline-field">
+                                <div className="field-row">
                                     <label>
                                         Decision reason for appeal #{row.appealNo}
                                         <input
@@ -407,7 +461,7 @@ export function PrivateCasesSection({
             <div className="panel-heading">
                 <div className="panel-heading-title">
                     <h2 id="private-title">Private cases</h2>
-                    {updatingView && (
+                    {dimView && (
                         <span className="muted panel-heading-status" role="status">
                             Updating…
                         </span>
@@ -422,6 +476,7 @@ export function PrivateCasesSection({
                                 type="button"
                                 className={`filter-tab${active ? " is-active" : ""}`}
                                 aria-pressed={active}
+                                disabled={active && loadingView}
                                 onClick={() => top({ type: item.type })}
                             >
                                 {item.label}
@@ -438,7 +493,7 @@ export function PrivateCasesSection({
                 className="inline-field"
                 onSubmit={(event) => {
                     event.preventDefault()
-                    if (memberValid) top({ type: "history", userId: member })
+                    if (memberValid && !loadingView) top({ type: "history", userId: member })
                 }}
             >
                 <label className="inline-field">
@@ -450,7 +505,7 @@ export function PrivateCasesSection({
                         onChange={(event) => setMember(event.target.value.trim())}
                     />
                 </label>
-                <button type="submit" className="secondary" disabled={!memberValid}>
+                <button type="submit" className="secondary" disabled={!memberValid || loadingView}>
                     Show history
                 </button>
             </form>
@@ -487,7 +542,7 @@ export function PrivateCasesSection({
                 (!result ? (
                     <SectionSkeleton inline variant="table" label="Loading…" />
                 ) : result.status === "checking" ? (
-                    <SectionSkeleton inline variant="compact" label="Checking your access with NeonFlux…" />
+                    <SectionSkeleton inline variant="table" label="Checking your access with NeonFlux…" />
                 ) : null)}
             {recheckNoticePresence.mounted && (
                 <div
@@ -506,7 +561,7 @@ export function PrivateCasesSection({
             )}
             {result?.status === "refused" && (
                 <p className="notice error" role="alert">
-                    {refused}{" "}
+                    <span>{refused}</span>
                     <button
                         type="button"
                         className="secondary"
@@ -521,7 +576,7 @@ export function PrivateCasesSection({
             )}
             {result?.status === "failed" && (
                 <p className="notice error" role="alert">
-                    NeonFlux could not check your access. The bot may be offline{" "}
+                    <span>NeonFlux could not check your access. The bot may be offline</span>
                     <button
                         type="button"
                         className="secondary"
@@ -557,7 +612,7 @@ export function PrivateCasesSection({
                             serverId={serverId}
                             connected={connected}
                             incidents={data.incidents}
-                            changed={() => setAttempt(attempt + 1)}
+                            changed={() => setAttempt((n) => n + 1)}
                         />
                     )}
                     {data.type === "history" && (
@@ -590,7 +645,7 @@ export function PrivateCasesSection({
                             {!data.case.erased && (
                                 <div className="role-section">
                                     <form
-                                        className="inline-field"
+                                        className="field-row"
                                         onSubmit={(event) => {
                                             event.preventDefault()
                                             const reason = editReason.trim()
@@ -637,7 +692,7 @@ export function PrivateCasesSection({
                                     )}
                                     {check?.owner === true && (
                                         <form
-                                            className="inline-field"
+                                            className="field-row"
                                             onSubmit={(event) => {
                                                 event.preventDefault()
                                                 if (eraseConfirm.trim() === "ERASE")
@@ -674,8 +729,8 @@ export function PrivateCasesSection({
                             <h3>Corrections</h3>
                             {data.corrections.length ? (
                                 <ul className="request-list">
-                                    {data.corrections.map((row) => (
-                                        <li key={row.createdAt}>
+                                    {data.corrections.map((row, index) => (
+                                        <li key={`${row.createdAt}-${row.type}-${row.actorId}-${index}`}>
                                             {row.type === "void" ? "Voided" : "Reason corrected"} by {row.actorId},{" "}
                                             {localTime(row.createdAt)}: {row.previousReason || "No reason given"} →{" "}
                                             {row.reason || "No reason given"}
@@ -695,7 +750,7 @@ export function PrivateCasesSection({
             {hasFooter && (
                 <div className="actions">
                     {trail.length > 0 && (
-                        <button type="button" className="secondary" onClick={back}>
+                        <button type="button" className="secondary" disabled={loadingView} onClick={back}>
                             Back
                         </button>
                     )}
@@ -703,6 +758,7 @@ export function PrivateCasesSection({
                         <button
                             type="button"
                             className="secondary"
+                            disabled={loadingView}
                             onClick={() => open({ type: "cases", beforeCaseNo: data.nextBeforeCaseNo! })}
                         >
                             Older cases
@@ -712,6 +768,7 @@ export function PrivateCasesSection({
                         <button
                             type="button"
                             className="secondary"
+                            disabled={loadingView}
                             onClick={() => open({ type: "incidents", beforeIncidentNo: data.nextBeforeIncidentNo! })}
                         >
                             Older incidents
@@ -721,6 +778,7 @@ export function PrivateCasesSection({
                         <button
                             type="button"
                             className="secondary"
+                            disabled={loadingView}
                             onClick={() =>
                                 open({ type: "history", userId: data.userId, beforeCaseNo: data.nextBeforeCaseNo! })
                             }
@@ -732,6 +790,7 @@ export function PrivateCasesSection({
                         <button
                             type="button"
                             className="secondary"
+                            disabled={loadingView}
                             onClick={() =>
                                 open({
                                     type: "case",
@@ -747,6 +806,7 @@ export function PrivateCasesSection({
                         <button
                             type="button"
                             className="secondary"
+                            disabled={loadingView}
                             onClick={() => open({ type: "appeals", beforeAppealNo: data.nextBeforeAppealNo! })}
                         >
                             Older appeals
@@ -756,6 +816,7 @@ export function PrivateCasesSection({
                         <button
                             type="button"
                             className="secondary"
+                            disabled={loadingView}
                             onClick={() => open({ type: "open-appeals", afterAppealNo: data.nextAfterAppealNo! })}
                         >
                             More

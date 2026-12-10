@@ -2,12 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from "react"
 import type { ConvexReactClient } from "convex/react"
 import type { EditingPresenceEntry } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { useAnimatedMount } from "./neonflux-art"
 
 export const PRESENCE_HEARTBEAT_MS = 25_000
 export const PRESENCE_SWEEP_MS = 15_000
+const PRESENCE_FOCUS_DEBOUNCE_MS = 200
 
 /** Read-only or non-form dashboard sections that do not open an editing presence subscription */
 export const READONLY_PRESENCE_SECTIONS = new Set([
@@ -82,6 +83,9 @@ export function EditingPresenceProvider({
         typeof document === "undefined" ? true : document.visibilityState !== "hidden",
     )
     const publishedRef = useRef(false)
+    const lastDirtyRef = useRef(false)
+    const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const sessionScope = sessionIdentity(sessionToken)
     const lastClearedRef = useRef({ sessionToken, serverId, tabId })
     lastClearedRef.current = { sessionToken, serverId, tabId }
 
@@ -134,10 +138,19 @@ export function EditingPresenceProvider({
         return () => document.removeEventListener("visibilitychange", onVisibility)
     }, [])
 
+    const cancelPendingClear = useCallback(() => {
+        if (clearTimerRef.current !== null) {
+            clearTimeout(clearTimerRef.current)
+            clearTimerRef.current = null
+        }
+    }, [])
+
     const sendClear = useCallback(
         (target = lastClearedRef.current) => {
+            cancelPendingClear()
             if (!publishedRef.current) return
             publishedRef.current = false
+            lastDirtyRef.current = false
             void client
                 .mutation(dashboardApi.presenceClear, {
                     sessionToken: target.sessionToken,
@@ -146,7 +159,7 @@ export function EditingPresenceProvider({
                 })
                 .catch(() => {})
         },
-        [client],
+        [client, cancelPendingClear],
     )
 
     // Best-effort clear when leaving the page
@@ -157,28 +170,45 @@ export function EditingPresenceProvider({
         return () => window.removeEventListener("pagehide", onHide)
     }, [sendClear])
 
-    // Reset form map and clear presence whenever server or section switches
+    // Reset form map and clear presence whenever server or section switches, using the latest rotated sessionToken
     useEffect(() => {
-        const target = { sessionToken, serverId, tabId }
+        const prevServerId = serverId
+        const prevTabId = tabId
         formsRef.current.clear()
         setSummary({ scope: `${serverId}:${section}`, active: false, dirty: false })
         return () => {
-            sendClear(target)
+            sendClear({
+                sessionToken: lastClearedRef.current.sessionToken,
+                serverId: prevServerId,
+                tabId: prevTabId,
+            })
         }
-    }, [serverId, section, sendClear])
+    }, [serverId, section, tabId, sendClear])
 
-    // Heartbeat strictly while active (dirty or focused) and visible; zero idle writes
+    // Heartbeat strictly while active (dirty or focused) and visible; zero idle writes, debounced focus transitions, no extra beat on token rotation
     const shouldHeartbeat = enabled && connected && visible && summary.active && summary.scope === currentScope
     useEffect(() => {
         if (!shouldHeartbeat) {
-            if (!summary.active || (!visible && !summary.dirty)) sendClear()
+            if (!summary.active || (!visible && !summary.dirty)) {
+                if (lastDirtyRef.current || !visible) {
+                    sendClear()
+                } else if (publishedRef.current) {
+                    cancelPendingClear()
+                    clearTimerRef.current = setTimeout(() => {
+                        clearTimerRef.current = null
+                        sendClear()
+                    }, PRESENCE_FOCUS_DEBOUNCE_MS)
+                }
+            }
             return
         }
+        cancelPendingClear()
         const beat = () => {
             publishedRef.current = true
+            lastDirtyRef.current = summary.dirty
             void client
                 .mutation(dashboardApi.presenceHeartbeat, {
-                    sessionToken,
+                    sessionToken: lastClearedRef.current.sessionToken,
                     serverId,
                     section,
                     tabId,
@@ -187,13 +217,27 @@ export function EditingPresenceProvider({
                 })
                 .catch(() => {})
         }
-        beat()
-        const timer = setInterval(beat, PRESENCE_HEARTBEAT_MS)
-        return () => clearInterval(timer)
+        const immediate = summary.dirty || lastDirtyRef.current !== summary.dirty
+        let debounceTimer: ReturnType<typeof setTimeout> | null = null
+        let intervalTimer: ReturnType<typeof setInterval> | null = null
+        if (immediate) {
+            beat()
+            intervalTimer = setInterval(beat, PRESENCE_HEARTBEAT_MS)
+        } else {
+            debounceTimer = setTimeout(() => {
+                debounceTimer = null
+                beat()
+                intervalTimer = setInterval(beat, PRESENCE_HEARTBEAT_MS)
+            }, PRESENCE_FOCUS_DEBOUNCE_MS)
+        }
+        return () => {
+            if (debounceTimer !== null) clearTimeout(debounceTimer)
+            if (intervalTimer !== null) clearInterval(intervalTimer)
+        }
     }, [
         shouldHeartbeat,
         client,
-        sessionToken,
+        sessionScope,
         serverId,
         section,
         tabId,
@@ -202,6 +246,7 @@ export function EditingPresenceProvider({
         summary.active,
         visible,
         sendClear,
+        cancelPendingClear,
     ])
 
     return (

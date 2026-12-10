@@ -5,6 +5,7 @@ import { test } from "node:test"
 import viteConfig, {
     DEFAULT_CLOUDFLARE_WORKER_NAME,
     resolveCloudflareWorkerName,
+    resolveCloudflareWranglerConfig,
     resolvePreset,
 } from "../vite.config.ts"
 
@@ -80,6 +81,22 @@ test("viteConfig validates CLOUDFLARE_WORKER_NAME only when targeting a Cloudfla
         const resolved = viteConfig({ command: "build", mode: "production" })
         assert.ok(resolved)
     })
+})
+
+test("Cloudflare worker config disables workers.dev and preview URLs, and dashboard headers set noindex, nofollow", async () => {
+    const wrangler = resolveCloudflareWranglerConfig("neonflux-dashboard-staging")
+    assert.equal(wrangler.name, "neonflux-dashboard-staging")
+    assert.equal(wrangler.workers_dev, false)
+    assert.equal(wrangler.preview_urls, false)
+    assert.equal(wrangler.keep_vars, true)
+
+    const { readFileSync } = await import("node:fs")
+    const staticHeaders = readFileSync(new URL("../public/_headers", import.meta.url), "utf8")
+    assert.match(staticHeaders, /^\/\*\r?\n(?:[ \t]+[^\r\n]*\r?\n)*?[ \t]+X-Robots-Tag: noindex, nofollow$/m)
+
+    const { securityHeaders } = await import("../src/server/security-headers.ts")
+    const headers = securityHeaders({ https: true })
+    assert.equal(headers["X-Robots-Tag"], "noindex, nofollow")
 })
 
 test("build-cloudflare validates NITRO_PRESET strictly and exits 1 on non-Cloudflare presets", async () => {

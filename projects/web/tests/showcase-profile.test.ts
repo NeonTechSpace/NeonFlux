@@ -58,6 +58,9 @@ function liveClient(profileView = profile) {
         requests: Array<{ name: string; operation?: unknown; show?: boolean }> = []
     const results: Record<string, unknown> = { "showcases:member": showcases(), "profiles:member": profileView },
         listeners = new Set<() => void>()
+    let nextJob = 0,
+        holdNext = false,
+        releasePending: (() => void) | null = null
     const client = {
         connectionState: () => ({ isWebSocketConnected: true }),
         subscribeToConnectionState: () => () => {},
@@ -81,7 +84,13 @@ function liveClient(profileView = profile) {
                 ...(args.operation ? { operation: args.operation } : {}),
                 ...(args.show !== undefined ? { show: args.show } : {}),
             })
-            return { jobId: "job1" }
+            if (holdNext) {
+                holdNext = false
+                await new Promise<void>((resolve) => {
+                    releasePending = resolve
+                })
+            }
+            return { jobId: `job${++nextJob}` }
         },
     } as unknown as ConvexReactClient
     // Publishes a new live result to the mounted page, as a Convex subscription update does
@@ -89,7 +98,15 @@ function liveClient(profileView = profile) {
         results[name] = value
         listeners.forEach((listener) => listener())
     }
-    return { client, watched, requests, publish }
+    const holdNextMutation = () => {
+        holdNext = true
+        return () => {
+            const release = releasePending
+            releasePending = null
+            release?.()
+        }
+    }
+    return { client, watched, requests, publish, holdNextMutation }
 }
 
 test("A member server with showcases and profiles opens a member page for each and no manager section", async () => {
@@ -144,8 +161,39 @@ test("Members post, edit and delete their showcases, each as a request for the b
     await act(async () => {
         fireEvent.click(mine.getByRole("button", { name: "Save changes" }))
     })
+    // Optimistic pending-job latch holds Delete disabled until the edit request settles in remote.requests
+    const deleteButton = () => mine.getByRole("button", { name: "Delete My game" }) as HTMLButtonElement
+    assert.equal(deleteButton().disabled, true)
     await act(async () => {
-        fireEvent.click(mine.getByRole("button", { name: "Delete My game" }))
+        fireEvent.click(deleteButton())
+    })
+    assert.equal(live.requests.length, 2)
+    await act(async () => {
+        live.publish(
+            "showcases:member",
+            showcases({
+                requests: [
+                    {
+                        id: "job2",
+                        actorId: "1",
+                        operation: {
+                            type: "edit",
+                            showcaseNo: 1,
+                            title: "Renamed",
+                            text: "Built it",
+                            links: ["https://example.org/"],
+                        },
+                        state: "applied",
+                        createdAt: 1,
+                        expiresAt: 2,
+                    },
+                ],
+            }),
+        )
+    })
+    assert.equal(deleteButton().disabled, false)
+    await act(async () => {
+        fireEvent.click(deleteButton())
     })
     assert.deepEqual(
         live.requests.map((row) => row.operation),
@@ -241,11 +289,26 @@ test("The birthday choice shows only with a birthday sign-up, follows its saved 
     assert.equal(box.checked, false)
     // Without a saved profile there is nothing to show it on yet, which the help says
     assert.ok(off.ui.getByText(/Anyone who can see your profile sees the month and day, once you have saved a profile/))
-    await act(async () => {
-        fireEvent.click(box)
-    })
+    const releaseBirthday = off.live.holdNextMutation()
+    fireEvent.click(box)
     assert.deepEqual(off.live.requests, [{ name: "profiles:birthday", show: true }])
-    // The box shows the saved choice, so it stays off until the live view says otherwise
+    // The box optimistically latches to checked and stays disabled while the save is in flight
+    assert.equal(box.checked, true)
+    assert.equal(box.disabled, true)
+    await act(async () => {
+        releaseBirthday()
+    })
+    assert.equal(box.checked, true)
+    assert.equal(box.disabled, false)
+    // Live query confirmation keeps the checked state and releases the optimistic latch
+    await act(async () => {
+        off.live.publish("profiles:member", { ...profile, birthday: { show: true } })
+    })
+    assert.equal(box.checked, true)
+    assert.equal(box.disabled, false)
+    await act(async () => {
+        off.live.publish("profiles:member", { ...profile, birthday: { show: false } })
+    })
     assert.equal(box.checked, false)
     cleanup()
     const on = open({ ...profile, birthday: { show: true } })

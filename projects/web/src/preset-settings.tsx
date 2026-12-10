@@ -4,6 +4,7 @@ import type { PresetChange, PresetFamily, PresetName, PresetPlan } from "@neonfl
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ArtEmblem, canAnimateUi, type EmblemMotion } from "./neonflux-art"
+import { FormInputError } from "./settings-form"
 
 const presetMeta: Record<
     PresetName,
@@ -101,11 +102,49 @@ const presetGroups: ReadonlyArray<{
     },
 ]
 
+/** Clears a preset confirmation checkbox when the preview token rotates without unmounting an in-flight ConfigForm */
+function PresetConfirmField({
+    token,
+    changeCount,
+    confirmed,
+    disabled,
+    onConfirm,
+}: {
+    token: string
+    changeCount: number
+    confirmed: boolean
+    disabled: boolean
+    onConfirm: (checked: boolean) => void
+}) {
+    const tokenRef = useRef(token)
+    const onConfirmRef = useRef(onConfirm)
+    onConfirmRef.current = onConfirm
+    useEffect(() => {
+        if (disabled) return
+        if (tokenRef.current === token) return
+        tokenRef.current = token
+        if (confirmed) onConfirmRef.current(false)
+    }, [token, confirmed, disabled])
+    return (
+        <label>
+            <input
+                type="checkbox"
+                className="confirm-check"
+                checked={confirmed}
+                disabled={disabled}
+                onChange={(event) => onConfirm(event.target.checked)}
+            />
+            {changeCount === 1 ? "Confirm the 1 change" : `Confirm the ${changeCount} changes`}
+        </label>
+    )
+}
+
 export function PresetSettings(props: ConfigSectionProps<"presets">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
     const [focusedGroup, setFocusedGroup] = useState<PresetPlan["kind"] | null>(null)
     const consumedFocusRef = useRef<PresetPlan["kind"] | null | undefined>(undefined)
+    const confirmedTokenRef = useRef<Partial<Record<PresetName, string>>>({})
     useEffect(() => {
         if (consumedFocusRef.current === undefined) {
             let target: string | null = null
@@ -218,28 +257,33 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
                         </details>
                         <div className="preset-actions">
                             <ConfigForm<"presets">
-                                key={`${plan.name}:${plan.token}`}
+                                key={plan.name}
                                 {...common}
                                 embedded
                                 draftKey={`preset:${plan.name}`}
                                 title={`Apply ${plan.name}`}
                                 description=""
                                 submitLabel="Apply preset"
-                                snapshot={{ revision, values: { confirm: false }, context: plan.token }}
-                                operation={() => ({ type: "apply", name: plan.name, token: plan.token })}
+                                snapshot={{ revision, values: { confirm: false } }}
+                                operation={(values) => {
+                                    if (!values.confirm || confirmedTokenRef.current[plan.name] !== plan.token)
+                                        throw new FormInputError(
+                                            "These preset changes updated. Review and confirm again before applying",
+                                        )
+                                    return { type: "apply", name: plan.name, token: plan.token }
+                                }}
                                 fields={(values, edit, disabled) => (
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            className="confirm-check"
-                                            checked={Boolean(values.confirm)}
-                                            disabled={disabled}
-                                            onChange={(event) => edit("confirm", event.target.checked)}
-                                        />
-                                        {changeCount === 1
-                                            ? "Confirm the 1 change"
-                                            : `Confirm the ${changeCount} changes`}
-                                    </label>
+                                    <PresetConfirmField
+                                        token={plan.token}
+                                        changeCount={changeCount}
+                                        confirmed={Boolean(values.confirm)}
+                                        disabled={disabled}
+                                        onConfirm={(checked) => {
+                                            if (checked) confirmedTokenRef.current[plan.name] = plan.token
+                                            else delete confirmedTokenRef.current[plan.name]
+                                            edit("confirm", checked)
+                                        }}
+                                    />
                                 )}
                             />
                         </div>
