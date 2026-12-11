@@ -1,4 +1,4 @@
-FROM node:26.14.0-slim AS builder
+FROM node:26.15.0-slim AS builder
 
 ARG PNPM_VERSION=12.23.0
 
@@ -50,7 +50,7 @@ RUN --mount=type=cache,id=pnpm-neonflux-bot,target=/root/.local/share/pnpm/store
         } \
     '
 
-FROM node:26.14.0-slim AS runtime
+FROM node:26.15.0-slim AS runtime
 
 WORKDIR /app
 

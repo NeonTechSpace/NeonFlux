@@ -1,4 +1,4 @@
-FROM node:26.14.0-slim AS builder
+FROM node:26.15.0-slim AS builder
 
 ARG PNPM_VERSION=12.23.0
 
@@ -29,7 +29,7 @@ COPY web/src ./web/src
 
 RUN NITRO_PRESET=node-server pnpm --filter @neonflux/web exec vite build
 
-FROM node:26.14.0-slim AS runtime
+FROM node:26.15.0-slim AS runtime
 
 WORKDIR /app
 
