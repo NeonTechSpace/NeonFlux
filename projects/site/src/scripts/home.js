@@ -513,6 +513,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         restTop = 0,
         pinStep = 0,
         viewH = 0,
+        topBarH = 0,
         lastScrollY = 0,
         layoutMeasured = false
     const stickMetrics = { left: 0, width: 0, height: 0 },
@@ -522,8 +523,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const y = scrollY
         lastScrollY = y
         viewH = innerHeight
+        topBarH = Math.max(topBar?.offsetHeight || 64, 64)
         if (hasHome) {
-            const pinRect = $("pin").getBoundingClientRect(),
+            const pinEl = $("pin"),
+                pinRect = pinEl.getBoundingClientRect(),
                 restRect = $("rest").getBoundingClientRect(),
                 stRect = stick.getBoundingClientRect()
             pinTop = pinRect.top + y
@@ -551,7 +554,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         root.classList.contains("page")
             ? Math.min(restTop - stickMetrics.height - y, Math.max(0, pinTop - y))
             : pinTop - y
+    const isHeroNearViewport = (y = lastScrollY) => y < restTop + Math.max(viewH, 800) && y + viewH > pinTop - 400
     let act = -1,
+        lastActTime = -Infinity,
         sayCheckRaf = 0
     // Preserve SSR step-0 <p class="on"> nodes in #claim and #sub so LCP is never wiped or reset
     if (hasHome) {
@@ -578,10 +583,29 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         "One more scroll to pop the lid",
         "Tap any tool, or scroll to see a week in action",
     ]
-    function setAct(n) {
-        if (!hasHome || n === act) return
+    function setAct(n, instant = false) {
+        if (!hasHome) return
+        if (n === act) {
+            if (instant) {
+                claim.setAttribute("data-instant", "1")
+                sub.setAttribute("data-instant", "1")
+                ;[claim, sub].forEach((b) => [...b.children].forEach((c) => c.classList.remove("was")))
+            }
+            return
+        }
+        const prevAct = act,
+            now = performance.now(),
+            fast = instant || prevAct < 0 || Math.abs(n - prevAct) > 1 || now - lastActTime < 180
         act = n
-        ;[claim, sub].forEach((b) => [...b.children].forEach((c, i) => c.classList.toggle("on", i === n)))
+        lastActTime = now
+        ;[claim, sub].forEach((b) => {
+            if (fast) b.setAttribute("data-instant", "1")
+            else b.removeAttribute("data-instant")
+            ;[...b.children].forEach((c, i) => {
+                c.classList.toggle("on", i === n)
+                c.classList.toggle("was", !fast && i === prevAct)
+            })
+        })
         ticks.forEach((b, i) => {
             b.classList.toggle("done", i <= n)
             b.classList.toggle("now", i === n)
@@ -592,10 +616,13 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (G && G.r && G.r.width < 1024 && !sayCheckRaf) {
             sayCheckRaf = requestAnimationFrame(() => {
                 sayCheckRaf = 0
-                if (!G || !G.r || G.r.width >= 1024) return
-                const sb = sayEl?.getBoundingClientRect().bottom
-                if (sb != null && Math.abs(sb - (G.sayB ?? sb)) > 2 && size() && motion && visible && homeOn())
-                    drawHero()
+                if (!G || !G.r || G.r.width >= 1024 || !homeOn()) return
+                if (!visible) {
+                    G.needsSize = true
+                    return
+                }
+                const sb = sayEl ? sayEl.getBoundingClientRect().bottom - stick.getBoundingClientRect().top : null
+                if (sb != null && Math.abs(sb - (G.sayB ?? sb)) > 2 && size() && motion) drawHero()
             })
         }
     }
@@ -620,7 +647,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         glGen = 0
     const hitImgs = [],
         hitLbls = [],
-        hitReady = BOX.map(() => false)
+        hitReady = BOX.map(() => false),
+        hitFailed = BOX.map(() => false)
     if (hasHome) {
         const hitFrag = document.createDocumentFragment()
         BOX.forEach((f, i) => {
@@ -652,15 +680,29 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         hitArtRequested = true
         hitImgs.forEach(([img, src], i) => {
             const finish = () => {
-                if (img.naturalWidth > 0) hitReady[i] = true
+                if (img.naturalWidth > 0) {
+                    hitReady[i] = true
+                    if (motion && visible && homeOn() && G && !running) drawHero()
+                }
             }
             const readyAfterLoad = () => {
                 if (img.decode) img.decode().then(finish, finish)
                 else finish()
             }
             img.addEventListener("load", readyAfterLoad, { once: true })
+            img.addEventListener(
+                "error",
+                () => {
+                    hitFailed[i] = true
+                    if (motion && visible && homeOn() && G && !running) drawHero()
+                },
+                { once: true },
+            )
             img.src = src
-            if (img.complete && img.naturalWidth > 0) readyAfterLoad()
+            if (img.complete) {
+                if (img.naturalWidth > 0) readyAfterLoad()
+                else hitFailed[i] = true
+            }
         })
     }
     ticks.forEach((b, i) =>
@@ -670,21 +712,41 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }),
     )
     let heroTarget = 0,
-        heroTargetUntil = 0
-    function jump(i) {
+        heroTargetUntil = 0,
+        heroTargetArmedAt = 0,
+        heroTargetLastY = 0,
+        scrollEndTimer = 0,
+        scrollSettleTimer = 0
+    function armHeroTarget(target, durationMs) {
+        const now = performance.now()
+        clearTimeout(scrollSettleTimer)
+        scrollSettleTimer = 0
+        heroTarget = target
+        heroTargetArmedAt = now
+        heroTargetUntil = now + durationMs
+        heroTargetLastY = scrollY
+    }
+    function jump(i, dir = 0) {
+        if (!layoutMeasured) measureLayout()
         const clamped = Math.max(0, Math.min(3, i))
+        const targetTop = pinTop + clamped * (pinStep || stickMetrics.height || stick.offsetHeight)
+        if (root.classList.contains("page") && dir !== 0) {
+            const curY = scrollY
+            if (dir < 0 && targetTop >= curY - 2) return false
+            if (dir > 0 && targetTop <= curY + 2) return false
+        }
         idx = clamped
         tp = STOP[clamped]
-        heroTarget = clamped
-        heroTargetUntil = performance.now() + (motion ? 900 : 120)
+        armHeroTarget(clamped, motion ? 900 : 120)
         if (!motion) p = tp
         setAct(NA ? 4 : idx)
         startFrame()
         if (root.classList.contains("page"))
             window.scrollTo({
-                top: pinTop + clamped * (pinStep || stickMetrics.height || stick.offsetHeight),
+                top: targetTop,
                 behavior: motion ? "smooth" : "auto",
             })
+        return true
     }
     let G = null
     const WALL_ROWS = [
@@ -815,6 +877,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         at.src = "/art/atlas.webp"
         if (at.complete && at.naturalWidth) decodeAndCommit()
     }
+    function preloadHeroAssets(targetG = G) {
+        if (!targetG || G !== targetG) return
+        ensureAtlasTex(targetG)
+        ensureWallTex(targetG)
+        ensureHitArt()
+    }
     function afterTwoRafs() {
         return new Promise((resolve) => {
             requestAnimationFrame(() => {
@@ -830,6 +898,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             antialias: false,
             alpha: true,
             premultipliedAlpha: true,
+            preserveDrawingBuffer: true,
         })
         if (!gl) {
             noGL()
@@ -872,6 +941,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     justUpscaled: 0,
                     rescaleCooldown: 0,
                     rescaleCount: 0,
+                    needsSize: false,
+                    chkWeight: 0,
                     w: 0,
                     h: 0,
                     cssW: 0,
@@ -913,6 +984,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 gl.uniform1i(u.C, 3)
                 size()
                 drawHero()
+                const initG = G
+                setTimeout(() => {
+                    if (G === initG && homeOn()) preloadHeroAssets(initG)
+                }, 150)
             })
             .catch(() => {
                 if (gen !== glGen) return
@@ -956,7 +1031,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const wordKey = `${wtDpr.toFixed(4)}|${NA ? 1 : 0}|${cs.fontSize}|${cs.letterSpacing}|${cs.textAlign}|${Math.round(hr.left - r.left)}|${Math.round(hr.top - r.top)}|${Math.round(hr.width)}|${Math.round(hr.height)}`
         const layoutKey = `${Math.round(r.width)}|${Math.round(r.height)}|${Math.round(an.left - r.left)}|${Math.round(an.right - r.left)}|${Math.round(an.top - r.top)}|${Math.round(an.bottom - r.top)}|${Math.round(say.left - r.left)}|${Math.round(say.top - r.top)}|${Math.round(say.right - r.left)}|${Math.round(say.bottom - r.top)}|${Math.round(hr.top - r.top)}|${Math.round(hr.left - r.left)}|${Math.round(hr.right - r.left)}`
         const sizeChanged = w !== G.w || h !== G.h
-        if (!force && !sizeChanged && wordKey === G.wordKey && layoutKey === G.layoutKey) return false
+        const wordChanged = force || wordKey !== G.wordKey
+        const layoutChanged = force || sizeChanged || layoutKey !== G.layoutKey
+        if (!sizeChanged && !wordChanged && !layoutChanged) return false
 
         if (sizeChanged) {
             G.w = w
@@ -971,7 +1048,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         G.dpr = dpr
         G.r = r
 
-        if (force || wordKey !== G.wordKey) {
+        if (wordChanged) {
             G.wordKey = wordKey
             const wc = G.wc,
                 x = wc.getContext("2d")
@@ -1025,7 +1102,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             gl.uniform4f(u.WR, G.wrCss[0] * dpr, h - G.wrCss[1] * dpr, G.wrCss[2] * dpr, G.wrCss[3] * dpr)
         }
 
-        if (force || sizeChanged || layoutKey !== G.layoutKey) {
+        if (layoutChanged) {
             G.layoutKey = layoutKey
             let Lx = an.left,
                 Rx = an.right,
@@ -1071,7 +1148,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             G.cols = cols
             G.compact = compact
             G.by = By - r.top
-            G.sayB = say.bottom
+            G.sayB = say.bottom - r.top
             G.grid = BOX.map((f, i) => {
                 const col = i % cols,
                     row = Math.floor(i / cols),
@@ -1108,7 +1185,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 b._sc = null
             }
         }
-        return sizeChanged
+        return sizeChanged || layoutChanged || wordChanged
     }
 
     const heroItems = BOX.map((_, i) => ({ x: 0, y: 0, z: 0, sc: 0, i, useDom: false }))
@@ -1119,25 +1196,38 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         flushDeferredHeroTex(G)
         const { gl, u } = G
         knock = Math.max(0, knock - 0.016)
+        const heroDt = Math.min(0.05, Math.max(0, T - (G.lastT ?? T)))
+        G.lastT = T
+        const chkTarget = !NA && idx === 2 && Math.abs(tp - p) < 0.22 ? 1 : 0
+        if (!motion) {
+            G.chkWeight = chkTarget
+        } else if (tp < 0.44 && p > tp + 0.12) {
+            G.chkWeight = 0
+        } else {
+            const curW = G.chkWeight ?? chkTarget
+            const rate = chkTarget > curW ? 8 : 14
+            G.chkWeight = curW + (chkTarget - curW) * (1 - Math.exp(-rate * heroDt))
+            if (Math.abs(G.chkWeight - chkTarget) < 0.005) G.chkWeight = chkTarget
+        }
+        const rawChk = NA ? 0 : ss(0.44, 0.54, p) * (1 - ss(0.68, 0.76, p)),
+            chk = rawChk * (G.chkWeight ?? 0)
         const seal = NA ? 0 : 1 - ss(0.1, 0.27, p),
             scan = NA
                 ? knock > 0
                     ? 1.35 - (1 - knock) * 2.7
                     : 9
-                : idx === 2 && p > 0.45 && p < 0.7
+                : (G.chkWeight ?? 0) > 0.15 && p > 0.45 && p < 0.7
                   ? motion
                       ? 1.25 * Math.sin(T * 0.9)
                       : 0.2
                   : 9,
             PA = NA ? 1 : ss(0.2, 0.3, p),
             open = NA ? 0 : ss(0.7, 0.92, p)
-        const smoke = NA ? 0 : 1 - ss(0.42, 0.5, p),
-            chk = NA ? 0 : ss(0.44, 0.54, p) * (1 - ss(0.68, 0.76, p))
+        const smoke = NA ? 0 : 1 - ss(0.42, 0.5, p)
         const settle = NA ? 1 : ss(0.14, 0.3, p)
         if (!G.atlasRequested && (NA || p > 0.06 || tp > 0.06)) ensureAtlasTex(G)
         if (!G.wallReady && !G.wallPending && (p > 0.22 || tp > 0.35)) ensureWallTex(G)
-        G.spin = (G.spin ?? 0) + (motion ? (T - (G.lastT ?? T)) * 0.16 * (1 - open * 0.55) * (1 - chk) : 0)
-        G.lastT = T
+        G.spin = (G.spin ?? 0) + (motion ? heroDt * 0.16 * (1 - open * 0.55) * (1 - chk) : 0)
         const baseYaw = -0.42 + G.spin
         if (chk > 0.02) G.chkSnap ??= Math.round(baseYaw / (Math.PI / 2)) * (Math.PI / 2) + 0.12
         else G.chkSnap = null
@@ -1226,13 +1316,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         gl.uniform1f(u.chk, chk)
         gl.uniform1f(u.PA, PA * (1 - chk * 0.9))
         gl.uniform1f(u.SHD, NA ? 0.6 : (1 - open * 0.22) * shdScale)
-        gl.uniform1f(u.FL, NA ? 0 : ss(0.68, 0.84, p) * (1 - ss(0.84, 0.98, p)))
+        gl.uniform1f(u.FL, !NA && tp >= p - 0.04 ? ss(0.68, 0.84, p) * (1 - ss(0.84, 0.98, p)) : 0)
         const isOpened = NA || p > 0.08
         if (isOpened !== glOpen) {
             glOpen = isOpened
             stick?.classList.toggle("gl-open", isOpened)
         }
-        const count = heroItems.length
+        const count = heroItems.length,
+            fastRewindHits = tp < 0.44 && p > tp + 0.12
         for (let i = 0; i < count; i++) {
             const fl = motion ? Math.sin(T * 0.9 + i * 1.3) * 0.022 : 0,
                 row = Math.floor(i / 4),
@@ -1250,7 +1341,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             item.y = vTmp[1] + ((g[1] + bob) / gp - vTmp[1]) * st
             item.z = vTmp[2] + (gz - vTmp[2]) * st
             item.sc = sc0 + ((G.cell * (G.compact ? 1 : 0.94 + (i % 3) * 0.04)) / gp - sc0) * st
-            item.useDom = st >= 0.88 && open >= 0.65 && hitReady[i]
+            item.useDom = !fastRewindHits && st >= 0.88 && open >= 0.65 && hitReady[i]
             heroSorted[i] = item
         }
         for (let i = 1; i < count; i++) {
@@ -1272,14 +1363,19 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         gl.uniform4fv(u.P, G.pBuf)
         gl.uniform1fv(u.PI, G.piBuf)
-        syncHitsUnboxing(visible && open > 0.001)
-        const lblOp = ss(0.76, 0.96, open).toFixed(2),
-            btnVis = open > 0.55 ? "1" : "0",
-            on = open > 0.82
+        syncHitsUnboxing(visible && open > 0.001 && !fastRewindHits)
+        const baseLblOp = ss(0.58, 0.96, open).toFixed(2),
+            hitsOpen = !fastRewindHits && open > 0.55,
+            baseOn = !fastRewindHits && open > 0.82
         for (let i = 0; i < count; i++) {
             const s = heroItems[i],
                 b = hb[i],
-                artOp = s.useDom ? "1" : "0"
+                artVisible = hitReady[i] || G.atlasUploaded || hitFailed[i],
+                showHit = hitsOpen && artVisible,
+                on = baseOn,
+                btnVis = showHit || on ? "1" : "0",
+                artOp = s.useDom ? "1" : "0",
+                lblOp = showHit ? baseLblOp : "0.00"
             if (b._on !== on) {
                 b.classList.toggle("on", on)
                 b.tabIndex = on ? 0 : -1
@@ -1297,7 +1393,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 hitLbls[i].style.opacity = lblOp
                 b._lop = lblOp
             }
-            if (open > 0.55) {
+            if (showHit || on) {
                 const ps = 5 / (5 - s.z),
                     px = G.cx + s.x * G.s * ps,
                     py = G.cy - s.y * G.s * ps,
@@ -1493,12 +1589,13 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (ptrRaf) return
             ptrRaf = requestAnimationFrame(() => {
                 ptrRaf = 0
-                if (G && G.r && stickMetrics.width && stickMetrics.height) {
+                if (visible && G && G.r && stickMetrics.width && stickMetrics.height) {
                     const top = stickViewTop()
-                    pmT = [
-                        (ptrX - stickMetrics.left) / stickMetrics.width - 0.5,
-                        (ptrY - top) / stickMetrics.height - 0.5,
-                    ]
+                    if (top > -stickMetrics.height && top < viewH) {
+                        const nx = (ptrX - stickMetrics.left) / stickMetrics.width - 0.5
+                        const ny = (ptrY - top) / stickMetrics.height - 0.5
+                        pmT = [Math.max(-0.5, Math.min(0.5, nx)), Math.max(-0.5, Math.min(0.5, ny))]
+                    }
                 }
                 if (B && bgMetrics.width && bgMetrics.height) {
                     const top = root.classList.contains("page") ? 0 : bgMetrics.topDoc - lastScrollY,
@@ -1681,17 +1778,44 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function setHeroVisible(next) {
         if (next === visible) return
         visible = next
-        canvas.style.visibility = visible ? "" : "hidden"
         stick.classList.toggle("offscreen", !visible)
-        if (!visible) syncHitsUnboxing(false)
-        else startFrame()
+        if (!visible) {
+            pmT = [0, 0]
+            pm = [0, 0]
+            syncHitsUnboxing(false)
+            return
+        }
+        if (G) {
+            G.lastT = T
+            if (G.needsSize) {
+                G.needsSize = false
+                size()
+            }
+            preloadHeroAssets(G)
+        }
+        const y = scrollY
+        scrollP(y)
+        if (!motion || (restTop > 0 && y >= restTop) || Math.abs(tp - p) > 0.3) {
+            p = tp
+            if (G) G.chkWeight = !NA && idx === 2 ? 1 : 0
+            if (homeOn()) setAct(NA ? 4 : idx, true)
+        } else if (homeOn()) {
+            setAct(NA ? 4 : idx)
+        }
+        if (motion && homeOn() && G) drawHero()
+        startFrame()
     }
     if (hasHome) {
         new IntersectionObserver(
             (es) => {
-                setHeroVisible(es[es.length - 1].isIntersecting)
+                const entry = es[es.length - 1]
+                if (layoutMeasured && homeOn() && root.classList.contains("page") && restTop > 0) {
+                    setHeroVisible(entry.isIntersecting || isHeroNearViewport(scrollY))
+                } else {
+                    setHeroVisible(entry.isIntersecting)
+                }
             },
-            { rootMargin: "-2px 0px -2px 0px" },
+            { rootMargin: "100% 0px 100% 0px" },
         ).observe(stick)
     }
 
@@ -1978,7 +2102,21 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (next === location.pathname + location.hash) {
             navLink = false
             fmSet(false)
-            if (next === "/" && scrollY > 0) window.scrollTo({ top: 0, behavior: motion ? "smooth" : "auto" })
+            if (next === "/" && scrollY > 0) {
+                if (hasHome && !NA) {
+                    armHeroTarget(0, motion ? 1200 : 120)
+                    idx = 0
+                    tp = STOP[0]
+                    if (!motion || (restTop > 0 && scrollY >= restTop)) {
+                        p = tp
+                        if (G) G.chkWeight = 0
+                    }
+                    setAct(0, true)
+                    if (motion && visible && homeOn() && G && restTop > 0 && scrollY >= restTop) drawHero()
+                    startFrame()
+                }
+                window.scrollTo({ top: 0, behavior: motion ? "smooth" : "auto" })
+            }
             return
         }
         history.pushState(null, "", next)
@@ -2037,6 +2175,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function commitRoute(instant, h, k, na, link, gen) {
         clearTimeout(slamTimer)
         slamTimer = 0
+        heroTargetUntil = 0
         lastPlace = location.pathname + location.hash
         activeFeature = k
         activeNa = na
@@ -2046,10 +2185,9 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         canonical.href = new URL(location.pathname, canonical.href).href
         const run = async () => {
             const vf = $("v-f"),
-                away = NA || vf.classList.contains("on"),
-                directHash = !k && !na && h && h !== "home" && h !== "main" && $(h)
+                away = NA || vf.classList.contains("on")
             snapState = [!k, !na]
-            root.classList.toggle("snap", motion && !k && !na && !directHash)
+            root.classList.remove("snap")
             topBar.classList.remove("hide")
             fmb.toggleAttribute("data-active", !!k)
             if (na !== NA && hasHome) {
@@ -2125,12 +2263,30 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 if (!instant && (away || na)) $("main")?.focus({ preventScroll: true })
                 if (motion && ready && !G && !glInitializing && window.WebGL2RenderingContext) {
                     initGL()
-                } else if (G && size() && motion && visible && homeOn()) {
-                    drawHero()
+                } else if (G && motion && homeOn()) {
+                    if (visible) {
+                        G.needsSize = false
+                        if (size()) drawHero()
+                    } else {
+                        G.needsSize = true
+                    }
                 }
                 const finishHome = () => {
                     measureLayout()
-                    if (homeOn()) scrollP()
+                    if (homeOn()) {
+                        scrollP()
+                        if (hasHome && root.classList.contains("page") && restTop > 0) {
+                            setHeroVisible(isHeroNearViewport(lastScrollY))
+                        }
+                        if (!motion || Math.abs(tp - p) > 0.3) {
+                            p = tp
+                            if (G) G.chkWeight = !NA && idx === 2 ? 1 : 0
+                            setAct(NA ? 4 : idx, true)
+                            if (motion && visible && G) drawHero()
+                        } else {
+                            setAct(NA ? 4 : idx)
+                        }
+                    }
                     if (B) sizeBG()
                     else if (ready) ensureBG()
                     else scheduleBG()
@@ -2140,7 +2296,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                     startFrame()
                 }
                 if (instant) {
-                    if (targetHash) measureLayout()
+                    if (targetHash) {
+                        measureLayout()
+                        if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
+                            setHeroVisible(isHeroNearViewport(lastScrollY))
+                        }
+                    }
                     syncTop()
                     snapSync()
                     syncHeroWheel()
@@ -2393,6 +2554,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
 
     function applyMotion(initial = false) {
+        heroTargetUntil = 0
         const home = homeOn(),
             restEl = home && ready ? $("rest") : null,
             rb = restEl ? restEl.getBoundingClientRect().top : 1,
@@ -2435,7 +2597,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         syncHeroWheel()
         if (motion && ready && home) {
             if (!G && !glInitializing && document.fonts) initGL()
-            else if (G && size() && visible) drawHero()
+            else if (G) {
+                if (visible) {
+                    G.needsSize = false
+                    if (size()) drawHero()
+                } else {
+                    G.needsSize = true
+                }
+            }
         }
         startFrame()
         if (home && ready) {
@@ -2491,36 +2660,29 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!step) return
         const endY = heroEndY(),
             now = performance.now()
+        if (heroTargetUntil > 0 && now < heroTargetUntil) {
+            const targetY = heroTarget > 3 ? restTop : pinTop + heroTarget * step
+            const distNow = Math.abs(y - targetY),
+                distPrev = Math.abs(heroTargetLastY - targetY)
+            if (distNow <= 12) {
+                heroTargetUntil = 0
+            } else if (distNow <= distPrev - 2) {
+                heroTargetLastY = y
+                heroTargetUntil = Math.max(heroTargetUntil, now + 600)
+                return
+            } else if (distNow >= distPrev + 6) {
+                heroTargetUntil = 0
+            } else {
+                return
+            }
+        } else if (heroTargetUntil > 0) {
+            heroTargetUntil = 0
+        }
         if (y > endY + 2) {
-            if (y >= restTop + 2 && !heroReentering) {
-                heroTargetUntil = 0
-                heroReenterUntil = 0
-            }
-            if (heroReentering) heroReenterUntil = Math.max(heroReenterUntil, now + 380)
-            if (now < heroTargetUntil) {
-                const targetY = heroTarget > 3 ? restTop : pinTop + heroTarget * step
-                if (Math.abs(y - targetY) > 12) return
-                heroTargetUntil = 0
-            }
             idx = 3
             heroTarget = y >= restTop - 2 ? 4 : 3
             tp = STOP[3]
             return
-        }
-        if (heroReentering) {
-            heroReentering = false
-            heroReenterUntil = Math.max(heroReenterUntil, now + 380)
-        }
-        if (now < heroReenterUntil && y > endY - step * 0.55) {
-            idx = 3
-            heroTarget = 3
-            tp = STOP[3]
-            return
-        }
-        if (now < heroTargetUntil) {
-            const targetY = heroTarget > 3 ? restTop : pinTop + heroTarget * step
-            if (Math.abs(y - targetY) > 12) return
-            heroTargetUntil = 0
         }
         idx = Math.max(0, Math.min(3, Math.round((y - pinTop) / step)))
         heroTarget = idx
@@ -2528,7 +2690,22 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     let scrollRaf = 0,
         scrolling = false,
-        scrollEndTimer = 0
+        lastScrollTime = -Infinity,
+        lastBelowRestAt = -Infinity,
+        nativeUpFromRest = false
+    const hasNativeScrollEnd = "onscrollend" in window
+    const settleHeroAfterScroll = () => {
+        if (!hasHome || !homeOn() || !root.classList.contains("page")) return
+        if (heroTargetUntil > 0) {
+            if (performance.now() - heroTargetArmedAt < 100) return
+            heroTargetUntil = 0
+        }
+        const y = scrollY
+        lastScrollY = y
+        scrollP(y)
+        if (!motion) p = tp
+        if (act !== (NA ? 4 : idx)) setAct(NA ? 4 : idx)
+    }
     const markScrolling = () => {
         scrolling = true
         clearTimeout(scrollEndTimer)
@@ -2536,10 +2713,45 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             scrolling = false
             startFrame()
         }, 120)
+        if (!hasNativeScrollEnd) {
+            clearTimeout(scrollSettleTimer)
+            scrollSettleTimer = setTimeout(() => {
+                settleHeroAfterScroll()
+                startFrame()
+            }, 450)
+        }
     }
+    if (hasNativeScrollEnd) {
+        addEventListener(
+            "scrollend",
+            () => {
+                scrolling = false
+                clearTimeout(scrollEndTimer)
+                settleHeroAfterScroll()
+                startFrame()
+            },
+            { passive: true },
+        )
+    }
+    const cancelHeroTarget = (e) => {
+        if (heroTargetUntil <= 0 || e.target?.closest?.("#ticks, a[href='/']")) return
+        heroTargetUntil = 0
+        if (!hasHome || !homeOn() || !root.classList.contains("page")) return
+        const y = scrollY
+        lastScrollY = y
+        scrollP(y)
+        if (!motion) p = tp
+        if (act !== (NA ? 4 : idx)) setAct(NA ? 4 : idx)
+        startFrame()
+    }
+    addEventListener("pointerdown", cancelHeroTarget, { passive: true })
+    addEventListener("touchstart", cancelHeroTarget, { passive: true })
     addEventListener(
         "scroll",
         () => {
+            const scrollNow = performance.now()
+            lastScrollTime = scrollNow
+            if (hasHome && layoutMeasured && scrollY > heroEndY() + 40) lastBelowRestAt = scrollNow
             if (tiltRaf) {
                 cancelAnimationFrame(tiltRaf)
                 tiltRaf = 0
@@ -2551,19 +2763,34 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (scrollRaf) return
             scrollRaf = requestAnimationFrame(() => {
                 scrollRaf = 0
+                const prevY = lastScrollY,
+                    wasVisible = visible
                 if (!layoutMeasured) measureLayout()
                 const y = scrollY
                 lastScrollY = y
+                lastScrollTime = performance.now()
+                if (hasHome && y > heroEndY() + 40) lastBelowRestAt = lastScrollTime
                 if (homeOn() && !NA) homeY = y
-                snapSync(y)
                 syncHeroWheel(y)
                 scrollP(y)
                 if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
-                    setHeroVisible(y < restTop - 2 && y + viewH > pinTop + 2)
+                    setHeroVisible(isHeroNearViewport(y))
                 }
                 if (!motion) p = tp
+                const bigJump = Math.abs(y - prevY) > Math.max(viewH * 0.75, 500)
+                if (visible && wasVisible && bigJump) {
+                    p = tp
+                    if (G) G.chkWeight = !NA && idx === 2 ? 1 : 0
+                    if (homeOn()) setAct(NA ? 4 : idx, true)
+                    if (motion && homeOn() && G) drawHero()
+                } else if (homeOn() && act !== (NA ? 4 : idx)) {
+                    setAct(NA ? 4 : idx)
+                }
                 syncTop(y)
-                if (Math.abs(y - lastY) > 6) {
+                if (y < 40 || (homeOn() && y <= restTop + 2)) {
+                    topBar.classList.remove("hide")
+                    lastY = y
+                } else if (Math.abs(y - lastY) > 6) {
                     topBar.classList.toggle("hide", y > lastY && y > hideFrom() && !fmOpen())
                     lastY = y
                 }
@@ -2575,8 +2802,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     )
     let running = false,
         snapState = [true, true],
-        heroReentering = false,
-        heroReenterUntil = 0,
         wlock = 0,
         wlast = 0,
         wprev = 0,
@@ -2592,9 +2817,12 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         return restTop + 1
     }
     const heroCovers = (y = lastScrollY) =>
-        !NA && homeOn() && motion && (!layoutMeasured ? y <= 2 : y <= restTop - viewH + 2)
-    function snapSync(y = lastScrollY) {
-        root.classList.toggle("snap", motion && snapState[0] && snapState[1] && (!layoutMeasured || y < restTop - 1))
+        !NA &&
+        homeOn() &&
+        motion &&
+        (!layoutMeasured ? y <= 2 : y <= restTop - (topBarH || Math.max(topBar?.offsetHeight || 64, 64)) - 8)
+    function snapSync() {
+        if (root.classList.contains("snap")) root.classList.remove("snap")
     }
     function stepHero(dir) {
         if (!layoutMeasured) measureLayout()
@@ -2604,45 +2832,52 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             step = pinStep || stickMetrics.height,
             now = performance.now()
         if (!step || y > ry + 2) return false
-        // Mirror the downward snap (Step 3 -> #rest): any upward step from #rest or the transition zone
-        // snaps straight back to Step 3 fully in view without skipping early to Step 2
         if (y > endY + 2) {
             if (dir > 0) {
-                heroReentering = false
-                heroReenterUntil = 0
-                heroTarget = 4
-                heroTargetUntil = now + (motion ? 900 : 120)
+                if (ry <= y + 2) return false
+                armHeroTarget(4, motion ? 900 : 120)
+                idx = 3
+                tp = STOP[3]
+                if (!motion) p = tp
+                setAct(NA ? 4 : 3)
                 window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
                 startFrame()
                 return true
             }
-            heroReentering = true
-            heroReenterUntil = now + (motion ? 750 : 120)
-            wlock = Math.max(wlock, heroReenterUntil)
-            jump(3)
-            return true
+            return jump(3, -1)
         }
-        const cur = now < heroTargetUntil ? heroTarget : Math.max(0, Math.min(3, Math.round((y - pinTop) / step)))
-        if (cur >= 4 && dir > 0) return false
-        const n = cur + dir
+        const cur = Math.max(0, Math.min(3, Math.round((y - pinTop) / step)))
+        let n
+        if (now < heroTargetUntil && ((dir > 0 && heroTarget >= cur) || (dir < 0 && heroTarget <= cur))) {
+            n = heroTarget + dir
+        } else if (dir < 0 && y > pinTop + cur * step + 24) {
+            n = cur
+        } else if (dir > 0 && y < pinTop + cur * step - 24) {
+            n = cur
+        } else {
+            n = cur + dir
+        }
+        if (dir < 0) {
+            while (n >= 0 && pinTop + n * step >= y - 2) n--
+        } else if (dir > 0) {
+            while (n <= 3 && pinTop + n * step <= y + 2) n++
+        }
         if (n < 0) {
-            heroTarget = 0
-            heroTargetUntil = now + 200
-            return true
+            if (y > pinTop + 2) return jump(0, dir)
+            return false
         }
         if (n > 3) {
-            heroReentering = false
-            heroReenterUntil = 0
-            heroTarget = 4
-            heroTargetUntil = now + (motion ? 900 : 120)
+            if (ry <= y + 2) return false
+            armHeroTarget(4, motion ? 900 : 120)
             idx = 3
             tp = STOP[3]
             if (!motion) p = tp
             setAct(NA ? 4 : 3)
             window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
             startFrame()
-        } else jump(n)
-        return true
+            return true
+        }
+        return jump(n, dir)
     }
 
     // Passive wheel listener handles closing the Features menu without blocking compositor scrolling
@@ -2650,6 +2885,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         "wheel",
         (e) => {
             if (fmOpen() && !e.target.closest?.(".fmp")) fmSet(false)
+            if (e.deltaY > 0 && heroTarget === 0 && performance.now() < heroTargetUntil) heroTargetUntil = 0
         },
         { passive: true },
     )
@@ -2661,56 +2897,80 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         const y = scrollY,
             ry = restY(),
             endY = heroEndY(),
-            now = performance.now(),
-            dyPx = e.deltaMode === 1 ? e.deltaY * 36 : e.deltaMode === 2 ? e.deltaY * viewH : e.deltaY
-        // Below #rest: allow normal scrolling, except catch an upward scroll crossing into the hero
-        // so scrolling up mirrors scrolling down and snaps cleanly back to Step 3
-        if (y > ry + 2) {
-            if (e.deltaY < 0 && y + dyPx < ry + 2) {
-                e.preventDefault()
+            now = performance.now()
+        if (y > endY + 40) lastBelowRestAt = now
+        // Below #rest or in the transition zone (heroEndY, restTop): let native scroll glide smoothly without hijacking
+        if (y > endY + 2) {
+            if (e.deltaY < 0) {
+                nativeUpFromRest = true
+                heroTargetUntil = 0
                 wheelAcc = 0
-                wheelGestureLocked = true
+                wheelGestureLocked = false
                 wheelDir = -1
                 wlast = now
                 wprev = e.deltaY
-                heroReentering = true
-                heroReenterUntil = now + 750
-                wlock = now + 750
-                jump(3)
+                return
             }
+            nativeUpFromRest = false
+            if (y >= ry - 2) {
+                if (heroTarget >= 4) heroTargetUntil = 0
+                return
+            }
+            if (heroTarget >= 4 && now < heroTargetUntil) {
+                const gap = now - wlast
+                if (
+                    gap > 160 ||
+                    (wheelGestureLocked && now >= wlock && Math.abs(e.deltaY) > Math.abs(wprev) * 2.2 + 12)
+                ) {
+                    wheelGestureLocked = false
+                }
+                const sameDownGesture = wheelDir === 1 && gap <= 160 && (wheelGestureLocked || now < wlock)
+                if (sameDownGesture) {
+                    e.preventDefault()
+                    wlast = now
+                    wprev = e.deltaY
+                    return
+                }
+                heroTargetUntil = 0
+                return
+            }
+            heroTargetUntil = 0
             return
         }
-        if ((y >= ry - 2 && e.deltaY > 0) || (heroTarget >= 4 && now < heroTargetUntil && e.deltaY > 0)) return
+        // Inside #pin (y <= endY + 2): let continuous upward flings from below #rest glide all the way to top
+        if (e.deltaY < 0) {
+            const continuingUpFling = (nativeUpFromRest && now - wlast <= 160) || now - lastBelowRestAt <= 450
+            if (continuingUpFling) {
+                nativeUpFromRest = true
+                heroTargetUntil = 0
+                wheelAcc = 0
+                wheelGestureLocked = false
+                wheelDir = -1
+                wlast = now
+                wprev = e.deltaY
+                return
+            }
+            nativeUpFromRest = false
+            if (y <= pinTop + 2) return
+        } else {
+            nativeUpFromRest = false
+        }
+        if (heroTarget >= 4 && now < heroTargetUntil && e.deltaY > 0) {
+            const gap = now - wlast
+            if (gap > 160 || (wheelGestureLocked && now >= wlock && Math.abs(e.deltaY) > Math.abs(wprev) * 2.2 + 12)) {
+                wheelGestureLocked = false
+            }
+            const sameDownGesture = wheelDir === 1 && gap <= 160 && (wheelGestureLocked || now < wlock)
+            if (sameDownGesture && y < ry - 2) {
+                e.preventDefault()
+                wlast = now
+                wprev = e.deltaY
+                return
+            }
+            heroTargetUntil = 0
+            return
+        }
         e.preventDefault()
-        // While snapping up from #rest back into Step 3, absorb extra upward ticks and trackpad inertia
-        // until the hero is fully in view and settled so Step 3 never stutters or skips early to Step 2
-        if (e.deltaY < 0 && (y > endY + 6 || heroReentering || now < heroReenterUntil)) {
-            const alreadySnapping = heroTarget === 3 && (heroReentering || now < heroTargetUntil)
-            const continuingGesture = now - wlast <= 160
-            wheelAcc = 0
-            wheelGestureLocked = true
-            wheelDir = -1
-            wlast = now
-            wprev = e.deltaY
-            if (!alreadySnapping && y > endY + 6) {
-                heroReentering = true
-                heroReenterUntil = now + 750
-                wlock = now + 750
-                jump(3)
-            } else if (continuingGesture) {
-                heroReenterUntil = Math.max(heroReenterUntil, now + 260)
-                wlock = Math.max(wlock, now + 260)
-            }
-            return
-        }
-        if (e.deltaY > 0 && (heroReentering || now < heroReenterUntil)) {
-            heroReentering = false
-            heroReenterUntil = 0
-            wlock = 0
-            wheelGestureLocked = false
-            stepHero(1)
-            return
-        }
         const dir = Math.sign(e.deltaY),
             abs = Math.abs(e.deltaY),
             gap = now - wlast,
@@ -2783,14 +3043,24 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         resizeRaf = requestAnimationFrame(() => {
             resizeRaf = 0
             tiltRect = null
-            if (homeOn()) size()
             measureLayout()
             sizeBG()
-            snapSync(lastScrollY)
+            snapSync()
             syncHeroWheel(lastScrollY)
             scrollP(lastScrollY)
             if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
-                setHeroVisible(lastScrollY < restTop - 2 && lastScrollY + viewH > pinTop + 2)
+                setHeroVisible(isHeroNearViewport(lastScrollY))
+            }
+            if (homeOn() && visible && G) {
+                G.needsSize = false
+                size()
+            } else if (homeOn() && G) {
+                G.needsSize = true
+            }
+            syncTop(lastScrollY)
+            if (lastScrollY < 40 || (homeOn() && lastScrollY <= restTop + 2)) {
+                topBar.classList.remove("hide")
+                lastY = lastScrollY
             }
             const heroDrawing = motion && visible && homeOn() && !!G
             if (heroDrawing) drawHero()
@@ -2872,7 +3142,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 if (G.justUpscaled > 0) G.justUpscaled--
                 if (G.rescaleCooldown > 0) {
                     G.rescaleCooldown--
-                } else {
+                } else if (now - lastScrollTime >= 350) {
                     if (dt > 0.028) {
                         slow++
                         okf = Math.max(0, okf - 2)
@@ -2968,7 +3238,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 () => {
                     if (homeOn()) {
                         measureLayout()
-                        if (motion && G && size() && visible) drawHero()
+                        if (motion && G) {
+                            if (visible) {
+                                G.needsSize = false
+                                if (size()) drawHero()
+                            } else {
+                                G.needsSize = true
+                            }
+                        }
                     }
                 },
                 { once: true },

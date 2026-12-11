@@ -104,9 +104,6 @@ body {
         --fs: 1.55;
     }
 }
-html.page.snap {
-    scroll-snap-type: y mandatory;
-}
 .page .nf {
     border-radius: 0;
 }
@@ -692,19 +689,7 @@ html[data-still] .top .tog i::after {
     position: relative;
 }
 .mark {
-    position: absolute;
-    left: 0;
-    width: 1px;
-    height: var(--pin-step, 100svh);
-    scroll-snap-align: start;
-    pointer-events: none;
     display: none;
-}
-.page .mark {
-    display: block;
-}
-.page .rest {
-    scroll-snap-align: start;
 }
 .stick {
     position: relative;
@@ -854,14 +839,23 @@ html[data-still] .top .tog i::after {
     visibility: hidden;
     opacity: 0;
     margin: 0;
+    transition: none;
+}
+.stk > .was {
+    visibility: hidden;
+    opacity: 0;
     transition:
-        opacity 0.22s,
-        visibility 0s 0.22s;
+        opacity 0.18s ease-out,
+        visibility 0s 0.18s;
 }
 .stk > .on {
     visibility: visible;
     opacity: 1;
-    transition: opacity 0.22s;
+    transition: opacity 0.18s ease-out;
+}
+.stk[data-instant="1"] > * {
+    transition: none !important;
+    animation: none !important;
 }
 .stk > .na4 {
     display: none;
@@ -910,9 +904,19 @@ html[data-still] .top .tog i::after {
     font-style: normal;
     transform: translateY(112%);
 }
+.h-claim > .was i {
+    transform: none;
+    animation: none;
+}
 .h-claim .on i {
-    animation: up 0.62s var(--spring) forwards;
-    animation-delay: calc(var(--k) * 42ms);
+    animation: up 0.38s var(--spring) forwards;
+    animation-delay: calc(var(--k) * 28ms);
+}
+.h-claim[data-instant="1"] .on i {
+    transform: none;
+    opacity: 1;
+    animation: none !important;
+    transition: none !important;
 }
 @keyframes up {
     to {
@@ -1150,6 +1154,7 @@ html[data-still] .top .tog i::after {
     border-radius: 8px;
     background: rgb(10 12 26 / 0.86);
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+    opacity: 0;
     transition:
         color 160ms ease,
         background-color 180ms ease,
@@ -1203,6 +1208,7 @@ html[data-still] .top .tog i::after {
     color: #fff;
     background: rgb(110 160 255 / 0.3);
     box-shadow: inset 0 0 0 1px rgb(157 188 255 / 0.72);
+    opacity: 1 !important;
 }
 .nf #hits.compact .hit {
     gap: 2px;

@@ -194,3 +194,66 @@ test("Homepage FAQ keeps viewport scroll stationary across viewports and avoids 
     assert.match(allHomeCss, /#run\{contain-intrinsic-block-size:auto 554px\}/)
     assert.match(allHomeCss, /#fluxerly\{contain-intrinsic-block-size:auto 476px\}/)
 })
+
+test("Homepage hero avoids mandatory scroll-snap bounces, offscreen canvas hiding and blank headline flashes", () => {
+    const allHomeCss = `${page}\n${cssAssets}`
+    assert.doesNotMatch(
+        allHomeCss,
+        /scroll-snap-type:\s*y\s+mandatory/,
+        "Homepage must not enable mandatory vertical scroll-snap that bounces fast upward scrolls back down",
+    )
+    assert.doesNotMatch(
+        allHomeCss,
+        /scroll-snap-align:\s*start/,
+        "Homepage hero marks and rest section must not define vertical snap targets that trap upward momentum",
+    )
+    assert.match(
+        allHomeCss,
+        /\.stk\[data-instant="1"\]>\*\{[^}]*transition:none!important/,
+        "Hero copy stacks must support instant swap mode so rapid step changes never overlap or flash blank",
+    )
+    assert.match(
+        allHomeCss,
+        /\.h-claim>\.was i\{[^}]*transform:none/,
+        "Outgoing hero headlines must stay in place while fading out instead of snapping clipped on frame 0",
+    )
+    assert.match(
+        allHomeCss,
+        /\.hit span\{[^}]*opacity:0/,
+        "Hero tool label pills must start at opacity 0 so they never flash bare before icon art or open threshold",
+    )
+    assert.match(
+        allHomeCss,
+        /\.hit:focus-visible span\{[^}]*opacity:1!important/,
+        "Focused hero tool labels must remain visible on keyboard focus even while artwork is still loading",
+    )
+
+    const homeAsset = assetFiles.find((name) => /^Home\.astro_astro_type_script_index_0_lang\.[^.]+\.js$/.test(name))
+    assert.ok(homeAsset, "Built homepage entry script bundle is missing")
+    const homeJs = readFileSync(join(astroDir, homeAsset), "utf8")
+    assert.doesNotMatch(
+        homeJs,
+        /rootMargin:\s*["'`]-2px 0px -2px 0px["'`]/,
+        "Hero observer must not use a negative margin that hides the canvas until after re-entry",
+    )
+    assert.match(
+        homeJs,
+        /rootMargin:\s*["'`]100% 0px 100% 0px["'`]/,
+        "Hero observer must use a positive pre-warm lookahead margin before re-entry",
+    )
+    assert.doesNotMatch(
+        homeJs,
+        /\.style\.visibility=[^;]*["'`]hidden["'`]/,
+        "Hero script must not hide the WebGL canvas offscreen via visibility: hidden",
+    )
+    assert.match(
+        homeJs,
+        /alpha:\s*(?:!0|true)\s*,[^}]*preserveDrawingBuffer:\s*(?:!0|true)/,
+        "Hero alpha WebGL2 context must preserve its drawing buffer across offscreen pauses",
+    )
+    assert.match(
+        homeJs,
+        /Math\.max\(-0?\.5,\s*Math\.min\(0?\.5,/,
+        "Hero pointer parallax must clamp normalized pointer coordinates so offscreen pointermove cannot invert the 3D cube",
+    )
+})

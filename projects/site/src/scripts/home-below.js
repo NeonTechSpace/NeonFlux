@@ -694,7 +694,6 @@ export function initBelowFold(ctx) {
             return
         }
         pendingFaqMeasure = false
-        lastFaqWidth = width
         let closedHeight = 0
         let maxAnswer = 0
         const closed = []
@@ -726,6 +725,7 @@ export function initBelowFold(ctx) {
             }
         }
         if (closedHeight > 0) {
+            lastFaqWidth = width
             faqQs.style.setProperty("--faq-min-h", `${Math.ceil(closedHeight + maxAnswer)}px`)
         }
     }
@@ -773,7 +773,7 @@ export function initBelowFold(ctx) {
     faqSec?.addEventListener("contentvisibilityautostatechange", (e) => {
         if (e.skipped) return
         if (!faqSeen) activateFaqMeasure()
-        else measureFaq(true)
+        else measureFaq(false)
     })
 
     const FAQ_DURATION = 240
