@@ -8,6 +8,7 @@
         "verify:changed": "node scripts/heavy.mjs node scripts/check.mjs --changed",
         "check:contributions": "node --test ../.github/tests/*.test.mjs",
         "doctor": "node scripts/doctor.mjs",
+        "feature": "node scripts/feature.mjs",
         "format": "node scripts/format.mjs --write",
         "format:check": "node scripts/format.mjs --check",
         "lint": "node scripts/heavy.mjs node scripts/lint.mjs",

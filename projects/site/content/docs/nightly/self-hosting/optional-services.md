@@ -66,7 +66,8 @@ The key encrypts [backup archives](../features/backup.md). It stays with the bot
 
 1. Generate 32 random bytes and encode them as base64. NeonFlux never generates this key
 2. Set the result as `NEONFLUX_BACKUP_KEY` in `bot/.env`. Use a value independent of the other credentials
-3. Restart the bot. The startup line then says `backup key set`
+3. Keep an offline copy under operator control, separate from archives. Never give the bot-wide key to server owners
+4. Restart the bot, or recreate it with `docker compose up -d --no-deps --force-recreate bot` after a Compose environment edit. Check the startup line for `backup key set`
 
 > **Warning:** A lost key makes its archives unreadable, and a changed key makes older archives unreadable until the old key is restored. Keep offline copies of the key and of every archive
 

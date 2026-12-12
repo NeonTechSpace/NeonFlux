@@ -168,6 +168,7 @@ test("The member view looks up roles once, then shows selections and pending, ap
         member({ snapshot: snapshot(["40"]), requests: [request("job1", "applied", { type: "lookup" })] }),
     )
     assert.ok(ui.getByText("One colour"))
+    assert.ok(ui.getByText(/replaces Crimson/))
     // The lookup's fresher name wins, the stored name stays for roles it did not cover, and roles outside menus never render
     assert.equal((ui.getByRole("button", { name: "Drop Crimson" }) as HTMLButtonElement).disabled, false)
     assert.ok(ui.queryByRole("button", { name: "Drop Red" }) === null)
@@ -352,6 +353,7 @@ test("Managers add menus and set access lists through queued role picker saves",
         fireEvent.change(roles, { target: { value: query } })
         fireEvent.keyDown(roles, { key: "Enter" })
     }
+    assert.ok(add.getByText(/Blue replaces Red/))
     await act(async () => {
         fireEvent.submit(add.getByLabelText("Menu name").closest("form")!)
     })

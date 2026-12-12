@@ -7267,3 +7267,25 @@ html[data-still] .fx-stage::before,
         contain-intrinsic-block-size: auto 554px;
     }
 }
+
+.nf .feature-paths {
+    grid-column: 1;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+.manager-path,
+.fdm-note a {
+    color: var(--soft);
+}
+.manager-path a {
+    display: block;
+    margin-top: 6px;
+    color: var(--link);
+    text-decoration: underline;
+}
+#sample {
+    scroll-margin-top: 80px;
+}
+html[data-still] #bg {
+    display: none;
+}

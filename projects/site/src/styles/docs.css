@@ -2349,3 +2349,118 @@ html[data-still] .search::backdrop {
         padding: 0 12px;
     }
 }
+
+.install {
+    margin-bottom: 1.5em;
+    padding: clamp(16px, 3vw, 26px);
+    border-radius: 16px;
+    background: var(--well);
+    border: 1px solid var(--line);
+}
+.install h2 {
+    margin-top: 0;
+}
+.install fieldset {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    border: none;
+}
+.install legend {
+    padding: 0 0 8px;
+    color: var(--bright);
+}
+.routes {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.install label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    cursor: pointer;
+    min-height: 44px;
+}
+.install input {
+    flex: none;
+    margin: 0;
+    width: 18px;
+    height: 18px;
+    accent-color: var(--link);
+}
+.routes label {
+    line-height: 1.25;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px;
+}
+.routes label:has(:checked) {
+    background: rgb(110 160 255 / 0.1);
+    border-color: var(--link);
+}
+.routes small {
+    display: block;
+    margin-top: 3px;
+    color: var(--soft);
+}
+.include-web {
+    margin-top: 8px;
+}
+.install .plan-note {
+    font-size: 0.9em;
+    color: var(--soft);
+}
+.install ol {
+    margin-bottom: 0;
+}
+.install:has(#compose:checked) [data-route]:not([data-route~="compose"]),
+.install:has(#stack:checked) [data-route]:not([data-route~="stack"]),
+.install:has(#source:checked) [data-route]:not([data-route~="source"]),
+.install:has(#cloud:checked) [data-route]:not([data-route~="cloud"]),
+.install:has(#include-web:checked) .bot-only,
+.install:has(#include-web:not(:checked)) .web,
+.code-more[hidden],
+.mobile-outline {
+    display: none;
+}
+@media (max-width: 1240px) {
+    .mobile-outline {
+        display: block;
+        margin-block: -18px 20px;
+        border-block: 1px solid var(--line);
+        background: var(--well);
+    }
+    .mobile-outline summary,
+    .mobile-outline a {
+        display: block;
+        padding: 10px 14px;
+        cursor: pointer;
+        color: var(--link);
+    }
+    .mobile-outline .dashboard-step {
+        float: right;
+        padding-inline: 8px;
+    }
+    .mobile-outline summary {
+        display: list-item;
+        color: var(--bright);
+        font-weight: 600;
+    }
+}
+@media (scripting: none) {
+    .bar .menu,
+    .bar .find,
+    .bar .tog,
+    .side .parts {
+        display: none;
+    }
+    .bar a.here {
+        display: inline-flex;
+    }
+}
+@media (max-width: 360px) {
+    .mobile-outline .dashboard-step {
+        float: none;
+    }
+}

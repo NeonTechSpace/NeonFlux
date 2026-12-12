@@ -1,5 +1,7 @@
 import { LFG_LIMITS } from "@neonflux/contracts/lfg"
-import { ConfigForm } from "./configuration-form"
+import { useContext, useEffect, useRef } from "react"
+import { selectGenerator, useGeneratorSelection } from "./group-generator"
+import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
@@ -33,9 +35,32 @@ const LFG_PRESETS: readonly FeaturePreset<FormValues>[] = [
 const channelValue = (value: string | boolean | undefined, label: string) =>
     typeof value === "string" && value ? idValue(value, label) : null
 
+function ReturnedGenerator({
+    id,
+    available,
+    disabled,
+    edit,
+}: {
+    id: string
+    available: boolean
+    disabled: boolean
+    edit: (key: string, value: string) => void
+}) {
+    const fresh = useContext(ConfigurationFreshContext)
+    const used = useRef(false)
+    useEffect(() => {
+        if (!fresh || disabled || used.current) return
+        used.current = true
+        if (available) edit("generatorChannelId", id)
+    }, [fresh, disabled, available, id, edit])
+    return fresh && !available ? (
+        <p className="notice">The selected generator is no longer available. Choose another</p>
+    ) : null
+}
 export function LfgSettings(props: ConfigSectionProps<"lfg">) {
     const { data, configRevision: revision, jobs } = props.remote,
         settings = data.settings
+    const selected = useGeneratorSelection(props, "lfg")?.channelId
     const nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
     // Only voice generators can give group rooms their category, member limit and region
     const generators = data.generators.map((id) => ({ id, name: nameOf(id) }))
@@ -126,6 +151,32 @@ export function LfgSettings(props: ConfigSectionProps<"lfg">) {
                             disabled={disabled}
                             onChange={(ids) => edit("generatorChannelId", ids[0] ?? "")}
                         />
+                        {selected && (
+                            <ReturnedGenerator
+                                id={selected}
+                                available={data.generators.includes(selected)}
+                                disabled={disabled}
+                                edit={edit}
+                            />
+                        )}
+                        {!generators.length && (
+                            <div className="notice">
+                                <p>A voice generator creates a private room when the group starts</p>
+                                {props.openSection && (
+                                    <button
+                                        className="secondary"
+                                        type="button"
+                                        disabled={disabled}
+                                        onClick={() => {
+                                            selectGenerator(props, "voice")
+                                            props.openSection?.("voice")
+                                        }}
+                                    >
+                                        Set up temporary voice
+                                    </button>
+                                )}
+                            </div>
+                        )}
                         <NumberField
                             label="Minutes a group stays open"
                             value={String(values.expiryMinutes)}
@@ -164,8 +215,8 @@ export function LfgSettings(props: ConfigSectionProps<"lfg">) {
                         />
                         <p className="field-help">
                             NeonFlux posts one card per group in the group channel and needs View channel and Send
-                            messages there. Add a generator in Temporary voice first. Group sizes count the host, and a
-                            group with a start time stays open that many minutes after it
+                            messages there. Group sizes count the host, and a group with a start time stays open that
+                            many minutes after it
                         </p>
                     </>
                 )}

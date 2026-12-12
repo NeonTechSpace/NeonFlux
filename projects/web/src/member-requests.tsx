@@ -4,7 +4,13 @@ export function MemberRequests<O>({
     requests,
     label,
 }: {
-    requests: readonly { id: string; operation: O; state: "queued" | "applied" | "failed"; error?: string }[]
+    requests: readonly {
+        id: string
+        operation: O
+        state: "queued" | "applied" | "failed"
+        error?: string
+        unconfirmed?: boolean
+    }[]
     label: (operation: O) => string
 }) {
     return (
@@ -14,7 +20,7 @@ export function MemberRequests<O>({
                 <ul className="request-list">
                     {requests.map((row) => (
                         <li key={row.id}>
-                            {label(row.operation)}: {states[row.state]}
+                            {label(row.operation)}: {row.unconfirmed ? "Unconfirmed" : states[row.state]}
                             {row.error && <p className="error-text">{row.error}</p>}
                         </li>
                     ))}

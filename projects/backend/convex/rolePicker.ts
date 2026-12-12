@@ -373,12 +373,10 @@ export const ready = serviceQuery({
             .withIndex("by_family_work", (q) =>
                 q.eq("serverId", serverId).eq("family", ROLE_PICKER_MEMBER_FAMILY).eq("state", "queued"),
             )
-            .take(8)
+            .filter((q) => q.gt(q.field("expiresAt"), now))
+            .take(4)
         return {
-            jobs: rows
-                .filter((row) => row.expiresAt > now)
-                .slice(0, 4)
-                .map(publicPickerJob),
+            jobs: rows.map(publicPickerJob),
         }
     },
 })

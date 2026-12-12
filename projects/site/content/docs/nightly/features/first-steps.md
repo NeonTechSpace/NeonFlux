@@ -3,7 +3,13 @@ title: First steps
 description: Check permissions, set a command prefix, inspect feature states and configure NeonFlux on a new Fluxer server with !setup and !health
 ---
 
-NeonFlux answers commands that start with a prefix, `!` by default. Most features start off, so a new server needs a few minutes of setup before much happens. Analytics and publishing start on. The steps below show how to find out what is on, what is missing and where to change it, and the [documentation overview](../index.md) links every feature and self-hosting guide
+NeonFlux answers commands that start with a prefix, `!` by default. Most features start off, so a new server needs a few minutes of setup before much happens. [Analytics](./analytics.md) and [Publishing](./messages.md) both start off. Enable counting with `!stats on` or posting from drafts with `!publish module on` only when needed. The steps below show how to find out what is on, what is missing and where to change it, and the [documentation overview](../index.md) links every feature and self-hosting guide
+
+## Direct messages
+
+A direct message (DM) uses `!` even with a custom server prefix. In [multi mode](../self-hosting/server-modes.md), put `--server <server ID>` immediately after the command name on every server-specific DM command, including confirmations. For example, use `!ticket --server 123456789012345678 review 1` with the actual server and intake IDs
+
+Omit the selector in single mode and server channels. [Personal data](./your-data.md) commands always use `!mydata` without `--server`
 
 ## How it works
 
@@ -28,15 +34,19 @@ Changing configuration usually needs the server owner or an Administrator. Each 
 
 ## Set it up
 
+Search accepts tasks such as welcome, birthday or token. Overview links to setup work and the matching starter kits. The draft bar lists changed forms separately, including changes made by presets. It keeps up to 50 drafts in the tab and warns when an edit cannot be stored
+
 1. Send `!help` to see the groups of commands. Send `!help moderation`, or any feature name such as `!help tickets`, to open one
 2. Send `!setup` to see which features are on, which are on but need a step and which are off
-3. Send `!setup tickets`, or another feature name, to see that feature's state and its next step
+3. Send `!setup tickets`, or another feature name, to see that feature's state and its next step. If a dashboard link appears, it points to this installation
 4. Send `!health` to check that NeonFlux reaches Fluxer and its data service
 5. Grant the permissions `!health permissions` names to the NeonFlux role, and move that role above the roles it should give out
 6. Send `!health safety` to see risky role settings, each with its fix
-7. Open the dashboard for the server and look at the **Overview**. It shows the same check under **Permission check**, with every section grouped by feature
+7. If a dashboard is installed, open the address supplied by the bot operator and look at **Overview**. It shows the same check under **Permission check**, with every section grouped by feature
 
 In multi mode, the note NeonFlux posts when it joins a server names `!help`, `!setup` and the dashboard link. It goes to the server's system channel, or the first channel the bot can send in
+
+Use `!recovery` to find work that needs attention, then inspect an area with `!recovery tickets` or `!recovery publishing`. Check the destination before retrying an uncertain post. [Keeping it running](../self-hosting/keeping-it-running.md#check-the-installation) covers connection failures and recovery
 
 Presets set several settings at once as a starting point. `!preset list` shows them, and applying one needs the server owner or an Administrator. The dashboard has the same list under **Setup presets**
 
@@ -46,7 +56,7 @@ Presets set several settings at once as a starting point. `!preset list` shows t
 Mara: !setup tickets
 NeonFlux: Tickets
           On, but it needs a step before it works
-          Next: Create a category with `!ticket category create`
+          Next: Create a private category with `!ticket category create support private none none`
 ```
 
 `!health` answers with a Health check card that has a Connection, Permissions and Safety line. A note under it names `!health permissions` or `!health safety` when there is something to list
@@ -64,6 +74,7 @@ NeonFlux: Tickets
 | `!health permissions`      | Lists each missing permission and each role that ranks too high                       |
 | `!health safety`           | Lists each safety warning with its fix                                                |
 | `!recovery`                | Counts work that failed or needs a step in each area                                  |
+| `!recovery <area> [next]`  | Lists problems in one area and the next step for each                                 |
 | `!prefix`                  | Shows the prefix. The owner and Manage community can change it with `!prefix <value>` |
 | `!preset list`             | Lists the setup presets                                                               |
 

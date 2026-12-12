@@ -14,6 +14,9 @@ Run commands from `projects/`. `pnpm run check` is the gate every change passes,
 
 | Step | Command |
 | --- | --- |
+| Affected checks | `pnpm run verify:changed` or `pnpm run verify:changed --plan` to see the selection |
+| Feature ownership | `pnpm run feature welcome` with a dashboard search term |
+| Dashboard journeys | `pnpm --filter @neonflux/web run test:browser` after the Chromium setup in the repository guide |
 | Formatting | `pnpm run format`, then `pnpm run format:check` |
 | Lint and repository scans | `pnpm run lint` |
 | One package | `pnpm --filter @neonflux/bot run check`, or `backend`, `contracts` or `web` in place of `bot` |

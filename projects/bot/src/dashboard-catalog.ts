@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import { SERVER_ROLES, STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
 import type { DashboardCatalogSnapshot } from "@neonflux/contracts/dashboard"
 import {
@@ -53,7 +54,7 @@ export function processDashboardCatalogPass(store: DashboardCatalogStore, server
                     .answer(serverId, job.userId, job.requestedAt, { ok: false, failure: "error" })
                     .pipe(Effect.ignore)
             }
-            return
+            return dashboardPage(jobs, 10)
         }
 
         const { guild, roles, channels } = serverRead.data
@@ -121,5 +122,6 @@ export function processDashboardCatalogPass(store: DashboardCatalogStore, server
                 )
             yield* store.answer(serverId, job.userId, job.requestedAt, outcome).pipe(Effect.ignore)
         }
+        return dashboardPage(jobs, 10)
     })
 }

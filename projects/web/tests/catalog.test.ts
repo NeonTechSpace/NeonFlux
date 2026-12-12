@@ -364,13 +364,16 @@ test("Bot-supplied catalog reuses fresh Convex snapshots with zero mutations, wa
         fireEvent.click(refreshButton(ui))
     })
     assert.deepEqual(requests, [{ serverId: "9", force: true }])
-    assert.equal(activeWatches, 1)
+    const requestedAt = time.clock.now()
+    await time.advance(90_000)
+    assert.equal(activeWatches, 1, "The bot can answer after socket reconnect and fallback dispatch")
+    assert.equal(requests.length, 1)
     await act(async () => {
         currentView = {
             serverId: "9",
             state: "done",
-            requestedAt: time.clock.now(),
-            expiresAt: time.clock.now() + 120000,
+            requestedAt,
+            expiresAt: requestedAt + 120000,
             checkedAt: time.clock.now(),
             catalog: {
                 serverId: "9",
@@ -565,4 +568,36 @@ test("Starting offline times out bot-supplied catalog requests cleanly after CAT
     assert.equal(ui.getByTestId("state").textContent, "false:true")
     assert.equal(activeWatches, 0, "timed-out watch unsubscribes cleanly")
     ui.unmount()
+})
+
+test("Joining a queued catalog waits only for the remaining bot deadline and releases its watch on timeout", async () => {
+    const time = manualClock()
+    await time.advance(45000)
+    let watches = 0
+    const queued = { requestedAt: 0, expiresAt: 120000 }
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => ({ ...queued, serverId: "7", state: "queued", catalog: null }),
+            onUpdate: () => {
+                watches++
+                return () => {
+                    watches--
+                }
+            },
+        }),
+        mutation: async () => ({ ...queued, status: "queued" }),
+    } as unknown as ConvexReactClient
+    function Probe() {
+        const state = useCatalog(client, "joining-session", "7", true, time.clock)
+        return createElement("p", { "data-testid": "state" }, `${state.loading}:${state.error}`)
+    }
+    const ui = render(createElement(Probe))
+    await act(async () => {})
+    await time.advance(74999)
+    assert.equal(ui.getByTestId("state").textContent, "true:false")
+    assert.equal(watches, 1)
+    await time.advance(1)
+    assert.equal(ui.getByTestId("state").textContent, "false:true")
+    assert.equal(watches, 0)
+    assert.equal(time.pending(), 0)
 })

@@ -1106,3 +1106,209 @@ test("Revisiting a cached ConfigurationSection and NicknameSection locks forms w
     assert.equal(nickRegion.getByRole("textbox", { name: "Nickname" }).hasAttribute("disabled"), false)
     assert.equal(generalRevisit.getByRole("button", { name: "Reset to username" }).hasAttribute("disabled"), false)
 })
+
+test("A channel welcome returns from Publishing with its channel, timing and confirmed template, then saves before activation", async () => {
+    const route = { enabled: false, timing: "join", revision: 1 }
+    const template = {
+        kind: "template",
+        name: "hello",
+        revision: 1,
+        content: { content: "Welcome {user.name} in {channel.id}" },
+    }
+    let created = false,
+        configured = false
+    const calls: unknown[] = []
+    const listeners = new Set<() => void>()
+    function snapshot(family: string) {
+        return {
+            family,
+            serverId: "2",
+            configRevision: created ? 2 : 1,
+            jobs:
+                created && family === "publishing"
+                    ? [{ id: "job1", state: "applied", operation: { type: "draft-create" } }]
+                    : [],
+            data:
+                family === "publishing"
+                    ? { settings: { enabled: false }, drafts: created ? [template] : [] }
+                    : {
+                          settings: {
+                              claimsPerMinute: 10,
+                              retentionDays: 30,
+                              routes: {
+                                  welcome: configured
+                                      ? {
+                                            ...route,
+                                            templateName: "hello",
+                                            templateRevision: 1,
+                                            channelId: "123",
+                                            timing: "verified",
+                                            content: template.content,
+                                        }
+                                      : route,
+                                  dm: route,
+                                  goodbye: route,
+                              },
+                          },
+                      },
+        }
+    }
+    const client = {
+        watchQuery: (ref: unknown, args: { family: string }) => ({
+            localQueryResult: () =>
+                getFunctionName(ref as never) === "dashboardViews:messages" ? { jobs: [] } : snapshot(args.family),
+            onUpdate: (listener: () => void) => {
+                listeners.add(listener)
+                return () => listeners.delete(listener)
+            },
+        }),
+        query: async (ref: unknown, args: { name: string; revision: number }) => {
+            assert.equal(getFunctionName(ref as never), "dashboardViews:templatePreview")
+            assert.equal(args.name, template.name)
+            assert.equal(args.revision, template.revision)
+            return template.content
+        },
+        action: async (_: unknown, args: { operation: unknown }) => {
+            calls.push(args.operation)
+            return calls.length === 1 ? { queued: true, jobId: "job1", revision: 1 } : { applied: true, revision: 3 }
+        },
+    } as unknown as ConvexReactClient
+    function Journey() {
+        const [section, go] = useState<"publishing" | "greetings">("greetings")
+        return createElement(
+            DraftScopeProvider,
+            { value: { ...scope, section, serverName: "Station" } },
+            createElement(ConfigurationSection, {
+                ...sectionProps,
+                client,
+                section,
+                key: section,
+                catalog: { serverId: "2", roles: [], channels: [{ id: "123", name: "entrance", type: 0 }] },
+                templates: [],
+                openSection: (next) => {
+                    if (next === "publishing" || next === "greetings") go(next)
+                },
+            }),
+        )
+    }
+    const ui = render(createElement(Journey))
+    const form = (name: string) => within(ui.getByRole("region", { name }))
+    const welcome = form("Channel welcome route")
+    const channel = welcome.getByRole("combobox", { name: "Channel welcome channel" })
+    fireEvent.change(channel, { target: { value: "entrance" } })
+    fireEvent.keyDown(channel, { key: "Enter" })
+    fireEvent.change(welcome.getByLabelText("Channel welcome timing"), { target: { value: "verified" } })
+    fireEvent.click(welcome.getByRole("button", { name: "Create template" }))
+    const create = form("Create draft or template")
+    assert.equal((create.getByLabelText("Type") as HTMLSelectElement).value, "template")
+    fireEvent.change(create.getByLabelText("Name"), { target: { value: "hello" } })
+    fireEvent.change(create.getByRole("textbox", { name: "Message text" }), {
+        target: { value: template.content.content },
+    })
+    await act(async () => {
+        fireEvent.click(create.getByRole("button", { name: "Create" }))
+    })
+    assert.equal(ui.queryByRole("button", { name: /Use hello/ }), null)
+    await act(async () => {
+        created = true
+        listeners.forEach((listener) => listener())
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: /Use hello/ }))
+    })
+    const returned = form("Channel welcome route")
+    assert.ok(returned.getByText("Welcome Alex in 123"))
+    const toggle = () => form("Channel welcome enabled").getByRole("checkbox") as HTMLInputElement
+    assert.equal(toggle().disabled, true)
+    await act(async () => {
+        fireEvent.click(returned.getByRole("button", { name: "Save changes" }))
+    })
+    assert.deepEqual(calls[1], {
+        type: "configure",
+        route: "welcome",
+        timing: "verified",
+        channelId: "123",
+        templateName: "hello",
+        expectedTemplateRevision: 1,
+    })
+    await act(async () => {
+        configured = true
+        listeners.forEach((listener) => listener())
+    })
+    assert.equal(toggle().disabled, false)
+    fireEvent.click(toggle())
+    await act(async () => {
+        fireEvent.click(form("Channel welcome enabled").getByRole("button", { name: "Save changes" }))
+    })
+    assert.deepEqual(calls[2], { type: "module", route: "welcome", enabled: true })
+})
+
+test("Checklist previews omit unpublished steps and link to the selected welcome", async () => {
+    const empty = { revision: 1, timing: "join", enabled: false }
+    const current = {
+        serverId: "2",
+        family: "onboarding",
+        configRevision: 1,
+        jobs: [],
+        data: {
+            completions: 0,
+            settings: {
+                delivery: "welcome",
+                enabled: true,
+                completionRoleId: null,
+                steps: [
+                    { type: "rules" },
+                    { type: "panel", name: "music" },
+                    { type: "menu", name: "color" },
+                    { type: "link", channelId: "123", text: "Say hello" },
+                ],
+            },
+        },
+    }
+    const client = {
+        watchQuery: () => ({ localQueryResult: () => current, onUpdate: () => () => {} }),
+        query: async (_: unknown, args: { family?: string }) => {
+            if (args.family === "rolepicker")
+                return {
+                    family: args.family,
+                    data: { settings: { enabled: true, menus: [{ name: "color", roleIds: ["45"] }] } },
+                }
+            if (args.family === "greetings")
+                return {
+                    family: args.family,
+                    data: { settings: { routes: { welcome: empty, dm: empty, goodbye: empty } } },
+                }
+            return {
+                general: { prefix: "?" },
+                roles: {
+                    settings: { panelsEnabled: true, verificationEnabled: true },
+                    panels: [
+                        { kind: "verification", enabled: true, published: { channelId: "123" } },
+                        { name: "music", kind: "reaction", enabled: true },
+                    ],
+                },
+            }
+        },
+    } as unknown as ConvexReactClient
+    const navigation: unknown[] = []
+    const ui = render(
+        createElement(ConfigurationSection, {
+            ...sectionProps,
+            client,
+            section: "onboarding",
+            openSection: (section, target) => navigation.push({ section, target }),
+        }),
+    )
+    await act(async () => {})
+    const form = within(ui.getByRole("region", { name: "Steps" }))
+    const preview = form.getAllByRole("listitem").map((item) => item.textContent)
+    assert.equal(preview.length, 3)
+    assert.match(preview[0]!, /rules/)
+    assert.match(preview[1]!, /color/)
+    assert.match(preview[2]!, /Say hello/)
+    assert.ok(form.getByText(/Step 2 needs/))
+    assert.ok(ui.getByText(/Set up the channel welcome/))
+    fireEvent.change(ui.getByLabelText("Send the checklist with"), { target: { value: "dm" } })
+    fireEvent.click(ui.getByRole("button", { name: "Open DM welcome" }))
+    assert.deepEqual(navigation, [{ section: "greetings", target: "form-direct-message-welcome-route" }])
+})

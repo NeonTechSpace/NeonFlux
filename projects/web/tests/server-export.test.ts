@@ -148,6 +148,29 @@ test("Someone other than the owner is told that only the owner can export, and n
     assert.deepEqual(live.cursors, [])
 })
 
+test("Choosing a portable template or a backup leaves private records unread", () => {
+    const live = liveClient(
+        () => ({ status: "refused" }),
+        () => {
+            throw new Error("Unexpected data read")
+        },
+    )
+    const opened: string[] = []
+    const ui = render(
+        createElement(ServerExportSection, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "2",
+            openSection: (id) => opened.push(id),
+        }),
+    )
+    fireEvent.click(ui.getByRole("button", { name: /Portable settings/ }))
+    fireEvent.click(ui.getByRole("button", { name: /Encrypted backup/ }))
+    assert.deepEqual(opened, ["templates", "backup"])
+    assert.deepEqual(live.starts, [])
+    assert.deepEqual(live.cursors, [])
+})
+
 test("The export reads its pages under StrictMode, which mounts the section twice in development", async () => {
     Object.assign(URL, { createObjectURL: () => "blob:synthetic-export", revokeObjectURL: () => {} })
     const live = liveClient(

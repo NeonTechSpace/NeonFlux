@@ -6806,5 +6806,93 @@
         "hint": null,
         "family": "ambiguous-name",
         "why": "Two available command names are equally plausible without context"
+    },
+    {
+        "message": "!frank brought the snacks",
+        "audience": "member",
+        "custom": [],
+        "hint": null,
+        "family": "ordinary-word",
+        "why": "A name starts a sentence about snacks"
+    },
+    {
+        "message": "!blink and you miss it",
+        "audience": "member",
+        "custom": ["link"],
+        "hint": null,
+        "family": "ordinary-word",
+        "why": "An everyday expression starts with a verb"
+    },
+    {
+        "message": "!brand new artwork arrived",
+        "audience": "member",
+        "custom": ["band"],
+        "hint": null,
+        "family": "ordinary-word",
+        "why": "The adjective describes artwork"
+    },
+    {
+        "message": "!waved to the neighbors",
+        "audience": "member",
+        "custom": ["waves"],
+        "hint": null,
+        "family": "ordinary-word",
+        "why": "A past tense verb starts a sentence"
+    },
+    {
+        "message": "!rated this a ten",
+        "audience": "member",
+        "custom": ["rates"],
+        "hint": null,
+        "family": "ordinary-word",
+        "why": "A chat comment about a rating"
+    },
+    {
+        "message": "!roast",
+        "audience": "member",
+        "custom": ["coast", "toast"],
+        "hint": null,
+        "family": "ambiguous-name",
+        "why": "Two custom commands differ only in the first letter"
+    },
+    {
+        "message": "!dish",
+        "audience": "member",
+        "custom": ["fish", "wish"],
+        "hint": null,
+        "family": "ambiguous-name",
+        "why": "Both custom names are one letter away"
+    },
+    {
+        "message": "!fleet",
+        "audience": "member",
+        "custom": ["feet", "flee"],
+        "hint": null,
+        "family": "ambiguous-name",
+        "why": "Dropping a letter gives two different custom commands"
+    },
+    {
+        "message": "!lnik show the new post",
+        "audience": "member",
+        "custom": ["link"],
+        "hint": "link",
+        "family": "swapped-letters",
+        "why": "Swapped keys remain a clear typo with arguments"
+    },
+    {
+        "message": "!rannk show current score",
+        "audience": "member",
+        "custom": [],
+        "hint": "rank",
+        "family": "extra-letter",
+        "why": "Repeated middle key in a longer request"
+    },
+    {
+        "message": "!sugget a night market",
+        "audience": "member",
+        "custom": [],
+        "hint": "suggest",
+        "family": "missing-letter",
+        "why": "A missing letter precedes the suggestion text"
     }
 ]

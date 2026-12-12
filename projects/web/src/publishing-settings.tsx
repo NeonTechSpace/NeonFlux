@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react"
+import { useDraftScope, readDraft } from "./drafts"
 import type { PublishingKind } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
@@ -15,8 +17,133 @@ const kindChoices = [
 export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
+    const task = props.greetingTask
+    const scope = useDraftScope()
+    const [initialKind] = useState(() => {
+        const stored = scope && readDraft<{ base?: { values?: { kind?: string } } }>(scope, "Create draft or template")
+        const kind = stored?.base?.values?.kind
+        return kind === "template" || kind === "draft" ? kind : task ? "template" : "draft"
+    })
+    const [created, setCreated] = useState<{ name: string; jobId?: string | undefined }>()
+    const applied =
+        created && (!created.jobId || jobs.some((job) => job.id === created.jobId && job.state === "applied"))
+    const selected =
+        applied &&
+        data.drafts.find(
+            (row) =>
+                row.kind === "template" &&
+                row.name === created.name &&
+                !props.removedDefinitions?.includes("template:" + row.name),
+        )
+    const returnButton = useRef<HTMLButtonElement>(null)
+    useEffect(() => {
+        if (selected) returnButton.current?.focus()
+    }, [Boolean(selected)])
+    const create: ConfigSectionProps<"publishing">["queue"] = async (...args) => {
+        const [operation] = args
+        const result = await props.queue(...args)
+        if (
+            task &&
+            operation.type === "draft-create" &&
+            operation.kind === "template" &&
+            (result.applied || (result.queued && result.jobId))
+        ) {
+            setCreated({ name: operation.name, jobId: result.applied ? undefined : result.jobId })
+        }
+        return result
+    }
+    const route = task?.route === "welcome" ? "channel welcome" : task?.route === "dm" ? "DM welcome" : "goodbye"
     return (
         <div className="role-section">
+            {task && (
+                <section className="panel">
+                    <h2>Template for the {route}</h2>
+                    <p>
+                        Save a template without posting. Return to preview it in the greeting. Try{" "}
+                        {"Welcome {user.name} to {server.name}!"}
+                    </p>
+                    {selected && (
+                        <button
+                            type="button"
+                            ref={returnButton}
+                            onClick={() =>
+                                props.openGreetingTask?.("greetings", {
+                                    route: task.route,
+                                    source: { kind: "template", name: selected.name, revision: selected.revision },
+                                })
+                            }
+                        >
+                            Use {selected.name} for the {route}
+                        </button>
+                    )}
+                    {applied && !selected && props.remote.nextCursors?.drafts && (
+                        <button
+                            type="button"
+                            disabled={props.loadingPage}
+                            onClick={() => props.loadPage?.("drafts", props.remote.nextCursors?.drafts)}
+                        >
+                            Load more saved templates
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => props.openGreetingTask?.("greetings", { route: task.route })}
+                    >
+                        Back to {route}
+                    </button>
+                </section>
+            )}
+            <ConfigForm<"publishing">
+                {...common}
+                queue={create}
+                title="Create draft or template"
+                description="Send once with a draft, such as a weekly announcement. Reuse a template in greetings or schedules. Greetings follow edits, while schedules keep their saved version"
+                snapshot={{
+                    revision,
+                    values: { name: "", kind: initialKind, content: JSON.stringify({ content: "" }) },
+                }}
+                submitLabel="Create"
+                operation={(values) => ({
+                    type: "draft-create",
+                    kind: values.kind as PublishingKind,
+                    name: nameValue(values.name, "draft or template name"),
+                    content: validateMessage(
+                        JSON.parse(String(values.content)),
+                        Boolean(task && values.kind === "template"),
+                    ),
+                })}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <label>
+                            Name
+                            <input
+                                required
+                                maxLength={32}
+                                value={String(values.name)}
+                                disabled={disabled}
+                                onChange={(event) => edit("name", event.target.value)}
+                            />
+                        </label>
+                        <ChoiceField
+                            label="Type"
+                            value={String(values.kind)}
+                            onChange={(value) => edit("kind", value)}
+                            disabled={disabled}
+                            options={kindChoices}
+                        />
+                        {task && values.kind === "draft" && (
+                            <p className="field-help">Choose Template to use this message in a greeting</p>
+                        )}
+                        <MessageBuilder
+                            value={String(values.content)}
+                            disabled={disabled}
+                            onChange={(content) => edit("content", content)}
+                        />
+                    </>
+                )}
+            />
+
             <ConfigForm<"publishing">
                 {...common}
                 title="Publishing"
@@ -124,45 +251,6 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                     </details>
                 )
             })}
-            <ConfigForm<"publishing">
-                {...common}
-                title="Create draft or template"
-                description="Create a reusable draft or template message"
-                snapshot={{ revision, values: { name: "", kind: "draft", content: JSON.stringify({ content: "" }) } }}
-                submitLabel="Create"
-                operation={(values) => ({
-                    type: "draft-create",
-                    kind: values.kind as PublishingKind,
-                    name: nameValue(values.name, "draft or template name"),
-                    content: validateMessage(JSON.parse(String(values.content)), false),
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <label>
-                            Name
-                            <input
-                                required
-                                maxLength={32}
-                                value={String(values.name)}
-                                disabled={disabled}
-                                onChange={(event) => edit("name", event.target.value)}
-                            />
-                        </label>
-                        <ChoiceField
-                            label="Type"
-                            value={String(values.kind)}
-                            onChange={(value) => edit("kind", value)}
-                            disabled={disabled}
-                            options={kindChoices}
-                        />
-                        <MessageBuilder
-                            value={String(values.content)}
-                            disabled={disabled}
-                            onChange={(content) => edit("content", content)}
-                        />
-                    </>
-                )}
-            />
             {(data.posts?.length ?? 0) > 0 && (
                 <section className="panel" aria-labelledby="published-posts-title">
                     <h2 id="published-posts-title">Published posts</h2>

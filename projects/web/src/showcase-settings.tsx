@@ -1,3 +1,5 @@
+import type { MemberAccessLists } from "@neonflux/contracts/shared"
+import { FluxerMessagePreview } from "./fluxer-preview"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { AccessForm, NumberField } from "./configuration-fields"
@@ -52,6 +54,36 @@ const PROFILE_PRESETS: readonly FeaturePreset<FormValues>[] = [
 const optionalNumber = (value: string | boolean | undefined, min: number, max: number, label: string) =>
     typeof value === "string" && value.trim() ? numberValue(value.trim(), min, max, label) : null
 
+function SavedAccess({
+    access,
+    catalog,
+}: {
+    access: MemberAccessLists
+    catalog: ConfigSectionProps<"profile">["catalog"]
+}) {
+    const { allowRoleIds, blockRoleIds, allowUserIds, blockUserIds } = access
+    const overlaps = [
+        ...allowRoleIds
+            .filter((id) => blockRoleIds.includes(id))
+            .map((id) => catalog?.roles.find((role) => role.id === id)?.name ?? "role " + id),
+        ...allowUserIds.filter((id) => blockUserIds.includes(id)).map((id) => "member " + id),
+    ]
+    const allowed =
+        allowRoleIds.length || allowUserIds.length
+            ? `Selected roles (${allowRoleIds.length}) or members (${allowUserIds.length})`
+            : "Every member"
+    return (
+        <>
+            <p>
+                Saved access · {allowed}
+                {blockRoleIds.length || blockUserIds.length
+                    ? `, except blocked roles (${blockRoleIds.length}) and members (${blockUserIds.length})`
+                    : ""}
+            </p>
+            {overlaps.length > 0 && <p className="notice">Blocked despite being allowed · {overlaps.join(", ")}</p>}
+        </>
+    )
+}
 export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
     const {
         data: { settings, access },
@@ -65,7 +97,7 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                 connected={props.connected}
                 jobs={jobs}
                 title="Showcases"
-                description="Members can post showcases with up to 3 links to the showcase channel. Automod word and link rules check every post"
+                description="Choose where members publish their projects and how often"
                 snapshot={{
                     revision,
                     values: {
@@ -136,10 +168,31 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                         <p className="field-help">
                             Leave empty for no wait. The wait counts from the member's newest showcase that still exists
                         </p>
+                        <div className="message-preview">
+                            <strong>
+                                {!values.enabled && "Posting off · "}
+                                {values.channelId
+                                    ? "Destination · " +
+                                      (props.catalog?.channels.find((item) => item.id === values.channelId)?.name ??
+                                          String(values.channelId))
+                                    : "Choose a destination"}
+                            </strong>
+                            <p>
+                                {values.maxPerMember ? values.maxPerMember + " per member" : "No post limit"} ·{" "}
+                                {values.intervalMinutes ? values.intervalMinutes + " min between posts" : "No wait"}
+                            </p>
+                            <p>
+                                Automod checks the text and up to three links. Channel readers can see published posts
+                            </p>
+                            <SavedAccess access={access} catalog={props.catalog} />
+                        </div>
                     </>
                 )}
             />
-            <AccessForm<"showcase"> {...props} access={access} what="post showcases" />
+            <details>
+                <summary>Edit who may post showcases</summary>
+                <AccessForm<"showcase"> {...props} access={access} what="post showcases" />
+            </details>
         </div>
     )
 }
@@ -197,6 +250,23 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
                             onChange={(value) => edit("cooldownSeconds", value)}
                         />
                         <p className="field-help">Leave empty for no cooldown</p>
+                        <FluxerMessagePreview
+                            heading={values.enabled ? "Sample profile" : "Sample profile · Profiles off"}
+                            showDisclaimer={false}
+                            message={{
+                                content: "",
+                                embed: {
+                                    title: "Rin",
+                                    description: "Map maker and weekend hiker\nexample.org/maps",
+                                    color: 0x48bca5,
+                                },
+                            }}
+                        />
+                        <SavedAccess access={access} catalog={props.catalog} />
+                        <p className="field-help">
+                            Access applies to both the person asking and the profile shown. Anyone reading the channel
+                            can see the reply
+                        </p>
                     </>
                 )}
             />

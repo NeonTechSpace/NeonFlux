@@ -2,11 +2,13 @@ import { DashboardOverviewSection } from "@neonflux/contracts/setup"
 import assert from "node:assert/strict"
 import { api } from "../convex/_generated/api.js"
 import { tokenHash } from "../convex/dashboard.ts"
-import { SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "../convex/setupCheck.ts"
+import { SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS, readSetupSections } from "../convex/setupCheck.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { defaultAlertSettings } from "../convex/alertsDomain.ts"
 import { scopedTest } from "./test-env.ts"
+import { insertDocument } from "./schema-documents.ts"
+import { defaultRolesSettings } from "../convex/rolesDomain.ts"
 
 const modules = {
     "../convex/setupCheck.ts": () => import("../convex/setupCheck.ts"),
@@ -380,4 +382,129 @@ test("setupCheck.request returns queued, already_queued and cooldown with remain
     })
     now += SETUP_CHECK_INTERVAL_MS - 3500
     assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "queued" })
+})
+
+test("Setup follows usable definitions, live schedules, ticket categories and nonempty role menus", async () => {
+    const t = backend()
+    const menu = { name: "colors", mode: "multi" as const, roleIds: [] }
+    const category = {
+        name: "support",
+        revision: 1,
+        enabled: false,
+        visibility: "private" as const,
+        description: "Help",
+        parentId: null,
+        supportRoleIds: [],
+        questions: [],
+        cannedReplies: [],
+    }
+    const ids = await t.run(async (ctx) => {
+        await ctx.db.insert("responseSettings", { serverId: "10", customEnabled: true, autoEnabled: true })
+        await insertDocument(ctx, "scheduleSettings", "10", { enabled: true, definitions: 1 })
+        await insertDocument(ctx, "ticketSettings", "10", { config: { enabled: true, retentionDays: 30 } })
+        await insertDocument(ctx, "schedules", "10", { enabled: true, cancelled: true })
+        await insertDocument(ctx, "schedules", "10", { enabled: true, released: true })
+        await insertDocument(ctx, "responseDefinitions", "10", { kind: "custom", name: "disabled" })
+        await insertDocument(ctx, "responseDefinitions", "11", { kind: "auto", enabled: true })
+        return {
+            auto: await insertDocument(ctx, "responseDefinitions", "10", {
+                kind: "auto",
+                trigger: { mode: "exact", text: "hello" },
+            }),
+            custom: await insertDocument(ctx, "responseDefinitions", "10", { kind: "custom", name: "later" }),
+            tickets: await ctx.db.insert("ticketCategories", { serverId: "10", config: category }),
+            schedules: await insertDocument(ctx, "schedules", "10", { enabled: false }),
+            rolepicker: await ctx.db.insert("rolePickerSettings", { serverId: "10", enabled: true, menus: [menu] }),
+        }
+    })
+    const check = async (expected: "setup" | "on") => {
+        const sections = await t.run((ctx) => readSetupSections(ctx, "10"))
+        for (const id of Object.keys(ids)) assert.equal(sections.find((row) => row.id === id)?.state, expected, id)
+    }
+    await check("setup")
+    await t.run(async (ctx) => {
+        await ctx.db.patch(ids.auto, { enabled: true })
+        await ctx.db.patch(ids.custom, { enabled: true })
+        await ctx.db.patch(ids.tickets, { config: { ...category, enabled: true } })
+        await ctx.db.patch(ids.schedules, { enabled: true })
+        await ctx.db.patch(ids.rolepicker, { menus: [menu, { ...menu, name: "games", roleIds: ["40"] }] })
+    })
+    await check("on")
+    await t.run(async (ctx) => {
+        await ctx.db.patch(ids.auto, { enabled: false })
+        await ctx.db.delete(ids.custom)
+        await ctx.db.delete(ids.tickets)
+        await ctx.db.patch(ids.schedules, { released: true })
+        await ctx.db.patch(ids.rolepicker, { menus: [menu] })
+    })
+    await check("setup")
+})
+
+test("Reaction readiness requires an enabled panel with a current publication and usable mappings", async () => {
+    const t = backend()
+    const mappings = [{ emoji: "🟢", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }]
+    const published = {
+        revision: 2,
+        publishedAt: now,
+        postNo: 1,
+        postGeneration: 1,
+        channelId: "30",
+        messageId: "50",
+        botId: "60",
+        content: { content: "Colors" },
+        mappings,
+        exclusive: false,
+    }
+    const panel = await t.run(async (ctx) => {
+        await insertDocument(ctx, "roleSettings", "10", { config: { ...defaultRolesSettings(), panelsEnabled: true } })
+        await insertDocument(ctx, "rolePanels", "10", {
+            kind: "reaction",
+            enabled: false,
+            published,
+            mappings,
+            revision: 2,
+        })
+        return insertDocument(ctx, "rolePanels", "10", {
+            kind: "reaction",
+            enabled: true,
+            name: "colors",
+            revision: 2,
+            mappings,
+        })
+    })
+    const read = async () =>
+        (await t.run((ctx) => readSetupSections(ctx, "10"))).find((row) => row.id === "reaction")?.state
+    assert.equal(await read(), "setup")
+    await t.run((ctx) => ctx.db.patch(panel, { published: { ...published, revision: 1 } }))
+    assert.equal(await read(), "setup")
+    await t.run((ctx) => ctx.db.patch(panel, { published: { ...published, mappings: [] } }))
+    assert.equal(await read(), "setup")
+    await t.run((ctx) => ctx.db.patch(panel, { published }))
+    assert.equal(await read(), "on")
+    await t.run((ctx) => ctx.db.patch(panel, { withdrawing: true }))
+    assert.equal(await read(), "setup")
+})
+
+test("Only a working board or active counter makes its enabled module ready", async () => {
+    const t = backend()
+    const { board, counter } = await t.run(async (ctx) => {
+        await ctx.db.insert("boardSettings", { serverId: "10", enabled: true })
+        await ctx.db.insert("counterSettings", { serverId: "10", enabled: true })
+        await insertDocument(ctx, "boards", "10", { problem: "permission" })
+        await insertDocument(ctx, "counters", "10", { enabled: false })
+        return {
+            board: await insertDocument(ctx, "boards", "10", { name: "second", problem: "channel" }),
+            counter: await insertDocument(ctx, "counters", "10", { channelId: "2", enabled: false }),
+        }
+    })
+    const read = async () =>
+        (await t.run((ctx) => readSetupSections(ctx, "10")))
+            .filter((row) => row.id === "boards" || row.id === "counters")
+            .map((row) => row.state)
+    assert.deepEqual(await read(), ["setup", "setup"])
+    await t.run(async (ctx) => {
+        await ctx.db.patch(board, { problem: undefined })
+        await ctx.db.patch(counter, { enabled: true })
+    })
+    assert.deepEqual(await read(), ["on", "on"])
 })

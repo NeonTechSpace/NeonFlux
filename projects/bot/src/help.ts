@@ -20,7 +20,7 @@ import { rightsHeldBy } from "./rights-memory.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import { rolePickerHelpAll } from "./rolepicker-command.ts"
 import { scheduleHelpAll } from "./schedule-command.ts"
-import { serverCommands, type DeploymentScope } from "./server-scope.ts"
+import { scopePrivateHelp, serverCommands, serverOption, type DeploymentScope } from "./server-scope.ts"
 import { suggestionHelpAll } from "./suggestion-command.ts"
 import { ticketHelpAll } from "./ticket-command.ts"
 import { voiceHelpAll } from "./voice-command.ts"
@@ -199,7 +199,7 @@ export const commandTable = [
         feature: "moderation",
         group: "moderation",
         audience: "everyone",
-        description: "Appeal a moderation case privately. Staff review appeals",
+        description: "Appeal a moderation case privately",
     },
     {
         name: "alerts",
@@ -557,6 +557,7 @@ export function helpCard(
     allowed: ReadonlySet<Audience>,
     topic?: string,
     rights: readonly BotRight[] = [],
+    dmOption = "",
 ): Card | string {
     const visible = (group: Group) =>
         commandTable.filter((entry) => entry.group === group && allowed.has(entry.audience))
@@ -601,20 +602,23 @@ export function helpCard(
         )
     }
     const list = visible(group),
-        example = list.find((entry) => !noHelp.has(entry.name))
+        example =
+            list.find((entry) => entry.name === topic && !noHelp.has(entry.name)) ??
+            list.find((entry) => !noHelp.has(entry.name))
+    const invocation = (name: string) =>
+        ["backup", "export", "milestone"].includes(name) ? `!${name}${dmOption}` : `${prefix}${name}`
     if (!list.length) return `None of the ${label(group)} commands are available to you here`
     return {
         title: `${label(group)} commands`,
-        description: withPrefix(
-            list.map((entry) => `${code(`!${entry.name}`)}: ${entry.description}`).join("\n"),
-            prefix,
-        ),
+        description: list
+            .map(
+                (entry) =>
+                    `${code(invocation(entry.name))}: ${entry.description}${entry.name === "appeal" ? `. DM ${code(`!appeal${dmOption} cases`)} to NeonFlux` : ""}`,
+            )
+            .join("\n"),
         ...(example && list.length <= 8
             ? {
-                  note: withPrefix(
-                      `Add help to a command to see how to use it, such as ${code(`!${example.name} help`)}`,
-                      prefix,
-                  ),
+                  note: `Add help to a command to see how to use it, such as ${code(`${invocation(example.name)} help`)}`,
               }
             : {}),
     }
@@ -686,17 +690,18 @@ export function commandHint(
 }
 /** !help and a mention of the bot followed by help. The member's server permissions decide which commands are listed */
 export function handleHelpCommand(
-    serverId: string,
+    config: { serverId: string; scope?: DeploymentScope },
     prefix: string,
     args: readonly string[],
     context: BotEventContext<"messageCreate">,
 ) {
     return Effect.gen(function* () {
+        const { serverId } = config
         const { allowed, rights } = yield* authorAudiences(serverId, context)
         const result =
             args.length > 1
                 ? withPrefix(`No help matches that. Send ${code("!help")} to see the groups`, prefix)
-                : helpCard(prefix, allowed, args[0]?.toLowerCase(), rights)
+                : helpCard(prefix, allowed, args[0]?.toLowerCase(), rights, serverOption(config))
         if (typeof result === "object") yield* replyCard(context, serverId, result)
         else yield* replyText(context, result)
     })
@@ -772,6 +777,9 @@ export function handleHelpAll(
                       ...(more ? [`Send ${start} next for more`] : []),
                   ]
         const text = withPrefix(lines.join("\n"), prefix)
-        yield* replyText(context, context.message.guildId === config.serverId ? text : serverCommands(text, config))
+        yield* replyText(
+            context,
+            context.message.guildId === config.serverId ? scopePrivateHelp(text, config) : serverCommands(text, config),
+        )
     })
 }

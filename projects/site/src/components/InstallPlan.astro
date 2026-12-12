@@ -1,0 +1,95 @@
+---
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { pageHref } from "../docs/versions.js"
+
+const { target } = Astro.props
+const guide = (slug) => pageHref(target, "self-hosting/" + slug)
+const example = (file) => readFileSync(resolve(process.cwd(), "..", file), "utf8")
+const template = "docker-compose.self-hosted.example.yml"
+const compose = example(template)
+// Keep this static site build independent of workspace-only YAML tooling
+const envFiles = [...compose.matchAll(/^\s*- \.\/(bot|web)\/\.env\s*$/gm)].map(([, dir]) => dir + "/.env")
+const botFile = envFiles.find((file) => file.startsWith("bot/"))
+const dashboardFile = envFiles.find((file) => file.startsWith("web/"))
+const profile = /^\s*profiles:\s*\n\s*- ([\w-]+)\s*$/m.exec(compose)?.[1]
+if (!botFile || !dashboardFile || !profile) throw new Error(`Check the hosting plan against ${template}`)
+// Only variable names from checked-in examples can reach the page
+const names = (file, required) => {
+    const keys = new Set([...example(file + ".example").matchAll(/^(?:# )?([A-Z_]+)=/gm)].map((match) => match[1]))
+    for (const key of required) if (!keys.has(key)) throw new Error(`Missing ${key} in ${file}.example`)
+    return required.join(", ")
+}
+const botNames = names(botFile, ["FLUXER_BOT_TOKEN", "CONVEX_URL", "NEONFLUX_BOT_API_SECRET"])
+const webNames = names(dashboardFile, ["CONVEX_URL", "FLUXER_CLIENT_SECRET", "WEB_SESSION_SECRET"])
+const localNames = names("backend/.env", ["CONVEX_SELF_HOSTED_URL", "CONVEX_SELF_HOSTED_ADMIN_KEY"])
+const cloudNames = names("backend/.env", ["CONVEX_DEPLOY_KEY"])
+const routes = [
+    ["compose", "Docker Compose", "One machine, terminal access", "docker-compose"],
+    ["stack", "Portainer", "One machine, browser controls", "portainer"],
+    ["cloud", "Managed cloud", "Convex Cloud and Railway", "managed-cloud"],
+    ["source", "Source checkout", "Node.js and pnpm with Convex Cloud", "backend"],
+]
+---
+<section class="install" id="install" aria-labelledby="plan-heading" data-pagefind-ignore>
+    <h2 id="plan-heading">Plan an installation</h2>
+    <fieldset>
+        <legend>Where will the bot run?</legend>
+        <div class="routes">
+            {routes.map(([id, name, hint], i) => <label>
+                <input type="radio" name="route" id={id} checked={i === 0}/>
+                <span><strong>{name}</strong><small>{hint}</small></span>
+            </label>)}
+        </div>
+    </fieldset>
+    <label class="include-web"><input type="checkbox" id="include-web" /> Include the web dashboard</label>
+    <p class="plan-note">Keep credentials in local files or host settings. This plan needs no secrets</p>
+    <ol>
+        <li>
+            {routes.map(([id, name, , slug]) => <span data-route={id}><a href={guide(slug)}>Open the {name} guide</a></span>)}
+            <span data-route="compose"> and run <code>docker compose version</code>. Copy <code>{template}</code> to <code>docker-compose.yml</code> in <code>projects/</code>.</span>
+            <span data-route="stack"> and use the stack editor with Portainer variables.</span>
+            <span data-route="cloud"> and prepare a Railway service with no public port.</span>
+            <span data-route="source"> and prepare a checkout with the pinned Node.js and pnpm versions.</span>
+            Create a <a href={guide("bot")}>Fluxer bot</a> and invite it to a test server
+        </li>
+        <li>
+            <a href={guide("keeping-it-running") + "#update"}>Match the backend commit</a>
+            <span data-route="compose stack"> with the bot<span class="web"> and dashboard</span> image digests.</span>
+            <span data-route="cloud"> with the bot image digest<span class="web"> and Worker source</span>.</span>
+            <span data-route="source"> with the bot<span class="web"> and dashboard</span> source.</span>
+            <span data-route="compose">Create <code>{botFile}</code> from its example if missing. Start Convex with <code>docker compose up -d convex-backend convex-dashboard</code> and wait for a healthy backend</span>
+            <span data-route="stack">Start the stack and check Convex on port 3210</span>
+            <span data-route="cloud source">Create a Convex Cloud deployment and copy its <code>.convex.cloud</code> URL</span>
+        </li>
+        <li>
+            Deploy the functions using <code>backend/.env.local</code> for the CLI only
+            (<code data-route="compose stack">{localNames}</code><code data-route="cloud source">{cloudNames}</code>).
+            In Convex set <code>NEONFLUX_BOT_API_SECRET</code> and <a href={guide("server-modes")}>choose a server mode</a><span class="web">. Add <code>FLUXER_CLIENT_ID</code>, <code>NEONFLUX_WEBSITE_URL</code> and <code>NEONFLUX_SESSION_ENCRYPTION_KEY</code> in Convex</span>
+        </li>
+        <li>
+            Set <code>{botNames}</code> in
+            <code data-route="compose source">{botFile}</code><span data-route="stack">the bot stack variables</span><span data-route="cloud">Railway variables</span>.
+            <span data-route="compose stack">Use <code class="bot-only">http://127.0.0.1:3210</code><span class="web">the HTTPS Convex origin</span> for <code>CONVEX_URL</code>.</span>
+            <span data-route="compose">Run <code>docker compose up -d bot</code>.</span>
+            <span data-route="stack">Redeploy the bot with its settings.</span>
+            <span data-route="cloud">Deploy the Railway bot.</span>
+            <span data-route="source">Follow the <a href={guide("bot")}>bot build and startup steps</a>.</span>
+            Check <code>!ping</code> and <code>!health</code> in a staff channel
+        </li>
+        <li class="web">
+            Register the <a href={guide("dashboard")}>OAuth callback</a> and set <code>{webNames}</code> in
+            <code data-route="compose source">{dashboardFile}</code><span data-route="stack">the dashboard stack variables</span><span data-route="cloud">the Worker</span>.
+            <span data-route="compose stack">Use HTTPS and <code>TRUST_PROXY=forwarded</code> behind the trusted proxy.</span>
+            <span data-route="compose"> Run <code>docker compose --profile {profile} up -d dashboard</code>.</span>
+            <span data-route="stack"> Enable the dashboard service and update the stack.</span>
+            <span data-route="source"> Start the dashboard server.</span>
+            <span data-route="cloud"> Set <code>TRUST_PROXY=cloudflare</code> and deploy the Worker.</span>
+            Sign in and verify a test change survives a reload
+        </li>
+        <li>
+            <span data-route="compose">Run the <a href={guide("docker-compose") + "#check-local-services"}>local service check</a>.</span>
+            After a restart, repeat the <a href={guide("keeping-it-running") + "#check-the-installation"}>health checks</a> and inspect <code>!recovery</code>
+        </li>
+    </ol>
+</section>

@@ -482,22 +482,18 @@ export const ready = serviceQuery({
         const rows = await ctx.db
             .query("dashboardPrivateAccessJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
-            .take(2 * CHECKS_PER_PASS)
+            .filter((q) => q.gt(q.field("expiresAt"), now))
+            .take(CHECKS_PER_PASS)
         const actionRows = await ctx.db
             .query("dashboardConfigurationJobs")
             .withIndex("by_family_work", (q) =>
                 q.eq("serverId", serverId).eq("family", "private-action").eq("state", "queued"),
             )
-            .take(2 * ACTIONS_PER_PASS)
-        const actions = actionRows
-            .filter((row) => row.expiresAt > now)
-            .slice(0, ACTIONS_PER_PASS)
-            .map(publicPrivateActionJob)
+            .filter((q) => q.gt(q.field("expiresAt"), now))
+            .take(ACTIONS_PER_PASS)
+        const actions = actionRows.map(publicPrivateActionJob)
         return {
-            checks: rows
-                .filter((row) => row.expiresAt > now)
-                .slice(0, CHECKS_PER_PASS)
-                .map((row) => ({ userId: row.userId })),
+            checks: rows.map((row) => ({ userId: row.userId })),
             ...(actions.length ? { actions } : {}),
         }
     },

@@ -41,7 +41,7 @@ On the day, NeonFlux posts the birthday template in #celebrations at the configu
 
 ## Commands
 
-Members use these in a DM with NeonFlux:
+Members use these in a DM with NeonFlux. In [multi mode](./first-steps.md#direct-messages), include the server ID each time, as in `!milestone --server 123456789012345678 me`
 
 | Command                                          | What it does                          |
 | ------------------------------------------------ | ------------------------------------- |

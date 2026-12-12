@@ -79,11 +79,15 @@ test("Message requests say whether anything was sent, and an uncertain send asks
     const items = within(ui.getByRole("heading", { name: "Recent messages" }).parentElement!)
         .getAllByRole("listitem")
         .map((item) => item.textContent)
-    assert.match(items[0]!, /^general: Waiting for the bot.*nothing is sent$/)
+    assert.deepEqual(
+        [...ui.container.querySelectorAll("details code")].map((node) => node.textContent),
+        ["a", "b", "c"],
+    )
+    assert.match(items[0]!, /^general: Waiting for the bot.*nothing is sent/)
     assert.match(items[1]!, /^general: Outcome unknown.*never resends/)
     assert.match(
         items[2]!,
-        /^general: FailedMissing Send messages permissionIt was not sent\. Fix the cause shown, then send it again$/,
+        /^general: FailedMissing Send messages permissionIt was not sent\. Fix the cause shown, then send it again/,
     )
 })
 

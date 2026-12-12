@@ -1,3 +1,6 @@
+import { startDashboardRolesWorker } from "../../bot/src/dashboard-roles.ts"
+import { startWorkDispatcher } from "../../bot/src/work-dispatcher.ts"
+import { botCall } from "./bot-service.ts"
 import assert from "node:assert/strict"
 import nodeTest, { type TestContext } from "node:test"
 import { createRequire } from "node:module"
@@ -68,7 +71,7 @@ async function fixture(t: TestContext) {
 }
 
 // The bot's real dashboard pass against the real backend, with Fluxer replaced by the SDK's in-memory transport
-async function botPass(f: Awaited<ReturnType<typeof fixture>>, keep?: string) {
+async function botPass(f: Awaited<ReturnType<typeof fixture>>, keep?: string, batch = false) {
     const { Effect, Redacted, TestClock, Permissions, createTestBot } = await sdk(),
         edits: unknown[] = []
     await f.run(
@@ -77,8 +80,12 @@ async function botPass(f: Awaited<ReturnType<typeof fixture>>, keep?: string) {
                 yield* TestClock.setTime(f.now())
                 const bot = yield* createTestBot({ token: "synthetic-general-adapter-sdk-token" }),
                     native = bot.fixtures
-                const managerRole = native.role({ permissions: Permissions.ManageGuild.toString() }),
-                    botRole = native.role({ permissions: Permissions.ViewChannel.toString() })
+                const managerRole = native.role({
+                        permissions: (batch ? Permissions.Administrator : Permissions.ManageGuild).toString(),
+                    }),
+                    botRole = native.role({
+                        permissions: (batch ? Permissions.Administrator : Permissions.ViewChannel).toString(),
+                    })
                 bot.rest.respond("GET /users/@me", { body: native.botUser({ id: "999" }) })
                 bot.rest.respond("GET /users/20", { body: native.user({ id: "20", bot: false, system: false }) })
                 bot.rest.respond("GET /guilds/1", { body: native.guild({ id: "1", owner_id: "10" }) })
@@ -109,10 +116,27 @@ async function botPass(f: Awaited<ReturnType<typeof fixture>>, keep?: string) {
                         }),
                     }
                 })
-                yield* processDashboardConfigurationPass(
-                    { token: Redacted.make("synthetic-general-adapter-sdk-token"), serverId: "1", backend: f.config },
-                    bot.client,
+                const config = {
+                    token: Redacted.make("synthetic-general-adapter-sdk-token"),
+                    serverId: "1",
+                    backend: f.config,
+                }
+                if (!batch) {
+                    yield* processDashboardConfigurationPass(config, bot.client)
+                    return
+                }
+                bot.rest.respond("GET /guilds/1/invites", { body: [] })
+                bot.rest.respond("DELETE /guilds/1/roles/hoist-positions", { status: 204 })
+                const done = Promise.withResolvers<void>()
+                f.afterApplied((path) => {
+                    if (path === "/general/nickname-result") done.resolve()
+                })
+                const worker = yield* startDashboardRolesWorker(config, bot.client)
+                yield* startWorkDispatcher(
+                    { ...f.config, client: { ...f.config.client, subscribe: () => () => {} } },
+                    (_serverId, kind, passes) => (kind === "dashboard" ? worker.notify(passes) : Effect.void),
                 )
+                yield* Effect.promise(() => done.promise)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
@@ -192,4 +216,85 @@ test("a website nickname change reaches the bot, which applies it natively and r
     await f.reject(f.store.setNickname("20", "Older", f.now() - 1, 1), BackendRequestError, 409)
     assert.deepEqual(await f.run(f.store.setNickname("20", "Newer", f.now() - 1, 2)), { revision: 3 })
     assert.deepEqual(await botPass(f), [])
+})
+
+test("One dispatch drains five accepted dashboard changes through the worker without another signal", async (t) => {
+    const f = await fixture(t)
+    for (const [family, operation] of [
+        ["tickets", { type: "settings", enabled: true, retentionDays: 30 }],
+        ["alerts", { type: "invites-refresh" }],
+        ["memberlist", { type: "reset" }],
+        ["rolepicker", { type: "module", enabled: true }],
+    ] as const) {
+        const queued = await f.backend.mutation(makeFunctionReference<"mutation">("dashboardConfiguration:enqueue"), {
+            sessionToken,
+            serverId: "1",
+            family,
+            operation,
+            expectedConfigRevision: 0,
+            requestId: "00000000-0000-4000-8000-" + f.source().messageId.padStart(12, "0"),
+            identity: { user: { id: "20", name: "Manager" }, servers: [{ id: "1", name: "Synthetic", icon: null }] },
+        })
+        assert.equal(queued.queued, true, family)
+    }
+    assert.equal((await f.queue({ type: "set", nickname: "Fifth" })).queued, true)
+    assert.deepEqual(await botPass(f, undefined, true), [{ nick: "Fifth" }])
+    const rows = await f.backend.run((ctx) => ctx.db.query("dashboardConfigurationJobs").collect())
+    assert.deepEqual(
+        rows.map((row) => [row.family, row.state, row.error]),
+        rows.map((row) => [row.family, "applied", undefined]),
+    )
+    assert.equal(f.calls.filter((call) => call.path === "/dashboard-configuration/ready").length, 2)
+    assert.equal(f.calls.filter((call) => call.path === "/service/work").length, 1)
+})
+
+test("A fresh dispatcher rediscovers the lease and wakes the worker only when the claim expires", async (t) => {
+    const f = await fixture(t)
+    const queued = await f.queue({ type: "set", nickname: "Waiting" })
+    const claim = await botCall(f.backend, "/dashboard-configuration/claim", { serverId: "1", jobId: queued.jobId })
+    assert.equal(claim.status, 200)
+    const delay = Number(claim.headers.get("X-Due-In"))
+    assert.ok(delay > 0)
+    const { Effect, TestClock } = await sdk()
+    const first = Promise.withResolvers<void>(),
+        wake = Promise.withResolvers<void>()
+    f.afterApplied((path) => {
+        if (path === "/service/work") first.resolve()
+    })
+    const times: number[] = []
+    await f.run(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(f.now())
+                yield* startWorkDispatcher(
+                    {
+                        ...f.config,
+                        client: {
+                            ...f.config.client,
+                            subscribe: (_name, _args, onValue) => {
+                                onValue({ version: 1 })
+                                return () => {}
+                            },
+                        },
+                    },
+                    (serverId, kind, passes) =>
+                        Effect.sync(() => {
+                            if (serverId === "1" && kind === "dashboard" && passes?.includes("configuration")) {
+                                times.push(f.now())
+                                wake.resolve()
+                            }
+                        }),
+                )
+                yield* Effect.promise(() => first.promise)
+                f.advance(delay - 1)
+                yield* TestClock.adjust(delay - 1)
+                assert.deepEqual(times, [])
+                f.advance(1)
+                yield* TestClock.adjust(1)
+                yield* Effect.promise(() => wake.promise)
+                assert.deepEqual(times, [f.now()])
+                assert.equal(f.calls.filter((call) => call.path === "/service/work").length, 2)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
 })

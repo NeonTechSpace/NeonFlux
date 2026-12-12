@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import type { EventsCalendar, EventsResolvedDate } from "@neonflux/contracts/events"
 import type { SchedulesCalendar } from "@neonflux/contracts/schedules"
 import type { RolesMemberContext, RolesRoleSnapshot } from "@neonflux/contracts/shared"
@@ -692,5 +693,6 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                 }),
             )
         }
+        return dashboardPage(ready.jobs)
     })
 }

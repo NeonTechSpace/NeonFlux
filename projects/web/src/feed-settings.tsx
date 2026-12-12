@@ -97,7 +97,13 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
                     <details key={key}>
                         <summary>
                             {name(row)} in {nameOf(row.channelId)}:{" "}
-                            {row.enabled && (row.provider !== "x" || data.xConfigured) ? "On" : "Off"}
+                            {row.provider === "x" && !data.xConfigured
+                                ? "Off · X unavailable"
+                                : row.problem
+                                  ? "Off · repair the post channel below"
+                                  : row.enabled
+                                    ? "On"
+                                    : "Off"}
                         </summary>
                         <div className="role-section">
                             <section className="panel" aria-label={`Status of ${name(row)}`}>
@@ -202,10 +208,18 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
                                 >
                                     <option value="bluesky">Bluesky</option>
                                     <option value="x" disabled={!data.xConfigured}>
-                                        X
+                                        {data.xConfigured ? "X" : "X · unavailable"}
                                     </option>
                                 </select>
                             </label>
+                            {!data.xConfigured && (
+                                <p className="field-help">
+                                    Bluesky is available. Ask the operator to set up an X key to follow accounts on X
+                                </p>
+                            )}
+                            {data.xConfigured && data.xPaused && values.provider === "x" && (
+                                <p className="field-help">X is paused until next month</p>
+                            )}
                             <label>
                                 Handle or link
                                 <input
@@ -216,6 +230,12 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
                                 />
                             </label>
                             {picker(values, edit, disabled)}
+                            <p className="field-help">
+                                Example for {String(values.account).trim() || "this account"} · A new original or quote
+                                post goes to{" "}
+                                {values.channelId ? "#" + nameOf(String(values.channelId)) : "the selected channel"}.
+                                Replies, reposts and sensitive posts are skipped
+                            </p>
                             {help}
                         </>
                     )}

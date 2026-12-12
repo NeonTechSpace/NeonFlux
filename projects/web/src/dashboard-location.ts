@@ -1,3 +1,4 @@
+import { fuzzyOptions } from "./fuzzy.ts"
 export const navigation = [
     [
         "Basics",
@@ -171,6 +172,7 @@ export const parseAuthError = (value: unknown): AuthError | undefined =>
 export interface DashboardLocation {
     server?: string | undefined
     section?: SectionId | undefined
+    target?: string | undefined
 }
 
 /** Parses legacy query parameters on `/` so older links redirect cleanly to path routes */
@@ -184,9 +186,10 @@ export function dashboardSearch(search: Record<string, unknown>): DashboardLocat
 export function dashboardHref(location: DashboardLocation): string {
     const server = isServerId(location.server) ? location.server : undefined
     const section = isSectionId(location.section) && location.section !== "overview" ? location.section : undefined
-    if (server && section) return `/servers/${server}/${section}`
+    const anchor = location.target && /^(?:form|preset)-[a-z0-9-]+$/.test(location.target) ? "#" + location.target : ""
+    if (server && section) return `/servers/${server}/${section}` + anchor
     if (server) return `/servers/${server}`
-    if (section) return `/${section}`
+    if (section) return `/${section}` + anchor
     return "/"
 }
 
@@ -210,4 +213,123 @@ export function dashboardLocationFromPath(pathname: string): DashboardLocation |
         return { server, section: section === "overview" ? undefined : section }
     }
     return undefined
+}
+
+// A task can lead to a specific control. Server names are searched separately.
+const tasks: Partial<Record<SectionId, readonly string[]>> = {
+    overview: ["health", "setup", "permissions"],
+    general: ["prefix", "reply style"],
+    presets: ["starter kits", "safety baseline", "support desk"],
+    moderation: ["mod"],
+    private: ["appeals", "cases", "warnings", "notes"],
+    rights: ["staff permissions"],
+    alerts: ["invites", "webhooks", "impersonation"],
+    antinuke: ["anti nuke", "mass bans"],
+    verification: ["verify", "captcha", "rules gate"],
+    cleanup: ["purge", "delete messages"],
+    logs: ["logging", "log channel"],
+    autorole: ["join roles", "starter roles"],
+    reaction: ["emoji roles"],
+    rolepicker: ["self roles", "choose roles"],
+    onboarding: ["checklist"],
+    greetings: ["welcome", "welcome message", "join message"],
+    messages: ["send message", "message", "embed", "announce"],
+    publishing: ["publish", "template", "draft", "saved messages"],
+    schedules: ["schedule", "scheduled messages", "recurring posts"],
+    auto: ["autoresponder", "auto reply", "triggers"],
+    milestones: ["birthday", "birthdays", "anniversary"],
+    leveling: ["xp", "rank", "levels", "rewards"],
+    boards: ["starboard"],
+    tickets: ["ticket", "support"],
+    lfg: ["lfg"],
+    voice: ["voice rooms", "join to create"],
+    feeds: ["bluesky", "twitter"],
+    audit: ["history", "who changed"],
+    recovery: ["failed jobs", "errors"],
+    templates: ["import settings", "copy settings"],
+    mcp: ["token", "tokens", "api key", "ai assistant"],
+}
+
+const taskTargets: Partial<Record<SectionId, Record<string, string>>> = {
+    greetings: { "welcome dm": "direct-message-welcome-route", goodbye: "goodbye-route", farewell: "goodbye-route" },
+    general: { nickname: "bot-nickname" },
+    moderation: {
+        automod: "automod-policy",
+        spam: "automod-policy",
+        filters: "automod-policy",
+        "automod rules": "create-automod-rule",
+        security: "security-policy",
+        "raid protection": "security-policy",
+        "alt guard": "alt-account-guard",
+        probation: "new-member-probation",
+        defcon: "defcon",
+        watchlist: "add-watchlist-user",
+        "warning limit": "warning-limit",
+    },
+}
+
+const normalize = (text: string) =>
+    text
+        .normalize("NFC")
+        .toLowerCase()
+        .trim()
+        .replace(/^[!/#]+/, "")
+        .replace(/[-_\s]+/g, " ")
+        .replace(/^(?:set up|create|add|send|enable|disable|edit|manage) (?:an? )?/, "")
+export function taskTarget(id: SectionId, query: string): string | undefined {
+    const targets = taskTargets[id],
+        key = normalize(query)
+    return targets && Object.hasOwn(targets, key) ? "form-" + targets[key] : undefined
+}
+
+export function searchSections(query: string): SectionId[] {
+    const needle = normalize(query)
+    if (!needle) return []
+    const score = (id: SectionId) => {
+        const name = normalize(sectionNames[id])
+        if (id === needle || name === needle) return 0
+        const aliases = [...(tasks[id] ?? []), ...Object.keys(taskTargets[id] ?? {})]
+        if (aliases.includes(needle)) return 1
+        if (name.startsWith(needle)) return 2
+        if (
+            (needle.length >= 3 ? name.includes(needle) : name.split(" ").some((word) => word.startsWith(needle))) ||
+            aliases.some((task) => task.startsWith(needle))
+        )
+            return 3
+        if (id === "overview" || needle.length < 3) return Infinity
+        const text = normalize([name, sectionGroups[id], ...aliases, sectionDescriptions[id]].join(" "))
+        if (needle.split(" ").every((word) => text.split(" ").some((part) => part.startsWith(word)))) return 4
+        return Infinity
+    }
+    const matches = sectionIds.map((id) => ({ id, rank: score(id) })).filter(({ rank }) => Number.isFinite(rank))
+    if (matches.length || needle.length < 3)
+        return matches
+            .sort((a, b) => a.rank - b.rank || sectionNames[a.id].localeCompare(sectionNames[b.id]))
+            .map(({ id }) => id)
+    // Only fall back to subsequences when no recognizable name or task matched
+    return fuzzyOptions(
+        sectionIds.map((id) => ({ id, name: sectionNames[id] })),
+        needle,
+    ).map(({ id }) => id as SectionId)
+}
+
+export function searchServers<T extends { id: string; name: string }>(servers: T[], query: string): T[] {
+    const byId = new Map(servers.map((server) => [server.id, server]))
+    return fuzzyOptions(servers, query).map(({ id }) => byId.get(id)!)
+}
+
+export const RECENT_TASKS_PREFIX = "neonflux.recent:"
+export const recentTasksKey = (userId: string, serverId: string) => RECENT_TASKS_PREFIX + userId + ":" + serverId
+export function readRecentTasks(userId: string, serverId: string): SectionId[] {
+    try {
+        const ids: unknown = JSON.parse(window.sessionStorage.getItem(recentTasksKey(userId, serverId)) ?? "[]")
+        return Array.isArray(ids)
+            ? ids
+                  .filter(isSectionId)
+                  .filter((id) => id !== "overview")
+                  .slice(0, 4)
+            : []
+    } catch {
+        return []
+    }
 }

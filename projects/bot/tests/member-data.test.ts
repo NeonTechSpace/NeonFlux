@@ -10,7 +10,7 @@ import { createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
 import { createBotOptions } from "../src/bot.ts"
 import { parseMemberDataCommand } from "../src/member-data-command.ts"
-import type { MemberDataStore } from "../src/member-data-store.ts"
+import { MemberDataStoreError, type MemberDataStore } from "../src/member-data-store.ts"
 import { levelingForgets } from "../src/leveling.ts"
 
 const token = Redacted.make("synthetic-neonflux-test-token")
@@ -344,6 +344,8 @@ test("!mydata numbers servers ten to a page and next continues the numbering", a
                     ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
                 )
                 assert.deepEqual(first.fields, [{ name: "Next", value: "`!mydata next`" }])
+                yield* say("!mydata delete 1")
+                servers.unshift("19")
                 const second = (yield* say("!mydata next")).embeds![0]!
                 assert.deepEqual(
                     second.description
@@ -356,10 +358,12 @@ test("!mydata numbers servers ten to a page and next continues the numbering", a
                     (yield* say("!mydata next")).content,
                     "There is no next page to show. Send !mydata to start the list again",
                 )
+                yield* say("!mydata delete 1 confirm")
+                assert.equal(calls.find((call) => call.operation === "delete")!.input.serverId, "20")
                 // Number 12 is the twelfth server of the list
                 yield* say("!mydata delete 12")
                 assert.match((yield* say("!mydata delete 12 confirm")).content!, /^Deleted in/)
-                assert.equal(calls.find((call) => call.operation === "delete")!.input.serverId, "31")
+                assert.equal(calls.at(-1)!.input.serverId, "31")
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -394,28 +398,37 @@ test("!mydata marks every count of an incomplete list as a lower bound and says 
     )
 })
 
-/** Sends !mydata export in the member's private conversation and answers the bot's reply text */
-const exportInPrivate = (store: MemberDataStore) =>
+// Each conversation gets its own DM channel, including when tests reuse the same member fixture.
+let nextChannel = 10000
+const inPrivate = (store: MemberDataStore, commands: string[], failPart?: number) =>
     Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
                 const bot = yield* createTestBot(createBotOptions({ token, serverId: "10" }, { memberData: store }))
                 yield* bot.ready()
-                const dmId = bot.fixtures.nextId()
+                const dmId = String(++nextChannel)
                 bot.rest.respond(`GET /channels/${dmId}`, {
                     body: { id: dmId, type: 1, recipients: [bot.fixtures.user()], last_message_id: null },
                 })
-                const sent = bot.rest.respond("POST /channels/:id/messages", (request) => ({
-                    body: bot.fixtures.message({ channel_id: request.path.split("/")[2]! }),
-                }))
-                const message = { ...bot.fixtures.message({ content: "!mydata export", channel_id: dmId }) }
-                delete message.guild_id
-                yield* bot.emit("MESSAGE_CREATE", message)
-                yield* bot.idle()
-                return (sent.requests().at(-1)!.body as { content: string }).content
+                let part = 0
+                const sent = bot.rest.respond("POST /channels/:id/messages", (request) => {
+                    if (request.files.length && ++part === failPart) return { status: 403 }
+                    return { body: bot.fixtures.message({ channel_id: request.path.split("/")[2]! }) }
+                })
+                return yield* Effect.forEach(commands, (content) =>
+                    Effect.gen(function* () {
+                        const message = { ...bot.fixtures.message({ content, channel_id: dmId }) }
+                        delete message.guild_id
+                        yield* bot.emit("MESSAGE_CREATE", message)
+                        yield* bot.idle()
+                        return (sent.requests().at(-1)!.body as { content: string }).content
+                    }),
+                )
             }),
         ),
     )
+
+const exportInPrivate = async (store: MemberDataStore) => (await inPrivate(store, ["!mydata export"]))[0]!
 
 test("!mydata export searches every table for servers in bounded calls and says when that search stopped short", async () => {
     // The listing missed server 11, which only the second search call reaches
@@ -436,10 +449,7 @@ test("!mydata export searches every table for servers in bounded calls and says 
     )
     // A search that has not finished after 20 calls exports what it found and says servers may be missing
     const endless = memberDataStore(() => ({ serverIds: ["10"], cursor: { table: 1, after: "10" } }))
-    assert.equal(
-        await exportInPrivate(endless.store),
-        "The full server search reached its limit, so some servers may be missing. Export a missing server directly with `!mydata export <server ID>`",
-    )
+    assert.match(await exportInPrivate(endless.store), /search.*!mydata export next/)
     assert.equal(endless.calls.filter((call) => call.operation === "servers").length, 20)
 })
 
@@ -454,12 +464,132 @@ test("!mydata export stops at 50 backend pages, exports no empty server entry an
                 return { records: [{ feature: "AFK status", data: { reason: "Away" } }], cursor: null }
             }),
     }
-    assert.equal(
-        await exportInPrivate(single),
-        "This export stopped after 50 records. The file marks the servers it cut short and lists the ones it did not reach. Export a server it did not reach with `!mydata export <server ID>`",
-    )
+    assert.match(await exportInPrivate(single), /50 records.*!mydata export next/)
     assert.deepEqual(
         calls.filter((call) => call.operation === "export").map((call) => call.input.serverId),
         ids.slice(0, 50),
     )
+})
+
+test("A single-server export continues after 5,000 records, only for the selected server and only once", async () => {
+    const { store } = memberDataStore()
+    const seen: number[] = []
+    const start = "!mydata export 123456789012345678"
+    const replies = await inPrivate(
+        {
+            ...store,
+            export: ({ cursor, serverId }) =>
+                Effect.sync(() => {
+                    assert.equal(serverId, "123456789012345678")
+                    const offset = cursor?.after ?? 0
+                    seen.push(offset)
+                    return {
+                        records: Array.from({ length: 100 }, (_, i) => ({
+                            feature: "Leveling XP",
+                            data: { xp: offset + i },
+                        })),
+                        cursor: offset < 5000 ? { table: 0, after: offset + 100 } : null,
+                    }
+                }),
+        },
+        [start, "!mydata export next", "!mydata export 223456789012345678 next", start + " next", start + " next"],
+    )
+    assert.match(replies[0]!, /5000 records.*!mydata export 123456789012345678 next/)
+    assert.match(replies[3]!, /Part 2 .*100 records/)
+    assert.deepEqual(
+        seen,
+        Array.from({ length: 51 }, (_, i) => i * 100),
+    )
+})
+
+test("An export continues the server search without repeating servers found in multiple tables", async () => {
+    const { store, calls } = memberDataStore((cursor) => {
+        const table = cursor?.table ?? 0
+        return table === 20
+            ? { serverIds: ["10", "20"], cursor: null }
+            : { serverIds: ["10"], cursor: { table: table + 1, after: null } }
+    })
+    await inPrivate(store, ["!mydata export", "!mydata export next"])
+    assert.deepEqual(
+        calls.filter(({ operation }) => operation === "export").map(({ input }) => input.serverId),
+        ["10", "10", "20", "20"],
+    )
+})
+
+test("Deletion passes 4,000 retained records and consumes the preview after the last page", async () => {
+    const { store } = memberDataStore()
+    const seen: number[] = []
+    const confirm = "!mydata delete 1 confirm"
+    const replies = await inPrivate(
+        {
+            ...store,
+            delete: ({ cursor }) =>
+                Effect.sync(() => {
+                    const offset = cursor?.after ?? 0
+                    seen.push(offset)
+                    return offset < 4000
+                        ? {
+                              kept: [{ feature: "Cases", reason: "Server safety", count: 200 }],
+                              deleted: [],
+                              cursor: { table: 0, after: offset + 200 },
+                          }
+                        : { kept: [], deleted: [{ feature: "XP", count: 1 }], cursor: null }
+                }),
+        },
+        ["!mydata", "!mydata delete 1", confirm, confirm, confirm],
+    )
+    assert.match(replies[2]!, /4000.*Server safety[\s\S]*!mydata delete 1 confirm/)
+    assert.match(replies[3]!, /XP: 1/)
+    assert.deepEqual(
+        seen,
+        Array.from({ length: 21 }, (_, i) => i * 200),
+    )
+})
+
+test("A failed export attachment leaves the same part available for another delivery", async () => {
+    const { store } = memberDataStore()
+    const seen: number[] = []
+    const replies = await inPrivate(
+        {
+            ...store,
+            export: ({ cursor }) =>
+                Effect.sync(() => {
+                    const offset = cursor?.after ?? 0
+                    seen.push(offset)
+                    return {
+                        records: [{ feature: "Leveling XP", data: { xp: offset } }],
+                        cursor: offset < 50 ? { table: 0, after: offset + 1 } : null,
+                    }
+                }),
+        },
+        ["!mydata export", "!mydata export next", "!mydata export next"],
+        2,
+    )
+    assert.match(replies[1]!, /part 2.*!mydata export next/)
+    assert.match(replies[2]!, /Part 2 .*1 record/)
+    assert.deepEqual(seen.slice(-3), [49, 50, 50])
+})
+
+test("A deletion interrupted between pages reports completed work and resumes from the committed cursor", async () => {
+    const { store } = memberDataStore()
+    const seen: number[] = []
+    const confirm = "!mydata delete 1 confirm"
+    const replies = await inPrivate(
+        {
+            ...store,
+            delete: ({ cursor }) => {
+                seen.push(cursor?.after ?? 0)
+                if (seen.length === 2)
+                    return Effect.fail(new MemberDataStoreError({ operation: "delete", status: 503 }))
+                return Effect.succeed({
+                    deleted: [{ feature: "XP", count: 100 }],
+                    kept: [],
+                    cursor: cursor ? null : { table: 0, after: 100 },
+                })
+            },
+        },
+        ["!mydata", "!mydata delete 1", confirm, confirm],
+    )
+    assert.match(replies[2]!, /XP: 100[\s\S]*!mydata delete 1 confirm/)
+    assert.deepEqual(seen, [0, 100, 100])
 })

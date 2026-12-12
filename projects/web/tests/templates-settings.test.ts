@@ -310,6 +310,10 @@ test("Importing a template auto-matches roles and channels, filters compatible t
     const generalSelect = ui.getByLabelText("Target channel for #general") as HTMLSelectElement
     const modLogsSelect = ui.getByLabelText("Target channel for #mod-logs") as HTMLSelectElement
 
+    const ordered = [...ui.getByRole("table", { name: "Role and channel mapping" }).querySelectorAll("select")].map(
+        (select) => Boolean(select.value),
+    )
+    assert.deepEqual(ordered, [...ordered].sort())
     assert.equal(categorySelect.value, "2101")
     assert.equal(modLogsSelect.value, "2102")
     assert.equal(generalSelect.value, "")

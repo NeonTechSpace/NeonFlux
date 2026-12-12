@@ -29,14 +29,18 @@ import { SessionProvider, SignIn, useSession, useSessionBootstrap, type SessionB
 import { useConnectionStatus, useLiveClient, type ConnectionStatus } from "./live-client"
 import { clearLiveQueryCache } from "./live-query"
 import { ServerIcon, ServerPicker } from "./server-picker"
-import { fuzzyOptions } from "./fuzzy"
 import {
     dashboardHref,
     dashboardSearch,
     isSectionId,
     isServerId,
     parseAuthError,
+    searchSections,
+    taskTarget,
     sectionDescriptions,
+    readRecentTasks,
+    recentTasksKey,
+    RECENT_TASKS_PREFIX,
     sectionGroups,
     type AuthError,
     type DashboardLocation,
@@ -53,7 +57,15 @@ import {
     useSection,
 } from "./dashboard-sections"
 import type { SectionId, SectionProps } from "./dashboard-sections"
-import { DraftScopeProvider, clearAllDrafts, clearServerDrafts, useDraftSections } from "./drafts"
+import {
+    DraftScopeProvider,
+    clearAllDrafts,
+    clearServerDrafts,
+    useDraftForms,
+    useDraftScope,
+    type DraftForm,
+    hasTemporaryDraft,
+} from "./drafts"
 import { EditingPresenceProvider } from "./editing-presence"
 import { DashboardTour, useDashboardTour } from "./dashboard-tour"
 import {
@@ -332,7 +344,7 @@ function clearOverviewModeHints(): void {
         const keys: string[] = []
         for (let index = 0; index < store.length; index++) {
             const key = store.key(index)
-            if (key?.startsWith(OVERVIEW_MODE_PREFIX)) keys.push(key)
+            if (key?.startsWith(OVERVIEW_MODE_PREFIX) || key?.startsWith(RECENT_TASKS_PREFIX)) keys.push(key)
         }
         for (const key of keys) store.removeItem(key)
     } catch {}
@@ -589,6 +601,13 @@ function DashboardSession({
                 signingOut={signingOut}
                 onSignOut={async () => {
                     if (signingOutRef.current || signingOut) return
+                    if (
+                        hasTemporaryDraft() &&
+                        !window.confirm(
+                            "Signing out clears all drafts, including edits that could not be stored. Continue?",
+                        )
+                    )
+                        return
                     signingOutRef.current = true
                     setSigningOut(true)
                     setLogoutError("")
@@ -617,7 +636,7 @@ function DashboardSession({
                 {!session.isPending && verifyingReturn && <SessionVerifyingCard message="Checking your sign-in…" />}
                 {session.isError && !verifyingReturn && (
                     <div role="alert" className="notice error">
-                        <span>Unable to refresh your sign-in. Your drafts stay in this tab</span>
+                        <span>Unable to refresh your sign-in. Check draft storage before leaving</span>
                         <button
                             type="button"
                             className="secondary"
@@ -632,7 +651,7 @@ function DashboardSession({
                     <>
                         {hadSession && (
                             <p className="notice status-banner" role="status">
-                                Your sign-in expired. Any unsaved drafts stay in this tab. Sign in again before saving
+                                Your sign-in expired. Sign in again before saving
                             </p>
                         )}
                         <SignIn
@@ -928,6 +947,106 @@ export function ManagedDashboard({
 // Sections that render no channel or role pickers skip fetching the catalog until a section needs it
 const CATALOG_UNUSED_SECTIONS = new Set<SectionId>(["overview", "general", "private", "export", "presets"])
 
+function revealForm(form: HTMLElement) {
+    for (
+        let ancestor = form.closest("details");
+        ancestor;
+        ancestor = ancestor.parentElement?.closest("details") ?? null
+    )
+        ancestor.open = true
+    form.focus({ preventScroll: true })
+    form.scrollIntoView?.({ block: "start" })
+}
+
+// Forms may arrive after both the section bundle and the initial subscription.
+// Observe their arrival without subscribing to any other section or copying field values.
+function SectionOutline({
+    section,
+    target,
+    draft,
+    openSection,
+}: {
+    section: SectionId
+    target?: string | undefined
+    draft?: string | undefined
+    openSection: SectionProps["openSection"]
+}) {
+    const ref = useRef<HTMLDivElement>(null)
+    const [links, setLinks] = useState<Array<{ id: string; title: string }>>([])
+    useEffect(() => {
+        const root = ref.current?.closest(".section-content")
+        if (!root) return
+        let pending = Boolean(target || draft)
+        const update = () => {
+            const forms = Array.from(root.querySelectorAll<HTMLElement>("section[data-draft-key]"))
+            const next = forms
+                .filter((form) => form.id)
+                .map((form) => ({ id: form.id, title: form.getAttribute("aria-label")! }))
+            setLinks((current) =>
+                current.length === next.length &&
+                current.every((link, index) => link.id === next[index]?.id && link.title === next[index]?.title)
+                    ? current
+                    : next,
+            )
+            if (!pending) return
+            const match = forms.find((form) => (draft ? form.dataset.draftKey === draft : form.id === target))
+            if (match) {
+                pending = false
+                revealForm(match)
+            }
+        }
+        update()
+        const observer = new window.MutationObserver((records) => {
+            if (
+                records.some((record) =>
+                    [...record.addedNodes, ...record.removedNodes].some(
+                        (node) =>
+                            node instanceof HTMLElement &&
+                            (node.hasAttribute("data-draft-key") || node.querySelector("[data-draft-key]")),
+                    ),
+                )
+            )
+                update()
+        })
+        observer.observe(root, { childList: true, subtree: true })
+        return () => observer.disconnect()
+    }, [target, draft])
+    return (
+        <div ref={ref} className="section-outline">
+            {links.length >= 3 && (
+                <details>
+                    <summary>Jump to a form ({links.length})</summary>
+                    <nav aria-label="Section outline">
+                        {links.map(({ id, title }) => (
+                            <a
+                                key={id}
+                                href={"#" + id}
+                                onClick={(event) => {
+                                    if (
+                                        event.button !== 0 ||
+                                        event.metaKey ||
+                                        event.ctrlKey ||
+                                        event.shiftKey ||
+                                        event.altKey
+                                    )
+                                        return
+                                    event.preventDefault()
+                                    event.currentTarget.closest("details")!.open = false
+                                    const form = document.getElementById(id)
+                                    if (target === id && form) revealForm(form)
+                                    else openSection(section, id)
+                                }}
+                            >
+                                {title}
+                            </a>
+                        ))}
+                    </nav>
+                </details>
+            )}
+        </div>
+    )
+}
+
 interface ActiveSectionViewProps {
     section: SectionId
     Section: ComponentType<SectionProps> | undefined
@@ -938,6 +1057,7 @@ interface ActiveSectionViewProps {
     serverId: string
     connected: boolean
     draftResetKey: number
+    draftTarget?: string | undefined
 }
 
 const ActiveSectionView = memo(function ActiveSectionView({
@@ -950,7 +1070,9 @@ const ActiveSectionView = memo(function ActiveSectionView({
     serverId,
     connected,
     draftResetKey,
+    draftTarget,
 }: ActiveSectionViewProps) {
+    const scope = useDraftScope()
     const stage =
         section !== "overview" ? (
             <header className="section-stage" data-group={sectionGroups[section].toLowerCase()}>
@@ -1007,6 +1129,14 @@ const ActiveSectionView = memo(function ActiveSectionView({
     return (
         <div className="section-content" key={`${userId}:${serverId}:${section}:${draftResetKey}`}>
             {stage}
+            {section !== "overview" && section !== "presets" && sectionProps && (
+                <SectionOutline
+                    section={section}
+                    target={scope?.target}
+                    draft={draftTarget}
+                    openSection={sectionProps.openSection}
+                />
+            )}
             {body}
         </div>
     )
@@ -1044,6 +1174,8 @@ export function ServerDashboard({
         ),
         [paletteOpen, setPaletteOpen] = useState(false),
         shortcutLabel = useShortcutLabel(),
+        [reviewOpen, setReviewOpen] = useState(false),
+        [draftTarget, setDraftTarget] = useState<{ section: string; serverId: string; form: string }>(),
         [confirmDiscardAll, setConfirmDiscardAll] = useState(false),
         [draftResetKey, setDraftResetKey] = useState(0),
         [sectionQuery, setSectionQuery] = useState(""),
@@ -1062,7 +1194,7 @@ export function ServerDashboard({
     const requested = here.server ?? ""
     const serverId = session.servers.some((server) => server.id === requested)
         ? requested
-        : multi
+        : multi || requested
           ? ""
           : (session.servers[0]?.id ?? "")
     // A server the user only joined opens the member view, which renders no manager section
@@ -1070,29 +1202,25 @@ export function ServerDashboard({
         ? ""
         : memberServers.some((server) => server.id === requested)
           ? requested
-          : multi
+          : multi || requested
             ? ""
             : (memberServers[0]?.id ?? "")
     const section: SectionId = here.section ?? "overview"
     const memberServer = memberServerId ? memberServers.find((value) => value.id === memberServerId) : undefined
     const shownMemberFeature = memberServer
-        ? (memberServer.features.find((feature) => feature === section) ?? memberServer.features[0]!)
+        ? section === "overview"
+            ? memberServer.features[0]
+            : memberServer.features.find((feature) => feature === section)
         : undefined
     const pendingSection =
-        multi && !here.server && here.section && here.section !== "overview" && session.servers.length > 0
-            ? here.section
-            : undefined
+        !serverId && !memberServerId && here.section && here.section !== "overview" ? here.section : undefined
     const canonical = useMemo<DashboardLocation | undefined>(() => {
         if (!navigate) return undefined
         const normalizedSection = here.section === "overview" ? undefined : here.section
-        if (!session.servers.length && !memberServers.length) {
-            if (here.server || here.section) return {}
-            return undefined
-        }
-        if (memberServer && shownMemberFeature) {
+        if (memberServer) {
             const target: DashboardLocation = {
                 server: multi ? memberServerId : undefined,
-                section: shownMemberFeature === memberServer.features[0] ? undefined : shownMemberFeature,
+                section: normalizedSection,
             }
             if (here.section !== target.section || here.server !== target.server) return target
             return undefined
@@ -1103,22 +1231,8 @@ export function ServerDashboard({
             }
             return undefined
         }
-        if (multi && !serverId && !memberServerId && !here.server && here.section && session.servers.length === 0) {
-            return {}
-        }
         return undefined
-    }, [
-        navigate,
-        here.server,
-        here.section,
-        session.servers.length,
-        memberServers.length,
-        memberServer,
-        shownMemberFeature,
-        multi,
-        memberServerId,
-        serverId,
-    ])
+    }, [navigate, here.server, here.section, memberServer, multi, memberServerId, serverId])
     const canonicalNavigateRef = useRef(navigate)
     canonicalNavigateRef.current = navigate
     const canonicalServer = canonical?.server
@@ -1130,10 +1244,11 @@ export function ServerDashboard({
             {
                 ...(canonicalServer ? { server: canonicalServer } : {}),
                 ...(canonicalSection ? { section: canonicalSection } : {}),
+                ...(here.target ? { target: here.target } : {}),
             },
             { replace: true },
         )
-    }, [hasCanonical, canonicalServer, canonicalSection, here.server, here.section])
+    }, [hasCanonical, canonicalServer, canonicalSection, here.server, here.section, here.target])
     const catalogEnabled = accessAvailable && !CATALOG_UNUSED_SECTIONS.has(section)
     const {
         catalog,
@@ -1153,29 +1268,38 @@ export function ServerDashboard({
         refreshSession?.()
         refreshCatalog()
     })
-    const drafts = useDraftSections(session.user.id, serverId)
-    const draftSectionIds = useMemo(() => [...drafts].filter((id): id is SectionId => isSectionId(id)), [drafts])
-    const draftBarPresence = useAnimatedMount(Boolean(serverId) && drafts.size > 0, 220)
-    const closeDraftBarNow = draftBarPresence.closeNow
-    const lastDraftsRef = useRef<{ serverId: string; count: number; ids: SectionId[] }>({
-        serverId,
-        count: 0,
-        ids: [],
-    })
-    if (lastDraftsRef.current.serverId !== serverId) {
-        lastDraftsRef.current = { serverId, count: 0, ids: [] }
-    }
-    if (drafts.size > 0) lastDraftsRef.current = { serverId, count: drafts.size, ids: draftSectionIds }
+    const forms = useDraftForms(session.user.id, serverId)
+    const drafts = useMemo(() => new Set(forms.map((form) => form.section)), [forms])
+    const draftBarPresence = useAnimatedMount(Boolean(serverId) && forms.length > 0, 220)
+    const owner = session.user.id + ":" + serverId
+    const previousDrafts = useRef<{ owner: string; forms: DraftForm[] }>({ owner, forms })
+    if (forms.length || previousDrafts.current.owner !== owner) previousDrafts.current = { owner, forms }
+    const shownForms = previousDrafts.current.forms
     useEffect(() => {
-        closeDraftBarNow()
-    }, [serverId, closeDraftBarNow])
+        setConfirmDiscardAll(false)
+        setReviewOpen(false)
+    }, [owner, section, forms.length === 0])
     useEffect(() => {
-        if (drafts.size === 0) setConfirmDiscardAll(false)
-    }, [drafts.size, serverId])
+        setDraftTarget((current) =>
+            current?.serverId === serverId && current.section === section ? current : undefined,
+        )
+    }, [serverId, section])
+    const serverName = session.servers.find((value) => value.id === serverId)?.name ?? ""
     const draftScope = useMemo(
-        () => ({ userId: session.user.id, serverId, section }),
-        [session.user.id, serverId, section],
+        () => ({ userId: session.user.id, serverId, serverName, section, target: here.target }),
+        [session.user.id, serverId, serverName, section, here.target],
     )
+    useEffect(() => {
+        if (!serverId || section === "overview") return
+        const key = recentTasksKey(session.user.id, serverId)
+        const recent = readRecentTasks(session.user.id, serverId)
+        try {
+            window.sessionStorage.setItem(
+                key,
+                JSON.stringify([section, ...recent.filter((id) => id !== section)].slice(0, 4)),
+            )
+        } catch {}
+    }, [section, session.user.id, serverId])
     const { component: Section, failed: sectionFailed, retry: retrySection } = useSection(section)
     const retrySectionRef = useRef(retrySection)
     retrySectionRef.current = retrySection
@@ -1193,6 +1317,21 @@ export function ServerDashboard({
         pendingFocusGroupRef = useRef<string | null>(null),
         prevSidebarCollapsedRef = useRef(sidebarCollapsed),
         sidebarAnimsRef = useRef<Animation[]>([])
+    // The draft bar appears after an edit. Keep a focused control visible when it first appears.
+    const hasDrafts = forms.length > 0
+    useIsomorphicLayoutEffect(() => {
+        const active = document.activeElement
+        const bar = draftBarRef.current
+        if (
+            hasDrafts &&
+            bar &&
+            active instanceof HTMLElement &&
+            content.current?.contains(active) &&
+            active !== content.current &&
+            active.getBoundingClientRect().bottom > bar.getBoundingClientRect().top
+        )
+            active.scrollIntoView?.({ block: "center" })
+    }, [hasDrafts])
     const localTiltActive = Boolean(serverId) && !tiltHandled
     const documentMotionEnabled = useDocumentMotionEnabled(localTiltActive)
     useCardTilt(content, localTiltActive && documentMotionEnabled)
@@ -1492,7 +1631,8 @@ export function ServerDashboard({
     const sectionRef = useRef(section)
     sectionRef.current = section
     const openSection = useCallback(
-        (id: SectionId) => {
+        (id: SectionId, target?: string) => {
+            setDraftTarget(undefined)
             clearRailTipNow()
             const targetGroup = groupOfSection(id)
             if (targetGroup) {
@@ -1505,12 +1645,12 @@ export function ServerDashboard({
                     return next
                 })
             }
-            if (id !== sectionRef.current) {
+            if (id !== sectionRef.current || target) {
                 if (wasMenuOpenRef.current) skipMenuReturnFocusRef.current = true
-                focusContent.current = true
+                focusContent.current = !target
             }
             setMenuOpen(false)
-            go(place(id))
+            go(target ? { ...place(id), target } : place(id))
         },
         [clearRailTipNow, go, place],
     )
@@ -1518,10 +1658,15 @@ export function ServerDashboard({
         (id: string) => {
             setMenuOpen(false)
             setSectionQuery("")
-            const managed = session.servers.some((server) => server.id === id)
-            go(managed && pendingSection ? { server: id, section: pendingSection } : { server: id })
+            const destination =
+                pendingSection ?? ((serverId || memberServerId) && section !== "overview" ? section : undefined)
+            go(
+                destination
+                    ? { server: id, section: destination, ...(here.target ? { target: here.target } : {}) }
+                    : { server: id },
+            )
         },
-        [go, session.servers, pendingSection],
+        [go, serverId, memberServerId, section, here.target, pendingSection],
     )
     const closePalette = useCallback(() => setPaletteOpen(false), [])
     const sectionProps = useMemo<SectionProps | undefined>(
@@ -1609,14 +1754,14 @@ export function ServerDashboard({
                 )}
             </section>
         )
-    if (memberServer && shownMemberFeature) {
+    if (memberServer) {
         const server = memberServer
         // The member view offers only the server's member features: the role picker, showcases, profiles, the voice room page and private cases, which the backend opens after a live check.
-        // The first feature opens without a section in the link
+        // Keep explicit member links stable when feature availability changes
         const shown = shownMemberFeature
         const memberPlace = (id: SectionId) => ({
             server: multi ? memberServerId : undefined,
-            section: id === server.features[0] ? undefined : id,
+            section: id,
         })
         const memberHref = (id: SectionId) => dashboardHref(memberPlace(id)),
             openMember = (id: SectionId) => go(memberPlace(id))
@@ -1627,7 +1772,7 @@ export function ServerDashboard({
                         <div className="server-identity">
                             <ServerIcon server={server} />
                             <div className="server-title">
-                                <p className="eyebrow">{memberFeatureNames[shown]}</p>
+                                <p className="eyebrow">{shown ? memberFeatureNames[shown] : "Member features"}</p>
                                 <h2>{server.name}</h2>
                                 <ServerConnectionLine state={connectionStatus} />
                             </div>
@@ -1648,7 +1793,11 @@ export function ServerDashboard({
                                     <kbd className="search-trigger-key">{shortcutLabel}</kbd>
                                 </button>
                                 <div className="server-switch">
-                                    <button type="button" className="ghost-action" onClick={() => go({})}>
+                                    <button
+                                        type="button"
+                                        className="ghost-action"
+                                        onClick={() => go(section === "overview" ? {} : { section })}
+                                    >
                                         Switch server
                                     </button>
                                 </div>
@@ -1670,7 +1819,15 @@ export function ServerDashboard({
                             </div>
                         </div>
                     )}
-                    {server.features.length > 1 && (
+                    {!shown && (
+                        <p className="notice" role="status">
+                            {sectionNames[section]} is unavailable on this server with the current access.{" "}
+                            {server.features.length
+                                ? "Choose an available member feature below"
+                                : "No member features are available"}
+                        </p>
+                    )}
+                    {(server.features.length > 1 || (!shown && server.features.length > 0)) && (
                         <nav className="inline-field member-nav" aria-label="Member features">
                             {server.features.map((id) => (
                                 <a
@@ -1683,15 +1840,18 @@ export function ServerDashboard({
                             ))}
                         </nav>
                     )}
-                    <MemberFeatureView
-                        feature={shown}
-                        client={client}
-                        sessionToken={session.sessionToken}
-                        serverId={memberServerId}
-                        connected={writable}
-                        connectionStatus={connectionStatus}
-                        userId={session.user.id}
-                    />
+                    {shown && (
+                        <MemberFeatureView
+                            key={memberServerId + ":" + shown}
+                            feature={shown}
+                            client={client}
+                            sessionToken={session.sessionToken}
+                            serverId={memberServerId}
+                            connected={writable}
+                            connectionStatus={connectionStatus}
+                            userId={session.user.id}
+                        />
+                    )}
                 </div>
                 {commandPalette}
             </>
@@ -1710,6 +1870,7 @@ export function ServerDashboard({
                     servers={session.servers}
                     memberServers={memberServers}
                     section={pendingSection}
+                    target={here.target}
                     inviteUrl={invite}
                     onInvite={markInvite}
                     onCheckServers={refreshSession}
@@ -1720,17 +1881,17 @@ export function ServerDashboard({
             </>
         )
     const server = session.servers.find((value) => value.id === serverId)!
-    const link = (id: SectionId, name: string, group?: string) => (
+    const link = (id: SectionId, name: string, group?: string, target?: string) => (
         <SidebarNavLink
             key={id}
             id={id}
             name={name}
             groupKey={group?.toLowerCase()}
-            href={sectionHref(id)}
+            href={sectionHref(id) + (target ? "#" + target : "")}
             isCurrent={section === id}
             hasDraft={drafts.has(id)}
             collapsedRef={sidebarCollapsedRef}
-            onOpen={openSection}
+            onOpen={target ? () => openSection(id, target) : openSection}
             onShowTip={showRailTip}
             onHideTip={hideRailTip}
             onClearTip={clearRailTipNow}
@@ -1738,16 +1899,24 @@ export function ServerDashboard({
     )
     // While the search field has text, matching sections replace the groups. The matches are the same links
     const activeSearch = !(sidebarCollapsed && !menuOpen) && Boolean(sectionQuery.trim())
-    const found = activeSearch
-        ? fuzzyOptions(
-              [
-                  { id: "overview", name: "Overview" },
-                  ...navigation.flatMap(([, items]) => items.map(([id, name]) => ({ id, name }))),
-              ],
-              sectionQuery,
-          )
-        : undefined
-    const shownDrafts = drafts.size > 0 ? { count: drafts.size, ids: draftSectionIds } : lastDraftsRef.current
+    const found = activeSearch ? searchSections(sectionQuery) : undefined
+    const temporary = shownForms.some((form) => form.temporary)
+    const draftCount = shownForms.length
+    const reviewDraft = (entry: DraftForm) => {
+        if (!isSectionId(entry.section)) return
+        setReviewOpen(false)
+        setConfirmDiscardAll(false)
+        const match = Array.from(content.current?.querySelectorAll<HTMLElement>("[data-draft-key]") ?? []).find(
+            (form) => form.dataset.draftKey === entry.form,
+        )
+        if (entry.section === section && match) {
+            revealForm(match)
+            return
+        }
+        openSection(entry.section)
+        if (entry.section !== "messages" && entry.section !== "structure") focusContent.current = false
+        setDraftTarget({ serverId, section: entry.section, form: entry.form })
+    }
 
     return (
         <CatalogRefreshProvider value={catalogRefresh}>
@@ -1824,7 +1993,7 @@ export function ServerDashboard({
                                             setSectionQuery("")
                                         }
                                     } else if (event.key === "Enter" && found?.[0])
-                                        openSection(found[0].id as SectionId)
+                                        openSection(found[0], taskTarget(found[0], sectionQuery))
                                 }}
                             />
                             <p className="visually-hidden" role="status">
@@ -1836,14 +2005,8 @@ export function ServerDashboard({
                         <div className="nav-mode-stage" key={found ? "search" : "groups"}>
                             {found ? (
                                 <div className="nav-group">
-                                    {found.map(({ id, name }) =>
-                                        link(
-                                            id as SectionId,
-                                            name,
-                                            id === "overview"
-                                                ? undefined
-                                                : sectionGroups[id as Exclude<SectionId, "overview">],
-                                        ),
+                                    {found.map((id) =>
+                                        link(id, sectionNames[id], groupOfSection(id), taskTarget(id, sectionQuery)),
                                     )}
                                     {!found.length && <p className="muted nav-empty">No section matches</p>}
                                 </div>
@@ -1956,17 +2119,21 @@ export function ServerDashboard({
                                         aria-describedby={drafts.size > 0 ? draftsNoteId : undefined}
                                         onClick={() => {
                                             setMenuOpen(false)
-                                            go({})
+                                            go(
+                                                section === "overview"
+                                                    ? {}
+                                                    : { section, ...(here.target ? { target: here.target } : {}) },
+                                            )
                                         }}
                                     >
                                         Switch server
                                     </button>
                                     {drafts.size > 0 && (
                                         <span id={draftsNoteId} className="visually-hidden">
-                                            {drafts.size === 1
-                                                ? "1 section of this server has"
-                                                : `${drafts.size} sections of this server have`}{" "}
-                                            unsaved drafts. They stay in this tab until you save or discard them
+                                            {forms.length} unsaved {forms.length === 1 ? "change" : "changes"}.{" "}
+                                            {temporary
+                                                ? "Some edits cannot be stored"
+                                                : "Stored in this tab until sign-out, subject to storage limits"}
                                         </span>
                                     )}
                                 </div>
@@ -1999,7 +2166,7 @@ export function ServerDashboard({
                             <div className="notice-collapse-inner">
                                 <p className="notice" role="status">
                                     {drafts.size > 0
-                                        ? "Offline. Your unsaved drafts are kept in this tab. Saving will return when the live connection returns"
+                                        ? "Offline. Review unsaved changes before leaving. Saving will return when the live connection returns"
                                         : "Offline. Reconnecting to NeonFlux… Saving is paused until the live connection returns"}
                                 </p>
                             </div>
@@ -2035,74 +2202,133 @@ export function ServerDashboard({
                             serverId={serverId}
                             connected={writable}
                             draftResetKey={draftResetKey}
+                            draftTarget={
+                                draftTarget?.serverId === serverId && draftTarget.section === section
+                                    ? draftTarget.form
+                                    : undefined
+                            }
                         />
                     </DraftScopeProvider>
                 </div>
             </div>
             <SidebarRailTooltip ref={railTipRef} active={Boolean(serverId && sidebarCollapsed)} />
-            {draftBarPresence.mounted && shownDrafts.count > 0 && (
+            {draftBarPresence.mounted && draftCount > 0 && (
                 <aside
                     ref={draftBarRef}
                     className="floating-draft-bar"
                     aria-label="Unsaved drafts"
+                    onKeyDown={(event) => {
+                        if (event.key === "Escape" && reviewOpen) {
+                            event.preventDefault()
+                            setReviewOpen(false)
+                            setConfirmDiscardAll(false)
+                            event.currentTarget.querySelector("button")?.focus()
+                        }
+                    }}
                     data-state={draftBarPresence.state}
                     aria-hidden={draftBarPresence.isClosing || undefined}
-                    inert={draftBarPresence.isClosing ? true : undefined}
+                    inert={draftBarPresence.isClosing || menuOpen || paletteOpen ? true : undefined}
                     onTransitionEnd={draftBarPresence.onTransitionEnd}
                 >
-                    <div className="floating-draft-summary">
+                    <button
+                        className="secondary draft-review-toggle"
+                        type="button"
+                        aria-expanded={reviewOpen}
+                        onClick={() => {
+                            setReviewOpen(!reviewOpen)
+                            setConfirmDiscardAll(false)
+                        }}
+                    >
                         <span className="floating-draft-mark" aria-hidden="true" />
-                        <span>
-                            {shownDrafts.count === 1
-                                ? "1 unsaved draft section"
-                                : `${shownDrafts.count} unsaved draft sections`}
-                        </span>
-                    </div>
-                    <div className="floating-draft-links">
-                        {shownDrafts.ids.slice(0, 4).map((id) => (
-                            <button
-                                key={id}
-                                type="button"
-                                className={`secondary floating-draft-chip${id === section ? " is-active" : ""}`}
-                                onClick={() => openSection(id)}
-                            >
-                                {sectionNames[id]}
-                            </button>
-                        ))}
-                        {shownDrafts.ids.length > 4 && (
-                            <span className="muted floating-draft-more">+{shownDrafts.ids.length - 4} more</span>
-                        )}
-                    </div>
-                    <div className="floating-draft-actions">
-                        <div key={confirmDiscardAll ? "confirm" : "idle"} className="floating-draft-action-group">
-                            {confirmDiscardAll ? (
-                                <>
-                                    <button
-                                        type="button"
-                                        className="danger-button"
-                                        onClick={() => {
-                                            clearServerDrafts(session.user.id, serverId)
-                                            setConfirmDiscardAll(false)
-                                            setDraftResetKey((value) => value + 1)
-                                        }}
-                                    >
-                                        Confirm discard all
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        onClick={() => setConfirmDiscardAll(false)}
-                                    >
-                                        Cancel
-                                    </button>
-                                </>
-                            ) : (
-                                <button type="button" className="secondary" onClick={() => setConfirmDiscardAll(true)}>
-                                    Discard all drafts
-                                </button>
-                            )}
-                        </div>
-                    </div>
+                        {reviewOpen
+                            ? "Close review"
+                            : draftCount === 1
+                              ? "Review 1 change"
+                              : "Review " + draftCount + " changes"}
+                    </button>
+                    <span className="draft-storage" role="status">
+                        {temporary
+                            ? "Some edits will be lost on leaving"
+                            : shownForms.some((entry) => entry.status === "Save failed")
+                              ? "Save failed · Review changes"
+                              : "Stored in this tab"}
+                    </span>
+                    {reviewOpen && (
+                        <>
+                            <div className="draft-review">
+                                <strong>{server.name}</strong>
+                                <p className="muted">
+                                    Save each form separately. This tab keeps up to 50 drafts until sign-out
+                                </p>
+                                {Array.from(new Set(shownForms.map((entry) => entry.section))).map(
+                                    (id) =>
+                                        isSectionId(id) && (
+                                            <div key={id}>
+                                                <h3>{sectionNames[id]}</h3>
+                                                {shownForms
+                                                    .filter((entry) => entry.section === id)
+                                                    .map((entry, index) => (
+                                                        <button
+                                                            type="button"
+                                                            key={entry.form}
+                                                            className="secondary"
+                                                            onClick={() => reviewDraft(entry)}
+                                                        >
+                                                            <span>{entry.title || "Form " + (index + 1)}</span>
+                                                            {entry.toggles?.map((change) => (
+                                                                <small key={change}>{change}</small>
+                                                            ))}
+                                                            {entry.status && <strong>{entry.status}</strong>}
+                                                            {entry.temporary && (
+                                                                <strong>
+                                                                    Only available while this form stays open
+                                                                </strong>
+                                                            )}
+                                                        </button>
+                                                    ))}
+                                            </div>
+                                        ),
+                                )}
+                            </div>
+                            <div className="floating-draft-actions">
+                                <div
+                                    key={confirmDiscardAll ? "confirm" : "idle"}
+                                    className="floating-draft-action-group"
+                                >
+                                    {confirmDiscardAll ? (
+                                        <>
+                                            <button
+                                                type="button"
+                                                className="danger-button"
+                                                onClick={() => {
+                                                    clearServerDrafts(session.user.id, serverId)
+                                                    setConfirmDiscardAll(false)
+                                                    setDraftResetKey((value) => value + 1)
+                                                }}
+                                            >
+                                                Confirm discard all
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="secondary"
+                                                onClick={() => setConfirmDiscardAll(false)}
+                                            >
+                                                Cancel
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            onClick={() => setConfirmDiscardAll(true)}
+                                        >
+                                            Discard all drafts
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </>
+                    )}
                 </aside>
             )}
             {commandPalette}

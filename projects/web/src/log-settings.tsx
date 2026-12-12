@@ -42,6 +42,7 @@ type LogSettingsQueue = (
     expectedFieldRevs?: Record<string, number>,
 ) => Promise<DashboardMetadataQueueResult>
 export interface LogSettingsProps {
+    openSection?: SectionProps["openSection"] | undefined
     remote: DashboardMetadataSnapshot
     queue: LogSettingsQueue
     connected: boolean
@@ -366,6 +367,7 @@ export function LogsSection({
     catalog,
     catalogLoading,
     catalogError,
+    openSection,
 }: SectionProps) {
     const {
         data: remote,
@@ -383,6 +385,7 @@ export function LogsSection({
             {remote && (
                 <LogSettings
                     remote={remote}
+                    openSection={openSection}
                     connected={connected && !error}
                     fresh={fresh}
                     catalog={catalog}
@@ -454,6 +457,7 @@ export function LogSettings(props: LogSettingsProps) {
         allowManual: props.catalogError,
         catalog: true,
     }
+    const routing = useRef<HTMLDivElement>(null)
     const routeValues = inferPresetValues(settings)
     const renderTierGroup = (
         category: MetadataLogsGroupCategory,
@@ -464,7 +468,7 @@ export function LogSettings(props: LogSettingsProps) {
         const group = groups[category]
         const selectedChannel = String(values[`route:${category}`] ?? "")
         return (
-            <div key={category} className="role-section">
+            <div key={category} className="role-section" data-preset="custom" data-category={category}>
                 <SearchPicker
                     {...destinationPicker}
                     label={`${group.title} destination`}
@@ -481,6 +485,71 @@ export function LogSettings(props: LogSettingsProps) {
 
     return (
         <div className="role-section">
+            <section className="panel" aria-label="Saved log destinations">
+                <h2>Saved destinations · {settings.enabled ? "Logging on" : "Logging off"}</h2>
+                <p className="muted">
+                    Keep staff logs private. Channel visibility is unavailable here. Event overrides take priority over
+                    these routes
+                </p>
+                <ul className="request-list">
+                    {metadataGroupCategories.map((category) => {
+                        const id = routeChannel(settings, category)
+                        const missing =
+                            id &&
+                            props.catalog &&
+                            !props.catalogLoading &&
+                            !props.catalogError &&
+                            !destinationPicker.options.some((item) => item.id === id)
+                        const channel = !id
+                            ? "Off"
+                            : missing
+                              ? `Check channel ${id} · Not in destination list`
+                              : channelName(id, props.catalog)
+                        return (
+                            <li className="list-action-row" key={category}>
+                                <span>
+                                    <strong>{groups[category].title}</strong> · {channel}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    aria-label={`Edit ${groups[category].title} route`}
+                                    onClick={() => {
+                                        const preset = routing.current?.querySelector("select")
+                                        const target = routing.current?.querySelector<HTMLInputElement>(
+                                            `[data-preset="${preset?.value}"][data-category~="${category}"] input[role="combobox"]`,
+                                        )
+                                        if (target && !target.disabled) target.focus()
+                                        else preset?.focus()
+                                    }}
+                                >
+                                    Edit
+                                </button>
+                            </li>
+                        )
+                    })}
+                </ul>
+                {settings.eventRoutes.length > 0 && (
+                    <details>
+                        <summary>Event overrides · {settings.eventRoutes.length}</summary>
+                        <ul className="panel-list">
+                            {settings.eventRoutes.map((route) => (
+                                <li key={route.eventType}>
+                                    {metadataEventLabel(route.eventType)} ·{" "}
+                                    {route.enabled && route.channelId
+                                        ? channelName(route.channelId, props.catalog)
+                                        : "Disabled"}
+                                </li>
+                            ))}
+                        </ul>
+                    </details>
+                )}
+                {props.openSection && (
+                    <button type="button" className="secondary" onClick={() => props.openSection?.("overview")}>
+                        Open permission check in Overview
+                    </button>
+                )}
+            </section>
             <LogForm
                 {...common}
                 title="Channel logs"
@@ -514,126 +583,139 @@ export function LogSettings(props: LogSettingsProps) {
                     </>
                 )}
             />
-            <LogForm
-                {...common}
-                title="Log routing"
-                description="Pick a preset or choose a channel for each log category"
-                snapshot={{ revision, values: { enabled: settings.enabled, ...routeValues } }}
-                fieldLabels={{ enabled: "Logging enabled" }}
-                submitLabel="Save log routes"
-                operation={(values, meta) => {
-                    const { preset, routes } = buildBatchRoutes(values)
-                    const anyEnabled = routes.some((route) => route.enabled)
-                    if (preset !== "custom" && !anyEnabled)
-                        throw new FormInputError("Select at least one destination channel for this preset")
-                    return {
-                        type: "routes-batch",
-                        expectedRevision: meta.baseRevision,
-                        ...(preset !== "custom" && !meta.baseValues.enabled ? { enabled: true } : {}),
-                        preset,
-                        routes,
-                        syncModerationLogChannel: true,
-                    }
-                }}
-                expectedBase={(meta) => ({
-                    enabled: Boolean(meta.baseValues.enabled),
-                    ...Object.fromEntries(
-                        metadataGroupCategories.map((category) => {
-                            const ch = String(meta.baseValues[`route:${category}`] ?? "")
-                            return [`route:${category}`, { enabled: Boolean(ch), channelId: ch || null }]
-                        }),
-                    ),
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <ChoiceField
-                            label="Routing preset"
-                            value={String(values.preset)}
-                            disabled={disabled}
-                            onChange={(value) => edit("preset", value)}
-                            options={[
-                                { value: "single", label: "1-Channel (all standard groups in one channel)" },
-                                {
-                                    value: "three-channel",
-                                    label: "3-Channel (moderation, bot config and server activity)",
-                                },
-                                { value: "custom", label: "Custom (pick each group)" },
-                            ]}
-                        />
-                        <DisclosureCollapse open={values.preset === "single"}>
-                            <SearchPicker
-                                {...destinationPicker}
-                                label="All logs channel"
+            <div ref={routing}>
+                {" "}
+                <LogForm
+                    {...common}
+                    title="Log routing"
+                    description="Pick a preset or choose a channel for each log category"
+                    snapshot={{ revision, values: { enabled: settings.enabled, ...routeValues } }}
+                    fieldLabels={{ enabled: "Logging enabled" }}
+                    submitLabel="Save log routes"
+                    operation={(values, meta) => {
+                        const { preset, routes } = buildBatchRoutes(values)
+                        const anyEnabled = routes.some((route) => route.enabled)
+                        if (preset !== "custom" && !anyEnabled)
+                            throw new FormInputError("Select at least one destination channel for this preset")
+                        return {
+                            type: "routes-batch",
+                            expectedRevision: meta.baseRevision,
+                            ...(preset !== "custom" && !meta.baseValues.enabled ? { enabled: true } : {}),
+                            preset,
+                            routes,
+                            syncModerationLogChannel: true,
+                        }
+                    }}
+                    expectedBase={(meta) => ({
+                        enabled: Boolean(meta.baseValues.enabled),
+                        ...Object.fromEntries(
+                            metadataGroupCategories.map((category) => {
+                                const ch = String(meta.baseValues[`route:${category}`] ?? "")
+                                return [`route:${category}`, { enabled: Boolean(ch), channelId: ch || null }]
+                            }),
+                        ),
+                    })}
+                    fields={(values, edit, disabled) => (
+                        <>
+                            <ChoiceField
+                                label="Routing preset"
+                                value={String(values.preset)}
                                 disabled={disabled}
-                                value={values.singleChannelId ? [String(values.singleChannelId)] : []}
-                                onChange={(selected) => edit("singleChannelId", selected[0] ?? "")}
+                                onChange={(value) => edit("preset", value)}
+                                options={[
+                                    { value: "single", label: "1-Channel (all standard groups in one channel)" },
+                                    {
+                                        value: "three-channel",
+                                        label: "3-Channel (moderation, bot config and server activity)",
+                                    },
+                                    { value: "custom", label: "Custom (pick each group)" },
+                                ]}
                             />
-                            <p className="field-help">
-                                Routes Bot Config, Moderation, Security, Bot Health, Messages, Members and Server to
-                                this channel
-                            </p>
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={Boolean(values.voiceOptIn)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("voiceOptIn", event.target.checked)}
-                                />
-                                Include Voice activity (opt-in)
-                            </label>
-                        </DisclosureCollapse>
-                        <DisclosureCollapse open={values.preset === "three-channel"}>
-                            <SearchPicker
-                                {...destinationPicker}
-                                label="Moderation and Security channel"
-                                disabled={disabled}
-                                value={values.modChannelId ? [String(values.modChannelId)] : []}
-                                onChange={(selected) => edit("modChannelId", selected[0] ?? "")}
-                            />
-                            <SearchPicker
-                                {...destinationPicker}
-                                label="Bot Config and Bot Health channel"
-                                disabled={disabled}
-                                value={values.configChannelId ? [String(values.configChannelId)] : []}
-                                onChange={(selected) => edit("configChannelId", selected[0] ?? "")}
-                            />
-                            <SearchPicker
-                                {...destinationPicker}
-                                label="Server Activity channel"
-                                disabled={disabled}
-                                value={values.serverChannelId ? [String(values.serverChannelId)] : []}
-                                onChange={(selected) => edit("serverChannelId", selected[0] ?? "")}
-                            />
-                            <p className="field-help">
-                                Routes Moderation and Security to the first channel, Bot Config and Bot Health to the
-                                second, and Messages, Members and Server to the third
-                            </p>
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={Boolean(values.voiceOptIn)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("voiceOptIn", event.target.checked)}
-                                />
-                                Include Voice activity in Server Activity channel (opt-in)
-                            </label>
-                        </DisclosureCollapse>
-                        <DisclosureCollapse open={values.preset === "custom"}>
-                            <GroupColorLegend />
-                            <h3>Bot &amp; Staff</h3>
-                            <p className="field-help">
-                                Bot settings, moderation cases, security alerts, and health notices
-                            </p>
-                            {staffCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
-                            <h3>Server Activity (Fluxer only)</h3>
-                            <p className="field-help">
-                                Fluxer-only server events that never appear in the Dashboard Audit Log
-                            </p>
-                            {activityCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
-                        </DisclosureCollapse>
-                    </>
-                )}
-            />
+                            <DisclosureCollapse open={values.preset === "single"}>
+                                <div data-preset="single" data-category={metadataGroupCategories.join(" ")}>
+                                    <SearchPicker
+                                        {...destinationPicker}
+                                        label="All logs channel"
+                                        disabled={disabled}
+                                        value={values.singleChannelId ? [String(values.singleChannelId)] : []}
+                                        onChange={(selected) => edit("singleChannelId", selected[0] ?? "")}
+                                    />
+                                </div>
+                                <p className="field-help">
+                                    Routes Bot Config, Moderation, Security, Bot Health, Messages, Members and Server to
+                                    this channel
+                                </p>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={Boolean(values.voiceOptIn)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("voiceOptIn", event.target.checked)}
+                                    />
+                                    Include Voice activity (opt-in)
+                                </label>
+                            </DisclosureCollapse>
+                            <DisclosureCollapse open={values.preset === "three-channel"}>
+                                <div data-preset="three-channel" data-category="moderation security">
+                                    <SearchPicker
+                                        {...destinationPicker}
+                                        label="Moderation and Security channel"
+                                        disabled={disabled}
+                                        value={values.modChannelId ? [String(values.modChannelId)] : []}
+                                        onChange={(selected) => edit("modChannelId", selected[0] ?? "")}
+                                    />
+                                </div>
+                                <div data-preset="three-channel" data-category="settings operations">
+                                    <SearchPicker
+                                        {...destinationPicker}
+                                        label="Bot Config and Bot Health channel"
+                                        disabled={disabled}
+                                        value={values.configChannelId ? [String(values.configChannelId)] : []}
+                                        onChange={(selected) => edit("configChannelId", selected[0] ?? "")}
+                                    />
+                                </div>
+                                <div data-preset="three-channel" data-category="messages membership resources voice">
+                                    <SearchPicker
+                                        {...destinationPicker}
+                                        label="Server Activity channel"
+                                        disabled={disabled}
+                                        value={values.serverChannelId ? [String(values.serverChannelId)] : []}
+                                        onChange={(selected) => edit("serverChannelId", selected[0] ?? "")}
+                                    />
+                                </div>
+                                <p className="field-help">
+                                    Routes Moderation and Security to the first channel, Bot Config and Bot Health to
+                                    the second, and Messages, Members and Server to the third
+                                </p>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={Boolean(values.voiceOptIn)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("voiceOptIn", event.target.checked)}
+                                    />
+                                    Include Voice activity in Server Activity channel (opt-in)
+                                </label>
+                            </DisclosureCollapse>
+                            <DisclosureCollapse open={values.preset === "custom"}>
+                                <GroupColorLegend />
+                                <h3>Bot &amp; Staff</h3>
+                                <p className="field-help">
+                                    Bot settings, moderation cases, security alerts, and health notices
+                                </p>
+                                {staffCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
+                                <h3>Server Activity (Fluxer only)</h3>
+                                <p className="field-help">
+                                    Fluxer-only server events that never appear in the Dashboard Audit Log
+                                </p>
+                                {activityCategories.map((category) =>
+                                    renderTierGroup(category, values, edit, disabled),
+                                )}
+                            </DisclosureCollapse>
+                        </>
+                    )}
+                />
+            </div>
             <LogForm
                 {...common}
                 title="Webhook posts"

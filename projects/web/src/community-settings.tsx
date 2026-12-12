@@ -1,6 +1,10 @@
 import { useRef, useState } from "react"
 import { isId } from "@neonflux/contracts/common"
-import { format } from "@neontechspace/fluxerly/core"
+import { CopyInstruction } from "./copy-instruction"
+import { dmCommand } from "./dm-command"
+import { dashboardLocationFromPath } from "./dashboard-location"
+import { FluxerMessagePreview } from "./fluxer-preview"
+import { ChannelType, format } from "@neontechspace/fluxerly/core"
 import { LEVELING_LIMITS as limits, LEVELING_XP_CAP, levelingRewardMode } from "@neonflux/contracts/leveling"
 import type { LevelingMapping, LevelingRewardMode } from "@neonflux/contracts/leveling"
 import type { MilestonesKind } from "@neonflux/contracts/publishing-base"
@@ -259,157 +263,167 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                     />
                 )}
             />
-            <ConfigForm<"leveling">
-                {...common}
-                title="Adjust member XP"
-                description="Set a member's total XP to an exact value. Reward roles update on the next leveling pass. Needs Owner or Administrator"
-                submitLabel="Adjust XP"
-                resetAfterApplied
-                snapshot={{ revision, values: { userId: "", xp: "0", reason: "" } }}
-                operation={(values) => {
-                    const reason = String(values.reason ?? "").trim()
-                    if (!reason || reason.length > 500)
-                        throw new FormInputError("Enter a reason of 1 to 500 characters")
-                    return {
-                        type: "adjust",
-                        userId: idValue(values.userId, "member ID"),
-                        xp: numberValue(values.xp, 0, LEVELING_XP_CAP, "member XP"),
-                        reason,
-                    }
-                }}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <label>
-                            Member ID
-                            <input
-                                required
-                                inputMode="numeric"
-                                maxLength={19}
-                                value={String(values.userId)}
-                                disabled={disabled}
-                                onChange={(event) => edit("userId", event.target.value)}
-                            />
-                        </label>
-                        <NumberField
-                            label="New total XP"
-                            value={String(values.xp)}
-                            onChange={(value) => edit("xp", value)}
-                            disabled={disabled}
-                            min={0}
-                            max={LEVELING_XP_CAP}
-                        />
-                        <label>
-                            Reason
-                            <input
-                                required
-                                maxLength={500}
-                                value={String(values.reason)}
-                                disabled={disabled}
-                                onChange={(event) => edit("reason", event.target.value)}
-                            />
-                        </label>
-                    </>
-                )}
-            />
-            <ConfigForm<"leveling">
-                {...common}
-                title="Reset member XP"
-                description="Set one member's XP back to zero. Needs Owner or Administrator"
-                submitLabel="Reset member XP"
-                resetAfterApplied
-                snapshot={{ revision, values: { userId: "", reason: "", confirm: false } }}
-                operation={(values) => {
-                    if (!values.confirm) throw new FormInputError("Confirm resetting this member's XP")
-                    const reason = String(values.reason ?? "").trim()
-                    if (!reason || reason.length > 500)
-                        throw new FormInputError("Enter a reason of 1 to 500 characters")
-                    return {
-                        type: "reset-member",
-                        userId: idValue(values.userId, "member ID"),
-                        confirm: "reset-member" as const,
-                        reason,
-                    }
-                }}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <label>
-                            Reset member ID
-                            <input
-                                required
-                                inputMode="numeric"
-                                maxLength={19}
-                                value={String(values.userId)}
-                                disabled={disabled}
-                                onChange={(event) => edit("userId", event.target.value)}
-                            />
-                        </label>
-                        <label>
-                            Reset member reason
-                            <input
-                                required
-                                maxLength={500}
-                                value={String(values.reason)}
-                                disabled={disabled}
-                                onChange={(event) => edit("reason", event.target.value)}
-                            />
-                        </label>
-                        <label>
-                            <input
-                                type="checkbox"
-                                className="confirm-check"
-                                checked={Boolean(values.confirm)}
-                                disabled={disabled}
-                                onChange={(event) => edit("confirm", event.target.checked)}
-                            />
-                            Confirm resetting this member's XP to zero
-                        </label>
-                    </>
-                )}
-            />
-            <ConfigForm<"leveling">
-                {...common}
-                title="Reset server XP"
-                description="Reset all member XP in this server to zero (Owner or Admin only)"
-                submitLabel="Reset server XP"
-                resetAfterApplied
-                snapshot={{ revision, values: { reason: "", confirmText: "" } }}
-                operation={(values) => {
-                    if (String(values.confirmText ?? "").trim() !== "RESET")
-                        throw new FormInputError("Type RESET to confirm resetting all server XP")
-                    const reason = String(values.reason ?? "").trim()
-                    if (!reason || reason.length > 500)
-                        throw new FormInputError("Enter a reason of 1 to 500 characters")
-                    return {
-                        type: "reset-server",
-                        confirm: "reset-server" as const,
-                        reason,
-                    }
-                }}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <label>
-                            Server reset reason
-                            <input
-                                required
-                                maxLength={500}
-                                value={String(values.reason)}
-                                disabled={disabled}
-                                onChange={(event) => edit("reason", event.target.value)}
-                            />
-                        </label>
-                        <label>
-                            Type RESET to confirm
-                            <input
-                                required
-                                maxLength={16}
-                                value={String(values.confirmText)}
-                                disabled={disabled}
-                                onChange={(event) => edit("confirmText", event.target.value)}
-                            />
-                        </label>
-                    </>
-                )}
-            />
+            <details>
+                <summary>Member maintenance · Adjust or reset XP</summary>
+                <div className="role-section">
+                    <ConfigForm<"leveling">
+                        {...common}
+                        title="Adjust member XP"
+                        description="Set a member's total XP to an exact value. Reward roles update on the next leveling pass. Needs Owner or Administrator"
+                        submitLabel="Adjust XP"
+                        resetAfterApplied
+                        snapshot={{ revision, values: { userId: "", xp: "0", reason: "" } }}
+                        operation={(values) => {
+                            const reason = String(values.reason ?? "").trim()
+                            if (!reason || reason.length > 500)
+                                throw new FormInputError("Enter a reason of 1 to 500 characters")
+                            return {
+                                type: "adjust",
+                                userId: idValue(values.userId, "member ID"),
+                                xp: numberValue(values.xp, 0, LEVELING_XP_CAP, "member XP"),
+                                reason,
+                            }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <label>
+                                    Member ID
+                                    <input
+                                        required
+                                        inputMode="numeric"
+                                        maxLength={19}
+                                        value={String(values.userId)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("userId", event.target.value)}
+                                    />
+                                </label>
+                                <NumberField
+                                    label="New total XP"
+                                    value={String(values.xp)}
+                                    onChange={(value) => edit("xp", value)}
+                                    disabled={disabled}
+                                    min={0}
+                                    max={LEVELING_XP_CAP}
+                                />
+                                <label>
+                                    Reason
+                                    <input
+                                        required
+                                        maxLength={500}
+                                        value={String(values.reason)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("reason", event.target.value)}
+                                    />
+                                </label>
+                            </>
+                        )}
+                    />
+                    <ConfigForm<"leveling">
+                        {...common}
+                        title="Reset member XP"
+                        description="Set one member's XP back to zero. Needs Owner or Administrator"
+                        submitLabel="Reset member XP"
+                        resetAfterApplied
+                        snapshot={{ revision, values: { userId: "", reason: "", confirm: false } }}
+                        operation={(values) => {
+                            if (!values.confirm) throw new FormInputError("Confirm resetting this member's XP")
+                            const reason = String(values.reason ?? "").trim()
+                            if (!reason || reason.length > 500)
+                                throw new FormInputError("Enter a reason of 1 to 500 characters")
+                            return {
+                                type: "reset-member",
+                                userId: idValue(values.userId, "member ID"),
+                                confirm: "reset-member" as const,
+                                reason,
+                            }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <label>
+                                    Reset member ID
+                                    <input
+                                        required
+                                        inputMode="numeric"
+                                        maxLength={19}
+                                        value={String(values.userId)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("userId", event.target.value)}
+                                    />
+                                </label>
+                                <label>
+                                    Reset member reason
+                                    <input
+                                        required
+                                        maxLength={500}
+                                        value={String(values.reason)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("reason", event.target.value)}
+                                    />
+                                </label>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        className="confirm-check"
+                                        checked={Boolean(values.confirm)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("confirm", event.target.checked)}
+                                    />
+                                    Confirm resetting this member's XP to zero
+                                </label>
+                            </>
+                        )}
+                    />
+                </div>
+            </details>
+            <details>
+                <summary>Server maintenance · Reset XP for everyone</summary>
+                <div className="role-section">
+                    <ConfigForm<"leveling">
+                        {...common}
+                        title="Reset server XP"
+                        description="Reset all member XP in this server to zero (Owner or Admin only)"
+                        submitLabel="Reset server XP"
+                        resetAfterApplied
+                        snapshot={{ revision, values: { reason: "", confirmText: "" } }}
+                        operation={(values) => {
+                            if (String(values.confirmText ?? "").trim() !== "RESET")
+                                throw new FormInputError("Type RESET to confirm resetting all server XP")
+                            const reason = String(values.reason ?? "").trim()
+                            if (!reason || reason.length > 500)
+                                throw new FormInputError("Enter a reason of 1 to 500 characters")
+                            return {
+                                type: "reset-server",
+                                confirm: "reset-server" as const,
+                                reason,
+                            }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <label>
+                                    Server reset reason
+                                    <input
+                                        required
+                                        maxLength={500}
+                                        value={String(values.reason)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("reason", event.target.value)}
+                                    />
+                                </label>
+                                <label>
+                                    Type RESET to confirm
+                                    <input
+                                        required
+                                        maxLength={16}
+                                        value={String(values.confirmText)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("confirmText", event.target.value)}
+                                    />
+                                </label>
+                            </>
+                        )}
+                    />
+                </div>
+            </details>
         </div>
     )
 }
@@ -589,6 +603,16 @@ function PasteRewards({
         </div>
     )
 }
+function MilestoneInvite({ kind, channelId, serverId }: { kind: MilestonesKind; channelId: string; serverId: string }) {
+    const multi =
+        typeof window !== "undefined" && dashboardLocationFromPath(window.location.pathname)?.server === serverId
+    const action = kind === "birthday" ? "birthday set MM-DD" : "anniversary on"
+    const command = dmCommand(`!milestone ${action} confirm ${channelId}`, serverId, multi)
+    const instruction =
+        `For a public ${kind === "birthday" ? "birthday" : "join anniversary"} post in <#${channelId}>, DM NeonFlux: ${command}` +
+        (kind === "birthday" ? " (replace MM-DD with month and day only)" : "")
+    return <CopyInstruction text={instruction} label="Copy opt-in instructions" />
+}
 const milestoneLabels = { birthday: "Birthday", anniversary: "Join anniversary" }
 export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
     const { data, configRevision: revision, jobs } = props.remote,
@@ -631,7 +655,17 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                 return (
                     <details key={kind}>
                         <summary>
-                            {title}: {route ? (route.enabled ? "Enabled" : "Disabled") : "Not configured"}
+                            {title}:{" "}
+                            {!route
+                                ? "No announcement channel"
+                                : !route.enabled || !data.settings.enabled
+                                  ? "Configured · Paused"
+                                  : "Enabled · Members must opt in"}
+                            {route &&
+                                !missing &&
+                                " · " +
+                                    (props.catalog?.channels.find((channel) => channel.id === route.channelId)?.name ??
+                                        "Channel " + route.channelId)}
                         </summary>
                         <div className="role-section">
                             {missing && (
@@ -639,6 +673,13 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                                     Not in loaded pages. This draft is kept for copying. Load remaining pages to check
                                     whether it moved
                                 </p>
+                            )}
+                            {route && !missing && (
+                                <MilestoneInvite
+                                    kind={kind}
+                                    channelId={route.channelId}
+                                    serverId={props.remote.serverId}
+                                />
                             )}
                             <ConfigForm<"milestones">
                                 {...card}
@@ -770,34 +811,48 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
         </div>
     )
 }
+function SuggestionPreview({
+    channelId,
+    catalog,
+}: {
+    channelId: FormValues[string] | undefined
+    catalog: ConfigSectionProps<"suggestions">["catalog"]
+}) {
+    const channel = catalog?.channels.find((item) => item.id === channelId)
+    if (!channel)
+        return (
+            <p className="field-help">
+                {channelId
+                    ? "Channel type unavailable. Confirm the destination before saving"
+                    : "Choose the destination before enabling suggestions"}
+            </p>
+        )
+    const forum = channel.type === ChannelType.Forum || channel.type === ChannelType.Media
+    return (
+        <FluxerMessagePreview
+            heading={forum ? "New post · Status tag" : "Channel card"}
+            channelLabel={channel.name}
+            message={{
+                content: "",
+                embed: {
+                    title: "Suggestion #1",
+                    description: "Can we add a book club?",
+                    fields: [
+                        { name: "Author", value: "Rin" },
+                        { name: "Status", value: "Under review" },
+                        { name: "Votes", value: "0 up, 0 down" },
+                    ],
+                },
+            }}
+        />
+    )
+}
 export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
     const { data, configRevision: revision, jobs } = props.remote,
         { settings } = data,
         common = { queue: props.queue, connected: props.connected, jobs }
     return (
         <div className="role-section">
-            <ConfigForm<"suggestions">
-                {...common}
-                title="Suggestions"
-                description="Set up new suggestion cards. Existing suggestions stay in their current channel"
-                snapshot={{ revision, values: { enabled: settings.enabled } }}
-                operation={(values) => ({
-                    type: "settings",
-                    expectedRevision: settings.revision,
-                    enabled: Boolean(values.enabled),
-                })}
-                fields={(values, edit, disabled) => (
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(values.enabled)}
-                            disabled={disabled}
-                            onChange={(event) => edit("enabled", event.target.checked)}
-                        />
-                        Suggestions enabled
-                    </label>
-                )}
-            />
             <ConfigForm<"suggestions">
                 {...common}
                 title="Suggestion destination"
@@ -827,6 +882,7 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                             onChange={(ids) => edit("channelId", ids[0] ?? "")}
                             disabled={disabled}
                         />
+                        <SuggestionPreview channelId={values.channelId} catalog={props.catalog} />
                         <label>
                             Confirming admin ID
                             <input
@@ -839,7 +895,34 @@ export function SuggestionSettings(props: ConfigSectionProps<"suggestions">) {
                                 onChange={(event) => edit("ownerId", event.target.value)}
                             />
                         </label>
+                        <p className="field-help">
+                            NeonFlux checks that this owner or administrator can post in the channel.{" "}
+                            {props.defaultOwnerId && "Leave blank to use the server owner. "}Existing suggestions stay
+                            in their original channels
+                        </p>
                     </>
+                )}
+            />
+            <ConfigForm<"suggestions">
+                {...common}
+                title="Suggestions"
+                description="Set up new suggestion cards. Existing suggestions stay in their current channel"
+                snapshot={{ revision, values: { enabled: settings.enabled } }}
+                operation={(values) => ({
+                    type: "settings",
+                    expectedRevision: settings.revision,
+                    enabled: Boolean(values.enabled),
+                })}
+                fields={(values, edit, disabled) => (
+                    <label>
+                        <input
+                            type="checkbox"
+                            checked={Boolean(values.enabled)}
+                            disabled={disabled}
+                            onChange={(event) => edit("enabled", event.target.checked)}
+                        />
+                        Suggestions enabled
+                    </label>
                 )}
             />
             {settings.channelId && (

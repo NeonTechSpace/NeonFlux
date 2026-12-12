@@ -9,6 +9,7 @@ import type { ConnectionStatus } from "./live-client"
 import { registerLiveCacheCleaner, useLiveQuery } from "./live-query"
 import { mentionText, type MentionNames } from "./mentions"
 import { useAnimatedMount } from "./neonflux-art"
+import { CopyInstruction } from "./copy-instruction"
 import { dmCommand } from "./dm-command"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
@@ -651,10 +652,26 @@ export function BackupSection({
                     Preview and restore your latest backup archive. Only the server owner who created it can view or
                     restore it
                 </p>
-                <p className="muted">
-                    DM NeonFlux <code>{dm("!backup export config xp structure")}</code> to create an encrypted backup,
-                    or <code>{dm("!backup preview")}</code> with the file attached to inspect one
-                </p>
+                <details open={!plan}>
+                    <summary>Get an encrypted backup or check an archive</summary>
+                    <ol>
+                        <li>
+                            DM NeonFlux to create a backup, or skip this step for an existing archive
+                            <CopyInstruction
+                                label="Copy export command"
+                                text={dm("!backup export config xp structure")}
+                            />
+                        </li>
+                        <li>
+                            Attach all parts of the archive to one DM with this command
+                            <CopyInstruction label="Copy preview command" text={dm("!backup preview")} />
+                        </li>
+                        <li>
+                            Return to Backup restore on server {serverId} and check the archive ID and changes before
+                            confirming
+                        </li>
+                    </ol>
+                </details>
                 {waitPresence.mounted && (
                     <div
                         className="notice-collapse"

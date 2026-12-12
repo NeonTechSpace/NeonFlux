@@ -14,7 +14,7 @@ export function remarkLongCode() {
             const show = `Show all ${lineCount(node)} lines`
             parent.children.splice(parent.children.indexOf(node) + 1, 0, {
                 type: "html",
-                value: `<button type="button" class="code-more" data-pagefind-ignore aria-expanded="false" data-show="${show}" data-hide="Show fewer lines">${show}</button>`,
+                value: `<button type="button" class="code-more" hidden data-pagefind-ignore aria-expanded="false" data-show="${show}" data-hide="Show fewer lines">${show}</button>`,
             })
         }
         parent.children.forEach(visit)
@@ -33,11 +33,17 @@ export const collapseLongCode = {
         const rest = {
             type: "element",
             tagName: "span",
-            properties: { class: "code-rest", hidden: "until-found" },
+            properties: { class: "code-rest" },
             children: node.children.slice(split),
         }
         node.children = [...node.children.slice(0, split), rest]
     },
+}
+
+/** Only collapse code once a working expand button can be attached */
+export function enableLongCode(rest, more) {
+    rest.setAttribute("hidden", "until-found")
+    more.hidden = false
 }
 
 /** Records each line's indent, so the wrapped part of a long line can hang past it */

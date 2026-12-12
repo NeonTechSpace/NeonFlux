@@ -119,7 +119,7 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     snapshot={{
                         revision,
                         values: { confirm: false, reason: "" },
-                        context: { lifts, state: row?.state ?? "none" },
+                        context: { lifts, state: row?.state ?? "none", ...(!lifts ? { settings: data.settings } : {}) },
                     }}
                     operation={(values) => {
                         confirmValue(values.confirm, lifts ? "lifting the lockdown" : "locking the server")
@@ -127,6 +127,31 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                     }}
                     fields={(values, edit, disabled) => (
                         <>
+                            {!lifts && (
+                                <div>
+                                    <h3>Starting now uses saved settings</h3>
+                                    <ul className="panel-list">
+                                        <li>
+                                            Exempt channels ·{" "}
+                                            {data.settings.exemptChannelIds.map(nameOf).join(", ") || "None"}
+                                        </li>
+                                        <li>
+                                            Pause ·{" "}
+                                            {[
+                                                data.settings.pauseInvites && "Invites",
+                                                data.settings.pauseMemberDms && "Member DMs",
+                                            ]
+                                                .filter(Boolean)
+                                                .join(" and ") || "Neither invites nor member DMs"}
+                                        </li>
+                                        <li>
+                                            {data.settings.endLiveStages
+                                                ? "End live stages in locked channels and disconnect everyone. Lifting cannot restart them"
+                                                : "Leave live stages running"}
+                                        </li>
+                                    </ul>
+                                </div>
+                            )}
                             <label>
                                 Reason (optional)
                                 <input
@@ -182,6 +207,8 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                 />
             )}
             <div className="panel feature-presets-panel">
+                <h2>Defaults for the next lockdown</h2>
+                <p>Save each change before starting. These settings do not start a lockdown</p>
                 <FeaturePresetsBar
                     presets={LOCKDOWN_PRESETS}
                     values={presetGroup.values}

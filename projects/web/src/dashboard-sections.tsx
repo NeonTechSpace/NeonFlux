@@ -87,7 +87,7 @@ export interface SectionProps {
     multi?: boolean
     /** The link to another section of the same server, and navigation to it */
     sectionHref: (section: SectionId) => string
-    openSection: (section: SectionId) => void
+    openSection: (section: SectionId, target?: string) => void
 }
 type Section = ComponentType<SectionProps>
 // Sections load their code the first time they open. Each configuration section kicks off configuration-section and

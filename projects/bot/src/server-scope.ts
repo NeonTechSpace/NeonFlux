@@ -102,6 +102,10 @@ export function serverCommands(text: string, config: { serverId: string; scope?:
         ? text.replace(/(^|\s)(![a-z0-9][a-z0-9_-]*)(?![a-z0-9_-])(?!\s+--server(?:\s|$))/gi, `$1$2${option}`)
         : text
 }
-/** How a reply in the server sends a reader to a DM command without printing the server's ID. Only multi mode needs the selector */
-export const dmServerHint = (config: { scope?: DeploymentScope }) =>
-    config.scope?.mode === "multi" ? ", adding --server with this server's ID" : ""
+/** Mixed help pages include both server commands and forms that can only be sent in a DM */
+export function scopePrivateHelp(text: string, config: { serverId: string; scope?: DeploymentScope }) {
+    return text
+        .split("\n")
+        .map((line) => (/\bin a DM\b/.test(line) ? serverCommands(line, config) : line))
+        .join("\n")
+}

@@ -7,6 +7,12 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Effect, Redacted } from "effect"
 import { BackendRequestError } from "../src/backend-http.ts"
 import { createBotOptions } from "../src/bot.ts"
+import { parseMetadataLogCommand } from "../src/metadata-log-command.ts"
+import { parseMilestoneCommand } from "../src/milestone-command.ts"
+import { parseOnboardingCommand } from "../src/onboarding-command.ts"
+import { parseRolePickerCommand } from "../src/rolepicker-command.ts"
+import { parseScheduleCommand } from "../src/schedule-command.ts"
+import { parseTicketCommand } from "../src/ticket-command.ts"
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
 import {
     createSetupStore,
@@ -166,10 +172,16 @@ function setupBot(
     store: SetupStore | undefined,
     options: Parameters<typeof platform>[1],
     general?: GeneralSettingsStore,
+    websiteUrl?: string,
 ) {
     return Effect.gen(function* () {
         const f = createFixtures()
-        const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild }, { setup: store, general }))
+        const bot = yield* createTestBot(
+            createBotOptions(
+                { token, serverId: f.ids.guild, ...(websiteUrl ? { websiteUrl } : {}) },
+                { setup: store, general },
+            ),
+        )
         const p = platform(bot, options)
         yield* bot.ready()
         const say = (content: string) =>
@@ -1196,6 +1208,44 @@ test("health safety flags public security log channels and ignores staff-only on
                     problemText({ kind: "security-log-public", channel: { id: publicId, name: "security-public" } }),
                     new RegExp(`^Safety: Security logs go to <#${publicId}>`),
                 )
+            }),
+        ),
+    )
+})
+
+test("Setup examples parse with a custom prefix and link to the selected dashboard feature", async () => {
+    const examples = [
+        ["logs", "logs", parseMetadataLogCommand, "manage"],
+        ["alerts", "logs", parseMetadataLogCommand, "manage"],
+        ["tickets", "ticket", parseTicketCommand, "category-create"],
+        ["schedules", "publish schedule", parseScheduleCommand, "create"],
+        ["milestones", "milestone", parseMilestoneCommand, "configure"],
+        ["rolepicker", "rolepicker", parseRolePickerCommand, "change"],
+        ["onboarding", "onboarding", parseOnboardingCommand, "add"],
+    ] as const
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const { say, bot } = yield* setupBot(
+                    sectionsStore(examples.map(([id]) => ({ id, state: "setup" }))),
+                    { botPermissions: limited },
+                    textReplies,
+                    "https://synthetic.invalid",
+                )
+                for (const [section, path, parse, type] of examples) {
+                    const [text] = yield* say("?setup " + section)
+                    const example = text!.split("`")[1]!
+                    const prefix = "?" + path + " "
+                    assert.ok(example.startsWith(prefix), example)
+                    const parsed = parse(
+                        example
+                            .slice(prefix.length)
+                            .replace("#channel", "<#" + bot.fixtures.ids.channel + ">")
+                            .split(" "),
+                    )
+                    assert.ok("type" in parsed && parsed.type === type, example)
+                    assert.ok(text!.includes("https://synthetic.invalid/" + section))
+                }
             }),
         ),
     )

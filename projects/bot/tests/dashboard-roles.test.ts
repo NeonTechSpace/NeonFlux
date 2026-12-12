@@ -8,7 +8,7 @@ import type { PublishingDispatchRequest } from "@neonflux/contracts/publishing"
 import type { PublishingGrant } from "@neonflux/contracts/publishing-base"
 import type { RolesManageResult, RolesPanel } from "@neonflux/contracts/roles"
 import { createDashboardPanelPublisher, startDashboardRolesWorker } from "../src/dashboard-roles.ts"
-import { mockBackend } from "./backend-fake.ts"
+import { fakeClient, mockBackend } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
 
@@ -413,3 +413,90 @@ test("Dashboard panel-retire refuses non-admin ManageGuild actors and runs withd
         ),
     )
 })
+
+test("Dashboard manager failures stay isolated and full pages yield to other passes", { timeout: 10000 }, async () => {
+    const calls: string[] = []
+    const client = fakeClient(({ path }) => {
+        calls.push(path)
+        if (path === "/dashboard-roles/ready") throw new Error("Offline")
+        if (path === "/dashboard-configuration/ready") return { jobs: null }
+        return { jobs: [] }
+    })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const done = yield* Deferred.make<void>()
+                let page = 0
+                const worker = yield* startDashboardRolesWorker(
+                    {
+                        token,
+                        serverId: "1",
+                        backend: { url: "https://synthetic.invalid", secret: Redacted.make("synthetic"), client },
+                    },
+                    undefined as never,
+                    undefined,
+                    {} as never,
+                    Effect.gen(function* () {
+                        calls.push("member")
+                        if (++page === 1) return "first"
+                        yield* Deferred.succeed(done, undefined)
+                    }),
+                    Effect.sync(() => {
+                        calls.push("setup")
+                    }),
+                )
+                yield* worker.notify(["roles", "metadata", "configuration", "messages", "rolepicker", "setup"])
+                yield* Deferred.await(done)
+                assert.deepEqual(calls, [
+                    "/dashboard-roles/ready",
+                    "/dashboard-metadata/ready",
+                    "/dashboard-configuration/ready",
+                    "/dashboard-messages/ready",
+                    "member",
+                    "setup",
+                    "member",
+                ])
+            }),
+        ),
+    )
+})
+
+test(
+    "Unchanged and continuously full dashboard queues return control to the paced dispatcher",
+    { timeout: 10000 },
+    async () => {
+        for (const stuck of [true, false]) {
+            const notice = Promise.withResolvers<number>()
+            let pages = 0
+            await Effect.runPromise(
+                Effect.scoped(
+                    Effect.gen(function* () {
+                        const start = yield* Clock.currentTimeMillis
+                        const worker = yield* startDashboardRolesWorker(
+                            {
+                                token,
+                                serverId: "1",
+                                backend: {
+                                    url: "https://synthetic.invalid",
+                                    secret: Redacted.make("synthetic"),
+                                    onWorkDue: notice.resolve,
+                                },
+                            },
+                            undefined as never,
+                            undefined,
+                            undefined,
+                            Effect.sync(() => {
+                                pages++
+                                return stuck ? "same" : String(pages)
+                            }),
+                        )
+                        yield* worker.notify(["rolepicker"])
+                        const at = yield* Effect.promise(() => notice.promise)
+                        assert.ok(at > start)
+                        assert.equal(pages, stuck ? 2 : 4)
+                    }),
+                ),
+            )
+        }
+    },
+)

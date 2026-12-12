@@ -49,6 +49,14 @@ Image OCI version labels carry the bare Epoch SemVer string (`1000.0.0`) for Sta
 Stable publishes require a passing CI run on the dispatched `main` commit, a matching `v<VERSION>` Git tag, a registered Stable entry in [versions.js](../projects/site/src/docs/versions.js) and an unused GHCR `:<VERSION>` tag.
 The `:latest` tag moves only when the released version is strictly newer than every other Stable Git tag, and Nightly builds never move `:latest`
 
+## Matched release manifest
+
+A successful **Container images** run targeting both packages produces a `neonflux-release` artifact containing `neonflux-release.json`. Its revision identifies the backend checkout, and both images use immutable digests. A single-target run does not produce a matched set
+
+From the reviewed checkout in `projects/`, run `node scripts/release-manifest.mjs check /path/to/neonflux-release.json` before deployment. This verifies the Git revision and both registry indexes, including the two Linux architectures. Use the printed digest references in place of floating tags. Keep the previous compatible set and database snapshot until the new deployment passes checks. Schema compatibility still requires review before rollback
+
+The static site workflow builds the selected main commit and checks its revision on both the homepage and docs after deployment
+
 ## GitHub release controls
 
 Repository environments and tag rulesets guard container and static-site publishing on GitHub:

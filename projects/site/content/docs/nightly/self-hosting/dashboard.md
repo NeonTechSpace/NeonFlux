@@ -88,7 +88,7 @@ In-memory rate limiting and concurrent token-refresh deduplication run per Worke
 1. Register the public callback and set the public origin as `NEONFLUX_WEBSITE_URL` in Convex
 2. Restart the bot
 3. Choose either the published container image or a local Node build:
-    - **GHCR container image:** Pull `ghcr.io/neontechspace/neonflux-dashboard:nightly` (listens on port `3000`, `HOST=0.0.0.0`, `PORT=3000`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`). Only `:nightly` and `:sha-<7>` exist today, while `:latest` and Stable tags begin once Stable releases start. Use `projects/docker-compose.self-hosted.example.yml` or `projects/docker-compose.example.yml` with `docker compose --profile dashboard up -d`
+    - **GHCR container image:** Use `ghcr.io/neontechspace/neonflux-dashboard@sha256:<digest>` (listens on port `3000`, `HOST=0.0.0.0`, `PORT=3000`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`). Verify the [image digest against the backend commit](./keeping-it-running.md#update). Use `projects/docker-compose.self-hosted.example.yml` or `projects/docker-compose.example.yml` with `docker compose --profile dashboard up -d`
     - **Source checkout:** Build and start the Node server from `projects/` (listens on port `3000` unless `PORT` is set):
 
 ```sh
@@ -98,7 +98,7 @@ pnpm --filter @neonflux/web run start
 
 Put a reverse proxy with HTTPS in front of port `3000`. The proxy must pass on the original `Host` header, because the website compares it with the origin and refuses sign-ins that do not match. Set `TRUST_PROXY=forwarded` (with the proxy forwarding `X-Forwarded-Proto: https`) and `NEONFLUX_WEBSITE_URL` in `web/.env` so HSTS applies from the very first response
 
-The website reads the origin and the application ID once from the deployment, so restart it after changing either
+The website reads the origin and the application ID once from the deployment, so restart it after changing either. After editing `web/.env` in a Compose installation, recreate the dashboard with `docker compose --profile dashboard up -d --no-deps --force-recreate dashboard`. A restart alone keeps the old container environment
 
 > **How to check it worked:** Open `https://dashboard.example.com`, sign in with Fluxer and confirm the browser redirects back to `/auth/fluxer/callback` and loads the server's **Overview**
 
@@ -107,7 +107,7 @@ The website reads the origin and the application ID once from the deployment, so
 Cloudflare Turnstile guards the start of advanced verification. Sign-in and the settings pages work without it
 
 1. Create a Turnstile widget in Cloudflare for the website's hostname
-2. Put its site key in `TURNSTILE_SITE_KEY` in `web/.env` (or Worker variables), and restart or redeploy the website
+2. Put its site key in `TURNSTILE_SITE_KEY` in `web/.env` (or Worker variables), then recreate the Compose dashboard or redeploy the website
 3. Set its secret as `TURNSTILE_SECRET_KEY` in the Convex deployment
 
 [Optional services](./optional-services.md#turnstile-for-verification) has the details
@@ -117,7 +117,7 @@ Cloudflare Turnstile guards the start of advanced verification. Sign-in and the 
 | Symptom or error                                           | Cause                                                                                              | Fix                                                                                                                                                                                 |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Website authentication is not configured`                 | One or more dashboard or Convex website variables are missing or invalid                           | Read the dashboard's startup log (it names every missing or invalid variable) and verify `NEONFLUX_WEBSITE_URL`, `FLUXER_CLIENT_ID` and `NEONFLUX_SESSION_ENCRYPTION_KEY` in Convex |
-| `Sign-in is not set up correctly`                          | `FLUXER_CLIENT_SECRET` does not belong to the application in `FLUXER_CLIENT_ID`                    | Copy both `FLUXER_CLIENT_ID` and `FLUXER_CLIENT_SECRET` from the same Fluxer application and restart                                                                                |
+| `Sign-in is not set up correctly`                          | `FLUXER_CLIENT_SECRET` does not belong to the application in `FLUXER_CLIENT_ID`                    | Use the same application for both values. Recreate the Compose dashboard after environment edits                                                                                    |
 | Fluxer rejects the sign-in redirect                        | Callback URL was not registered or mismatches the dashboard origin                                 | Register exact `https://<dashboard-domain>/auth/fluxer/callback` in Fluxer OAuth settings                                                                                           |
 | Sign-in fails behind Caddy, Nginx Proxy Manager or Traefik | Proxy dropped `Host` or `X-Forwarded-Proto: https`                                                 | Forward both headers and set `TRUST_PROXY=forwarded` in the dashboard environment                                                                                                   |
 | Dashboard shows a live-sync error on self-hosted Convex    | Reverse proxy blocks WebSocket upgrades to port `3210` or `CONVEX_URL` uses a plain container name | Enable WebSockets on `https://convex.example.com` and set `CONVEX_URL=https://convex.example.com`                                                                                   |

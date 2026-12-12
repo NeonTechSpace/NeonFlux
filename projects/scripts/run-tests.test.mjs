@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { extractTimings, isPureNodeTest, isSafeToShard, planTestBatches, shardGroupOf } from "./run-tests.mjs"
@@ -220,4 +222,18 @@ test("planTestBatches isolates heavy shardable files using cached timings and ba
         batches.flatMap((batch) => batch.files).sort((a, b) => a.localeCompare(b)),
         Object.keys(sources).sort((a, b) => a.localeCompare(b)),
     )
+})
+
+test("The CLI fails empty selections, unmatched globs and fully excluded runs", () => {
+    const runner = fileURLToPath(new URL("./run-tests.mjs", import.meta.url))
+    const file = fileURLToPath(new URL("./doctor.test.mjs", import.meta.url))
+    for (const args of [
+        [],
+        ["missing-directory/*.test.ts"],
+        [file, "missing-directory/*.test.ts"],
+        ["--exclude", file, file],
+    ]) {
+        const result = spawnSync(process.execPath, [runner, "--shard", ...args], { timeout: 10000 })
+        assert.equal(result.status, 1, result.stderr.toString())
+    }
 })

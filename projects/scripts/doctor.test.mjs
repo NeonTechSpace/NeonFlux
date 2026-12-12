@@ -94,6 +94,11 @@ test("doctor passes on a healthy isolated workspace and catches every planted fa
     assert.equal(badNode.ok, false)
     assert.equal(badNode.checks.find((c) => c.name === "node-version")?.ok, false)
 
+    for (const version of ["26.13.0", "26.13.invalid", "27.0.0"]) {
+        const mismatch = withFixture(() => {}, { ...cleanEnv, NEONFLUX_DOCTOR_NODE_VERSION: version })
+        assert.equal(mismatch.checks.find((c) => c.name === "node-version")?.ok, false)
+    }
+
     // 2. pnpm major mismatch
     const badPnpm = withFixture(() => {}, { ...cleanEnv, NEONFLUX_DOCTOR_PNPM_VERSION: "9.0.0" })
     assert.equal(badPnpm.ok, false)

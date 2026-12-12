@@ -36,6 +36,28 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
         now = Date.now()
     const roles = selectableRoles(props.catalog),
         picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true }
+    function removalTime(input: FormValues[string] | undefined, roleId?: string, replace = false) {
+        const defaults = data.settings.roles.find(
+            (row) => row.roleId === roleId && !props.removedDefinitions?.includes(`role:${row.roleId}`),
+        )
+        let entered: number | null
+        try {
+            entered = temporaryDuration(input, "duration")
+        } catch (error) {
+            if (error instanceof FormInputError) return "Enter a valid duration to preview removal"
+            throw error
+        }
+        const seconds = entered ?? (replace ? undefined : defaults?.defaultSeconds)
+        if (!seconds) return roleId && !replace ? "This role has no default. Enter a duration" : null
+        if (defaults?.maxSeconds && seconds > defaults.maxSeconds)
+            return `Exceeds the role limit of ${durationText(defaults.maxSeconds)}`
+        const source = replace
+            ? "Replaces remaining time"
+            : entered === null
+              ? `Role default · ${durationText(seconds)}`
+              : "Entered duration"
+        return `${source} · If applied now, removal is due ${localTime(Date.now() + seconds * 1000)}`
+    }
     const fields = (values: FormValues, edit: (key: string, value: string | boolean) => void, disabled: boolean) => (
         <>
             <label>
@@ -56,6 +78,7 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
                     onChange={(event) => edit("maxSeconds", event.target.value)}
                 />
             </label>
+            {values.defaultSeconds && <span className="field-help">{removalTime(values.defaultSeconds)}</span>}
             <p className="field-help">
                 Use s, m, h, d or w, such as 30m, 12h, 7d, 2w or 1d12h. Without a default, staff name a duration for
                 each grant, and without a longest duration a grant lasts as long as staff choose
@@ -119,20 +142,25 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
                                             ),
                                         })}
                                         fields={(values, edit, disabled) => (
-                                            <label>
-                                                New duration
-                                                <input
-                                                    required
-                                                    maxLength={16}
-                                                    value={String(values.duration)}
-                                                    disabled={disabled}
-                                                    onChange={(event) => edit("duration", event.target.value)}
-                                                />
-                                                <span className="field-help">
-                                                    Use s, m, h, d or w, such as 30m, 12h, 7d or 2w, from 1 minute to
-                                                    100 years
+                                            <>
+                                                <label>
+                                                    New duration
+                                                    <input
+                                                        required
+                                                        maxLength={16}
+                                                        value={String(values.duration)}
+                                                        disabled={disabled}
+                                                        onChange={(event) => edit("duration", event.target.value)}
+                                                    />
+                                                    <span className="field-help">
+                                                        Use s, m, h, d or w, such as 30m, 12h, 7d or 2w, from 1 minute
+                                                        to 100 years
+                                                    </span>
+                                                </label>
+                                                <span className="field-help" role="status">
+                                                    {removalTime(values.duration, grant.roleId, true)}
                                                 </span>
-                                            </label>
+                                            </>
                                         )}
                                     />
                                     <ConfigForm<"temproles">
@@ -213,6 +241,9 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
                                 Use s, m, h, d or w, such as 30m, 12h, 7d or 2w, from 1 minute to 100 years
                             </span>
                         </label>
+                        <span className="field-help" role="status">
+                            {removalTime(values.duration, (JSON.parse(String(values.roleId)) as string[])[0])}
+                        </span>
                     </>
                 )}
             />

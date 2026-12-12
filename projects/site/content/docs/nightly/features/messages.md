@@ -9,7 +9,7 @@ Publishing lets staff write a message once, keep it as a draft, and have the bot
 
 Owners and Administrators prepare **drafts** and reusable **templates**. A draft is a message waiting to be sent. A template is a draft meant for reuse, such as a welcome text
 
-Sending a draft gives a post number. To change the sent message later, update the draft and run `!publish edit <post-number> <name>`. The bot checks that the message still matches what it last sent before it edits
+Drafts can be saved and edited while publishing is off. Sending a draft requires publishing to be on and gives a post number. To change the sent message later, update the draft and run `!publish edit <post-number> <name>`. The bot checks that the message still matches what it last sent before it edits
 
 A message has up to 2000 characters of text and one embed with up to 25 fields. Links must use HTTP or HTTPS. The bot does not upload files or fetch media
 
@@ -25,29 +25,31 @@ If the bot cannot tell whether a post went out, it never sends it again by itsel
 
 ## Set it up
 
-1. Open the **Drafts and templates** section of the dashboard for the server, or start with `!publish create <name>`
-2. Write the content, add an embed or fields if wanted, and preview it
-3. Send it from chat with `!publish send <name> #channel`
-4. Or open **Send a saved message** on the dashboard, pick a draft and a channel, and press **Send**
-5. For a scheduled post, open **Schedules** on the dashboard or use `!publish schedule create`, then turn on the module and enable the schedule
+1. Send `!publish module on` as the owner or an Administrator to allow posts from saved drafts
+2. Open the **Drafts and templates** section of the dashboard for the server, or start with `!publish create <name>`
+3. Write the content, add an embed or fields if wanted, and preview it
+4. Send it from chat with `!publish send <name> #channel`
+5. Or open **Send a saved message** on the dashboard, pick a draft and a channel, and press **Send**
+6. For a scheduled post, open **Schedules** on the dashboard or use `!publish schedule create`, then turn on the module and enable the schedule
 
 The **Messages** section composes and sends a one-off message without saving a draft. The bot needs access to the channel, the Send messages permission and, for embeds, Embed links. Mentions in posts never notify anyone
 
 ## Example
 
 ```text
+Mod:   !publish module on
 Mod:   !publish create announcement
 Mod:   !publish set announcement title "New release"
 Mod:   !publish set announcement content "Release notes are out"
 Mod:   !publish preview announcement
 Mod:   !publish send announcement #announcements
 
-Mod:   !publish schedule create news draft announcement #announcements 2026-11-01T18:00 Europe/Berlin reject weekly 1 3
+Mod:   !publish schedule create news draft announcement #announcements 2030-11-01T18:00 Europe/Berlin reject weekly 1 3
 Mod:   !publish schedule module on
 Mod:   !publish schedule enable news
 ```
 
-The bot posts the announcement and replies with a post number. The schedule then posts the same text weekly, three times
+Replace the example date with a future date. The bot posts the announcement and replies with a post number. The schedule then posts the same text weekly, three times
 
 ## Commands
 
@@ -79,7 +81,7 @@ Everything here is for owners and Administrators. Send `!publish help` for the s
 
 ## Limits
 
-- Publishing starts on, and scheduled posts start off
+- Publishing and scheduled posts both start off
 - A schedule's first date must be in the future
 - Up to 50 schedules that are not cancelled and still have a date to post
 - Dates that come due while the bot is down still send until local midnight after their due time

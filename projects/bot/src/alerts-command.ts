@@ -28,8 +28,8 @@ export const alertsHelp = [
     "!alerts on|off <alert>|all: Alerts are invites, bots, webhooks, privileges and impersonation. All start off",
     "!alerts expect|unexpect bot <ID>...|webhook <name>|<ID>...: An expected bot or webhook raises no alert. Several IDs or mentions change at once",
     "!alerts action bots|webhooks|privileges on|off: Kick unexpected bots, delete unexpected webhooks or remove gained permissions. Turning one on needs the owner or an Administrator",
-    "Alerts post in the metadata logs' security category. Send it to a staff-only channel with !logs metadata route security",
-    "NeonFlux acts on an alert only where you turn its action on with !alerts action",
+    "Alerts post in the metadata logs' security category. Send it to a staff-only channel with !logs metadata route security #channel on",
+    "NeonFlux acts on an alert only where you enable an action. Check the current actions with !alerts status",
 ].join("\n")
 export const invitesHelp = [
     "!invites list [next]: The server's invites with code, creator, uses and expiry, newest first",

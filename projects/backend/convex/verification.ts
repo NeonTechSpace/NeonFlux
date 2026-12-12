@@ -19,6 +19,7 @@ import {
     type VerificationReadyResult,
     type VerificationReviewResult,
 } from "@neonflux/contracts/verification"
+import { serverPrefix } from "./generalSettings.ts"
 import { verifiedDashboardIdentity } from "./dashboard.ts"
 import {
     verificationHash,
@@ -70,20 +71,26 @@ function challenge(row: Doc<"verificationLinks">): { motionFrames?: string } {
     if (!row.motionSeed) return {}
     return motionChallenge(row.motionSeed)
 }
-function view(row: Doc<"verificationLinks">, includeChallenge = true): VerificationView {
+const deliveryDeadline = (row: Doc<"verificationLinks">) => (row.solveExpiresAt ?? 0) + 180000
+async function view(ctx: Read, row: Doc<"verificationLinks">, includeChallenge = true): Promise<VerificationView> {
     const expired =
         (row.status === "issued" && Date.now() >= row.linkExpiresAt) ||
-        (row.status === "started" && Date.now() >= (row.solveExpiresAt ?? 0))
+        (row.status === "started" && Date.now() >= (row.solveExpiresAt ?? 0)) ||
+        ((row.status === "solved" || row.status === "redeemed") &&
+            !row.deliveryOutcome &&
+            Date.now() >= deliveryDeadline(row))
     return {
         challengeId: row._id,
         serverId: row.serverId,
         panelName: row.panelName,
+        prefix: await serverPrefix(ctx, row.serverId),
         status: expired ? "expired" : row.status,
         linkExpiresAt: row.linkExpiresAt,
         expiresAt: row.solveExpiresAt ?? row.linkExpiresAt,
         attemptsRemaining: Math.max(0, VERIFICATION_ATTEMPTS - row.attempts),
         instruction: MOTION_CAPTCHA_INSTRUCTION,
         ...(includeChallenge && row.status === "started" && !expired ? challenge(row) : {}),
+        ...((expired || row.status === "expired") && row.solvedAt !== undefined ? { deliveryExpired: true } : {}),
         ...(row.deliveryOutcome ? { deliveryOutcome: row.deliveryOutcome } : {}),
     }
 }
@@ -115,17 +122,21 @@ async function owned(ctx: Read, userId: string, sessionId: string, challengeId?:
 export const inspectPrivate = internalQuery({
     args: { ...identityArgs, linkHash: v.string(), includeChallenge: v.optional(v.boolean()) },
     handler: async (ctx, args): Promise<VerificationView> =>
-        view(await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash), args.includeChallenge ?? true),
+        view(
+            ctx,
+            await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash),
+            args.includeChallenge ?? true,
+        ),
 })
 export const startPrivate = internalMutation({
     args: { ...identityArgs, linkHash: v.string() },
     handler: async (ctx, args): Promise<VerificationView> => {
         let row = await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash)
-        if (row.status !== "issued") return view(row)
+        if (row.status !== "issued") return view(ctx, row)
         const now = Date.now()
         if (now >= row.linkExpiresAt) {
             await ctx.db.patch(row._id, { status: "expired" })
-            return view({ ...row, status: "expired" })
+            return view(ctx, { ...row, status: "expired" })
         }
         const captcha = createMotionCaptcha()
         await ctx.db.patch(row._id, {
@@ -136,7 +147,7 @@ export const startPrivate = internalMutation({
             ...captcha,
         })
         row = (await ctx.db.get(row._id))!
-        return view(row)
+        return view(ctx, row)
     },
 })
 export const answerPrivate = internalMutation({
@@ -156,7 +167,7 @@ export const answerPrivate = internalMutation({
         })
         // A solved proof waits for the bot to grant the verification role
         if (result.status === "solved") await ringWork(ctx)
-        return view((await ctx.db.get(row._id))!)
+        return view(ctx, (await ctx.db.get(row._id))!)
     },
 })
 export const inspect = action({
@@ -317,7 +328,7 @@ export const ready = serviceMutation({
                 .withIndex("by_server_name", (q) => q.eq("serverId", serverId).eq("name", row.panelName))
                 .unique()
             if (
-                (row.solveExpiresAt ?? 0) + 180000 <= Date.now() ||
+                deliveryDeadline(row) <= Date.now() ||
                 !panel?.enabled ||
                 panel.withdrawing ||
                 panel.revision !== row.rulesRevision ||
@@ -381,6 +392,7 @@ export const review = serviceMutation({
             reviewedAt: Date.now(),
             ...clearedCaptcha,
         })
+        await ringWork(ctx)
         return { reviewed: true }
     },
 })
@@ -397,7 +409,7 @@ export const claim = serviceMutation({
         if (
             (row.status !== "solved" && row.status !== "redeemed") ||
             row.deliveryOutcome !== undefined ||
-            (row.solveExpiresAt ?? 0) + 180000 <= Date.now()
+            deliveryDeadline(row) <= Date.now()
         )
             return { claimed: false }
         await ctx.db.patch(row._id, { deliveryClaimedAt: Date.now() })

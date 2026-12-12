@@ -2,6 +2,8 @@ import { useRef } from "react"
 import type {
     DashboardCatalog,
     DashboardConfigurationCollection,
+    DashboardRolesView,
+    DashboardConfigurationDataMap,
     DashboardConfigurationCursors,
     DashboardConfigurationFamily,
     DashboardConfigurationOperationMap,
@@ -24,6 +26,10 @@ export type ConfigurationQueue<F extends DashboardConfigurationFamily> = (
     expectedBase?: Record<string, unknown>,
     expectedFieldRevs?: Record<string, number>,
 ) => Promise<DashboardConfigurationQueueResult>
+export type GreetingTask = {
+    route: "welcome" | "dm" | "goodbye"
+    source?: TemplateOption
+}
 export interface ConfigSectionProps<F extends DashboardConfigurationFamily> {
     remote: Extract<DashboardConfigurationSnapshot, { family: F }>
     queue: ConfigurationQueue<F>
@@ -41,6 +47,18 @@ export interface ConfigSectionProps<F extends DashboardConfigurationFamily> {
     loadTemplatesPage?: (() => void) | undefined
     templatesHasMore?: boolean | undefined
     removedDefinitions?: string[] | undefined
+    prefix?: string | undefined
+    greetingTask?: GreetingTask | undefined
+    openGreetingTask?: ((section: "publishing" | "greetings", task: GreetingTask) => void) | undefined
+    previewConnection?: { client: import("convex/react").ConvexReactClient; sessionToken: string } | undefined
+    checklist?:
+        | {
+              roles?: DashboardRolesView["roles"] | undefined
+              menus?: DashboardConfigurationDataMap["rolepicker"]["settings"] | undefined
+              routes?: DashboardConfigurationDataMap["greetings"]["settings"]["routes"] | undefined
+              error: boolean
+          }
+        | undefined
     openSection?: ((section: SectionId) => void) | undefined
 }
 /** The props shared by the forms of one list row, and whether the row is gone from the loaded pages while a draft keeps it */

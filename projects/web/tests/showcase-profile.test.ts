@@ -15,7 +15,7 @@ import { ServerDashboard } from "../src/dashboard.tsx"
 import { preloadMemberViews } from "../src/dashboard-sections.tsx"
 import { ShowcaseMember } from "../src/showcase-member.tsx"
 import { ProfileMember } from "../src/profile-member.tsx"
-import { ShowcaseSettings } from "../src/showcase-settings.tsx"
+import { ProfileSettings, ShowcaseSettings } from "../src/showcase-settings.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -163,9 +163,11 @@ test("Members post, edit and delete their showcases, each as a request for the b
     })
     // Optimistic pending-job latch holds Delete disabled until the edit request settles in remote.requests
     const deleteButton = () => mine.getByRole("button", { name: "Delete My game" }) as HTMLButtonElement
-    assert.equal(deleteButton().disabled, true)
+    assert.equal(mine.queryByRole("button", { name: "Delete My game" }), null)
+    const save = mine.getByRole("button", { name: "Save changes" }) as HTMLButtonElement
+    assert.equal(save.disabled, true)
     await act(async () => {
-        fireEvent.click(deleteButton())
+        fireEvent.click(save)
     })
     assert.equal(live.requests.length, 2)
     await act(async () => {
@@ -327,6 +329,28 @@ test("The birthday choice shows only with a birthday sign-up, follows its saved 
     assert.ok(!on.box(), "No birthday choice once the sign-up is gone")
 })
 
+test("Profile preview surfaces roles and members blocked by both saved lists", () => {
+    const access = { allowRoleIds: ["88"], blockRoleIds: ["88"], allowUserIds: ["99"], blockUserIds: ["99"] }
+    const ui = render(
+        createElement(ProfileSettings, {
+            remote: {
+                family: "profile",
+                serverId: "2",
+                configRevision: 1,
+                jobs: [],
+                data: { settings: { enabled: true, cooldownSeconds: 30 }, access },
+            },
+            connected: true,
+            catalog: { serverId: "2", roles: [{ id: "88", name: "Guests", position: 1 }], channels: [] },
+            queue: async () => {
+                throw new Error("The preview should not save")
+            },
+        }),
+    )
+    assert.ok(ui.getByRole("region", { name: "Message preview" }))
+    assert.ok(ui.getByText(/Blocked.*Guests.*99/))
+})
+
 test("The showcase section saves the channel, limits and access lists", async () => {
     const calls: Array<DashboardConfigurationOperationMap["showcase"]> = []
     const access = { allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUserIds: [] }
@@ -402,4 +426,107 @@ test("The showcase channel picker offers forum and media channels alongside text
     assert.deepEqual(calls, [
         { type: "settings", enabled: true, channelId: "41", maxPerMember: null, intervalMinutes: null },
     ])
+})
+
+test("Showcase requests keep the draft until confirmed and restore rejected changes only in the same server", async () => {
+    const live = liveClient()
+    const page = (serverId = "5", connected = true) =>
+        createElement(ShowcaseMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId,
+            connected,
+        })
+    const ui = render(page())
+    const form = () => within(ui.getByRole("region", { name: "Post a showcase" }))
+    const title = () => form().getByLabelText("Title") as HTMLInputElement
+    const post = () => form().getByRole("button", { name: "Post showcase" }) as HTMLButtonElement
+    fireEvent.change(title(), { target: { value: "Arcade" } })
+    fireEvent.change(form().getByLabelText("Text"), { target: { value: "Original" } })
+    await act(async () => {
+        fireEvent.click(post())
+    })
+    assert.equal(title().value, "Arcade")
+    assert.equal(post().disabled, true)
+    const request = {
+        id: "job1",
+        actorId: "1",
+        createdAt: 1,
+        expiresAt: 2,
+        operation: { type: "create" as const, title: "Arcade", text: "Original", links: [] },
+    }
+    const publish = (requests: DashboardShowcaseMember["requests"], serverId = "5") =>
+        act(() => live.publish("showcases:member", showcases({ serverId, requests })))
+    publish([{ ...request, state: "queued" }])
+    ui.rerender(page("5", false))
+    assert.equal(post().disabled, true)
+    ui.rerender(page("6"))
+    publish([], "6")
+    assert.equal(title().value, "")
+    ui.rerender(page())
+    publish([{ ...request, state: "failed", error: "Edit the link" }])
+    assert.equal(title().value, "Arcade")
+    assert.equal(form().getByRole("alert").textContent, "Edit the link")
+    assert.equal(post().disabled, false)
+    fireEvent.change(title(), { target: { value: "Revised" } })
+    await act(async () => {
+        fireEvent.click(post())
+    })
+    const retry = { ...request, id: "job2", operation: { ...request.operation, title: "Revised" } }
+    publish([{ ...retry, state: "failed", unconfirmed: true, error: "Waiting for staff" }])
+    assert.equal(post().disabled, true)
+    assert.equal(title().value, "Revised")
+    fireEvent.click(post())
+    assert.equal(live.requests.length, 2)
+    publish([{ ...retry, state: "applied" }])
+    assert.equal(title().value, "")
+    assert.equal(post().disabled, false)
+})
+
+test("A rejected showcase edit stays open and can be corrected beside its error", async () => {
+    const live = liveClient()
+    const ui = render(
+        createElement(ShowcaseMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    const mine = within(ui.getByRole("region", { name: "Your showcases" }))
+    fireEvent.click(mine.getByRole("button", { name: "Edit" }))
+    const text = mine.getByLabelText("Text") as HTMLTextAreaElement
+    fireEvent.change(text, { target: { value: "Updated" } })
+    const save = mine.getByRole("button", { name: "Save changes" }) as HTMLButtonElement
+    await act(async () => {
+        fireEvent.click(save)
+    })
+    assert.equal(save.disabled, true)
+    act(() =>
+        live.publish(
+            "showcases:member",
+            showcases({
+                requests: [
+                    {
+                        id: "job1",
+                        actorId: "1",
+                        state: "failed",
+                        error: "Change the text",
+                        createdAt: 1,
+                        expiresAt: 2,
+                        operation: { type: "edit", showcaseNo: 1, title: "My game", text: "Updated", links: [] },
+                    },
+                ],
+            }),
+        ),
+    )
+    assert.equal(mine.getByRole("alert").textContent, "Change the text")
+    assert.equal(text.value, "Updated")
+    assert.equal(save.disabled, false)
+    fireEvent.change(text, { target: { value: "Corrected" } })
+    await act(async () => {
+        fireEvent.click(save)
+    })
+    assert.equal(live.requests.length, 2)
+    assert.equal((live.requests[1]!.operation as { text: string }).text, "Corrected")
 })

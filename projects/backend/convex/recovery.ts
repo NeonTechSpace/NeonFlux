@@ -31,10 +31,8 @@ import { giveawayRow } from "./giveawaysStore.ts"
 import { readBoards } from "./boardsStore.ts"
 
 // The recovery inbox: failed, stuck or uncertain work that a feature already records, the features that are on but cannot act and the
-// problems of the latest permission check. It adds no tracking of its own. Each source reads at most RECOVERY_SCAN rows through its
-// own index and shows its newest RECOVERY_PER_SOURCE entries, and the inbox shows at most RECOVERY_LIMIT entries. Stopped role
-// removals continue past their newest RECOVERY_PER_SOURCE in pages, so every one of them can be listed
-export const RECOVERY_SCAN = 50
+// problems of the latest permission check. Indexes select problems before the page limit, so healthy rows never hide them.
+// Stopped role removals continue in pages, so every one of them can be listed
 export const RECOVERY_PER_SOURCE = 10
 /** Failures that nothing can resolve anymore stay in the inbox this long, so it shows what needs attention now */
 export const RECOVERY_SETTLED_MS = 7 * 86400000
@@ -72,7 +70,7 @@ async function publishingEntry(ctx: QueryCtx, attempt: Doc<"publishingAttempts">
     if (!consumer)
         return work(
             "publishing",
-            `Post #${post}: ${outcome}`,
+            `Post #${post}: ${outcome}${attempt.source?.type === "dashboard-message" ? " · Request " + attempt.source.jobId : ""}`,
             unknown
                 ? `!publish reconcile ${post}, or record what happened with !publish resolve ${post} sent <message-id> or !publish resolve ${post} failed`
                 : `!publish status ${post}, then send or edit it again`,
@@ -210,9 +208,9 @@ async function publishingEntry(ctx: QueryCtx, attempt: Doc<"publishingAttempts">
 async function readPublishing(ctx: QueryCtx, serverId: string, now: number) {
     const unknown = await ctx.db
         .query("publishingAttempts")
-        .withIndex("by_pending", (q) => q.eq("serverId", serverId).eq("outcome", "uncertain"))
+        .withIndex("by_recovery", (q) => q.eq("serverId", serverId).eq("outcome", "uncertain").eq("unresolved", true))
         .order("desc")
-        .take(RECOVERY_SCAN)
+        .take(RECOVERY_PER_SOURCE)
     const failed = await ctx.db
         .query("publishingAttempts")
         .withIndex("by_pending", (q) =>
@@ -222,26 +220,24 @@ async function readPublishing(ctx: QueryCtx, serverId: string, now: number) {
                 .gt("createdAt", now - RECOVERY_SETTLED_MS),
         )
         .order("desc")
-        .take(RECOVERY_SCAN)
-    // A failed count update needs nothing from staff, since the next change corrects the card
-    const settled = failed.filter((attempt) => attempt.consumer?.type !== "board" || attempt.action !== "edit")
+        // A failed count update needs nothing from staff, since the next change corrects the card
+        .filter((q) => q.or(q.neq(q.field("consumer.type"), "board"), q.neq(q.field("action"), "edit")))
+        .take(RECOVERY_PER_SOURCE)
     return Promise.all(
-        newest([...unknown.filter((attempt) => attempt.unresolved), ...settled], (attempt) => attempt.createdAt).map(
-            (attempt) => publishingEntry(ctx, attempt),
-        ),
+        newest([...unknown, ...failed], (attempt) => attempt.createdAt).map((attempt) => publishingEntry(ctx, attempt)),
     )
 }
 
 async function readRoles(ctx: QueryCtx, serverId: string) {
-    const attempts = (
-        await ctx.db
-            .query("roleAttempts")
-            .withIndex("by_server_pending", (q) => q.eq("serverId", serverId).eq("outcome", "uncertain"))
-            .order("desc")
-            .take(RECOVERY_SCAN)
-    ).filter((attempt) => attempt.observationAt === undefined)
+    const attempts = await ctx.db
+        .query("roleAttempts")
+        .withIndex("by_recovery", (q) =>
+            q.eq("serverId", serverId).eq("outcome", "uncertain").eq("observationAt", undefined),
+        )
+        .order("desc")
+        .take(RECOVERY_PER_SOURCE)
     const entries: Work[] = []
-    for (const attempt of newest(attempts, (attempt) => attempt.createdAt)) {
+    for (const attempt of attempts) {
         const key = attempt.consumerKey,
             user = attempt.userId,
             panel = /^panel:(.+):\d+$/.exec(key)?.[1]
@@ -332,14 +328,18 @@ const temporaryProblems: Record<
     uncertain: ["NeonFlux could not confirm the last role change", ""],
 }
 async function readTemporaryRoles(ctx: QueryCtx, serverId: string, now: number) {
+    // A grant waiting for its member needs no staff step, since NeonFlux tries again until it ends
     const grants = (
-        await ctx.db
-            .query("temporaryRoleGrants")
-            .withIndex("by_server_due", (q) => q.eq("serverId", serverId))
-            .take(RECOVERY_SCAN)
-    )
-        // A grant waiting for its member needs no staff step, since NeonFlux tries again until it ends
-        .filter((grant) => grant.problem !== undefined && grant.problem !== "waiting")
+        await Promise.all(
+            (Object.keys(temporaryProblems) as (keyof typeof temporaryProblems)[]).map((problem) =>
+                ctx.db
+                    .query("temporaryRoleGrants")
+                    .withIndex("by_recovery", (q) => q.eq("serverId", serverId).eq("problem", problem))
+                    .order("desc")
+                    .take(RECOVERY_PER_SOURCE),
+            ),
+        )
+    ).flat()
     // A removal problem dates from the end time, and an unconfirmed grant or renewal from its last change
     const at = (grant: Doc<"temporaryRoleGrants">) => (grant.endsAt <= now ? grant.endsAt : grant.updatedAt)
     return newest(grants, at).map((grant) => {
@@ -354,23 +354,33 @@ async function readTemporaryRoles(ctx: QueryCtx, serverId: string, now: number) 
 }
 
 async function readTickets(ctx: QueryCtx, serverId: string) {
-    const tickets = (
-        await ctx.db
-            .query("tickets")
-            .withIndex("by_number", (q) => q.eq("serverId", serverId))
-            .order("desc")
-            .take(RECOVERY_SCAN)
-    )
-        .filter((ticket) => ticket.state === "uncertain")
-        .slice(0, RECOVERY_PER_SOURCE)
+    const tickets = await ctx.db
+        .query("tickets")
+        .withIndex("by_recovery", (q) => q.eq("serverId", serverId).eq("state", "uncertain"))
+        .order("desc")
+        .take(RECOVERY_PER_SOURCE)
     const entries: Work[] = []
     for (const ticket of tickets) {
         const attempt = ticket.currentAttemptId ? await ctx.db.get(ticket.currentAttemptId) : null
+        const action =
+            attempt?.grant?.action === "delete"
+                ? "its channel was deleted"
+                : ticket.transition
+                  ? `it was ${ticket.transition === "close" ? "closed" : "reopened"}`
+                  : "its channel was created"
+        // Reconciliation can only inspect a known channel. Abandon frees the slot but does not delete a channel
+        const next = ticket.channelId
+            ? `!ticket reconcile ${ticket.ticketNo}`
+            : `!ticket show ${ticket.ticketNo}. Check Fluxer for a leftover channel. ${
+                  ticket.active
+                      ? `The owner or an Administrator can free the slot with !ticket abandon ${ticket.ticketNo}`
+                      : "The slot is already free"
+              }`
         entries.push(
             work(
                 "tickets",
-                `Ticket #${ticket.ticketNo}: NeonFlux could not confirm whether ${!ticket.transition ? "its channel was created" : `it was ${ticket.transition === "close" ? "closed" : "reopened"}`}`,
-                `!ticket reconcile ${ticket.ticketNo}${ticket.channelId ? "" : `, or !ticket abandon ${ticket.ticketNo} if no channel was created`}`,
+                `Ticket #${ticket.ticketNo}: NeonFlux could not confirm whether ${action}`,
+                next,
                 attempt?.createdAt ?? ticket.createdAt,
             ),
         )
@@ -444,14 +454,19 @@ const greetingReasons: Record<NonNullable<Doc<"greetingDeliveries">["reason"]>, 
 }
 async function readGreetings(ctx: QueryCtx, serverId: string, now: number) {
     const rows = (
-        await ctx.db
-            .query("greetingDeliveries")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .order("desc")
-            .take(RECOVERY_SCAN)
-    ).filter(
-        (row) => row.state === "uncertain" || (row.state === "failed" && row.createdAt > now - RECOVERY_SETTLED_MS),
-    )
+        await Promise.all(
+            (["uncertain", "failed"] as const).map((state) =>
+                ctx.db
+                    .query("greetingDeliveries")
+                    .withIndex("by_recovery", (q) => {
+                        const range = q.eq("serverId", serverId).eq("state", state)
+                        return state === "failed" ? range.gt("createdAt", now - RECOVERY_SETTLED_MS) : range
+                    })
+                    .order("desc")
+                    .take(RECOVERY_PER_SOURCE),
+            ),
+        )
+    ).flat()
     return newest(rows, (row) => row.createdAt).map((row) =>
         work(
             "greetings",
@@ -469,23 +484,16 @@ async function readGreetings(ctx: QueryCtx, serverId: string, now: number) {
 async function readBlockedDeliveries(ctx: QueryCtx, serverId: string) {
     const permissions =
         "Give NeonFlux View channel, Send messages and Embed links in that channel. It tries again on its own"
-    const schedules = (
-        await ctx.db
-            .query("scheduleDeliveries")
-            .withIndex("by_discovery", (q) => q.eq("serverId", serverId).eq("active", true))
-            .take(RECOVERY_SCAN)
-    ).filter((row) => row.state === "blocked")
-    const milestones: Doc<"milestoneDeliveries">[] = []
-    for (const kind of ["birthday", "anniversary"] as const)
-        milestones.push(
-            ...(
-                await ctx.db
-                    .query("milestoneDeliveries")
-                    .withIndex("by_route", (q) => q.eq("serverId", serverId).eq("kind", kind))
-                    .order("desc")
-                    .take(RECOVERY_SCAN / 2)
-            ).filter((row) => row.active && row.state === "blocked"),
-        )
+    const schedules = await ctx.db
+        .query("scheduleDeliveries")
+        .withIndex("by_recovery", (q) => q.eq("serverId", serverId).eq("active", true).eq("state", "blocked"))
+        .order("desc")
+        .take(RECOVERY_PER_SOURCE)
+    const milestones = await ctx.db
+        .query("milestoneDeliveries")
+        .withIndex("by_recovery", (q) => q.eq("serverId", serverId).eq("active", true).eq("state", "blocked"))
+        .order("desc")
+        .take(RECOVERY_PER_SOURCE)
     // Schedule commands name the schedule, so each entry reads its schedule's row once by number
     const scheduleName = async (scheduleNo: number) =>
         (
@@ -496,7 +504,7 @@ async function readBlockedDeliveries(ctx: QueryCtx, serverId: string) {
         )?.name ?? `#${scheduleNo}`
     return [
         ...(await Promise.all(
-            newest(schedules, (row) => row.dueAt).map(async (row) =>
+            schedules.map(async (row) =>
                 work(
                     "schedules",
                     `Schedule ${await scheduleName(row.scheduleNo)}, date ${row.occurrenceNo} is waiting: NeonFlux cannot post in ${channel(row.channelId)}`,
@@ -505,7 +513,7 @@ async function readBlockedDeliveries(ctx: QueryCtx, serverId: string) {
                 ),
             ),
         )),
-        ...newest(milestones, (row) => row.dueAt).map((row) =>
+        ...milestones.map((row) =>
             work(
                 "milestones",
                 `${row.kind === "birthday" ? "Birthday" : "Anniversary"} post for ${member(row.userId)} is waiting: NeonFlux cannot post in ${channel(row.channelId)}`,
@@ -721,6 +729,7 @@ async function readGiveawayProblems(ctx: QueryCtx, serverId: string) {
     const rows = await ctx.db
         .query("giveaways")
         .withIndex("by_problem", (q) => q.eq("serverId", serverId).gt("problemAt", 0))
+        .filter((q) => q.and(q.neq(q.field("problem"), undefined), q.neq(q.field("problem"), "post-uncertain")))
         .order("desc")
         .take(RECOVERY_PER_SOURCE)
     const entries: Work[] = []

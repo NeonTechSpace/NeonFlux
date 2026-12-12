@@ -346,7 +346,7 @@ test("multi-mode startup records joins and removals, then starts each current se
     )
 })
 
-test("replies in a multi-mode server never print the server's ID, and commands typed there need no selector", async () => {
+test("only commands handed off to a DM include the server selector in multi mode", async () => {
     scriptedBackend([serverB])
     const scripted = respond
     respond = (call) =>
@@ -366,14 +366,14 @@ test("replies in a multi-mode server never print the server's ID, and commands t
                 bot.rest.respond(`GET /guilds/${serverB}/members/${f.ids.bot}`, {
                     body: f.member({ user: f.botUser(), roles: [admin.id], communication_disabled_until: null }),
                 })
-                // A command that only works in a DM says to add the selector once, without the ID
+                // A command that only works in a DM includes the server selector once
                 assert.equal(
                     yield* exchange(bot, sent, "!backup", serverB),
-                    "Use !backup help in a direct message with NeonFlux, adding --server with this server's ID. Backup and restore require the current server Owner",
+                    `Use !backup --server ${serverB} help in a direct message with NeonFlux. Backup and restore require the current server Owner`,
                 )
                 assert.equal(
                     yield* exchange(bot, sent, "!export", serverB),
-                    "Use !export in a direct message with NeonFlux, adding --server with this server's ID. Only the server owner can export the server's data",
+                    `Use !export --server ${serverB} in a direct message with NeonFlux. Only the server owner can export the server's data`,
                 )
                 // A hint for a command typed in the server shows it as typed there
                 yield* bot.emit("MESSAGE_CREATE", f.message({ content: "!appeal status", guild_id: serverB }))

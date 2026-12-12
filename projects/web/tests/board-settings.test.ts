@@ -88,6 +88,8 @@ test("Adding a board needs a name, an emoji and a channel, and a forum cannot ho
     assert.match(form.getByRole("alert").textContent ?? "", /threshold from 1/)
     assert.deepEqual(calls, [])
     type(form, "Reactions needed", "5")
+    const preview = form.getByLabelText("Sample board post")
+    assert.match(preview.textContent ?? "", /⭐.*5.*starboard/)
     await submit(form, "Add board")
     assert.deepEqual(calls, [{ type: "add", name: "stars", emoji: "⭐", channelId: "123", threshold: 5 }])
 })

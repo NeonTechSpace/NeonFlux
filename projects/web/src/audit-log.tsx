@@ -344,11 +344,94 @@ function entryMatchesSearch(
         .includes(query)
 }
 
+// Search only the masked timeline, one bounded group of older pages per explicit request.
+// An active page remains live. Skipped pages never subscribe or request private details.
+function OlderMatch({
+    client,
+    sessionToken,
+    serverId,
+    stream,
+    source,
+    feature,
+    query,
+    before,
+    next,
+    visit,
+}: Pick<SectionProps, "client" | "sessionToken" | "serverId"> & {
+    stream: DashboardTimelineStream
+    source: DashboardAuditSource | ""
+    feature: string
+    query: string
+    before: number
+    next: string
+    visit: (pages: string[]) => void
+}) {
+    const [busy, setBusy] = useState(false)
+    const [message, setMessage] = useState("")
+    const [exhausted, setExhausted] = useState(false)
+    const scanned = useRef<string[]>([])
+    const live = useRef(true)
+    useEffect(() => {
+        live.current = true
+        return () => {
+            live.current = false
+        }
+    }, [])
+    const find = async () => {
+        if (busy || exhausted) return
+        setBusy(true)
+        setMessage("")
+        let cursor = scanned.current.at(-1) ?? next
+        const stack = scanned.current.slice(0, -1)
+        try {
+            for (let i = 0; i < 5; i++) {
+                const result = await client.query(dashboardApi.auditTimeline, {
+                    sessionToken,
+                    serverId,
+                    stream,
+                    ...(source ? { source } : {}),
+                    ...(feature ? { feature } : {}),
+                    cursor,
+                })
+                if (!live.current) return
+                stack.push(cursor)
+                if (result.entries.some((entry) => entry.createdAt < before && entryMatchesSearch(entry, query))) {
+                    visit(stack)
+                    return
+                }
+                if (!result.nextCursor) {
+                    setExhausted(true)
+                    setMessage("No more matches in public fields")
+                    return
+                }
+                cursor = result.nextCursor
+            }
+            scanned.current = [...stack, cursor]
+            setMessage("No match in these five pages. Continue to search the next five")
+        } catch (err) {
+            if (live.current) setMessage(requestError(err, "Could not search older entries. Try again"))
+        } finally {
+            if (live.current) setBusy(false)
+        }
+    }
+    return (
+        <div className="actions">
+            <button type="button" className="secondary" disabled={busy || exhausted} onClick={() => void find()}>
+                {busy ? "Searching…" : scanned.current.length ? "Continue search" : "Find older match"}
+            </button>
+            <span className="field-help" role="status">
+                {message || "Checks up to five older pages at a time with private details hidden"}
+            </span>
+        </div>
+    )
+}
+
 /** Unified role-masked dashboard timeline merging configuration audit entries, governance events and masked moderation cases */
 export function AuditLogSection({ client, sessionToken, serverId, catalog }: SectionProps) {
     const [stream, setStream] = useState<DashboardTimelineStream>("all"),
         [source, setSource] = useState<DashboardAuditSource | "">(""),
         [feature, setFeature] = useState(""),
+        [through, setThrough] = useState(""),
         [queryInput, setQueryInput] = useState(""),
         [debouncedQuery, setDebouncedQuery] = useState(""),
         [cursors, setCursors] = useState<string[]>([]),
@@ -587,14 +670,17 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
 
     const next = current ? data?.nextCursor : null
     const normalizedDebouncedQuery = debouncedQuery.toLowerCase()
+    const before = through ? new Date(through + "T23:59:59.999").getTime() + 1 : Infinity
     const visibleEntries = data
-        ? normalizedDebouncedQuery
-            ? data.entries.filter((entry) =>
-                  entryMatchesSearch(
-                      entry,
-                      normalizedDebouncedQuery,
-                      entry.kind === "moderation-case" ? unmaskedCases[String(entry.caseNo)] : undefined,
-                  ),
+        ? normalizedDebouncedQuery || through
+            ? data.entries.filter(
+                  (entry) =>
+                      entry.createdAt < before &&
+                      entryMatchesSearch(
+                          entry,
+                          normalizedDebouncedQuery,
+                          entry.kind === "moderation-case" ? unmaskedCases[String(entry.caseNo)] : undefined,
+                      ),
               )
             : data.entries
         : []
@@ -638,6 +724,10 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                         placeholder="Actor, action or change…"
                         onChange={(event) => setQueryInput(event.target.value)}
                     />
+                </label>
+                <label className="inline-field">
+                    Through date
+                    <input type="date" value={through} onChange={(event) => setThrough(event.target.value)} />
                 </label>
                 <label className="inline-field">
                     Source
@@ -696,6 +786,25 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                     </button>
                 )}
             </div>
+            {next && !error && (normalizedDebouncedQuery || through) && queryInput.trim() === debouncedQuery && (
+                <OlderMatch
+                    key={JSON.stringify([sessionToken, serverId, requestKey, next, normalizedDebouncedQuery, through])}
+                    client={client}
+                    serverId={serverId}
+                    sessionToken={sessionToken}
+                    stream={stream}
+                    source={source}
+                    feature={feature}
+                    query={normalizedDebouncedQuery}
+                    before={before}
+                    next={next}
+                    visit={(pages) => {
+                        clearUnmasked()
+                        setDir("older")
+                        setCursors((prev) => [...prev, ...pages])
+                    }}
+                />
+            )}
             {unmaskState === "checking" && <p role="status">Checking your access with NeonFlux…</p>}
             {isUnmasked && (
                 <p className="muted" role="status">
@@ -727,7 +836,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
             ) : !data.entries.length ? (
                 <p className="muted">{cursor ? "No older entries" : "No entries yet"}</p>
             ) : !visibleEntries.length ? (
-                <p className="muted">No entries on this page match “{debouncedQuery}”</p>
+                <p className="muted">No entries on this page match the current filters</p>
             ) : (
                 <table className="audit-table">
                     <thead>

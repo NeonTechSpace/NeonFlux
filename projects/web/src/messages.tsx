@@ -4,7 +4,7 @@ import type { ConvexReactClient } from "convex/react"
 import type { DashboardCatalog, DashboardMessageJob } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
-import { useStoredDraft } from "./drafts"
+import { useDraftScope, useStoredDraft } from "./drafts"
 import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import { JobStatus } from "./job-status"
@@ -67,6 +67,7 @@ export function Messages({
     /** The request list failed to load, which the section reports itself */
     jobsUnavailable?: boolean
 }) {
+    const serverName = useDraftScope()?.serverName
     const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
     const isConnecting = !connected && (status === "connecting" || status === "reconnecting")
     const compose = useStoredDraft("compose", emptyCompose),
@@ -197,9 +198,22 @@ export function Messages({
                         value={channel ? [channel] : []}
                         onChange={(ids) => editChannel(ids[0] ?? "")}
                     />
+                    <p className="field-help">
+                        Choose a search result to set the destination. Typing alone leaves the selection unchanged
+                    </p>
                     <MessageBuilder value={content} onChange={editContent} disabled={sending} />
+                    <p role="status">
+                        {serverName ? serverName + " (" + serverId + ")" : "Server " + serverId} ·{" "}
+                        {channel ? (
+                            <strong>
+                                #{catalog?.channels.find((row) => row.id === channel)?.name ?? channel} ({channel})
+                            </strong>
+                        ) : (
+                            "No channel selected"
+                        )}
+                    </p>
                     <div className="actions">
-                        <button type="submit" disabled={!connected || sending || locked}>
+                        <button type="submit" disabled={!connected || sending || locked || !channel}>
                             {sending ? "Sending…" : locked ? "Sent to bot" : "Send message"}
                         </button>
                         {locked && (
@@ -242,7 +256,7 @@ export function Messages({
                         {error}
                     </p>
                 )}
-                {queued && (
+                {queued && !submittedJob && (
                     <p className="success" role="status">
                         Sending message. Check the status below
                     </p>
@@ -263,6 +277,17 @@ export function Messages({
                                         `Channel ${job.channelId}`}
                                 </strong>
                                 : <JobStatus state={job.state} error={job.error} kind="message" />
+                                <details>
+                                    <summary>Delivery reference</summary>
+                                    <code>{job.id}</code>
+                                    <p className="field-help">
+                                        {job.state === "uncertain"
+                                            ? "Find this request in the recovery inbox before sending again"
+                                            : job.state === "sent"
+                                              ? "Search the audit log for this request"
+                                              : "Keep this reference to check the delivery outcome"}
+                                    </p>
+                                </details>
                                 {job.messageId && <span className="field-help">Message {job.messageId}</span>}
                             </li>
                         ))}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import type { DashboardCatalog, DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import { ChannelType } from "@neontechspace/fluxerly/core"
+import { useDraftScope } from "./drafts"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { idValue } from "./configuration-values"
@@ -57,6 +58,7 @@ function SidebarLinkPreview({
 }
 
 export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refreshCatalog?: (() => void) | undefined }) {
+    const server = useDraftScope()?.serverName ?? props.remote.serverId
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         link = data.link,
@@ -174,7 +176,7 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
                 <p className="muted">
                     A link channel in the server sidebar that opens this server's NeonFlux dashboard page. The bot
                     creates the channel and needs Manage channels, and the bot's website address must be set. The chat
-                    command !sidebar changes the same settings
+                    command <code>{props.prefix ?? "!"}sidebar</code> changes the same settings
                 </p>
                 {link && (
                     <>
@@ -216,7 +218,7 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
                     <ConfigForm<"sidebar">
                         {...common}
                         title="Remove dashboard link"
-                        description="NeonFlux deletes the link channel it created"
+                        description={`NeonFlux deletes its link channel ${name ?? ""} (ID ${link.channelId}) on server ${server}`}
                         submitLabel="Remove link"
                         snapshot={{ revision, values: { confirm: false }, context: link.revision }}
                         operation={() => ({ type: "remove" })}
@@ -238,7 +240,7 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
                 <ConfigForm<"sidebar">
                     {...common}
                     title="Add dashboard link"
-                    description="NeonFlux creates one link channel, at the top level or in the category you choose"
+                    description={`NeonFlux creates one link channel to the dashboard of server ${server}`}
                     submitLabel="Add link"
                     submitUnchanged
                     snapshot={{ revision, values: { name: "NeonFlux dashboard", categoryId: "" } }}
@@ -267,7 +269,10 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
                             <SidebarLinkPreview
                                 caption="Fluxer sidebar preview"
                                 name={String(values.name ?? "")}
-                                categoryName={categoryNameOf(values.categoryId)}
+                                categoryName={
+                                    categoryNameOf(values.categoryId) ??
+                                    (values.categoryId ? "Category " + String(values.categoryId) : undefined)
+                                }
                             />
                         </>
                     )}

@@ -1,3 +1,4 @@
+import { PolicyGroup } from "./policy-group"
 import { useContext } from "react"
 import {
     ANTI_NUKE_MAX_COUNT,
@@ -111,6 +112,17 @@ const modes = [
     { value: "dry-run", label: "Dry run: Record and alert only" },
     { value: "enforce", label: "Enforce: Also act" },
 ]
+function effect({
+    enabled,
+    mode,
+    response,
+    lockdown,
+}: Pick<AntiNukePresetValues, "enabled" | "mode" | "response" | "lockdown">) {
+    if (!enabled) return "Off · No monitoring"
+    if (mode === "dry-run") return "Dry run · Record and alert only"
+    return `Enforce · ${responses.find((item) => item.value === response)?.label} · Automatic lockdown ${lockdown ? "allowed" : "off"}`
+}
+
 export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
@@ -137,6 +149,12 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
         <div className="role-section">
             <section className="panel">
                 <h2>Anti-nuke</h2>
+                <p>
+                    <strong>Saved · {effect(settings)}</strong>
+                </p>
+                {effect(settings) !== effect(presetGroup.values) && (
+                    <p role="status">After all edits · {effect(presetGroup.values)}</p>
+                )}
                 <p className="muted">
                     Watches the activity log for rapid bans, kicks, or deletions. Starts off in dry-run mode (Owner or
                     Admin only)
@@ -149,122 +167,81 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                     hint="Fill starter values into the forms below without changing trusted accounts, then save when ready"
                 />
             </section>
-            <ConfigForm<"antinuke">
-                {...common}
-                draftKey="module"
-                title="Anti-nuke on"
-                description="Count what accounts do. It costs nothing while off"
-                submitLabel="Save anti-nuke"
-                snapshot={{ revision, values: { enabled: settings.enabled } }}
-                operation={(values) => ({ type: "module", enabled: Boolean(values.enabled) })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetSync
-                            signal={presetGroup.signal}
-                            values={values}
-                            edit={edit}
-                            disabled={disabled}
-                            fields={{ enabled: "enabled" }}
-                            sync={presetGroup.sync}
-                        />
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
-                            />
-                            Anti-nuke on
-                        </label>
-                    </>
-                )}
-            />
-            <ConfigForm<"antinuke">
-                {...common}
-                draftKey="mode"
-                title="Mode"
-                description="Enforcing needs Manage roles and Kick members, or Ban members for that response"
-                submitLabel="Save mode"
-                snapshot={{ revision, values: { mode: settings.mode } }}
-                operation={(values) => ({ type: "mode", mode: values.mode === "enforce" ? "enforce" : "dry-run" })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetSync
-                            signal={presetGroup.signal}
-                            values={values}
-                            edit={edit}
-                            disabled={disabled}
-                            fields={{ mode: "mode" }}
-                            sync={presetGroup.sync}
-                        />
-                        <ChoiceField
-                            label="Mode"
-                            value={String(values.mode)}
-                            options={modes}
-                            disabled={disabled}
-                            onChange={(value) => edit("mode", value)}
-                        />
-                    </>
-                )}
-            />
-            <ConfigForm<"antinuke">
-                {...common}
-                draftKey="response"
-                title="Response"
-                description="What enforce does to an account. Removing roles keeps a record so they can be given back, and a bot with no such role is kicked"
-                submitLabel="Save response"
-                snapshot={{ revision, values: { response: settings.response } }}
-                operation={(values) => ({
-                    type: "response",
-                    response: values.response === "kick" ? "kick" : values.response === "ban" ? "ban" : "strip",
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetSync
-                            signal={presetGroup.signal}
-                            values={values}
-                            edit={edit}
-                            disabled={disabled}
-                            fields={{ response: "response" }}
-                            sync={presetGroup.sync}
-                        />
-                        <ChoiceField
-                            label="Response"
-                            value={String(values.response)}
-                            options={responses}
-                            disabled={disabled}
-                            onChange={(value) => edit("response", value)}
-                        />
-                    </>
-                )}
-            />
-            {limitNames.map(([limit, label]) => (
+            <div
+                style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 18rem), 1fr))",
+                    gap: "12px",
+                }}
+            >
                 <ConfigForm<"antinuke">
                     {...common}
-                    key={limit}
-                    draftKey={`limit-${limit}`}
-                    title={label}
-                    description={`How many one account may do that fast, ${ANTI_NUKE_MIN_COUNT} to ${ANTI_NUKE_MAX_COUNT} in ${ANTI_NUKE_MIN_SECONDS} to ${ANTI_NUKE_MAX_SECONDS} seconds`}
-                    submitLabel={`Save ${label.toLowerCase()}`}
-                    snapshot={{
-                        revision,
-                        values: {
-                            count: String(settings.limits[limit].count),
-                            seconds: String(settings.limits[limit].seconds),
-                        },
-                    }}
+                    draftKey="module"
+                    title="Anti-nuke on"
+                    description="Count what accounts do. It costs nothing while off"
+                    submitLabel="Save anti-nuke"
+                    snapshot={{ revision, values: { enabled: settings.enabled } }}
+                    operation={(values) => ({ type: "module", enabled: Boolean(values.enabled) })}
+                    fields={(values, edit, disabled) => (
+                        <>
+                            <FeaturePresetSync
+                                signal={presetGroup.signal}
+                                values={values}
+                                edit={edit}
+                                disabled={disabled}
+                                fields={{ enabled: "enabled" }}
+                                sync={presetGroup.sync}
+                            />
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values.enabled)}
+                                    disabled={disabled}
+                                    onChange={(event) => edit("enabled", event.target.checked)}
+                                />
+                                Anti-nuke on
+                            </label>
+                        </>
+                    )}
+                />
+                <ConfigForm<"antinuke">
+                    {...common}
+                    draftKey="mode"
+                    title="Mode"
+                    description="Enforcing needs Manage roles and Kick members, or Ban members for that response"
+                    submitLabel="Save mode"
+                    snapshot={{ revision, values: { mode: settings.mode } }}
+                    operation={(values) => ({ type: "mode", mode: values.mode === "enforce" ? "enforce" : "dry-run" })}
+                    fields={(values, edit, disabled) => (
+                        <>
+                            <FeaturePresetSync
+                                signal={presetGroup.signal}
+                                values={values}
+                                edit={edit}
+                                disabled={disabled}
+                                fields={{ mode: "mode" }}
+                                sync={presetGroup.sync}
+                            />
+                            <ChoiceField
+                                label="Mode"
+                                value={String(values.mode)}
+                                options={modes}
+                                disabled={disabled}
+                                onChange={(value) => edit("mode", value)}
+                            />
+                        </>
+                    )}
+                />
+                <ConfigForm<"antinuke">
+                    {...common}
+                    draftKey="response"
+                    title="Response"
+                    description="What enforce does to an account. Removing roles keeps a record so they can be given back, and a bot with no such role is kicked"
+                    submitLabel="Save response"
+                    snapshot={{ revision, values: { response: settings.response } }}
                     operation={(values) => ({
-                        type: "limit",
-                        limit,
-                        value: {
-                            count: numberValue(values.count, ANTI_NUKE_MIN_COUNT, ANTI_NUKE_MAX_COUNT, "The count"),
-                            seconds: numberValue(
-                                values.seconds,
-                                ANTI_NUKE_MIN_SECONDS,
-                                ANTI_NUKE_MAX_SECONDS,
-                                "The seconds",
-                            ),
-                        },
+                        type: "response",
+                        response: values.response === "kick" ? "kick" : values.response === "ban" ? "ban" : "strip",
                     })}
                     fields={(values, edit, disabled) => (
                         <>
@@ -273,28 +250,96 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                                 values={values}
                                 edit={edit}
                                 disabled={disabled}
-                                fields={limitFieldKeys[limit]}
+                                fields={{ response: "response" }}
                                 sync={presetGroup.sync}
                             />
-                            <NumberField
-                                label="Count"
-                                value={String(values.count)}
-                                min={ANTI_NUKE_MIN_COUNT}
-                                max={ANTI_NUKE_MAX_COUNT}
+                            <ChoiceField
+                                label="Response"
+                                value={String(values.response)}
+                                options={responses}
                                 disabled={disabled}
-                                onChange={(value) => edit("count", value)}
-                            />
-                            <NumberField
-                                label="Seconds"
-                                value={String(values.seconds)}
-                                min={ANTI_NUKE_MIN_SECONDS}
-                                max={ANTI_NUKE_MAX_SECONDS}
-                                disabled={disabled}
-                                onChange={(value) => edit("seconds", value)}
+                                onChange={(value) => edit("response", value)}
                             />
                         </>
                     )}
                 />
+            </div>
+            <section className="panel">
+                <h2>Limits per account</h2>
+                <p>
+                    For example, {settings.limits.bans.count} bans by one account within {settings.limits.bans.seconds}{" "}
+                    seconds reach the saved ban threshold. Trusted accounts only trigger alerts
+                </p>
+                <p className="field-help">Each limit saves separately. Other activity can also trigger an incident</p>
+            </section>
+            {limitNames.map(([limit, label]) => (
+                <PolicyGroup
+                    key={limit}
+                    title={
+                        <span style={{ display: "grid", gridTemplateColumns: "minmax(8rem, 1fr) auto", gap: "12px" }}>
+                            <span>{label}</span>
+                            <span>
+                                {settings.limits[limit].count} in {settings.limits[limit].seconds}s
+                            </span>
+                        </span>
+                    }
+                >
+                    <ConfigForm<"antinuke">
+                        {...common}
+                        draftKey={`limit-${limit}`}
+                        title={label}
+                        description={`How many one account may do that fast, ${ANTI_NUKE_MIN_COUNT} to ${ANTI_NUKE_MAX_COUNT} in ${ANTI_NUKE_MIN_SECONDS} to ${ANTI_NUKE_MAX_SECONDS} seconds`}
+                        submitLabel={`Save ${label.toLowerCase()}`}
+                        snapshot={{
+                            revision,
+                            values: {
+                                count: String(settings.limits[limit].count),
+                                seconds: String(settings.limits[limit].seconds),
+                            },
+                        }}
+                        operation={(values) => ({
+                            type: "limit",
+                            limit,
+                            value: {
+                                count: numberValue(values.count, ANTI_NUKE_MIN_COUNT, ANTI_NUKE_MAX_COUNT, "The count"),
+                                seconds: numberValue(
+                                    values.seconds,
+                                    ANTI_NUKE_MIN_SECONDS,
+                                    ANTI_NUKE_MAX_SECONDS,
+                                    "The seconds",
+                                ),
+                            },
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <FeaturePresetSync
+                                    signal={presetGroup.signal}
+                                    values={values}
+                                    edit={edit}
+                                    disabled={disabled}
+                                    fields={limitFieldKeys[limit]}
+                                    sync={presetGroup.sync}
+                                />
+                                <NumberField
+                                    label="Count"
+                                    value={String(values.count)}
+                                    min={ANTI_NUKE_MIN_COUNT}
+                                    max={ANTI_NUKE_MAX_COUNT}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("count", value)}
+                                />
+                                <NumberField
+                                    label="Seconds"
+                                    value={String(values.seconds)}
+                                    min={ANTI_NUKE_MIN_SECONDS}
+                                    max={ANTI_NUKE_MAX_SECONDS}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("seconds", value)}
+                                />
+                            </>
+                        )}
+                    />
+                </PolicyGroup>
             ))}
             <ConfigForm<"antinuke">
                 {...common}

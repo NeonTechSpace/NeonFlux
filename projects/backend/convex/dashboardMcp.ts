@@ -9,6 +9,7 @@ import {
     MCP_MAX_TTL_DAYS,
     MCP_MIN_TTL_DAYS,
     MCP_NAME_MAX_LENGTH,
+    MCP_READ_JOB_EXPIRY_MS,
     MCP_TOKEN_PREFIX,
     McpReadAnswerRequest,
     McpReadReadyRequest,
@@ -55,7 +56,8 @@ import type {
     DashboardStructurePreview,
     DashboardWorkRequestResult,
 } from "../dashboard-contracts.js"
-import { dashboardSession, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
+import { validPrefix } from "@neonflux/contracts/general"
+import { dashboardSession, liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { normalizeAuditSource, readAuditEntryForServer, recordAudit } from "./auditLog.ts"
@@ -100,7 +102,6 @@ const MCP_CLEANUP_BATCH = 128
 const MCP_JOB_EXPIRY_MS = 120000
 const MCP_JOB_RETENTION_MS = DAY_MS
 const MCP_MAX_RETAINED_JOBS = 200
-const MCP_READ_JOB_EXPIRY_MS = 30000
 const MCP_READ_JOB_RETENTION_MS = 5 * 60000
 const MCP_MAX_PENDING_READ_JOBS = 4
 const encoder = new TextEncoder()
@@ -179,7 +180,10 @@ async function resolveMcpToken(
 
 function requireMessageReadToken(token: Doc<"dashboardMcpTokens">) {
     if (token.readMessages !== true)
-        fail(403, "This MCP token does not allow reading channel messages. Enable Read messages when creating a token")
+        fail(
+            403,
+            "This MCP token does not allow reading channel messages. Choose Read settings and chat when creating a token",
+        )
 }
 
 function requireAllowedFamily(family: string): DashboardConfigurationFamily {
@@ -346,6 +350,49 @@ export const create = action({
     },
 })
 
+async function serverToken(ctx: MutationCtx, serverId: string, tokenId: string) {
+    const id = ctx.db.normalizeId("dashboardMcpTokens", tokenId)
+    const row = id ? await ctx.db.get(id) : null
+    if (!row || row.serverId !== serverId) fail(404, "MCP token not found")
+    return row
+}
+
+const renameArgs = { sessionToken: v.string(), serverId: v.string(), tokenId: v.string(), name: v.string() }
+
+export const renameRow = internalMutation({
+    args: { ...renameArgs, identity: renewalIdentity },
+    handler: async (ctx, { sessionToken, serverId, tokenId, name, identity }) => {
+        const session = await renewedDashboardSession(ctx, sessionToken, serverId, identity)
+        const row = await serverToken(ctx, serverId, tokenId)
+        if (row.revokedAt !== undefined || row.expiresAt <= Date.now()) fail(409, "This MCP token is no longer active")
+        const label = sanitizeTokenName(name)
+        if (row.name === label) return
+        await ctx.db.patch(row._id, { name: label })
+        await recordAudit(
+            ctx,
+            serverId,
+            { userId: session.userId, name: session.userName, source: "dashboard" },
+            {
+                kind: "setting",
+                feature: "mcp",
+                setting: "token",
+                summary: `Renamed MCP token "${row.name}" to "${label}"`,
+            },
+        )
+    },
+})
+
+export const rename = action({
+    args: renameArgs,
+    handler: async (ctx, input): Promise<void> => {
+        const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
+        await ctx.runMutation(internal.dashboardMcp.renameRow, {
+            ...input,
+            identity: { user: identity.user, servers: identity.servers },
+        })
+    },
+})
+
 export const revokeRow = internalMutation({
     args: {
         sessionToken: v.string(),
@@ -355,9 +402,7 @@ export const revokeRow = internalMutation({
     },
     handler: async (ctx, { identity, ...input }): Promise<{ revoked: boolean }> => {
         const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
-        const id = ctx.db.normalizeId("dashboardMcpTokens", input.tokenId)
-        const row = id ? await ctx.db.get(id) : null
-        if (!row || row.serverId !== input.serverId) fail(404, "MCP token not found")
+        const row = await serverToken(ctx, input.serverId, input.tokenId)
         if (row.revokedAt !== undefined) return { revoked: false }
         await ctx.db.patch(row._id, { revokedAt: Date.now() })
         await recordAudit(
@@ -387,6 +432,14 @@ export const revoke = action({
 })
 
 // --- Scoped MCP bearer-token endpoints (invoked by the /api/mcp server route) ---
+
+export const capabilities = query({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }) => {
+        const token = await resolveMcpToken(ctx, bearerToken)
+        return { scope: token.scope, readMessages: token.readMessages === true }
+    },
+})
 
 export interface McpOverviewResult {
     serverId: string
@@ -671,22 +724,14 @@ export const updateGeneral = mutation({
         prefix: v.string(),
         replyStyle: v.optional(v.union(v.literal("embed"), v.literal("text"))),
     },
-    handler: async (ctx, { bearerToken, expectedRevision, prefix, replyStyle }): Promise<DashboardSaveResult> => {
+    handler: async (ctx, { bearerToken, expectedRevision, prefix, replyStyle }) => {
         const token = await resolveMcpToken(ctx, bearerToken, "read-write")
         integer(expectedRevision, 0, Number.MAX_SAFE_INTEGER)
-        const now = Date.now()
-        await touchLastUsed(ctx, token, now)
-        const result = await writeGeneral(
-            ctx,
-            token.serverId,
-            { userId: token.createdByUserId, name: mcpActorName(token), source: "mcp" },
-            { prefix, replyStyle },
-            expectedRevision,
-            undefined,
-            undefined,
-            "mcp",
-        )
-        return result
+        if (!validPrefix(prefix)) fail(400, "Use one to five punctuation characters for the prefix")
+        return enqueueReadJob(ctx, token, {
+            type: "manager",
+            change: { family: "general", expectedRevision, prefix, ...(replyStyle ? { replyStyle } : {}) },
+        })
     },
 })
 
@@ -876,20 +921,13 @@ export const updateAnalytics = mutation({
         expectedRevision: v.number(),
         enabled: v.boolean(),
     },
-    handler: async (ctx, { bearerToken, expectedRevision, enabled }): Promise<DashboardSaveResult> => {
+    handler: async (ctx, { bearerToken, expectedRevision, enabled }) => {
         const token = await resolveMcpToken(ctx, bearerToken, "read-write")
         integer(expectedRevision, 0, Number.MAX_SAFE_INTEGER)
-        await touchLastUsed(ctx, token, Date.now())
-        return writeAnalyticsEnabled(
-            ctx,
-            token.serverId,
-            { userId: token.createdByUserId, name: mcpActorName(token), source: "mcp" },
-            enabled,
-            expectedRevision,
-            undefined,
-            undefined,
-            "mcp",
-        )
+        return enqueueReadJob(ctx, token, {
+            type: "manager",
+            change: { family: "analytics", expectedRevision, enabled },
+        })
     },
 })
 
@@ -930,22 +968,27 @@ export const saveStructure = mutation({
             mcpActorName(token),
             base,
             draft,
-            "mcp",
+            token,
         )
     },
 })
 
-// --- Bot-backed live channel, role & message read queue ---
+// The change stays in Convex. The bot only checks the creator's current authority for this job.
+type ManagerChange =
+    | { family: "general"; expectedRevision: number; prefix: string; replyStyle?: "embed" | "text" }
+    | { family: "analytics"; expectedRevision: number; enabled: boolean }
+type StoredWork = Exclude<McpReadJobWork, { type: "manager" }> | { type: "manager"; change: ManagerChange }
 
-async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">, work: McpReadJobWork) {
+async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">, work: StoredWork) {
     if (work.type === "messages") requireMessageReadToken(token)
     const now = Date.now()
     await touchLastUsed(ctx, token, now)
     const pending = await ctx.db
         .query("dashboardMcpReadJobs")
         .withIndex("by_work", (q) => q.eq("serverId", token.serverId).eq("state", "queued"))
-        .take(MCP_MAX_PENDING_READ_JOBS + 1)
-    if (pending.filter((row) => row.expiresAt > now).length >= MCP_MAX_PENDING_READ_JOBS)
+        .filter((q) => q.gt(q.field("expiresAt"), now))
+        .take(MCP_MAX_PENDING_READ_JOBS)
+    if (pending.length >= MCP_MAX_PENDING_READ_JOBS)
         fail(429, "Too many live MCP reads in flight. Try again in a moment")
     const expiresAt = Math.min(now + MCP_READ_JOB_EXPIRY_MS, token.expiresAt)
     const cleanupAt = now + MCP_READ_JOB_RETENTION_MS
@@ -1010,10 +1053,12 @@ export const requestMessageRead = mutation({
     },
 })
 
+type JobResult = Exclude<McpReadResult, { type: "manager" }> | { type: "manager"; save: DashboardSaveResult }
+
 export interface McpReadJobView {
     id: string
     state: "queued" | "done" | "failed"
-    result?: McpReadResult
+    result?: JobResult
     error?: string
 }
 
@@ -1027,7 +1072,7 @@ export const readReadJob = query({
         return {
             id: row._id,
             state: row.state,
-            ...(row.result !== undefined ? { result: row.result as McpReadResult } : {}),
+            ...(row.result !== undefined ? { result: row.result as JobResult } : {}),
             ...(row.error !== undefined ? { error: row.error } : {}),
         }
     },
@@ -1053,18 +1098,19 @@ export const cleanupReadJob = internalMutation({
     },
 })
 
-async function activeReadToken(ctx: QueryCtx | MutationCtx, job: Doc<"dashboardMcpReadJobs">, now: number) {
-    if (job.expiresAt <= now) return false
+async function liveReadGrant(ctx: QueryCtx | MutationCtx, job: Doc<"dashboardMcpReadJobs">, now: number) {
+    if (job.expiresAt <= now) return null
+    const work = job.work as StoredWork
+    if (work.type === "manager") return liveGrant(ctx, job)
     const token = await ctx.db.get(job.mcpTokenId)
-    const work = job.work as McpReadJobWork
-    return Boolean(
-        token &&
+    return token &&
         token.revokedAt === undefined &&
         token.expiresAt > now &&
         (work.type !== "messages" || token.readMessages === true) &&
         token.serverId === job.serverId &&
-        token.createdByUserId === job.actorId,
-    )
+        token.createdByUserId === job.actorId
+        ? { userName: mcpActorName(token) }
+        : null
 }
 
 export const readJobsReady = serviceQuery({
@@ -1075,14 +1121,15 @@ export const readJobsReady = serviceQuery({
         const rows = await ctx.db
             .query("dashboardMcpReadJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
+            .filter((q) => q.gt(q.field("expiresAt"), now))
             .take(4)
         const jobs: McpReadReadyResult["jobs"][number][] = []
         for (const row of rows) {
-            if (!(await activeReadToken(ctx, row, now))) continue
+            if (!(await liveReadGrant(ctx, row, now))) continue
             jobs.push({
                 id: row._id,
                 actorId: row.actorId,
-                work: row.work as McpReadJobWork,
+                work: row.work.type === "manager" ? { type: "manager" } : (row.work as McpReadJobWork),
                 filterMode: row.filterMode,
                 channelIds: row.channelIds,
                 createdAt: row.createdAt,
@@ -1101,14 +1148,29 @@ export const answerReadJob = serviceMutation({
         const row = id ? await ctx.db.get(id) : null
         const now = Date.now()
         if (!row || row.serverId !== input.serverId || row.state !== "queued") return { recorded: false }
-        if (!(await activeReadToken(ctx, row, now))) {
+        const grant = await liveReadGrant(ctx, row, now)
+        if (!grant) {
             await ctx.db.patch(row._id, { state: "failed", error: "MCP token expired or was revoked" })
             return { recorded: false }
         }
-        if (input.ok) {
-            await ctx.db.patch(row._id, { state: "done", result: input.result })
-        } else {
+        if (!input.ok) {
             await ctx.db.patch(row._id, { state: "failed", error: input.error })
+            return { recorded: true }
+        }
+        const work = row.work as StoredWork
+        if (input.result.type !== work.type) fail(400, "MCP answer does not match the requested work")
+        if (input.result.type === "manager" && work.type === "manager") {
+            if (input.result.originServerId !== row.serverId || input.result.actorId !== row.actorId)
+                fail(403, "MCP manager confirmation does not match this server and token creator")
+            const actor = { userId: row.actorId, name: grant.userName, source: "mcp" as const }
+            const change = work.change
+            const save =
+                change.family === "general"
+                    ? await writeGeneral(ctx, row.serverId, actor, change, change.expectedRevision)
+                    : await writeAnalyticsEnabled(ctx, row.serverId, actor, change.enabled, change.expectedRevision)
+            await ctx.db.patch(row._id, { state: "done", result: { type: "manager", save } })
+        } else {
+            await ctx.db.patch(row._id, { state: "done", result: input.result })
         }
         return { recorded: true }
     },

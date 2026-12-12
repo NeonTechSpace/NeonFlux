@@ -1,3 +1,5 @@
+import { FluxerMessagePreview } from "./fluxer-preview"
+import { CopyInstruction } from "./copy-instruction"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import {
     TWITCH_LIMIT,
@@ -44,6 +46,34 @@ const problems = {
         "Off: NeonFlux cannot post in its alert channel. Give NeonFlux View channel, Send messages and Embed links there, then save the channel below to turn the alerts back on",
 }
 
+function AlertExample({ value, channel }: { value: string; channel: string }) {
+    let login
+    try {
+        login = twitchChannelValue(value).replace(/^pending:/, "")
+    } catch {
+        return null
+    }
+    return (
+        <FluxerMessagePreview
+            message={{
+                content: "",
+                embed: {
+                    title: login + " is live",
+                    url: "https://www.twitch.tv/" + login,
+                    author: { name: login },
+                    color: 0x9146ff,
+                    description: "Example game",
+                    footer: { text: "Twitch" },
+                },
+            }}
+            heading="Example alert"
+            channelLabel={channel}
+            timestampLabel="When the next stream starts"
+            showDisclaimer={false}
+        />
+    )
+}
+
 export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
@@ -78,15 +108,26 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
         <div className="role-section">
             <section className="panel">
                 <h2>Twitch alerts</h2>
+                {!data.configured && (
+                    <>
+                        <p className="notice" role="status">
+                            The bot operator has not set up Twitch alerts yet, so channels cannot be added
+                        </p>
+                        <CopyInstruction
+                            label="Copy request for operator"
+                            text={
+                                "Please set up Twitch alerts for NeonFlux on server " +
+                                props.remote.serverId +
+                                " and let me know when I can add channels"
+                            }
+                        />
+                    </>
+                )}
+
                 <p className="muted">
                     Twitch channels {saved.length}/{TWITCH_LIMIT}. Posts live notifications for followed channels with
                     title, game, thumbnail, and link
                 </p>
-                {!data.configured && (
-                    <p className="notice" role="status">
-                        The bot operator has not set up Twitch alerts yet, so channels cannot be added
-                    </p>
-                )}
                 <p className="field-help">
                     Alerts show content from Twitch. See{" "}
                     <a
@@ -218,6 +259,14 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                                 />
                             </label>
                             {picker(values, edit, disabled)}
+                            <AlertExample
+                                value={String(values.twitchChannelId)}
+                                channel={
+                                    values.channelId
+                                        ? "#" + nameOf(String(values.channelId))
+                                        : "Choose an alert channel"
+                                }
+                            />
                             {help}
                         </>
                     )}

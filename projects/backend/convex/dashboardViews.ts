@@ -7,6 +7,8 @@ import type {
     DashboardRolesView,
     DashboardTemplatesView,
 } from "../dashboard-contracts.js"
+import { twitchConfig } from "./twitchDomain.ts"
+import { websubConfig } from "./youtubeDomain.ts"
 import { dashboardSession } from "./dashboard.ts"
 import { generalView, readGeneral } from "./generalSettings.ts"
 import { readRolesSettings, publicRolePanel } from "./rolesStore.ts"
@@ -111,6 +113,19 @@ export const messages = query({
     },
 })
 // Template pickers need names and revisions only, never the saved message content. Drafts and templates share one name-ordered page chain
+/** Fetch one selected version without loading unrelated draft pages or job history */
+export const templatePreview = query({
+    args: { ...viewArgs, name: v.string(), revision: v.number() },
+    handler: async (ctx, { sessionToken, serverId, name, revision }) => {
+        await dashboardSession(ctx, sessionToken, serverId)
+        const row = await ctx.db
+            .query("publishingDrafts")
+            .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId).eq("kind", "template").eq("name", name))
+            .unique()
+        return row?.revision === revision ? row.content : null
+    },
+})
+
 export const templates = query({
     args: { ...viewArgs, cursor: v.union(v.string(), v.null()) },
     handler: async (ctx, { sessionToken, serverId, cursor }): Promise<DashboardTemplatesView> => {
@@ -134,6 +149,11 @@ export const overview = query({
         await dashboardSession(ctx, sessionToken, serverId)
         const sections = await readSetupSections(ctx, serverId)
         const configured = await readServerConfigured(ctx, serverId, sections)
-        return { serverId, sections, configured }
+        return {
+            serverId,
+            sections,
+            configured,
+            integrations: { youtube: websubConfig() !== null, twitch: twitchConfig() !== null },
+        }
     },
 })

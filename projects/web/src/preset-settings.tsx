@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import type { CSSProperties } from "react"
 import type { PresetChange, PresetFamily, PresetName, PresetPlan } from "@neonflux/contracts/presets"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { ArtEmblem, canAnimateUi, type EmblemMotion } from "./neonflux-art"
+import { useDraftScope } from "./drafts"
+import { ArtEmblem, type EmblemMotion } from "./neonflux-art"
 import { FormInputError } from "./settings-form"
 
 const presetMeta: Record<
@@ -142,27 +143,17 @@ function PresetConfirmField({
 export function PresetSettings(props: ConfigSectionProps<"presets">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
-    const [focusedGroup, setFocusedGroup] = useState<PresetPlan["kind"] | null>(null)
-    const consumedFocusRef = useRef<PresetPlan["kind"] | null | undefined>(undefined)
     const confirmedTokenRef = useRef<Partial<Record<PresetName, string>>>({})
+    const target = useDraftScope()?.target ?? (typeof window === "undefined" ? "" : window.location.hash.slice(1))
     useEffect(() => {
-        if (consumedFocusRef.current === undefined) {
-            let target: string | null = null
-            try {
-                target = window.sessionStorage.getItem("neonflux:preset-focus")
-                if (target !== null) window.sessionStorage.removeItem("neonflux:preset-focus")
-            } catch {}
-            consumedFocusRef.current = target === "security" ? "security" : null
-        }
-        if (consumedFocusRef.current !== "security") return
-        setFocusedGroup("security")
-        const heading = document.getElementById("presets-security-title")
-        if (typeof heading?.scrollIntoView === "function") {
-            heading.scrollIntoView({ behavior: canAnimateUi() ? "smooth" : "auto", block: "start" })
-        }
-        const timer = window.setTimeout(() => setFocusedGroup(null), 1600)
-        return () => window.clearTimeout(timer)
-    }, [])
+        if (!target?.startsWith("preset-")) return
+        const card = document.getElementById(target)
+        if (!card?.classList.contains("preset-card")) return
+        const changes = card.querySelector("details")
+        if (changes) changes.open = true
+        card.focus({ preventScroll: true })
+        card.scrollIntoView?.({ block: "start" })
+    }, [target])
     const renderCard = (plan: PresetPlan, index: number) => {
         const changeCount = plan.changes.length
         const changeGroups = groupChangesByFamily(plan.changes)
@@ -172,6 +163,9 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
         return (
             <article
                 className={`preset-card${changeCount === 0 ? " is-matched" : ""}`}
+                id={"preset-" + plan.name}
+                tabIndex={-1}
+                data-focused={target === "preset-" + plan.name ? "true" : undefined}
                 data-tone={meta.tone}
                 style={{ "--i": index } as CSSProperties}
                 key={plan.name}
@@ -254,39 +248,39 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
                                     </ul>
                                 )}
                             </div>
+                            <div className="preset-actions">
+                                <ConfigForm<"presets">
+                                    key={plan.name}
+                                    {...common}
+                                    embedded
+                                    draftKey={`preset:${plan.name}`}
+                                    title={`Apply ${plan.name}`}
+                                    description=""
+                                    submitLabel="Apply preset"
+                                    snapshot={{ revision, values: { confirm: false } }}
+                                    operation={(values) => {
+                                        if (!values.confirm || confirmedTokenRef.current[plan.name] !== plan.token)
+                                            throw new FormInputError(
+                                                "These preset changes updated. Review and confirm again before applying",
+                                            )
+                                        return { type: "apply", name: plan.name, token: plan.token }
+                                    }}
+                                    fields={(values, edit, disabled) => (
+                                        <PresetConfirmField
+                                            token={plan.token}
+                                            changeCount={changeCount}
+                                            confirmed={Boolean(values.confirm)}
+                                            disabled={disabled}
+                                            onConfirm={(checked) => {
+                                                if (checked) confirmedTokenRef.current[plan.name] = plan.token
+                                                else delete confirmedTokenRef.current[plan.name]
+                                                edit("confirm", checked)
+                                            }}
+                                        />
+                                    )}
+                                />
+                            </div>
                         </details>
-                        <div className="preset-actions">
-                            <ConfigForm<"presets">
-                                key={plan.name}
-                                {...common}
-                                embedded
-                                draftKey={`preset:${plan.name}`}
-                                title={`Apply ${plan.name}`}
-                                description=""
-                                submitLabel="Apply preset"
-                                snapshot={{ revision, values: { confirm: false } }}
-                                operation={(values) => {
-                                    if (!values.confirm || confirmedTokenRef.current[plan.name] !== plan.token)
-                                        throw new FormInputError(
-                                            "These preset changes updated. Review and confirm again before applying",
-                                        )
-                                    return { type: "apply", name: plan.name, token: plan.token }
-                                }}
-                                fields={(values, edit, disabled) => (
-                                    <PresetConfirmField
-                                        token={plan.token}
-                                        changeCount={changeCount}
-                                        confirmed={Boolean(values.confirm)}
-                                        disabled={disabled}
-                                        onConfirm={(checked) => {
-                                            if (checked) confirmedTokenRef.current[plan.name] = plan.token
-                                            else delete confirmedTokenRef.current[plan.name]
-                                            edit("confirm", checked)
-                                        }}
-                                    />
-                                )}
-                            />
-                        </div>
                     </>
                 ) : (
                     <p className="muted">This server already matches this preset</p>
@@ -304,12 +298,7 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
                 const plans = data.presets.filter((plan) => plan.kind === group.kind)
                 if (!plans.length) return null
                 return (
-                    <section
-                        className="preset-group"
-                        data-focused={focusedGroup === group.kind ? "true" : undefined}
-                        aria-labelledby={group.id}
-                        key={group.kind}
-                    >
+                    <section className="preset-group" aria-labelledby={group.id} key={group.kind}>
                         <div className="overview-section-head">
                             <div>
                                 <h3 id={group.id}>{group.title}</h3>

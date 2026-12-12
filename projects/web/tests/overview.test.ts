@@ -205,6 +205,7 @@ test("Overview loading reserves compact bench geometry by default, honors fresh 
     const active = mountOverview({ overview: activeData, setupCheck: null })
     assert.equal(window.sessionStorage.getItem("neonflux.overview.mode:2"), null)
     assert.equal(active.ui.container.querySelector(".overview-skeleton-section"), null)
+    fireEvent.click(active.ui.getByRole("button", { name: /Browse all sections/ }))
     const collapse = active.ui.container.querySelector(".overview-catalog-collapse")
     assert.ok(collapse)
     assert.equal(collapse.getAttribute("data-interactive"), null)

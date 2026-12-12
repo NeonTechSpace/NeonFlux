@@ -1,3 +1,4 @@
+import { CopyInstruction } from "./copy-instruction"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import {
     YOUTUBE_LIMIT,
@@ -70,15 +71,26 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
         <div className="role-section">
             <section className="panel">
                 <h2>YouTube alerts</h2>
+                {!data.configured && (
+                    <>
+                        <p className="notice" role="status">
+                            The bot operator has not set up YouTube alerts yet, so channels cannot be added
+                        </p>
+                        <CopyInstruction
+                            label="Copy request for operator"
+                            text={
+                                "Please set up YouTube alerts for NeonFlux on server " +
+                                props.remote.serverId +
+                                " and let me know when I can add channels"
+                            }
+                        />
+                    </>
+                )}
+
                 <p className="muted">
                     YouTube channels {saved.length}/{YOUTUBE_LIMIT}. Posts new uploads from followed channels with
                     title, thumbnail, and link. Older videos are skipped
                 </p>
-                {!data.configured && (
-                    <p className="notice" role="status">
-                        The bot operator has not set up YouTube alerts yet, so channels cannot be added
-                    </p>
-                )}
                 <p className="field-help">
                     Alerts show content from YouTube. See{" "}
                     <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">

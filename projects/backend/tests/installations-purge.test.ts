@@ -195,6 +195,47 @@ test("A purge continues across bounded batches, holds its lease and stops when t
     assert.equal(await left(rejoined), 0)
 })
 
+test("An interrupted purge leaves each surviving autoresponder paired with its matcher", async () => {
+    const t = backend()
+    await t.run(async (ctx) => {
+        await ctx.db.insert("serverInstallations", {
+            serverId: "10",
+            status: "removed",
+            joinedAt: removedAt - 1000,
+            removedAt,
+        })
+        // Fill most of the byte budget before the response tables so a batch stops partway through them
+        for (let i = 0; i < 200; i++) await insertDocument(ctx, "afkStatuses", "10", { reason: "x".repeat(18_000) })
+        const channelIds = Array.from({ length: 500 }, (_, i) => String(100000000000000000n + BigInt(i)))
+        for (let i = 0; i < 100; i++) {
+            const fields = { name: "rule" + i, trigger: { mode: "exact" as const, text: "hello" }, channelIds }
+            const definitionId = await insertDocument(ctx, "responseDefinitions", "10", {
+                ...fields,
+                kind: "auto",
+                enabled: true,
+            })
+            const matcherId = await ctx.db.insert("responseMatchers", {
+                ...fields,
+                serverId: "10",
+                definitionId,
+                roleIds: [],
+                cooldownSeconds: 1,
+                priority: 1,
+            })
+            await ctx.db.patch(definitionId, { matcherId })
+        }
+    })
+    now = removedAt + PURGE_AFTER_MS + 1
+    await purge(t, false)
+    await t.run(async (ctx) => {
+        const remaining = await ctx.db.query("responseDefinitions").collect()
+        const matchers = await ctx.db.query("responseMatchers").collect()
+        assert(remaining.length > 0 && remaining.length < 100)
+        assert.deepEqual(new Set(matchers.map((m) => m.definitionId)), new Set(remaining.map((d) => d._id)))
+        assert.deepEqual(new Set(matchers.map((m) => m._id)), new Set(remaining.map((d) => d.matcherId)))
+    })
+})
+
 test("Single mode never purges", async () => {
     setTestEnv({ NEONFLUX_SERVER_MODE: undefined, NEONFLUX_SERVER_ID: "20" })
     const t = backend()

@@ -78,6 +78,15 @@ function mistakesFrom(typed: string, name: string) {
     return distance > limit || (distance <= CHANGED_LETTER && !plausibleChange(typed, name)) ? undefined : distance
 }
 
+// A single extra, non-repeated letter or a different ending often makes a real word in a sentence.
+// Keep swaps, missing keys and repeated keys, which give a stronger signal even with several arguments.
+function readsLikeChat(typed: string, name: string, distance: number) {
+    if (distance === CHANGED_LETTER) return name.slice(0, -1) === typed.slice(0, -1)
+    if (distance !== 1 || typed.length !== name.length + 1) return false
+    const index = Array.from(typed).findIndex((letter, i) => letter !== name[i])
+    return typed[index] !== typed[index - 1]
+}
+
 /** What a typed word could mean, as the names to weigh it against and how many words follow it */
 type Typed = {
     readonly word: string
@@ -90,17 +99,29 @@ type Typed = {
 function candidates({ word, builtIn, custom = [], following = 0 }: Typed) {
     const typed = word.toLowerCase(),
         builtInNames = new Set(builtIn),
+        customNames = new Set(custom),
         names = new Map<string, number>()
-    for (const name of new Set([...builtInNames, ...custom])) {
+    let nearbyCustom = 0
+    for (const name of new Set([...builtInNames, ...customNames])) {
         if (typed === name) continue
+        // Two custom words a single edit away are ambiguous even if one key is closer on the keyboard.
+        if (
+            customNames.has(name) &&
+            Math.abs(typed.length - name.length) <= 1 &&
+            mistakes(typed, name) <= CHANGED_LETTER
+        )
+            nearbyCustom++
         // Custom names are often real words themselves, so another form of one is more likely chat, such as pizza and pizzas
         const distance = !isFormOf(typed, name)
             ? mistakesFrom(typed, name)
             : builtInNames.has(name) && following < SENTENCE_WORDS
               ? 0
               : undefined
-        if (distance !== undefined) names.set(name, distance)
+        if (distance !== undefined && !(following >= SENTENCE_WORDS && readsLikeChat(typed, name, distance)))
+            names.set(name, distance)
     }
+    if (nearbyCustom > 1 || (nearbyCustom && [...names.values()].filter((distance) => distance === 1).length > 1))
+        names.clear()
     return names
 }
 

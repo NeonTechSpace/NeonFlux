@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { MCP_ALLOWED_FAMILIES, MCP_BLOCKED_FAMILIES, MCP_TOKEN_PREFIX } from "@neonflux/contracts/mcp"
+import {
+    MCP_ALLOWED_FAMILIES,
+    MCP_BLOCKED_FAMILIES,
+    MCP_READ_JOB_EXPIRY_MS,
+    MCP_TOKEN_PREFIX,
+} from "@neonflux/contracts/mcp"
 import type { DashboardStructure, StructureEntry } from "@neonflux/backend/dashboard-contracts"
 import {
     createMcpHandler,
@@ -9,6 +14,7 @@ import {
     type McpBackendClient,
     type McpReadConfigOptions,
 } from "../src/server/mcp.ts"
+import type { McpFamilyGuide } from "../src/server/mcp-guide.ts"
 import { createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
 
 const VALID_TOKEN = `${MCP_TOKEN_PREFIX}${"a".repeat(64)}`
@@ -48,11 +54,12 @@ function sampleStructure(overrides: Partial<DashboardStructure> = {}): Dashboard
 
 function fakeBackend(overrides: Partial<McpBackendClient> = {}): McpBackendClient {
     return {
+        capabilities: async () => ({ scope: "read-write", readMessages: false }),
         readOverview: async () => ({
             serverId: "10",
             tokenName: "T3 Code",
             scope: "read-write",
-            readMessages: true,
+            readMessages: false,
             channelFilterMode: "allowlist",
             channelIds: [],
             general: { serverId: "10", prefix: "!", replyStyle: "embed", revision: 2 },
@@ -90,10 +97,7 @@ function fakeBackend(overrides: Partial<McpBackendClient> = {}): McpBackendClien
             createdAt: 1000,
             expiresAt: 121000,
         }),
-        updateGeneral: async (_token, input) => ({
-            saved: true,
-            revision: input.expectedRevision + 1,
-        }),
+        updateGeneral: async () => ({ jobId: "manager" }),
         queueConfig: async () => ({ queued: true, conflict: false, revision: 0, jobId: "job-1" }),
         queueRoles: async () => ({ queued: true, conflict: false, revision: 1, jobId: "role-job-1" }),
         readRoleJob: async (_token, jobId) => ({
@@ -127,10 +131,7 @@ function fakeBackend(overrides: Partial<McpBackendClient> = {}): McpBackendClien
             createdAt: 1000,
             expiresAt: 121000,
         }),
-        updateAnalytics: async (_token, input) => ({
-            saved: true,
-            revision: input.expectedRevision + 1,
-        }),
+        updateAnalytics: async () => ({ jobId: "manager" }),
         readStructure: async () => sampleStructure(),
         requestStructure: async () => ({ status: "queued" }),
         previewStructure: async () => ({
@@ -154,6 +155,8 @@ function fakeBackend(overrides: Partial<McpBackendClient> = {}): McpBackendClien
         requestRoleRead: async () => ({ jobId: "read-role-1" }),
         requestMessageRead: async () => ({ jobId: "read-msg-1" }),
         readReadJob: async (_token, jobId) => {
+            if (jobId === "manager")
+                return { id: jobId, state: "done", result: { type: "manager", save: { saved: true, revision: 5 } } }
             if (jobId === "read-ch-1") {
                 return {
                     id: jobId,
@@ -417,7 +420,93 @@ test("rejects missing/malformed tokens, non-POST methods, bad origins, and stric
     assert.equal(((await legacyPing.json()) as { error: { code: number } }).error.code, -32601)
 })
 
-test("serves MCP v2 server/discover, 19 sorted tools, family discovery, and live channel/role/message reads", async () => {
+test("Discovery checks only capabilities and read grants advertise previews without edits", async () => {
+    for (const readMessages of [false, true]) {
+        let checks = 0
+        const handler = makeHandler({
+            capabilities: async () => {
+                checks++
+                return { scope: "read", readMessages }
+            },
+            readOverview: async () => assert.fail("Discovery loaded the full overview"),
+        })
+        const request = (method: string) =>
+            mcpRequest({ jsonrpc: "2.0", id: 1, method, params: v2Params() }, { token: VALID_TOKEN })
+        assert.equal((await handler.handle(request("server/discover"))).status, 200)
+        const list = await handler.handle(request("tools/list"))
+        const {
+            result: { tools },
+        } = (await list.json()) as { result: { tools: (typeof MCP_TOOLS)[number][] } }
+        assert.equal(checks, 2)
+        const names = tools.map((tool) => tool.name)
+        assert.equal(names.includes("neonflux_read_messages"), readMessages)
+        assert.ok(names.includes("neonflux_get_health") && names.includes("neonflux_read_structure"))
+        assert.ok(!names.some((name) => /^neonflux_(apply_|send_|update_)/.test(name)))
+        const preview = tools.find((tool) => tool.name === "neonflux_save_structure")!
+        assert.equal(preview.annotations.readOnlyHint, true)
+        assert.deepEqual(preview.inputSchema.required, ["base", "draft", "previewOnly"])
+        assert.equal((preview.inputSchema.properties as { previewOnly: { const: boolean } }).previewOnly.const, true)
+        const result = await callTool(handler, preview.name, {
+            base: SAMPLE_BASE,
+            draft: SAMPLE_DRAFT,
+            previewOnly: true,
+        })
+        assert.equal(result.structuredContent?.previewOnly, true)
+    }
+})
+
+test("Expired tokens cannot discover tools or read static guides", async () => {
+    const handler = makeHandler({
+        capabilities: async () => {
+            throw { data: { status: 401, error: "Expired" } }
+        },
+    })
+    for (const method of ["server/discover", "tools/list", "tools/call"]) {
+        const response = await handler.handle(
+            mcpRequest(
+                {
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method,
+                    params: v2Params(
+                        method === "tools/call"
+                            ? { name: "neonflux_describe_family", arguments: { family: "general" } }
+                            : {},
+                    ),
+                },
+                { token: VALID_TOKEN },
+            ),
+        )
+        assert.equal(response.status, 401)
+    }
+})
+
+test("Live reads accept answers at the end of the job window and manager refusals reach the caller", async () => {
+    let elapsed = 0
+    const handler = createMcpHandler({
+        origin: "https://neonflux.example",
+        trustProxy: false,
+        now: () => elapsed,
+        sleep: async (ms) => {
+            elapsed += ms
+        },
+        backend: fakeBackend({
+            readReadJob: async (_token, id) => {
+                if (id === "manager") return { id, state: "failed", error: "Manager access lost" }
+                if (elapsed < MCP_READ_JOB_EXPIRY_MS - 1) return { id, state: "queued" }
+                return { id, state: "done", result: { type: "roles", roles: [] } }
+            },
+        }),
+    })
+    const roles = await callTool(handler, "neonflux_list_roles")
+    assert.equal(roles.structuredContent?.type, "roles")
+    assert.equal(elapsed, MCP_READ_JOB_EXPIRY_MS)
+    const refused = await callTool(handler, "neonflux_update_general", { expectedRevision: 4, prefix: "?" })
+    assert.equal(refused.isError, true)
+    assert.equal(refused.content[0]?.text, "Manager access lost")
+})
+
+test("serves MCP v2 server/discover, sorted tools for editing, family discovery, and live channel/role/message reads", async () => {
     const handler = makeHandler()
 
     const discover = await handler.handle(
@@ -459,8 +548,7 @@ test("serves MCP v2 server/discover, 19 sorted tools, family discovery, and live
     }
     assert.equal(listJson.result.resultType, "complete")
     assert.equal(listJson.result.cacheScope, "private")
-    assert.equal(listJson.result.tools.length, 19)
-    assert.equal(listJson.result.tools.length, MCP_TOOLS.length)
+    assert.equal(listJson.result.tools.length, MCP_TOOLS.length - 1)
     const names = listJson.result.tools.map((tool) => tool.name)
     assert.deepEqual(names, [
         "neonflux_apply_config",
@@ -476,7 +564,6 @@ test("serves MCP v2 server/discover, 19 sorted tools, family discovery, and live
         "neonflux_list_families",
         "neonflux_list_roles",
         "neonflux_read_config",
-        "neonflux_read_messages",
         "neonflux_read_structure",
         "neonflux_save_structure",
         "neonflux_send_message",
@@ -509,7 +596,7 @@ test("serves MCP v2 server/discover, 19 sorted tools, family discovery, and live
     assert.deepEqual(familiesRes.structuredContent?.blockedFamilies, [])
     assert.match(familiesRes.structuredContent?.note ?? "", /neonflux_describe_family/)
 
-    // neonflux_describe_family returns exact operation schemas for config & special families, and lists valid names when unknown
+    // neonflux_describe_family returns operation examples for config & special families, and lists valid names when unknown
     const modGuide = await callTool<{ family: string; tool: string; operations: Array<{ type: string }> }>(
         handler,
         "neonflux_describe_family",
@@ -575,12 +662,29 @@ test("serves MCP v2 server/discover, 19 sorted tools, family discovery, and live
     ])
 
     const msgRes = await callTool<{ untrustedChatData: boolean; messages: Array<{ content: string }> }>(
-        handler,
+        makeHandler({ capabilities: async () => ({ scope: "read", readMessages: true }) }),
         "neonflux_read_messages",
         { channelId: "101", limit: 10 },
     )
     assert.equal(msgRes.structuredContent?.untrustedChatData, true)
     assert.equal(msgRes.structuredContent?.messages[0]!.content, "Hi from chat")
+})
+
+test("Each special section example works with its advertised MCP tool", async () => {
+    const handler = makeHandler()
+    const families = await callTool<{ specialFamilies: string[] }>(handler, "neonflux_list_families")
+    for (const family of families.structuredContent!.specialFamilies) {
+        const response = await callTool<McpFamilyGuide>(handler, "neonflux_describe_family", { family })
+        const guide = response.structuredContent!
+        assert.equal(guide.family, family)
+        const tool = guide.tool === "read-only" ? "neonflux_read_config" : guide.tool
+        for (const { type, example } of guide.operations) {
+            const args = family === "logs" ? { expectedConfigRevision: 0, operation: example } : example
+            const canWait = ["roles", "logs", "structure", "messages"].includes(family)
+            const result = await callTool(handler, tool, canWait ? { ...args, waitMs: 0 } : args)
+            assert.equal(result.isError, undefined, family + " / " + type)
+        }
+    }
 })
 
 test("supports full dashboard config reads, audit entry details, and all 37 config family writes", async () => {
@@ -769,7 +873,7 @@ test("executes neonflux_apply_roles, neonflux_send_message, neonflux_apply_logs,
             }),
             updateAnalytics: async (_token, input) => {
                 analyticsArgs = input
-                return { saved: true, revision: input.expectedRevision + 1 }
+                return { jobId: "manager" }
             },
         }),
         rateLimiters: {
@@ -1065,9 +1169,10 @@ test("handles neonflux_list_roles timeouts, bot failures, and strict Mcp-Name he
     assert.equal(((await missingName.json()) as { error: { code: number } }).error.code, -32020)
     assert.equal(roleReadCalls, 0)
 
-    // Queued role read that exceeds MAX_WAIT_MS surfaces a clean timeout tool error (504 path)
+    // Queued role read that exceeds its lifetime surfaces a clean timeout tool error (504 path)
     const timedOut = await callTool(timeoutHandler, "neonflux_list_roles", {}, 3)
     assert.equal(timedOut.isError, true)
+    assert.equal(clock, 1_000_000 + MCP_READ_JOB_EXPIRY_MS)
     assert.match(timedOut.content[0]!.text, /Bot did not answer role list in time/)
     assert.equal(roleReadCalls, 1)
 

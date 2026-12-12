@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit } from "effect"
 import type { RolesStore } from "./roles-store.ts"
@@ -68,5 +69,6 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
                         : store.fail({ serverId, jobId: job.id }).pipe(Effect.catch(() => Effect.void)),
                 ),
             )
+        return dashboardPage(ready.jobs)
     })
 }

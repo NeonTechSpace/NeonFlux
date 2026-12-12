@@ -135,13 +135,9 @@ export const ready = serviceQuery({
         const now = Date.now()
         const rows = await ctx.db
             .query("dashboardCatalogJobs")
-            .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
+            .withIndex("by_live_work", (q) => q.eq("serverId", serverId).eq("state", "queued").gt("expiresAt", now))
             .take(10)
-        return {
-            jobs: rows
-                .filter((row) => row.expiresAt > now)
-                .map((row) => ({ userId: row.userId, requestedAt: row.createdAt })),
-        }
+        return { jobs: rows.map((row) => ({ userId: row.userId, requestedAt: row.createdAt })) }
     },
 })
 
@@ -216,13 +212,9 @@ export const readSnapshot = internalQuery({
 export async function cleanupDashboardCatalogs(ctx: MutationCtx, now: number) {
     const expiredQueued = await ctx.db
         .query("dashboardCatalogJobs")
-        .withIndex("by_state", (q) => q.eq("state", "queued").lte("createdAt", now - CATALOG_JOB_MS))
+        .withIndex("by_live_state", (q) => q.eq("state", "queued").lte("expiresAt", now))
         .take(CATALOG_CLEANUP_BATCH)
-    for (const row of expiredQueued) {
-        if (row.expiresAt <= now) {
-            await ctx.db.patch(row._id, { state: "failed", failure: "unanswered" })
-        }
-    }
+    for (const row of expiredQueued) await ctx.db.patch(row._id, { state: "failed", failure: "unanswered" })
     const stale = await ctx.db
         .query("dashboardCatalogJobs")
         .withIndex("by_cleanup", (q) => q.lte("cleanupAt", now))

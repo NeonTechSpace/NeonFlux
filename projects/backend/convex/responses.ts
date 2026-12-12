@@ -2,6 +2,7 @@ import { v } from "convex/values"
 import type {
     ResponseAutoOperation,
     ResponseDefinition,
+    ResponseConfigurationOperation,
     ResponseEvaluateRequest,
     ResponseEvaluateResult,
     ResponseManageResult,
@@ -88,34 +89,91 @@ export const manage = serviceMutation({
     },
 })
 
-// The definitions of a message that could reply, best first. The member's roles may still be unknown
-const candidatesFor = (
-    rows: Doc<"responseDefinitions">[],
-    input: ResponseEvaluateRequest,
-    rolesKnown: boolean,
-    prefix: string,
-) =>
-    rows
-        .filter(
-            (row) =>
-                eligible(rolesKnown ? definition(row) : { ...definition(row), roleIds: [] }, input) &&
-                matches(definition(row), input, prefix),
+// Keep the full definition authoritative. Scope lists can span 500 channels and 250 roles per rule,
+// so each matcher has its own document and points to the same definition as its cooldowns
+async function syncMatcher(ctx: MutationCtx, row: Doc<"responseDefinitions">) {
+    if (row.kind !== "auto") return
+    if (!row.enabled || !row.trigger) {
+        if (row.matcherId) {
+            await ctx.db.delete(row.matcherId)
+            await ctx.db.patch(row._id, { matcherId: undefined })
+        }
+        return
+    }
+    const { serverId, name, channelIds, roleIds, priority, cooldownSeconds } = row
+    const matcher = {
+        serverId,
+        definitionId: row._id,
+        name,
+        channelIds,
+        roleIds,
+        priority,
+        cooldownSeconds,
+        trigger: { mode: row.trigger.mode, text: row.trigger.text.toLowerCase() },
+    }
+    if (row.matcherId) await ctx.db.replace(row.matcherId, matcher)
+    else await ctx.db.patch(row._id, { matcherId: await ctx.db.insert("responseMatchers", matcher) })
+}
+
+async function savedDefinition(ctx: MutationCtx, id: Doc<"responseDefinitions">["_id"]) {
+    const row = (await ctx.db.get(id))!
+    await syncMatcher(ctx, row)
+    return definition(row)
+}
+
+type Candidate =
+    | Doc<"responseDefinitions">
+    | (Omit<Doc<"responseMatchers">, "_id"> & {
+          _id: Doc<"responseDefinitions">["_id"]
+          kind: "auto"
+          enabled: true
+      })
+
+// Old and new rules compete together from the first message. Only a real evaluation backfills missing
+// matchers, in the same transaction. A management sample must leave definitions untouched
+async function autoRules(ctx: MutationCtx, serverId: string, content: string, backfill: boolean) {
+    const legacy = await ctx.db
+        .query("responseDefinitions")
+        .withIndex("by_enabled", (q) =>
+            q.eq("serverId", serverId).eq("kind", "auto").eq("enabled", true).eq("matcherId", undefined),
         )
+        .take(MAX_DEFINITIONS)
+    const exact = await ctx.db
+        .query("responseMatchers")
+        .withIndex("by_trigger", (q) =>
+            q.eq("serverId", serverId).eq("trigger.mode", "exact").eq("trigger.text", content.trim().toLowerCase()),
+        )
+        .take(MAX_DEFINITIONS)
+    const contains = await ctx.db
+        .query("responseMatchers")
+        .withIndex("by_trigger", (q) => q.eq("serverId", serverId).eq("trigger.mode", "contains"))
+        .take(MAX_DEFINITIONS)
+    if (backfill) for (const row of legacy) await syncMatcher(ctx, row)
+    const rows: Candidate[] = [...legacy]
+    for (const matcher of [...exact, ...contains])
+        rows.push({ ...matcher, _id: matcher.definitionId, kind: "auto", enabled: true })
+    return rows
+}
+
+// The definitions of a message that could reply, best first. The member's roles may still be unknown
+const candidatesFor = (rows: Candidate[], input: ResponseEvaluateRequest, rolesKnown: boolean, prefix: string) =>
+    rows
+        .filter((row) => eligible(rolesKnown ? row : { ...row, roleIds: [] }, input) && matches(row, input, prefix))
         .sort(compareDefinitions)
 
 // The first candidate that is not cooling down for the user, with the cooldown row it would replace, and the best one skipped
 // for its cooldown. A cooldown set to zero ends the wait an earlier setting started. Reads only
 async function firstReady(
     ctx: MutationCtx,
-    candidates: Doc<"responseDefinitions">[],
+    candidates: Candidate[],
     userId: string,
     now: number,
 ): Promise<{
-    winner?: Doc<"responseDefinitions">
+    winner?: Candidate
     previous?: Doc<"responseCooldowns">
-    cooling?: Doc<"responseDefinitions">
+    cooling?: Candidate
 }> {
-    let cooling: Doc<"responseDefinitions"> | undefined
+    let cooling: Candidate | undefined
     for (const row of candidates) {
         const previous = await ctx.db
             .query("responseCooldowns")
@@ -156,10 +214,7 @@ export const evaluate = serviceMutation({
                       q.eq("serverId", input.serverId).eq("kind", "custom").eq("name", parsed.name),
                   )
                   .take(MAX_DEFINITIONS)
-            : await ctx.db
-                  .query("responseDefinitions")
-                  .withIndex("by_server_kind_name", (q) => q.eq("serverId", input.serverId).eq("kind", "auto"))
-                  .take(MAX_DEFINITIONS)
+            : await autoRules(ctx, input.serverId, input.content, true)
         const { winner: row, previous } = await firstReady(
             ctx,
             candidatesFor(rows, input, rolesKnown, prefix),
@@ -168,7 +223,8 @@ export const evaluate = serviceMutation({
         )
         if (row) {
             if (!rolesKnown) return { send: false, memberRequired: true }
-            const rendered = render(definition(row), input, prefix)
+            const full = "reply" in row ? row : (await ctx.db.get(row._id))!
+            const rendered = render(definition(full), input, prefix)
             if (!(await reserve(ctx, input.serverId, input.messageId, now)))
                 return parsed ? { send: false, defined: true } : { send: false }
             if (row.cooldownSeconds > 0) {
@@ -184,8 +240,19 @@ export const evaluate = serviceMutation({
             } else if (previous) await ctx.db.delete(previous._id)
             return { send: true, messageId: input.messageId, ruleName: row.name, reply: rendered }
         }
-        // A custom command that exists but cannot reply now still counts as known, so the bot suggests no built-in command for it
-        if (!parsed) return rows.some((entry) => entry.enabled) ? { send: false } : { send: false, autoIdle: true }
+        if (!parsed) {
+            // A miss against exact triggers alone still has active rules. The bot may pause checks only when none exist
+            if (
+                rows.length ||
+                (await ctx.db
+                    .query("responseMatchers")
+                    .withIndex("by_trigger", (q) => q.eq("serverId", input.serverId))
+                    .first())
+            )
+                return { send: false }
+            return { send: false, autoIdle: true }
+        }
+        // A custom command that exists but cannot reply still counts as known for typo suggestions
         if (rows.length) return { send: false, defined: true }
         // A role-limited command is left out, since this check has not read the member's roles
         const customNames = (
@@ -217,10 +284,7 @@ async function testAutoResponse(
     const prefix = await serverPrefix(ctx, serverId)
     if (command(op.text, prefix)) return { duplicate: false, type: "test", outcome: "prefix" }
     if (!state?.autoEnabled) return { duplicate: false, type: "test", outcome: "off" }
-    const rows = await ctx.db
-        .query("responseDefinitions")
-        .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId).eq("kind", "auto"))
-        .take(MAX_DEFINITIONS)
+    const rows = await autoRules(ctx, serverId, op.text, false)
     const sample: ResponseEvaluateRequest = {
         serverId,
         messageId: request.messageId,
@@ -265,7 +329,9 @@ export async function cleanupResponses(ctx: MutationCtx, now: number) {
 
 export async function applyResponseManagement(
     ctx: MutationCtx,
-    input: Pick<ResponseManageRequest, "serverId" | "kind" | "operation">,
+    input:
+        | Pick<ResponseManageRequest, "serverId" | "kind" | "operation">
+        | (ResponseConfigurationOperation & { serverId: string }),
     now: number,
 ): Promise<ResponseManageResult> {
     const state = await settings(ctx, input.serverId)
@@ -277,14 +343,11 @@ export async function applyResponseManagement(
         )
         return { duplicate: false, type: "module", kind: input.kind, enabled: op.enabled }
     }
-    const all = await ctx.db
-        .query("responseDefinitions")
-        .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
-        .take(MAX_DEFINITIONS + 1)
     if (op.type === "list") {
-        const rows = all
-            .filter((row) => row.kind === input.kind)
-            .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        const rows = await ctx.db
+            .query("responseDefinitions")
+            .withIndex("by_server_kind_name", (q) => q.eq("serverId", input.serverId).eq("kind", input.kind))
+            .take(MAX_DEFINITIONS)
         const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
         const page = op.page ?? 1
         if (page > totalPages) fail(400, "Invalid request")
@@ -301,34 +364,53 @@ export async function applyResponseManagement(
     }
     // The sample test is answered by manage before this runs
     if (op.type === "test") fail(400, "Invalid request")
-    const existing = all.find((row) => row.kind === input.kind && row.name === op.name)
-    if (op.type === "create") {
+    const name = "definition" in op ? op.definition.name : op.name
+    const existing = await ctx.db
+        .query("responseDefinitions")
+        .withIndex("by_server_kind_name", (q) =>
+            q.eq("serverId", input.serverId).eq("kind", input.kind).eq("name", name),
+        )
+        .unique()
+    if (op.type === "create" || op.type === "definition-create") {
         if (existing) fail(409, "Definition already exists")
+        const all = await ctx.db
+            .query("responseDefinitions")
+            .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
+            .take(MAX_DEFINITIONS)
         if (all.length >= MAX_DEFINITIONS) fail(429, "Definition limit reached")
+        const fields =
+            "definition" in op
+                ? op.definition
+                : {
+                      name,
+                      reply: op.reply,
+                      ...("trigger" in op ? { trigger: op.trigger } : {}),
+                      channelIds: [],
+                      roleIds: [],
+                      cooldownSeconds: 5,
+                      priority: 0,
+                      enabled: true,
+                  }
         const id = await ctx.db.insert("responseDefinitions", {
             serverId: input.serverId,
             kind: input.kind,
-            name: op.name,
-            reply: op.reply,
-            ...("trigger" in op ? { trigger: op.trigger } : {}),
-            channelIds: [],
-            roleIds: [],
-            cooldownSeconds: 5,
-            priority: 0,
-            enabled: true,
+            ...fields,
             createdAt: now,
             updatedAt: now,
         })
-        return { duplicate: false, type: "definition", definition: definition((await ctx.db.get(id))!) }
+        return { duplicate: false, type: "definition", definition: await savedDefinition(ctx, id) }
     }
     if (!existing) fail(404, "Definition not found")
     if (op.type === "show") return { duplicate: false, type: "definition", definition: definition(existing) }
     if (op.type === "delete") {
         // Cooldowns of a deleted definition expire through cleanup
+        if (existing.matcherId) await ctx.db.delete(existing.matcherId)
         await ctx.db.delete(existing._id)
         return { duplicate: false, type: "deleted", kind: input.kind, name: existing.name }
     }
-    if (op.type === "enable" || op.type === "disable") {
+    if (op.type === "definition-update") {
+        await ctx.db.patch(existing._id, { ...op.definition, updatedAt: now })
+    } else if (op.type === "enable" || op.type === "disable") {
         await ctx.db.patch(existing._id, { enabled: op.type === "enable", updatedAt: now })
     } else if (op.type === "update") {
         const patch =
@@ -345,5 +427,5 @@ export async function applyResponseManagement(
                         : { priority: op.priority }
         await ctx.db.patch(existing._id, { ...patch, updatedAt: now })
     }
-    return { duplicate: false, type: "definition", definition: definition((await ctx.db.get(existing._id))!) }
+    return { duplicate: false, type: "definition", definition: await savedDefinition(ctx, existing._id) }
 }

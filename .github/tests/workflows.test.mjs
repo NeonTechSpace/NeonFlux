@@ -176,7 +176,7 @@ test("ci.yml aggregator waits for every job and jobs use filtered installs with 
   const expectedFilters = {
     "contracts-site":
       "pnpm install --frozen-lockfile --filter . --filter @neonflux/contracts... --filter @neonflux/site",
-    web: "pnpm install --frozen-lockfile --filter @neonflux/web...",
+    web: "pnpm install --frozen-lockfile --filter @neonflux/web... --filter @neonflux/bot...",
     bot: "pnpm install --frozen-lockfile --filter . --filter @neonflux/bot...",
     backend:
       "pnpm install --frozen-lockfile --filter . --filter @neonflux/backend... --filter @neonflux/bot...",
@@ -500,7 +500,8 @@ test("site.yml deploys projects/site independently with no cache, filtered insta
   const checkout = deploy.steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  assert.equal(checkout?.with?.ref, "main");
+  assert.equal(checkout?.with?.ref, "${{ github.sha }}");
+  assert.equal(deploy.if, "github.ref == 'refs/heads/main'");
   assert.equal(checkout?.with?.["fetch-depth"], 0);
   const pnpmSetup = deploy.steps.find((step) =>
     step.uses?.startsWith("pnpm/setup@"),

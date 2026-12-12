@@ -311,6 +311,7 @@ test("public advanced verification binds fresh ordinary-member OAuth, private ra
         "linkExpiresAt",
         "motionFrames",
         "panelName",
+        "prefix",
         "serverId",
         "status",
     ])
@@ -1038,4 +1039,26 @@ test("verification checks only oauth2/@me without listing guilds and honors idle
         f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken }),
         /Sign in again/,
     )
+})
+
+test("Verification reports the server prefix and expires pending delivery even while the worker is offline", async (test) => {
+    const f = await fixture(test),
+        challengeId = await f.issue()
+    await f.t.run((ctx) =>
+        ctx.db.insert("generalSettings", {
+            serverId: "1",
+            prefix: "??",
+            revision: 1,
+            updatedAt: f.now(),
+            updatedBy: "20",
+        }),
+    )
+    const inspect = () => f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken })
+    assert.equal((await inspect()).prefix, "??")
+    assert.equal((await f.start()).prefix, "??")
+    assert.equal((await f.solve(challengeId)).status, "solved")
+    f.advance(260000)
+    const expired = await inspect()
+    assert.equal(expired.status, "expired")
+    assert.equal(expired.deliveryExpired, true)
 })

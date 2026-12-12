@@ -1,6 +1,6 @@
 import type { DashboardConfigurationFamily } from "@neonflux/contracts/dashboard"
 
-export interface McpFamilyGuide {
+export interface McpFamilyGuide<Example = Record<string, unknown>> {
     readonly family: string
     readonly tool: string
     readonly summary: string
@@ -8,9 +8,17 @@ export interface McpFamilyGuide {
     readonly operations: readonly {
         readonly type: string
         readonly description: string
-        readonly example: Record<string, unknown>
+        readonly example: Example
     }[]
     readonly notes?: readonly string[]
+}
+
+type GuideTemplate = McpFamilyGuide<Record<string, unknown> | ((now: number) => Record<string, unknown>)>
+
+function utcMinute(now: number, daysAhead: number, hour: number) {
+    const date = new Date(now + daysAhead * 86_400_000)
+    date.setUTCHours(hour, 0, 0, 0)
+    return date.toISOString().slice(0, 16)
 }
 
 const CH1 = "100000000000000001"
@@ -26,9 +34,9 @@ const HOOK1 = "600000000000000001"
 const configGuide = (
     family: DashboardConfigurationFamily,
     summary: string,
-    operations: McpFamilyGuide["operations"],
+    operations: GuideTemplate["operations"],
     notes?: readonly string[],
-): McpFamilyGuide => ({
+): GuideTemplate => ({
     family,
     tool: "neonflux_apply_config",
     summary,
@@ -39,7 +47,7 @@ const configGuide = (
 
 type SpecialFamily = "general" | "roles" | "messages" | "logs" | "analytics" | "structure" | "recovery"
 
-const SPECIAL_GUIDES: Record<SpecialFamily, McpFamilyGuide> = {
+const SPECIAL_GUIDES: Record<SpecialFamily, GuideTemplate> = {
     general: {
         family: "general",
         tool: "neonflux_update_general",
@@ -221,7 +229,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, McpFamilyGuide> = {
             {
                 type: "send (embed)",
                 description: "Send a full PublishingContent payload with optional text and rich embed",
-                example: {
+                example: (now) => ({
                     channelId: CH1,
                     content: {
                         content: "Server update",
@@ -230,7 +238,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, McpFamilyGuide> = {
                             description: "Please read the rules before posting",
                             url: "https://example.com/rules",
                             color: 5793266,
-                            timestamp: "2026-06-15T12:00:00.000Z",
+                            timestamp: new Date(now).toISOString(),
                             author: {
                                 name: "Server Staff",
                                 url: "https://example.com",
@@ -245,7 +253,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, McpFamilyGuide> = {
                             fields: [{ name: "Rule 1", value: "Be respectful", inline: true }],
                         },
                     },
-                },
+                }),
             },
         ],
         notes: [
@@ -412,7 +420,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, McpFamilyGuide> = {
                 type: "read",
                 description:
                     "List current recovery inbox entries via neonflux_read_config, with optional removalsBefore cursor for stopped role removals",
-                example: { family: "recovery", removalsBefore: 1735689600000 },
+                example: (now) => ({ family: "recovery", removalsBefore: now }),
             },
         ],
         notes: [
@@ -422,7 +430,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, McpFamilyGuide> = {
     },
 }
 
-const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
+const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
     responses: configGuide(
         "responses",
         "Custom prefix commands (kind custom) and keyword autoresponders (kind auto)",
@@ -963,7 +971,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
                 example: {
                     type: "create",
                     name: "game-night",
-                    title: "Friday Game Night",
+                    title: "Community Game Night",
                     description: "Community matches and voice hangout",
                     channelId: CH1,
                     ownerId: USER1,
@@ -972,18 +980,18 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
             {
                 type: "calendar",
                 description: "Set event start localMinute, IANA zone, fold policy, recurrence, and durationMinutes",
-                example: {
+                example: (now) => ({
                     type: "calendar",
                     eventNo: 1,
                     expectedRevision: 1,
                     calendar: {
-                        localMinute: "2026-06-15T19:00",
+                        localMinute: utcMinute(now, 7, 19),
                         zone: "UTC",
                         fold: "earlier",
                         recurrence: { type: "weekly", interval: 1, count: 4 },
                         durationMinutes: 90,
                     },
-                },
+                }),
             },
             {
                 type: "content",
@@ -992,7 +1000,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
                     type: "content",
                     eventNo: 1,
                     expectedRevision: 2,
-                    title: "Friday Game Night",
+                    title: "Community Game Night",
                     description: "Bring friends",
                 },
             },
@@ -1025,14 +1033,14 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
             {
                 type: "move",
                 description: "Move one unstarted occurrence to a new localMinute (Owner or Administrator)",
-                example: {
+                example: (now) => ({
                     type: "move",
                     eventNo: 1,
                     expectedRevision: 3,
                     occurrenceNo: 1,
-                    localMinute: "2026-06-16T20:00",
+                    localMinute: utcMinute(now, 8, 20),
                     fold: "earlier",
-                },
+                }),
             },
             {
                 type: "publish / cancel",
@@ -1062,18 +1070,18 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
             {
                 type: "create",
                 description: "Create a schedule from a publishing draft or template and civil calendar",
-                example: {
+                example: (now) => ({
                     type: "create",
                     name: "weekly-digest",
                     source: { kind: "template", name: "digest", revision: 1 },
                     channelId: CH1,
                     calendar: {
-                        localMinute: "2026-06-15T10:00",
+                        localMinute: utcMinute(now, 7, 10),
                         zone: "UTC",
                         fold: "earlier",
                         recurrence: { type: "weekly", interval: 1 },
                     },
-                },
+                }),
             },
             {
                 type: "content",
@@ -1088,17 +1096,17 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
             {
                 type: "calendar",
                 description: "Replace the schedule's civil calendar",
-                example: {
+                example: (now) => ({
                     type: "calendar",
                     scheduleNo: 1,
                     expectedRevision: 2,
                     calendar: {
-                        localMinute: "2026-06-22T10:00",
+                        localMinute: utcMinute(now, 14, 10),
                         zone: "UTC",
                         fold: "earlier",
                         recurrence: { type: "none" },
                     },
-                },
+                }),
             },
             {
                 type: "destination",
@@ -2023,14 +2031,22 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, McpFamilyGuide> = {
     ),
 }
 
-const ALL_GUIDES: Readonly<Record<string, McpFamilyGuide>> = {
+const ALL_GUIDES: Readonly<Record<string, GuideTemplate>> = {
     ...SPECIAL_GUIDES,
     ...CONFIG_GUIDES,
 }
 
 export const MCP_DESCRIBABLE_FAMILIES: readonly string[] = Object.keys(ALL_GUIDES)
 
-export function describeMcpFamily(family: string): McpFamilyGuide | null {
+export function describeMcpFamily(family: string, now = Date.now()): McpFamilyGuide | null {
     const key = family.trim().toLowerCase()
-    return Object.hasOwn(ALL_GUIDES, key) ? (ALL_GUIDES[key] ?? null) : null
+    const guide = Object.hasOwn(ALL_GUIDES, key) ? ALL_GUIDES[key] : undefined
+    if (!guide) return null
+    return {
+        ...guide,
+        operations: guide.operations.map(({ example, ...operation }) => ({
+            ...operation,
+            example: typeof example === "function" ? example(now) : example,
+        })),
+    }
 }

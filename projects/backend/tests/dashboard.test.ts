@@ -1543,6 +1543,11 @@ test("Section views return only their own data, and template choices carry names
         cursor = page.cursor
         pages++
     } while (cursor !== null)
+    const selected = { ...args, name: "zeta", revision: 2 }
+    assert.deepEqual(await t.query(api.dashboardViews.templatePreview, selected), content)
+    assert.equal(await t.query(api.dashboardViews.templatePreview, { ...selected, revision: 1 }), null)
+    assert.equal(await t.query(api.dashboardViews.templatePreview, { ...selected, name: "notes" }), null)
+    await assert.rejects(t.query(api.dashboardViews.templatePreview, { ...selected, serverId: "11" }))
     assert.equal(names.length, 653)
     assert.equal(new Set(names).size, 653)
     assert.ok(pages >= 7)

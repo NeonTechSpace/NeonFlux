@@ -4,10 +4,16 @@ import {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
     MCP_MAX_TOKENS_PER_SERVER,
+    MCP_NAME_MAX_LENGTH,
     MCP_TOKEN_PREFIX,
     mcpChannelAllowed,
 } from "@neonflux/contracts/mcp"
 import type { StructureEntry } from "@neonflux/contracts/structure"
+import { describeMcpFamily, MCP_DESCRIBABLE_FAMILIES } from "../../web/src/server/mcp-guide.ts"
+import { configurationOperation } from "../convex/configurationDomain.ts"
+import { metadataConfigurationOperation } from "../convex/metadataLogsStore.ts"
+import { publishingContent } from "../convex/publishingDomain.ts"
+import { structureDraft } from "../convex/structureDomain.ts"
 import { cleanupMcpTokens } from "../convex/dashboardMcp.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
@@ -88,6 +94,144 @@ async function setupSession() {
     const session = await backend.action(api.dashboard.admit, { accessToken: "synthetic-fluxer-oauth-token" })
     return { backend, sessionToken: session.sessionToken }
 }
+
+const confirmation = { type: "manager", managerAuthorized: true, actorId: "20", originServerId: "10" }
+
+async function confirmSave(backend: ReturnType<typeof convexBackend>, bearerToken: string, jobId: string) {
+    const response = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId,
+        ok: true,
+        result: confirmation,
+    })
+    assert.deepEqual(await response.json(), { recorded: true })
+    const job = await backend.query(api.dashboardMcp.readReadJob, { bearerToken, jobId })
+    assert.ok(job?.result?.type === "manager")
+    return job.result.save
+}
+
+test("MCP guide examples pass backend operation validation and calendars stay in the future", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const { token: bearerToken } = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Guide",
+        scope: "read-write",
+        ttlDays: 7,
+    })
+    const future = Date.parse("2032-12-31T23:59:00Z")
+    assert.deepEqual(
+        new Set(MCP_DESCRIBABLE_FAMILIES),
+        new Set([
+            ...MCP_ALLOWED_FAMILIES,
+            "general",
+            "roles",
+            "messages",
+            "logs",
+            "analytics",
+            "structure",
+            "recovery",
+        ]),
+    )
+    for (const family of MCP_ALLOWED_FAMILIES) {
+        const guide = describeMcpFamily(family, future)!
+        assert.equal(guide.tool, "neonflux_apply_config")
+        assert.ok(guide.operations.length)
+        for (const { type, example } of guide.operations) {
+            assert.doesNotThrow(() => configurationOperation(family, example), family + " / " + type)
+            const minute = (example.calendar as { localMinute: string } | undefined)?.localMinute ?? example.localMinute
+            if (typeof minute === "string") assert.ok(Date.parse(minute + "Z") > future)
+        }
+    }
+    for (const { example } of describeMcpFamily("structure")!.operations) structureDraft(example.base, example.draft)
+    for (const { example } of describeMcpFamily("logs")!.operations) metadataConfigurationOperation(example)
+    for (const { example } of describeMcpFamily("messages")!.operations) publishingContent(example.content, true)
+    for (const { example } of describeMcpFamily("roles")!.operations) {
+        // A stale revision validates the section, operation and publication without needing live panels.
+        const result = await backend.mutation(api.dashboardMcp.queueRoles, {
+            bearerToken,
+            requestId: crypto.randomUUID(),
+            expectedRevision: 42,
+            section: example.section as "reaction" | "autorole" | "verification",
+            operation: example.operation,
+            ...(example.publication
+                ? { publication: example.publication as { channelId: string; content: unknown } }
+                : {}),
+        })
+        assert.equal(result.conflict, true)
+    }
+})
+
+test("MCP writes require a matching bot confirmation and an active grant at commit", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const rw = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Manager",
+        scope: "read-write",
+        ttlDays: 1,
+    })
+    const bearerToken = rw.token
+    const late = await backend.mutation(api.dashboardMcp.updateGeneral, {
+        bearerToken,
+        expectedRevision: 0,
+        prefix: "?",
+    })
+    now += 30_000
+    const response = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: late.jobId,
+        ok: true,
+        result: confirmation,
+    })
+    assert.deepEqual(await response.json(), { recorded: false })
+    assert.deepEqual(await backend.query(api.dashboardMcp.capabilities, { bearerToken }), {
+        scope: "read-write",
+        readMessages: false,
+    })
+    const general = await backend.mutation(api.dashboardMcp.updateGeneral, {
+        bearerToken,
+        expectedRevision: 0,
+        prefix: "?",
+    })
+    const analytics = await backend.mutation(api.dashboardMcp.updateAnalytics, {
+        bearerToken,
+        expectedRevision: 0,
+        enabled: true,
+    })
+    const ready = await botCall(backend, "/dashboard-mcp/read-ready", { serverId: "10" })
+    const { jobs } = (await ready.json()) as { jobs: { actorId: string; work: unknown }[] }
+    assert.deepEqual(
+        jobs.map((job) => [job.actorId, job.work]),
+        [
+            ["20", { type: "manager" }],
+            ["20", { type: "manager" }],
+        ],
+    )
+    const answer = (jobId: string, result: unknown) =>
+        botCall(backend, "/dashboard-mcp/read-answer", {
+            serverId: "10",
+            jobId,
+            ok: true,
+            result,
+        })
+    assert.equal((await answer(general.jobId, { type: "roles", roles: [] })).status, 400)
+    assert.equal((await answer(general.jobId, { ...confirmation, managerAuthorized: false })).status, 400)
+    assert.equal((await answer(general.jobId, { ...confirmation, originServerId: "11" })).status, 403)
+    assert.equal((await answer(analytics.jobId, { ...confirmation, actorId: "99" })).status, 403)
+    await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: general.jobId,
+        ok: false,
+        error: "Access lost",
+    })
+    assert.deepEqual(await (await answer(general.jobId, confirmation)).json(), { recorded: false })
+    await backend.action(api.dashboardMcp.revoke, { sessionToken, serverId: "10", tokenId: rw.record.id })
+    assert.deepEqual(await (await answer(analytics.jobId, confirmation)).json(), { recorded: false })
+    await assert.rejects(() => backend.query(api.dashboardMcp.capabilities, { bearerToken }), /revoked/)
+    assert.equal(await backend.run((ctx) => ctx.db.query("generalSettings").first()), null)
+    assert.equal(await backend.run((ctx) => ctx.db.query("analyticsSettings").first()), null)
+})
 
 test("mints hashed per-server MCP tokens, records audit logs, and enforces active cap", async () => {
     const { backend, sessionToken } = await setupSession()
@@ -268,12 +412,13 @@ test("executes MCP queued configuration jobs through liveGrant and invalidates i
     })
 
     // General settings update with optimistic revision check
-    const updated = await backend.mutation(api.dashboardMcp.updateGeneral, {
+    const updatedJob = await backend.mutation(api.dashboardMcp.updateGeneral, {
         bearerToken: rw.token,
         expectedRevision: 0,
         prefix: "?",
         replyStyle: "text",
     })
+    const updated = await confirmSave(backend, rw.token, updatedJob.jobId)
     assert.equal(updated.saved, true)
     assert.equal(updated.revision, 1)
 
@@ -1150,7 +1295,8 @@ test("MCP queueMessage sends messages through publishing fence, records mcp audi
             (entry) =>
                 entry.source === "mcp" &&
                 entry.actorName === "Manager (MCP: Message Agent)" &&
-                entry.summary === "Sent MCP message to <#50>",
+                entry.summary.includes("<#50>") &&
+                entry.summary.includes(queued.jobId),
         ),
     )
 
@@ -1293,19 +1439,21 @@ test("MCP updateAnalytics, readConfig analytics and readConfig recovery work end
     assert.equal(initialAnalytics.range, 7)
     assert.equal(initialAnalytics.channelId, null)
 
-    const saved = await backend.mutation(api.dashboardMcp.updateAnalytics, {
+    const savedJob = await backend.mutation(api.dashboardMcp.updateAnalytics, {
         bearerToken: rw.token,
         expectedRevision: 0,
         enabled: true,
     })
+    const saved = await confirmSave(backend, rw.token, savedJob.jobId)
     assert.equal(saved.saved, true)
     assert.equal(saved.revision, 1)
 
-    const stale = await backend.mutation(api.dashboardMcp.updateAnalytics, {
+    const staleJob = await backend.mutation(api.dashboardMcp.updateAnalytics, {
         bearerToken: rw.token,
         expectedRevision: 0,
         enabled: false,
     })
+    const stale = await confirmSave(backend, rw.token, staleJob.jobId)
     assert.equal(stale.saved, false)
     if (!stale.saved) assert.equal(stale.conflict, true)
 
@@ -1432,6 +1580,50 @@ test("MCP structure endpoints read, preview, and save channel changes with mcp a
     assert.equal(preview?.items[0]!.disposition, "apply")
 
     now += 1000
+    // A different active grant for this same manager must never keep another token's save alive.
+    for (const reason of ["revoked", "expired", "unbound"]) {
+        const temporary = await backend.action(api.dashboardMcp.create, {
+            sessionToken,
+            serverId: "10",
+            name: reason,
+            scope: "read-write",
+            ttlDays: 1,
+        })
+        const pending = await backend.mutation(api.dashboardMcp.saveStructure, {
+            bearerToken: temporary.token,
+            base,
+            draft,
+        })
+        assert.equal(pending.queued, true)
+        if (reason === "revoked") {
+            await backend.action(api.dashboardMcp.revoke, {
+                sessionToken,
+                serverId: "10",
+                tokenId: temporary.record.id,
+            })
+        } else {
+            await backend.run(async (ctx) => {
+                const row = await ctx.db.query("dashboardStructureJobs").unique()
+                assert.equal(row?.mcpTokenId, temporary.record.id)
+                if (reason === "expired") await ctx.db.patch(row!.mcpTokenId!, { expiresAt: now })
+                else await ctx.db.patch(row!._id, { mcpTokenId: undefined })
+            })
+        }
+        const denied = await botCall(backend, "/structure/claim", {
+            serverId: "10",
+            originServerId: "10",
+            userId: "20",
+            requestedAt: pending.requestedAt,
+            current: base.map((entry) => ({ ...entry, manage: true })),
+        })
+        assert.deepEqual(await denied.json(), { claimed: false, applyUntil: 0, apply: [] })
+        assert.equal(
+            (await backend.query(api.dashboardMcp.readStructure, { bearerToken: rw.token }))?.failure,
+            "access",
+        )
+        now += 1000
+    }
+
     const savedAt = now
     const queuedSave = await backend.mutation(api.dashboardMcp.saveStructure, {
         bearerToken: rw.token,
@@ -1459,6 +1651,9 @@ test("MCP structure endpoints read, preview, and save channel changes with mcp a
     })
     assert.equal(recordRes.status, 200)
 
+    const refresh = await backend.run((ctx) => ctx.db.query("dashboardStructureJobs").unique())
+    assert.equal(refresh?.work.type, "read")
+    assert.equal(refresh?.mcpTokenId, undefined)
     const afterSave = await backend.query(api.dashboardMcp.readStructure, { bearerToken: rw.token })
     assert.equal(afterSave?.save?.results[0]?.outcome, "applied")
 
@@ -1556,5 +1751,64 @@ test("revoked MCP tokens clean up after 30 days from revokedAt, stay behind acti
                 ttlDays: 30,
             }),
         /at most 10 active MCP tokens/,
+    )
+})
+
+test("renaming an active MCP token changes only its label and records one audit entry per change", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const auth = { sessionToken, serverId: "10" }
+    const { token, record } = await backend.action(api.dashboardMcp.create, {
+        ...auth,
+        name: "Inspector",
+        scope: "read",
+        ttlDays: 7,
+        readMessages: true,
+        channelIds: ["123"],
+    })
+    const rename = { ...auth, tokenId: record.id, name: "  Review client  " }
+    await backend.action(api.dashboardMcp.rename, rename)
+    await backend.action(api.dashboardMcp.rename, rename)
+    const listed = await backend.query(api.dashboardMcp.list, auth)
+    assert.deepEqual(listed.tokens, [{ ...record, name: "Review client" }])
+    const overview = await backend.query(api.dashboardMcp.readOverview, { bearerToken: token })
+    assert.equal(overview.tokenName, "Review client")
+    const audit = await backend.query(api.auditLog.page, { ...auth, feature: "mcp", cursor: null })
+    assert.equal(audit.entries.length, 2)
+    assert.ok(audit.entries.some(({ summary }) => summary.includes(record.name) && summary.includes("Review client")))
+    assert.ok(!JSON.stringify(audit.entries).includes(record.tokenPrefix))
+})
+
+test("MCP renames require a valid label, a manager of the same server and a still active token", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const auth = { sessionToken, serverId: "10" }
+    const create = (name: string) =>
+        backend.action(api.dashboardMcp.create, { ...auth, name, scope: "read", ttlDays: 1 })
+    const { record } = await create("Inspector")
+    const target = { ...auth, tokenId: record.id }
+    const rename = { ...target, name: "Desktop" }
+    for (const name of ["   ", "a".repeat(MCP_NAME_MAX_LENGTH + 1), "bad\nlabel"]) {
+        await assert.rejects(backend.action(api.dashboardMcp.rename, { ...target, name }), /Token name/)
+    }
+    await assert.rejects(backend.action(api.dashboardMcp.rename, { ...rename, sessionToken: "invalid" }), /Sign in/)
+    await assert.rejects(backend.action(api.dashboardMcp.rename, { ...rename, serverId: "11" }), /Manage community/)
+    const foreign = await create("Other server")
+    await backend.run(async (ctx) => {
+        const id = ctx.db.normalizeId("dashboardMcpTokens", foreign.record.id)!
+        await ctx.db.patch(id, { serverId: "11" })
+    })
+    await assert.rejects(
+        backend.action(api.dashboardMcp.rename, { ...rename, tokenId: foreign.record.id }),
+        /not found/,
+    )
+    await backend.action(api.dashboardMcp.revoke, target)
+    await assert.rejects(backend.action(api.dashboardMcp.rename, rename), /no longer active/)
+    const expiring = await create("Temporary")
+    await backend.run(async (ctx) => {
+        const id = ctx.db.normalizeId("dashboardMcpTokens", expiring.record.id)!
+        await ctx.db.patch(id, { expiresAt: now })
+    })
+    await assert.rejects(
+        backend.action(api.dashboardMcp.rename, { ...rename, tokenId: expiring.record.id }),
+        /no longer active/,
     )
 })

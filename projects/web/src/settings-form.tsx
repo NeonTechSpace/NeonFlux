@@ -6,7 +6,8 @@ import type {
     FieldConflictDetail,
     FieldRevisionMeta,
 } from "@neonflux/backend/dashboard-contracts"
-import { clearDraft, readDraft, rowForm, useDraftScope, writeDraft } from "./drafts"
+import { clearDraft, readDraft, rowForm, useDraftRegistration, useDraftScope, writeDraft } from "./drafts"
+import { isSectionId, sectionNames } from "./dashboard-location"
 import { useEditingPresenceReporter } from "./editing-presence"
 import { jobWording } from "./job-status"
 import { canAnimateUi, useAnimatedMount } from "./neonflux-art"
@@ -480,6 +481,7 @@ export function SettingsForm({
         isDestructiveLabel = /^(remove|delete|forget|clear|reset|start lockdown|revoke|suspend)\b/i.test(submitLabel),
         destructiveAction = (confirmOnly && !/^apply\b/i.test(submitLabel)) || isDestructiveLabel,
         isCreateAction = /^(add|create|follow|grant|start|run)\b/i.test(submitLabel) && !isDestructiveLabel
+    useDraftRegistration(scope, key)
     const [stored] = useState(() => (scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined))
     const [restored, setRestored] = useState(Boolean(stored))
     const [draft, dispatch] = useReducer(reducer, undefined, () =>
@@ -520,6 +522,7 @@ export function SettingsForm({
     )
     const snapshotKey = JSON.stringify(snapshot)
     const conflictList = Object.values(draft.conflicts)
+    const persistableDirtyKeys = [...draft.dirtyKeys].filter((fieldKey) => !VOLATILE_CONFIRM_KEYS.has(fieldKey))
     const dirty = !equal(draft.values, draft.base.values) || draft.dirtyKeys.size > 0,
         submittable = dirty || submitUnchanged
     useEffect(() => {
@@ -545,22 +548,50 @@ export function SettingsForm({
         if (!scope || !effectiveFresh || !draft.hydrated) return
         const persistableValues = stripConfirmKeys(draft.values)
         const persistableBaseValues = stripConfirmKeys(draft.base.values)
-        const persistableDirtyKeys = [...draft.dirtyKeys].filter((fieldKey) => !VOLATILE_CONFIRM_KEYS.has(fieldKey))
         const hasPersistableEdits = persistableDirtyKeys.length > 0 || !equal(persistableValues, persistableBaseValues)
         if (hasPersistableEdits && keepsDraft) {
             const persistableFieldRevs = stripConfirmRevs(draft.baseFieldRevs)
-            writeDraft(scope, key, {
-                base: { ...draft.base, values: persistableBaseValues },
-                values: persistableValues,
-                dirtyKeys: persistableDirtyKeys,
-                ...(persistableFieldRevs ? { baseFieldRevs: persistableFieldRevs } : {}),
-                ...(queued ? { queued } : {}),
-            } satisfies StoredDraft)
+            writeDraft(
+                scope,
+                key,
+                {
+                    base: { ...draft.base, values: persistableBaseValues },
+                    values: persistableValues,
+                    dirtyKeys: persistableDirtyKeys,
+                    ...(persistableFieldRevs ? { baseFieldRevs: persistableFieldRevs } : {}),
+                    ...(queued ? { queued } : {}),
+                } satisfies StoredDraft,
+                {
+                    title: row || title.includes(":") ? "" : title,
+                    status: queued
+                        ? "Waiting for bot"
+                        : error
+                          ? "Save failed"
+                          : conflictList.length || draft.contextConflict
+                            ? "Conflict"
+                            : undefined,
+                    toggles: row
+                        ? []
+                        : persistableDirtyKeys.flatMap((field) =>
+                              typeof draft.values[field] === "boolean" &&
+                              typeof draft.base.values[field] === "boolean" &&
+                              draft.values[field] !== draft.base.values[field]
+                                  ? [
+                                        fieldLabel(field, fieldLabels) +
+                                            " · " +
+                                            formatFieldValue(draft.base.values[field]) +
+                                            " → " +
+                                            formatFieldValue(draft.values[field]),
+                                    ]
+                                  : [],
+                          ),
+                },
+            )
         } else {
             clearDraft(scope, key)
             setRestored(false)
         }
-    }, [scope, key, keepsDraft, draft, dirty, queued, effectiveFresh])
+    }, [scope, key, keepsDraft, draft, dirty, queued, effectiveFresh, error, title])
     useEffect(() => {
         const activeDirty = effectiveFresh && dirty
         const activeFocused = effectiveFresh && focused
@@ -684,6 +715,13 @@ export function SettingsForm({
         <section
             className={embedded ? "panel panel-embedded" : "panel"}
             aria-label={title}
+            data-draft-key={key}
+            tabIndex={-1}
+            id={
+                !row && !embedded && /^[a-zA-Z0-9 -]+$/.test(title)
+                    ? "form-" + title.toLowerCase().replace(/ +/g, "-")
+                    : undefined
+            }
             data-dirty={dirty ? "true" : undefined}
             data-feedback={feedback !== "idle" ? feedback : undefined}
             onFocusCapture={() => setFocused(true)}
@@ -691,7 +729,15 @@ export function SettingsForm({
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
             }}
         >
-            <h2 className={embedded ? "visually-hidden" : undefined}>{title}</h2>
+            <h2
+                className={
+                    embedded || (isSectionId(scope?.section) && sectionNames[scope.section] === title)
+                        ? "visually-hidden"
+                        : undefined
+                }
+            >
+                {title}
+            </h2>
             {Boolean(description) && <p className="muted">{description}</p>}
             {draftNotePresence.mounted && (
                 <div
@@ -724,6 +770,26 @@ export function SettingsForm({
                         </p>
                     </div>
                 </div>
+            )}
+            {dirty && keepsDraft && persistableDirtyKeys.length > 0 && (
+                <details className="form-diff">
+                    <summary>Review changes</summary>
+                    <dl>
+                        {persistableDirtyKeys.map((field) => (
+                            <div key={field}>
+                                <dt>{fieldLabel(field, fieldLabels)}</dt>
+                                <dd>
+                                    <span className="muted">Current </span>
+                                    {formatFieldValue(draft.current.values[field])}
+                                </dd>
+                                <dd>
+                                    <span className="muted">Draft </span>
+                                    {formatFieldValue(draft.values[field])}
+                                </dd>
+                            </div>
+                        ))}
+                    </dl>
+                </details>
             )}
             {autoMergePresence.mounted && (
                 <div
@@ -932,6 +998,9 @@ export function SettingsForm({
                     >
                         {saving ? "Saving…" : awaitingBot ? "Waiting for bot…" : submitLabel}
                     </button>
+                    {scope?.serverName && (destructiveAction || hasConfirmField) && (
+                        <span className="muted form-server">{scope.serverName}</span>
+                    )}
                     {statusText && (
                         <span className="muted form-status-label" data-status-tone={statusTone}>
                             {statusText}

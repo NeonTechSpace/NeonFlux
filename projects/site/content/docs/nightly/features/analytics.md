@@ -3,7 +3,7 @@ title: Analytics
 description: Track daily joins, leaves, newcomer checklist completions and hourly channel message counts on a Fluxer server without storing who sent each message
 ---
 
-Analytics counts joins, leaves and messages so staff can see how active the server is. It keeps numbers only, never which member did what. It starts on
+Analytics counts joins, leaves and messages so staff can see how active the server is. It keeps numbers only, never which member did what. Counting starts off
 
 ## How it works
 
@@ -31,8 +31,8 @@ Each chart can also be shown as a table. When analytics is off, the section says
 
 ## Set it up
 
-1. Open the **Analytics** section of the dashboard for the server, or use `!stats on`
-2. Wait a few minutes for the first counts to arrive
+1. Send `!stats on`, or select **Count server activity** under **Analytics** on the dashboard and save
+2. Send a normal message as a member in a server channel and allow about five minutes for the first batch
 3. Read the charts, or send `!stats` in chat
 
 `!stats off` and the dashboard switch both stop counting at once and drop counts not yet sent. Turning analytics off keeps what was already counted

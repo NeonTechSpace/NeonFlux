@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import {
     DashboardMetadataExecuteResult,
     DashboardMetadataReadyResult,
@@ -101,5 +102,6 @@ export function processDashboardMetadataPass(config: BotConfig, client: Client) 
                 ),
             )
         }
+        return dashboardPage(ready.jobs)
     })
 }

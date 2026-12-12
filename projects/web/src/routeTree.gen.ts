@@ -14,6 +14,7 @@ import { Route as VerifyRouteImport } from './routes/verify'
 import { Route as DashboardIndexRouteImport } from './routes/_dashboard.index'
 import { Route as DashboardSectionRouteImport } from './routes/_dashboard.$section'
 import { Route as ApiMcpRouteImport } from './routes/api.mcp'
+import { Route as ApiReadyzRouteImport } from './routes/api.readyz'
 import { Route as ApiSessionRouteImport } from './routes/api.session'
 import { Route as ApiVerificationRouteImport } from './routes/api.verification'
 import { Route as AuthFluxerRouteImport } from './routes/auth.fluxer'
@@ -44,6 +45,11 @@ const DashboardSectionRoute = DashboardSectionRouteImport.update({
 const ApiMcpRoute = ApiMcpRouteImport.update({
   id: '/api/mcp',
   path: '/api/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiReadyzRoute = ApiReadyzRouteImport.update({
+  id: '/api/readyz',
+  path: '/api/readyz',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSessionRoute = ApiSessionRouteImport.update({
@@ -90,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/verify': typeof VerifyRoute
   '/$section': typeof DashboardSectionRoute
   '/api/mcp': typeof ApiMcpRoute
+  '/api/readyz': typeof ApiReadyzRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
@@ -102,6 +109,7 @@ export interface FileRoutesByTo {
   '/verify': typeof VerifyRoute
   '/$section': typeof DashboardSectionRoute
   '/api/mcp': typeof ApiMcpRoute
+  '/api/readyz': typeof ApiReadyzRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
@@ -116,6 +124,7 @@ export interface FileRoutesById {
   '/verify': typeof VerifyRoute
   '/_dashboard/$section': typeof DashboardSectionRoute
   '/api/mcp': typeof ApiMcpRoute
+  '/api/readyz': typeof ApiReadyzRoute
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
@@ -132,6 +141,7 @@ export interface FileRouteTypes {
     | '/verify'
     | '/$section'
     | '/api/mcp'
+    | '/api/readyz'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
@@ -144,6 +154,7 @@ export interface FileRouteTypes {
     | '/verify'
     | '/$section'
     | '/api/mcp'
+    | '/api/readyz'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
@@ -157,6 +168,7 @@ export interface FileRouteTypes {
     | '/verify'
     | '/_dashboard/$section'
     | '/api/mcp'
+    | '/api/readyz'
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
@@ -171,6 +183,7 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRouteWithChildren
   VerifyRoute: typeof VerifyRoute
   ApiMcpRoute: typeof ApiMcpRoute
+  ApiReadyzRoute: typeof ApiReadyzRoute
   ApiSessionRoute: typeof ApiSessionRoute
   ApiVerificationRoute: typeof ApiVerificationRoute
   AuthFluxerRoute: typeof AuthFluxerRouteWithChildren
@@ -211,6 +224,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mcp'
       fullPath: '/api/mcp'
       preLoaderRoute: typeof ApiMcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/readyz': {
+      id: '/api/readyz'
+      path: '/api/readyz'
+      fullPath: '/api/readyz'
+      preLoaderRoute: typeof ApiReadyzRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/session': {
@@ -313,6 +333,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRouteWithChildren,
   VerifyRoute: VerifyRoute,
   ApiMcpRoute: ApiMcpRoute,
+  ApiReadyzRoute: ApiReadyzRoute,
   ApiSessionRoute: ApiSessionRoute,
   ApiVerificationRoute: ApiVerificationRoute,
   AuthFluxerRoute: AuthFluxerRouteWithChildren,

@@ -182,3 +182,15 @@ test("Invite logs and impersonation descriptions cover staff-only attribution an
     const impersonation = section(ui, "Impersonation")
     assert.ok(impersonation.getByText(/global display name/i))
 })
+
+test("A preset lists each changed alert and action and opens the corresponding form without saving", async () => {
+    const { ui, calls } = setup({ settings, invites: null })
+    fireEvent.click(ui.getByRole("button", { name: /Active defense/ }))
+    const review = within(await ui.findByRole("group", { name: "Forms to review" }))
+    assert.equal(review.getAllByRole("button").length, 6)
+    fireEvent.click(review.getByRole("button", { name: /Kick unexpected bots/ }))
+    const action = ui.getByRole("region", { name: "Kick unexpected bots" })
+    assert.equal(document.activeElement, action)
+    assert.ok(action.closest("details")!.open)
+    assert.deepEqual(calls, [])
+})

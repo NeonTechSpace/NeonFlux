@@ -169,8 +169,8 @@ test("Multi-family preset plans show unique family scope chips and group changes
     assert.deepEqual(calls, [{ operation: { type: "apply", name: "support", token }, revision: 3 }])
 })
 
-test("Preset confirmation resets immediately when plan.token changes, scope chips carry data-group, balanced tier reads Standard, and preset-focus scrolls security into view", async () => {
-    window.sessionStorage.setItem("neonflux:preset-focus", "security")
+test("Preset confirmation resets immediately when plan.token changes, scope chips carry data-group, balanced tier reads Standard, and the preset fragment opens its exact preview", async () => {
+    window.history.replaceState(null, "", "/presets#preset-balanced")
     const scrolledIds: string[] = []
     const originalScroll = window.HTMLElement.prototype.scrollIntoView
     window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
@@ -211,10 +211,9 @@ test("Preset confirmation resets immediately when plan.token changes, scope chip
 
     try {
         const ui = render(createElement(PresetSettings as never, makeProps("tok-1", 3) as never))
-        // Consumed sessionStorage focus hint and scrolled Security baselines heading into view
-        assert.equal(window.sessionStorage.getItem("neonflux:preset-focus"), null)
-        assert.deepEqual(scrolledIds, ["presets-security-title"])
-
+        assert.deepEqual(scrolledIds, ["preset-balanced"])
+        assert.equal(document.activeElement?.id, "preset-balanced")
+        assert.equal(ui.container.querySelector("details")?.open, true)
         // PresetSettings delegates section-stage rendering to ActiveSectionView (no duplicate header)
         assert.equal(ui.container.querySelector("header.section-stage"), null)
 
@@ -257,6 +256,7 @@ test("Preset confirmation resets immediately when plan.token changes, scope chip
         await submit(formAfter)
         assert.deepEqual(calls, [{ operation: { type: "apply", name: "balanced", token: "tok-2" }, revision: 4 }])
     } finally {
+        window.history.replaceState(null, "", "/")
         window.HTMLElement.prototype.scrollIntoView = originalScroll
         window.sessionStorage.clear()
     }

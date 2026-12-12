@@ -102,7 +102,7 @@ Use `!defcon status`, `!defcon diagnose` and `!defcon set 1|2|3`. At level 2 or 
 
 ### Appeals
 
-Members send appeals in a DM with the bot. Banned members can appeal too, when Fluxer delivers the DM
+Members send appeals in a DM with the bot. In [multi mode](./first-steps.md#direct-messages), include the server ID each time, as in `!appeal --server 123456789012345678 cases`. Banned members can appeal too, when Fluxer delivers the DM
 
 | Command                                                   | What it does                                     |
 | --------------------------------------------------------- | ------------------------------------------------ |

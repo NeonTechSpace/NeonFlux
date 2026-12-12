@@ -352,6 +352,8 @@ export const ready = serviceQuery({
             .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "queued"))
             .filter((q) =>
                 q.and(
+                    q.gt(q.field("expiresAt"), now),
+                    q.or(q.eq(q.field("leaseExpiresAt"), undefined), q.lte(q.field("leaseExpiresAt"), now)),
                     q.neq(q.field("family"), "member"),
                     q.neq(q.field("family"), "member-showcase"),
                     q.neq(q.field("family"), "member-profile"),
@@ -361,18 +363,17 @@ export const ready = serviceQuery({
             )
             .take(4)
         return {
-            jobs: (
-                await Promise.all(
-                    rows.map(async (row) =>
-                        memberFamily(row.family) || row.expiresAt <= now || (row.leaseExpiresAt ?? 0) > now
-                            ? null
-                            : {
-                                  ...publicConfigurationJob(row),
-                                  native: await configurationNativeTarget(ctx, row.serverId, row.family, row.operation),
-                              },
+            jobs: await Promise.all(
+                rows.map(async (row) => ({
+                    ...publicConfigurationJob(row),
+                    native: await configurationNativeTarget(
+                        ctx,
+                        row.serverId,
+                        configurationFamily(row.family),
+                        row.operation,
                     ),
-                )
-            ).filter((job) => job !== null),
+                })),
+            ),
         }
     },
 })

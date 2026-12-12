@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import type {
     VoiceDashboardContext,
     VoiceGenerator,
@@ -841,6 +842,7 @@ export function processVoiceMemberPass(store: VoiceStore, runtime: VoiceRuntime,
                 })
                 .pipe(Effect.catch((error) => warnFailure("A website voice request could not be finished", error)))
         }
+        return dashboardPage(ready.jobs)
     })
 }
 

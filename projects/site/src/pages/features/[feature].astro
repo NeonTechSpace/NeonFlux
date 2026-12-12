@@ -71,6 +71,10 @@ const liveStyle = (motion) => {
         </nav>
         <h1>{feature.n}</h1>
         <p>{feature.l}</p>
+        <div class="acts feature-paths">
+            <a class="main" href="/docs/self-hosting/overview/#install">Run your own</a>
+            <a class="alt" href="#sample">See a sample</a>
+        </div>
         {
             liveArt ? (
                 <div class="lv ic" aria-hidden="true">
@@ -136,15 +140,18 @@ const liveStyle = (motion) => {
                         ))
                     }
                 </div>
-                <div class="acts"><a class="main" href={dashboardUrl}>Open dashboard</a></div>
+                <p class="manager-path">
+                    Existing managers can use the dashboard address supplied by their bot operator.
+                    <a href={dashboardUrl}>Open this installation’s dashboard</a>
+                </p>
             </div>
         </div>
     </section>
-    <section class="pad fdm">
+    <section class="pad fdm" id="sample">
         <div id="f-demo" class="fdm-mount" data-demo-k={feature.k}>
             <div class="scnd fdm-shell" style={`--tc:${tint}`}>
                 <p class="exm">Example</p>
-                <p class="fdm-note">Interactive example loads in JavaScript-enabled browsers</p>
+                <p class="fdm-note"><a href={links[0][0]}>Read the guide</a> or enable JavaScript for the interactive sample</p>
             </div>
         </div>
     </section>

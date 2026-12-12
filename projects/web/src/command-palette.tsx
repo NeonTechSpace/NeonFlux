@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "
 import type { PointerEvent } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
 import { Icon, navigation, sectionIcons, type SectionId } from "./dashboard-sections"
-import { fuzzyOptions } from "./fuzzy"
+import { searchSections, searchServers, taskTarget } from "./dashboard-location"
 import { useAnimatedMount } from "./neonflux-art"
 import { ServerIcon } from "./server-picker"
 
@@ -88,7 +88,7 @@ export interface CommandPaletteProps {
     multi: boolean
     servers: ManagedServer[]
     memberServers: MemberServer[]
-    onSelectSection: (section: SectionId) => void
+    onSelectSection: (section: SectionId, target?: string) => void
     onSelectServer: (serverId: string) => void
 }
 
@@ -185,7 +185,7 @@ export function CommandPalette({
                     active: currentSection === entry.id,
                     run: () =>
                         runItem(() => {
-                            onSelectSection(entry.id)
+                            onSelectSection(entry.id, taskTarget(entry.id, query))
                             onClose()
                         }),
                 })
@@ -225,6 +225,7 @@ export function CommandPalette({
         }
         return result
     }, [
+        query,
         currentSection,
         currentServerId,
         drafts,
@@ -241,11 +242,12 @@ export function CommandPalette({
 
     const matches = useMemo(() => {
         if (!trimmedQuery) return items
-        const searchable = items.map((item) => ({ id: item.id, name: `${item.name} ${item.subtitle}` }))
         const byId = new Map(items.map((item) => [item.id, item]))
-        return fuzzyOptions(searchable, trimmedQuery)
-            .map((option) => byId.get(option.id))
-            .filter((item): item is CommandItem => item !== undefined)
+        const sections = searchSections(trimmedQuery)
+            .map((id) => byId.get("section:" + id))
+            .filter((item) => item !== undefined)
+        const servers = items.flatMap((item) => (item.server ? [{ id: item.server.id, name: item.name, item }] : []))
+        return [...sections, ...searchServers(servers, trimmedQuery).map((row) => row.item)]
     }, [items, trimmedQuery])
 
     const sectionMatches = useMemo(() => matches.filter((item) => item.kind === "section"), [matches])

@@ -313,12 +313,27 @@ function readChannelMessages(
 }
 
 function runReadJob(client: Client, serverId: string, job: McpReadReadyJob): Effect.Effect<McpReadResult, unknown> {
+    if (job.work.type === "manager") {
+        return Effect.gen(function* () {
+            const authority = yield* readSafetyAuthority(client, serverId, job.actorId, {
+                permission: Permissions.ManageGuild,
+            })
+            if (!authority.isOwner && !authority.isAdmin && !authority.nativePermissionAuthorized)
+                return yield* Effect.fail("The token creator needs Manage community to change these settings")
+            return {
+                type: "manager" as const,
+                originServerId: authority.guild.id,
+                actorId: authority.actorId,
+                managerAuthorized: true as const,
+            }
+        })
+    }
     if (job.work.type === "channels") return readReadableChannels(client, serverId, job, job.work)
     if (job.work.type === "roles") return readServerRoles(client, serverId, job)
     return readChannelMessages(client, serverId, job, job.work)
 }
 
-/** Handles queued live MCP channel, role and message read jobs for one server */
+/** Handles live MCP reads and manager checks for one server */
 export function processDashboardMcpPass(store: DashboardMcpStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
         const { jobs } = yield* store.ready(serverId)

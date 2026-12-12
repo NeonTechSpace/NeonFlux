@@ -37,6 +37,8 @@ A forum or media channel can be the destination. The card then becomes a forum p
 
 ## Set it up
 
+After the bot confirms the draft, its calendar opens for dates and reminders. Review upcoming times before publishing
+
 1. Open the **Events** section of the dashboard for the server, or use the chat commands below
 2. Create the event with a short name, a channel and a title
 3. Set the first date, the time zone and the length in minutes

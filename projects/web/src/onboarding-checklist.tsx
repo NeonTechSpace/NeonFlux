@@ -42,13 +42,77 @@ function stepsValue(value: string | boolean | undefined): OnboardingStep[] {
     })
 }
 
+function ChecklistPreview({
+    rows,
+    checklist,
+    channels,
+}: {
+    rows: Row[]
+    checklist: ConfigSectionProps<"onboarding">["checklist"]
+    channels: ReturnType<typeof publicationChannels>
+}) {
+    if (!checklist || !rows.length) return null
+    const { roles, menus } = checklist
+    const channel = (id: string) => "#" + (channels.find((channel) => channel.id === id)?.name ?? id)
+    const visible: string[] = [],
+        skipped: string[] = []
+    for (const [index, row] of rows.entries()) {
+        const name = row.name.trim().toLowerCase()
+        const step = "Step " + (index + 1)
+        if (row.type === "link") {
+            if (row.channelId && row.text.trim()) visible.push(channel(row.channelId) + " " + row.text.trim())
+            else skipped.push(step + " needs a channel and a line")
+        } else if (row.type === "menu") {
+            if (!menus) skipped.push(step + " awaits a role picker check")
+            else if (menus.enabled && menus.menus.some((menu) => menu.name === name && menu.roleIds.length))
+                visible.push("Choose your " + name + " roles in the role picker on the NeonFlux website")
+            else skipped.push(step + " needs an enabled role picker and a menu with roles")
+        } else if (!roles) skipped.push(step + " awaits a panel check")
+        else {
+            const rules = row.type === "rules"
+            const panel = roles.panels.find((panel) =>
+                rules ? panel.kind === "verification" : panel.kind === "reaction" && panel.name === name,
+            )
+            const enabled = rules ? roles.settings.verificationEnabled : roles.settings.panelsEnabled
+            if (enabled && panel?.enabled && !panel.withdrawing && panel.published) {
+                visible.push(
+                    (rules ? "Accept the server rules in " : "Pick your " + name + " roles in ") +
+                        channel(panel.published.channelId),
+                )
+            } else skipped.push(step + " needs an enabled, published " + (rules ? "rules panel" : "reaction panel"))
+        }
+    }
+    return (
+        <div aria-live="polite">
+            <h3>Member preview</h3>
+            {visible.length ? (
+                <ol>
+                    {visible.map((step, index) => (
+                        <li key={index}>{step}</li>
+                    ))}
+                </ol>
+            ) : (
+                <p>No confirmed steps to show</p>
+            )}
+            {skipped.map((note) => (
+                <p className="field-help" key={note}>
+                    {note}
+                </p>
+            ))}
+            <p className="field-help">Long greetings may leave room for only a reminder or no checklist</p>
+        </div>
+    )
+}
+
 function OnboardingStepsField({
     value,
     onChange,
     disabled,
     channels,
     picks,
+    checklist,
 }: {
+    checklist: ConfigSectionProps<"onboarding">["checklist"]
     value: string
     onChange: (next: string) => void
     disabled: boolean
@@ -148,6 +212,7 @@ function OnboardingStepsField({
                 A link step is guidance that never needs finishing. A panel, menu or rules step that is not published or
                 turned off is left out until it is
             </p>
+            <ChecklistPreview rows={rows} checklist={checklist} channels={channels} />
         </fieldset>
     )
 }
@@ -164,9 +229,10 @@ export function OnboardingSettings(props: ConfigSectionProps<"onboarding">) {
             <section className="panel" aria-labelledby="onboarding-summary">
                 <h2 id="onboarding-summary">Newcomer checklist</h2>
                 <p className="muted">
-                    New members see these steps in their greeting and can check progress with !onboarding. Finishing all
-                    steps can award a completion role
+                    New members see these steps in their greeting and can check progress with{" "}
+                    <code>{props.prefix ?? "!"}onboarding</code>. Finishing all steps can award a completion role
                 </p>
+                {props.checklist?.error && <p role="status">Some delivery or step checks are unavailable</p>}
                 <p>{`Members who finished it in the last 7 days: ${data.completions}`}</p>
             </section>
             <ConfigForm<"onboarding">
@@ -193,18 +259,54 @@ export function OnboardingSettings(props: ConfigSectionProps<"onboarding">) {
                 description="The greeting route that carries the checklist. Configure that route in Greetings"
                 snapshot={{ revision, values: { delivery: settings.delivery } }}
                 operation={(values) => ({ type: "delivery", delivery: values.delivery === "dm" ? "dm" : "welcome" })}
-                fields={(values, edit, disabled) => (
-                    <ChoiceField
-                        label="Send the checklist with"
-                        value={String(values.delivery)}
-                        onChange={(value) => edit("delivery", value)}
-                        disabled={disabled}
-                        options={[
-                            { value: "welcome", label: "The channel welcome" },
-                            { value: "dm", label: "The DM greeting" },
-                        ]}
-                    />
-                )}
+                fields={(values, edit, disabled) => {
+                    const route = values.delivery === "dm" ? "dm" : "welcome"
+                    const current = props.checklist?.routes?.[route]
+                    const destination = route === "welcome" ? "channel welcome" : "DM welcome"
+                    return (
+                        <>
+                            <ChoiceField
+                                label="Send the checklist with"
+                                value={String(values.delivery)}
+                                onChange={(value) => edit("delivery", value)}
+                                disabled={disabled}
+                                options={[
+                                    { value: "welcome", label: "The channel welcome" },
+                                    { value: "dm", label: "The DM greeting" },
+                                ]}
+                            />
+                            {current && (
+                                <p role="status">
+                                    {!current.templateName ||
+                                    !current.templateRevision ||
+                                    (route === "welcome" && !current.channelId)
+                                        ? "Set up the " + destination + " first"
+                                        : !current.enabled
+                                          ? "Turn on the " + destination + " before delivery"
+                                          : "Greeting enabled" +
+                                            (current.channelId
+                                                ? " in #" +
+                                                  (channels.find((channel) => channel.id === current.channelId)?.name ??
+                                                      current.channelId)
+                                                : "")}
+                                </p>
+                            )}
+                            {(props.openGreetingTask || props.openSection) && (
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    onClick={() =>
+                                        props.openGreetingTask
+                                            ? props.openGreetingTask("greetings", { route })
+                                            : props.openSection?.("greetings")
+                                    }
+                                >
+                                    Open {destination}
+                                </button>
+                            )}
+                        </>
+                    )
+                }}
             />
             <ConfigForm<"onboarding">
                 {...common}
@@ -219,6 +321,7 @@ export function OnboardingSettings(props: ConfigSectionProps<"onboarding">) {
                         disabled={disabled}
                         channels={channels}
                         picks={picks}
+                        checklist={props.checklist}
                     />
                 )}
             />

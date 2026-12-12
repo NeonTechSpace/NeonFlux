@@ -3312,7 +3312,7 @@ test("staff review appeals with !appeal in a server channel or a verified DM, th
                 yield* emit(bot, "!appeal cases")
                 assert.equal(
                     sent(f.ids.channel).at(-1),
-                    "Send `!appeal` commands in a private direct message with NeonFlux",
+                    "Send `!appeal cases` in a private direct message with NeonFlux",
                 )
                 assert.equal(
                     b.calls.some((call) => call.method === "memberAppeal"),

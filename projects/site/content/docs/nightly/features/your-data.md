@@ -66,7 +66,7 @@ Rin:   !mydata delete 1 confirm
 | ---------------------------------------------- | ---------------------------------------------------------- |
 | `!mydata [next]`                               | List the servers that hold the member's data, 10 to a page |
 | `!mydata <number or server ID>`                | Show what is stored in that server, by feature             |
-| `!mydata export [server ID]`                   | Send the data as a JSON file, for every server or one      |
+| `!mydata export [server ID] [next]`            | Send the data as a JSON file, for every server or one      |
 | `!mydata delete <number or server ID>`         | Preview what deleting removes and what it keeps            |
 | `!mydata delete <number or server ID> confirm` | Delete it                                                  |
 | `!mydata help`                                 | Show the syntax                                            |
@@ -76,6 +76,7 @@ Rin:   !mydata delete 1 confirm
 - The commands work only in a one-to-one direct message, and take no `--server` selector
 - A number means the server at that place in the last list the member was shown
 - A list that hit its read limit says "or more" and a server can be missing, so use a server ID
-- An export reads at most 5,000 records, marks any server it cut short and says if others are missing
+- Each export part reads up to 5,000 records. Keep all numbered files. Use `!mydata export next` or `!mydata export <server ID> next` to continue
+- Progress expires after 15 minutes or a bot restart. A new list resets the server numbers and any deletion preview
 - A deletion that leaves more behind asks for the same command to be sent again
 - Moderation, ticket and security records may stay, as described above

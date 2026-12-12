@@ -1,3 +1,6 @@
+import { enableLongCode } from "../docs/long-code.mjs"
+import { directGuide } from "../docs/search.js"
+
 const $ = (id) => document.getElementById(id)
 const root = document.documentElement
 const still = () => root.hasAttribute("data-still")
@@ -214,7 +217,12 @@ for (const pre of document.querySelectorAll(".prose pre")) {
     wrap.className = "code"
     pre.replaceWith(wrap)
     wrap.append(pre, button)
-    if (more) wrap.append(more)
+    if (more) {
+        const rest = pre.querySelector(".code-rest")
+        if (!rest) continue
+        enableLongCode(rest, more)
+        wrap.append(more)
+    }
 }
 
 /* ---------- scroll: top bar visibility and outline tracking share one rAF with cached layout metrics ---------- */
@@ -575,6 +583,11 @@ hits.addEventListener(
     },
     { passive: true },
 )
+const guides = [...side.querySelectorAll(".course a[href]")].map((link) => ({
+    url: link.pathname,
+    slug: link.pathname.split("/").filter(Boolean).at(-1),
+    title: link.textContent.trim(),
+}))
 let latest = 0
 let renderedQuery = ""
 let pendingEnter = false
@@ -593,7 +606,15 @@ const showResults = async (query) => {
     const api = await loadEngine()
     const found = await api.debouncedSearch(trimmed, { filters: { version } }, 150)
     if (!found || turn !== latest) return
+    const direct = directGuide(trimmed, guides)
     const data = await Promise.all(found.results.slice(0, 8).map((result) => result.data()))
+    if (direct) {
+        const index = data.findIndex((hit) => new URL(hit.url, location.href).pathname === direct.url)
+        const first =
+            index >= 0 ? data.splice(index, 1)[0] : { url: direct.url, meta: { title: direct.title }, excerpt: "" }
+        data.unshift(first)
+        data.splice(8)
+    }
     if (turn !== latest) return
     renderedQuery = trimmed
     state.textContent = data.length ? "" : `Nothing found for "${trimmed}"`

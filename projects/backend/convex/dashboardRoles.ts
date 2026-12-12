@@ -335,14 +335,17 @@ export const cleanup = internalMutation({
 export const ready = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<DashboardRoleReadyResult> => {
+        const now = Date.now()
         const { serverId } = decode(DashboardReadyRequest, request)
         const rows = await ctx.db
             .query("dashboardRoleJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
+            .filter((q) => q.gt(q.field("expiresAt"), now))
             .take(4)
         const configured = await ctx.db
             .query("dashboardRoleJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "configured"))
+            .filter((q) => q.gt(q.field("expiresAt"), now))
             .take(4)
         return {
             jobs: [...rows, ...configured]

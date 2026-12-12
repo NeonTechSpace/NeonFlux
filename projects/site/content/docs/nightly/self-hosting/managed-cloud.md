@@ -5,7 +5,7 @@ description: Step-by-step beginner guide to hosting NeonFlux without managing se
 
 This guide hosts NeonFlux without maintaining a Linux VPS, Docker server or TLS reverse proxy: Convex Cloud stores data and runs backend functions, Railway runs the published bot container 24/7 and Cloudflare Workers optionally serves the web dashboard
 
-Only `:nightly` (and commit tags such as `:sha-<7>`) are published on GitHub Container Registry today. `:latest` and versioned Stable tags such as `:1000.0.0` begin once Stable releases start
+Before deploying, [verify the backend commit and the corresponding bot image digest](./keeping-it-running.md#update)
 
 ## What each piece does
 
@@ -109,10 +109,10 @@ pnpm run deploy:dev
 ## Step 4: Deploy the bot container on Railway
 
 1. Sign in to [Railway](https://railway.com) and click **New Project -> Deploy a Docker Image**
-2. Enter the published bot image:
+2. Select the bot image built from the backend commit. Where digest references are supported, replace `<digest>` below with the verified digest. For a tag-only host, use the matching commit tag and verify which digest it resolves to before proceeding
 
 ```text
-ghcr.io/neontechspace/neonflux-bot:nightly
+ghcr.io/neontechspace/neonflux-bot@sha256:<digest>
 ```
 
 3. Open the new service's **Settings -> Networking** and leave public domains disabled. The bot connects outbound only and listens on no HTTP port
@@ -187,11 +187,7 @@ The generated Wrangler configuration sets `keep_vars: true`, `workers_dev: false
 
 ## Updating on managed cloud
 
-Always push backend functions first so the bot and dashboard never talk to an older Convex schema:
-
-1. Pull the latest NeonFlux code and run `pnpm install --frozen-lockfile` followed by `pnpm run deploy:prod` (or `pnpm run deploy:dev`) from `projects/`
-2. In Railway, click **Redeploy** on the bot service to pull the newest `ghcr.io/neontechspace/neonflux-bot:nightly` image
-3. If running the dashboard, rebuild and redeploy the Cloudflare Worker
+Follow the [update checklist](./keeping-it-running.md#update). Verify the Railway bot image digest against the backend commit before deploying functions. Use that same commit for the Worker build. Then [test the installation](./keeping-it-running.md#check-the-installation)
 
 ## Common mistakes and fixes
 

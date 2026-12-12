@@ -218,7 +218,12 @@ test("accepted custom proof uses existing native role dispatch and preserves unr
                 const config = { token, serverId: bot.fixtures.ids.guild }
                 yield* processVerificationRequest(verification.store, remote.store, config, bot.client, request)
                 assert.equal(verification.claims.length, 1)
-                assert.equal(verification.outcomes[0]!.outcome, "succeeded")
+                assert.equal(verification.outcomes.length, 0)
+                // A restart sees the role on the member, but delivery waits for backend confirmation.
+                Object.assign(remote.acknowledgment, { accessRolePresent: true, accessConfirmed: true })
+                const retry = verificationBoundary()
+                yield* processVerificationRequest(retry.store, remote.store, config, bot.client, request)
+                assert.equal(retry.outcomes[0]!.outcome, "succeeded")
                 assert.equal(native.add.requests().length, 1)
                 assert.equal(native.roleIds.has(native.role.id), true)
                 assert.equal(native.roleIds.has(native.targetRole.id), true)
@@ -454,6 +459,8 @@ test("!verify with advanced verification answers the member in the channel for e
                 assert.equal(verification.issues.length, 4)
                 // A member whose acknowledgement is current and who holds the access role is told so, and no link is issued
                 Object.assign(remote.acknowledgment, { acknowledged: true, accessRolePresent: true })
+                assert.match(yield* answer(), /!verify status/)
+                remote.acknowledgment.accessConfirmed = true
                 assert.equal(yield* answer(), "You are already verified")
                 assert.equal(verification.issues.length, 4)
                 Object.assign(remote.acknowledgment, { acknowledged: false, accessRolePresent: false })

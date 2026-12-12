@@ -5,6 +5,9 @@ import type { MutationCtx } from "../convex/_generated/server.js"
 import { internal } from "../convex/_generated/api.js"
 import { backupOriginRow, backupSetRetention } from "../convex/backupStore.ts"
 import { metadataCounters } from "../convex/metadataLogsStore.ts"
+import { evaluate } from "../convex/responses.ts"
+import { guardedMutation } from "../convex/serviceGuard.ts"
+import { readSetupSections } from "../convex/setupCheck.ts"
 import { cleanupModeration } from "../convex/moderation.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { countActiveTickets } from "../convex/ticketStore.ts"
@@ -307,4 +310,107 @@ test("A rank is exact for any member in a crowded server and reads about two tho
     // The 400 tied at 50 XP all share the position after the 1,000 above them
     assert.deepEqual((await rank(userOf(1399))).rank, { type: "exact", position: 1001, tied: 399 })
     assert.deepEqual((await rank(userOf(1000))).rank, { type: "exact", position: 1001, tied: 399 })
+})
+
+test("Autoresponder misses skip replies after the first evaluation of legacy definitions", async (tc) => {
+    serveSingle(tc)
+    for (const mode of ["exact", "contains"] as const) {
+        const t = backend()
+        await t.run(async (ctx) => {
+            await ctx.db.insert("responseSettings", { serverId: "10", customEnabled: true, autoEnabled: true })
+            for (let i = 0; i < 99; i++) {
+                const name = i ? `synthetic-${i - 1}` : "inactive"
+                await ctx.db.insert("responseDefinitions", {
+                    serverId: "10",
+                    kind: "auto",
+                    name,
+                    enabled: i > 0,
+                    reply: { type: "text", text: "A".repeat(2000) },
+                    trigger: { mode, text: name },
+                    roleIds: [],
+                    channelIds: [],
+                    priority: 0,
+                    cooldownSeconds: 30,
+                    createdAt: now,
+                    updatedAt: now,
+                })
+            }
+        })
+        const run = (content: string) =>
+            measure(t, (ctx) =>
+                guardedMutation(evaluate)(ctx, {
+                    request: {
+                        serverId: "10",
+                        channelId: "40",
+                        messageId: "1000",
+                        createdAt: now,
+                        userId: "20",
+                        userName: "Tester",
+                        content,
+                        roleIds: [],
+                    },
+                }),
+            )
+        const cold = await run("no match"),
+            warm = await run("no match")
+        // The former scan read 100 documents and over 226 KB on every miss, regardless of trigger mode
+        const exact = mode === "exact"
+        assert(cold.bytes < 500_000, `First ${mode} evaluation read ${cold.bytes} bytes`)
+        assert(warm.read <= (exact ? 2 : 99), `${mode} miss read ${warm.read} documents`)
+        assert(warm.bytes < (exact ? 1000 : 26_000), `${mode} miss read ${warm.bytes} bytes`)
+        assert.deepEqual(cold.value, { send: false })
+        assert.deepEqual(warm.value, cold.value)
+        const hit = await run("synthetic-0")
+        assert.deepEqual(hit.value, {
+            send: true,
+            messageId: "1000",
+            ruleName: "synthetic-0",
+            reply: { type: "text", text: "A".repeat(2000) },
+        })
+        assert(hit.bytes < warm.bytes + 3000, `${mode} hit read ${hit.bytes} bytes`)
+        const cooling = await run("synthetic-0")
+        assert.deepEqual(cooling.value, { send: false })
+        assert(cooling.bytes < warm.bytes + 1000, `${mode} cooldown read ${cooling.bytes} bytes`)
+    }
+})
+
+test("Setup reads only one subscription per service and skips inactive definitions", async () => {
+    const t = backend()
+    await t.run(async (ctx) => {
+        await ctx.db.insert("responseSettings", { serverId: "10", customEnabled: true, autoEnabled: true })
+        await insertDocument(ctx, "scheduleSettings", "10", { enabled: true, definitions: 1 })
+        await insertDocument(ctx, "ticketSettings", "10", { config: { enabled: true, retentionDays: 30 } })
+        await insertDocument(ctx, "roleSettings", "10", {
+            config: {
+                panelsEnabled: true,
+                verificationEnabled: false,
+                autoroleEnabled: false,
+                humansOnly: true,
+                autoroleIds: [],
+                revision: 1,
+            },
+        })
+        for (let i = 0; i < 50; i++) {
+            for (const kind of ["auto", "custom"])
+                await insertDocument(ctx, "responseDefinitions", "10", {
+                    kind,
+                    name: "rule" + i,
+                    reply: { type: "text", text: "A".repeat(2000) },
+                })
+            await insertDocument(ctx, "schedules", "10", { scheduleNo: i, enabled: true, released: true })
+            await insertDocument(ctx, "ticketCategories", "10")
+            await insertDocument(ctx, "rolePanels", "10", { name: "panel" + i, kind: "reaction", enabled: true })
+        }
+        for (let i = 0; i < 10; i++) {
+            await insertDocument(ctx, "youtubeSubscriptions", "10", { youtubeChannelId: String(i), enabled: i === 9 })
+            await insertDocument(ctx, "twitchSubscriptions", "10", { twitchChannelId: String(i) })
+            await insertDocument(ctx, "feedSubscriptions", "10", { accountId: String(i), enabled: i === 9 })
+        }
+    })
+    const { value, read, bytes } = await measure(t, (ctx) => readSetupSections(ctx, "10"))
+    // Full subscription lists and inactive definitions previously cost 38 documents and 10,863 bytes
+    assert(read <= 7 && bytes < 2000, `Setup read ${read} documents and ${bytes} bytes`)
+    const sections = value as Awaited<ReturnType<typeof readSetupSections>>
+    for (const id of ["youtube", "twitch", "feeds"])
+        assert.equal(sections.find((row) => row.id === id)?.state, id === "twitch" ? "setup" : "on")
 })

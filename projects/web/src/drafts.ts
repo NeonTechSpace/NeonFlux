@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 
-/** Unsaved form drafts, kept per signed-in user, server and dashboard section in this tab's session storage. They survive
- *  switching sections or servers, reloading and signing in again, and end with the tab, a save, a discard or signing out */
+/** Tab storage is best effort. Only mounted forms can retain an edit that did not fit */
 interface DraftScope {
     userId: string
     serverId: string
     section: string
+    serverName?: string
+    target?: string | undefined
 }
 const DraftContext = createContext<DraftScope | undefined>(undefined)
 export const DraftScopeProvider = DraftContext.Provider
@@ -26,16 +27,22 @@ const storageKey = (scope: DraftScope, form: string) =>
     PREFIX + JSON.stringify([scope.userId, scope.serverId, scope.section, form])
 function entries(store: Storage) {
     const found: Array<{ key: string; scope: [string, string, string, string]; at: number }> = []
-    for (let index = 0; index < store.length; index++) {
-        const key = store.key(index)
-        if (!key?.startsWith(PREFIX)) continue
-        try {
-            const scope = JSON.parse(key.slice(PREFIX.length)) as [string, string, string, string],
-                at = Number((JSON.parse(store.getItem(key) ?? "{}") as { at?: unknown }).at)
-            found.push({ key, scope, at: Number.isFinite(at) ? at : 0 })
-        } catch {
-            found.push({ key, scope: ["", "", "", ""], at: 0 })
+    try {
+        for (let index = 0; index < store.length; index++) {
+            const key = store.key(index)
+            if (!key?.startsWith(PREFIX)) continue
+            try {
+                const scope = JSON.parse(key.slice(PREFIX.length)) as [string, string, string, string],
+                    at = Number((JSON.parse(store.getItem(key) ?? "{}") as { at?: unknown }).at)
+                if (!Array.isArray(scope) || scope.length !== 4 || !scope.every((part) => typeof part === "string"))
+                    continue
+                found.push({ key, scope, at: Number.isFinite(at) ? at : 0 })
+            } catch {
+                found.push({ key, scope: ["", "", "", ""], at: 0 })
+            }
         }
+    } catch {
+        return []
     }
     return found
 }
@@ -62,47 +69,102 @@ export function readDraft<T>(scope: DraftScope, form: string): T | undefined {
         return undefined
     }
 }
-export function writeDraft(scope: DraftScope, form: string, value: unknown) {
+interface DraftReview {
+    title: string
+    status?: "Waiting for bot" | "Save failed" | "Conflict" | undefined
+    toggles?: string[] | undefined
+}
+export interface DraftForm extends DraftReview {
+    section: string
+    form: string
+    temporary: boolean
+}
+
+// Keep metadata only while a form is mounted. A quota failure or eviction must never
+// make a still-editable form disappear from Review, or silently promise it will survive.
+const mounted = new Map<string, DraftForm | undefined>()
+export function useDraftRegistration(scope: DraftScope | undefined, form: string) {
+    const key = scope && storageKey(scope, form)
+    useEffect(() => {
+        if (!key) return
+        mounted.set(key, undefined)
+        return () => {
+            const temporary = mounted.get(key)?.temporary
+            mounted.delete(key)
+            if (temporary) changed()
+        }
+    }, [key])
+}
+
+export function hasTemporaryDraft() {
+    return [...mounted.values()].some((entry) => entry?.temporary)
+}
+
+export function writeDraft(scope: DraftScope, form: string, value: unknown, review?: DraftReview) {
     const store = storage(),
         key = storageKey(scope, form)
-    if (!store) return
-    const raw = JSON.stringify({ at: Date.now(), value }),
-        existed = store.getItem(key) !== null
+    const previous = mounted.get(key)
+    let stored = false,
+        existed = false,
+        evicted = false
     try {
-        if (raw.length > MAX_DRAFT_LENGTH) {
-            store.removeItem(key)
-            if (existed) changed()
-            return
+        if (store) {
+            existed = store.getItem(key) !== null
+            const raw = JSON.stringify({ at: Date.now(), value, review })
+            if (raw.length <= MAX_DRAFT_LENGTH) {
+                store.setItem(key, raw)
+                stored = true
+                // Keep this write first even when several forms change in the same millisecond
+                const others = entries(store)
+                    .filter((entry) => entry.key !== key)
+                    .sort((a, b) => a.at - b.at)
+                for (const old of others.slice(0, Math.max(0, others.length - MAX_DRAFTS + 1))) {
+                    store.removeItem(old.key)
+                    const entry = mounted.get(old.key)
+                    if (entry) mounted.set(old.key, { ...entry, temporary: true })
+                    evicted = true
+                }
+            } else store.removeItem(key)
         }
-        store.setItem(key, raw)
-        const all = entries(store).sort((a, b) => b.at - a.at)
-        for (const old of all.slice(MAX_DRAFTS)) store.removeItem(old.key)
     } catch {
-        store.removeItem(key)
+        if (!stored) {
+            try {
+                store?.removeItem(key)
+            } catch {}
+        }
     }
-    if (!existed) changed()
+    const next = { section: scope.section, form, temporary: !stored, title: form, ...review }
+    if (mounted.has(key)) mounted.set(key, next)
+    if (existed !== stored || evicted || (mounted.has(key) && JSON.stringify(previous) !== JSON.stringify(next)))
+        changed()
 }
 export function clearDraft(scope: DraftScope, form: string) {
     const store = storage(),
         key = storageKey(scope, form)
-    if (store?.getItem(key) === null || !store) return
-    store.removeItem(key)
-    changed()
+    const previous = mounted.get(key)
+    if (previous) mounted.set(key, undefined)
+    let removed = false
+    try {
+        if (store && store.getItem(key) !== null) {
+            store.removeItem(key)
+            removed = true
+        }
+    } catch {}
+    if (previous || removed) changed()
 }
 /** Signing out removes every draft in this tab */
 export function clearAllDrafts() {
     const store = storage()
-    if (!store) return
-    for (const entry of entries(store)) store.removeItem(entry.key)
+    mounted.clear()
+    if (store) for (const entry of entries(store)) store.removeItem(entry.key)
     changed()
 }
 /** Discards every stored draft belonging to one user and server in this tab */
 export function clearServerDrafts(userId: string, serverId: string) {
     const store = storage()
-    if (!store) return
-    const matching = entries(store).filter((entry) => entry.scope[0] === userId && entry.scope[1] === serverId)
-    if (!matching.length) return
-    for (const entry of matching) store.removeItem(entry.key)
+    const prefix = PREFIX + JSON.stringify([userId, serverId]).slice(0, -1) + ","
+    for (const key of mounted.keys()) if (key.startsWith(prefix)) mounted.set(key, undefined)
+    if (store) for (const entry of entries(store)) if (entry.key.startsWith(prefix)) store.removeItem(entry.key)
     changed()
 }
 /** The stored name of a form that belongs to one row of a list, so the row can tell whether any of its forms holds a draft */
@@ -117,13 +179,22 @@ const rowDrafts = (store: Storage, scope: DraftScope, row: string) =>
     )
 export function hasRowDraft(scope: DraftScope | undefined, row: string): boolean {
     const store = storage()
-    return Boolean(scope && store && rowDrafts(store, scope, row).length)
+    if (!scope) return false
+    for (const [key, entry] of mounted)
+        if (entry?.form.startsWith(rowForm(row, "")) && key === storageKey(scope, entry.form)) return true
+    return Boolean(store && rowDrafts(store, scope, row).length)
 }
 /** Removes the drafts of every form of one row */
 export function clearRowDrafts(scope: DraftScope, row: string) {
     const store = storage(),
         found = store ? rowDrafts(store, scope, row) : []
-    if (!found.length) return
+    let cleared = false
+    for (const [key, entry] of mounted)
+        if (entry?.form.startsWith(rowForm(row, "")) && key === storageKey(scope, entry.form)) {
+            mounted.set(key, undefined)
+            cleared = true
+        }
+    if (!found.length && !cleared) return
     for (const entry of found) store!.removeItem(entry.key)
     changed()
 }
@@ -134,39 +205,56 @@ export const useDraftVersion = () =>
         () => version,
         () => 0,
     )
-const EMPTY_DRAFT_SECTIONS: ReadonlySet<string> = Object.freeze(new Set<string>())
-let cachedDraftSectionsVersion = -1
-const draftSectionsCache = new Map<string, { signature: string; sections: ReadonlySet<string> }>()
-const getServerDraftSections = () => EMPTY_DRAFT_SECTIONS
-
-function readDraftSectionsSnapshot(userId: string, serverId: string): ReadonlySet<string> {
-    if (!userId || !serverId) return EMPTY_DRAFT_SECTIONS
-    const store = storage()
-    if (!store) return EMPTY_DRAFT_SECTIONS
-    if (cachedDraftSectionsVersion !== version) {
-        draftSectionsCache.clear()
-        cachedDraftSectionsVersion = version
+function storedReview(store: Storage, key: string): DraftReview | undefined {
+    try {
+        const { review } = JSON.parse(store.getItem(key) ?? "{}") as { review?: DraftReview }
+        if (typeof review?.title !== "string") return
+        return {
+            title: review.title,
+            status: typeof review.status === "string" ? review.status : undefined,
+            toggles: Array.isArray(review.toggles)
+                ? review.toggles.filter((value) => typeof value === "string")
+                : undefined,
+        }
+    } catch {
+        return
     }
-    const found: string[] = []
-    for (const entry of entries(store)) {
-        if (entry.scope[0] === userId && entry.scope[1] === serverId) found.push(entry.scope[2])
-    }
-    if (found.length === 0) return EMPTY_DRAFT_SECTIONS
-    const unique = new Set(found)
-    const signature = [...unique].sort().join("\n")
-    const scopeKey = `${userId}\n${serverId}`
-    const cached = draftSectionsCache.get(scopeKey)
-    if (cached && cached.signature === signature) return cached.sections
-    if (draftSectionsCache.size >= 64) draftSectionsCache.clear()
-    const frozen: ReadonlySet<string> = Object.freeze(unique)
-    draftSectionsCache.set(scopeKey, { signature, sections: frozen })
-    return frozen
 }
 
-/** Sections of one server with at least one unsaved draft */
-export function useDraftSections(userId: string, serverId: string): ReadonlySet<string> {
-    const getSnapshot = useCallback(() => readDraftSectionsSnapshot(userId, serverId), [userId, serverId])
-    return useSyncExternalStore(subscribe, getSnapshot, getServerDraftSections)
+export function useDraftForms(userId: string, serverId: string) {
+    const revision = useSyncExternalStore(
+        subscribe,
+        () => version,
+        () => -1,
+    )
+    return useMemo(() => {
+        const forms = new Map<string, DraftForm>()
+        if (revision < 0 || !userId || !serverId) return []
+        const store = storage()
+        if (store)
+            for (const {
+                key,
+                scope: [user, server, section, form],
+            } of entries(store)) {
+                if (user !== userId || server !== serverId) continue
+                const review = storedReview(store, key)
+                forms.set(key, { section, form, temporary: false, title: "", ...review })
+            }
+        for (const [key, entry] of mounted) {
+            if (entry && key === storageKey({ userId, serverId, section: entry.section }, entry.form))
+                forms.set(key, entry)
+        }
+        // The structure editor saves the baseline and the edits separately for one change
+        const base = storageKey({ userId, serverId, section: "structure" }, "base")
+        const layout = forms.get(storageKey({ userId, serverId, section: "structure" }, "draft"))
+        if (layout && forms.get(base)?.temporary)
+            forms.set(storageKey({ userId, serverId, section: "structure" }, "draft"), { ...layout, temporary: true })
+        forms.delete(base)
+        return [...forms.values()].sort(
+            (a, b) =>
+                a.section.localeCompare(b.section) || a.title.localeCompare(b.title) || a.form.localeCompare(b.form),
+        )
+    }, [revision, userId, serverId])
 }
 
 /** A stored draft for state outside SettingsForm. restored reports a draft found when the component mounted */
@@ -175,6 +263,7 @@ export function useStoredDraft<T>(
     initial: T,
 ): { value: T; set: (value: T) => void; clear: () => void; forget: () => void; restored: boolean } {
     const scope = useDraftScope()
+    useDraftRegistration(scope, form)
     const [state, setState] = useState(() => {
         const stored = scope ? readDraft<T>(scope, form) : undefined
         return { value: stored ?? initial, restored: stored !== undefined }
@@ -182,7 +271,7 @@ export function useStoredDraft<T>(
     const set = useCallback(
         (value: T) => {
             setState((current) => ({ ...current, value }))
-            if (scope) writeDraft(scope, form, value)
+            if (scope) writeDraft(scope, form, value, { title: form === "compose" ? "Message" : "Server structure" })
         },
         [scope, form],
     )

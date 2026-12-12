@@ -1,3 +1,4 @@
+import { FluxerMessagePreview } from "./fluxer-preview"
 import { validNickname } from "@neonflux/contracts/general"
 import { useContext, useEffect, useRef, useState } from "react"
 import type { ConvexReactClient } from "convex/react"
@@ -99,6 +100,29 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                                     way
                                 </span>
                             </label>
+                            <p>
+                                Example command <code>{String(values.prefix)}help</code>
+                            </p>
+                            <FluxerMessagePreview
+                                heading="Example reply"
+                                showDisclaimer={false}
+                                message={
+                                    values.replyStyle === "text"
+                                        ? {
+                                              content:
+                                                  "**Commands you can use**\nTry " +
+                                                  String(values.prefix) +
+                                                  "help basics",
+                                          }
+                                        : {
+                                              content: "",
+                                              embed: {
+                                                  title: "Commands you can use",
+                                                  description: "Try " + String(values.prefix) + "help basics",
+                                              },
+                                          }
+                                }
+                            />
                         </>
                     )}
                 />
@@ -274,44 +298,51 @@ export function NicknameSettings({
                     return { type: "set", nickname }
                 }}
                 fields={(values, edit, formDisabled) => (
-                    <label>
-                        Nickname
-                        <input
-                            aria-label="Nickname"
-                            maxLength={32}
-                            value={String(values.nickname)}
-                            disabled={formDisabled || saving || pendingLatch}
-                            onChange={(event) => edit("nickname", event.target.value)}
-                        />
-                        <span className="field-help">
-                            Current nickname: {settings.nickname ?? "none, so the bot's username is shown"}. A nickname
-                            changed directly in Fluxer is kept until the next change here or in chat
-                        </span>
-                    </label>
+                    <>
+                        <label>
+                            Nickname
+                            <input
+                                aria-label="Nickname"
+                                maxLength={32}
+                                value={String(values.nickname)}
+                                disabled={formDisabled || saving || pendingLatch}
+                                onChange={(event) => edit("nickname", event.target.value)}
+                            />
+                            <span className="field-help">
+                                Current nickname: {settings.nickname ?? "none, so the bot's username is shown"}. A
+                                nickname changed directly in Fluxer is kept until the next change here or in chat
+                            </span>
+                        </label>
+                        <section aria-label="Bot nickname result">
+                            <div className="actions">
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    disabled={disabled || formDisabled}
+                                    onClick={() => void reset()}
+                                >
+                                    Reset to username
+                                </button>
+                            </div>
+                            <p
+                                role="status"
+                                className={
+                                    result?.state === "failed" || job?.state === "failed" || job?.state === "conflict"
+                                        ? "error-text"
+                                        : "muted"
+                                }
+                            >
+                                Last result: {status}
+                            </p>
+                            {error && (
+                                <p className="notice error" role="alert">
+                                    {error}
+                                </p>
+                            )}
+                        </section>
+                    </>
                 )}
             />
-            <section className="panel" aria-label="Bot nickname result">
-                <div className="actions">
-                    <button type="button" className="secondary" disabled={disabled} onClick={() => void reset()}>
-                        Reset to username
-                    </button>
-                </div>
-                <p
-                    role="status"
-                    className={
-                        result?.state === "failed" || job?.state === "failed" || job?.state === "conflict"
-                            ? "error-text"
-                            : "muted"
-                    }
-                >
-                    Last result: {status}
-                </p>
-                {error && (
-                    <p className="notice error" role="alert">
-                        {error}
-                    </p>
-                )}
-            </section>
         </>
     )
 }

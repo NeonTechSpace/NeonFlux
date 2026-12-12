@@ -1,3 +1,4 @@
+import { useState } from "react"
 import type { ResponseDefinition, ResponseKind } from "@neonflux/contracts/responses"
 import { RESPONSE_SCOPE_CHANNELS, RESPONSE_SCOPE_ROLES } from "@neonflux/contracts/responses"
 import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
@@ -171,6 +172,39 @@ export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind
         </div>
     )
 }
+function TriggerExample({ values, prefix }: { values: FormValues; prefix?: string | undefined }) {
+    const [sample, setSample] = useState("")
+    const text = sample.trim().toLowerCase(),
+        needle = String(values.triggerText).trim().toLowerCase()
+    const result = !needle
+        ? "Enter the trigger first"
+        : !prefix
+          ? "Waiting for the server prefix"
+          : sample.trimStart().startsWith(prefix)
+            ? "Commands starting with " + prefix + " skip autoresponders"
+            : (values.triggerMode === "exact" ? text === needle : text.includes(needle))
+              ? "Trigger matches"
+              : values.triggerMode === "exact"
+                ? "No match. The whole sentence must match the trigger"
+                : "No match. The sentence must contain the trigger"
+    return (
+        <>
+            <label>
+                Try a sentence
+                <input
+                    value={sample}
+                    onChange={(event) => setSample(event.target.value)}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter") event.preventDefault()
+                    }}
+                />
+            </label>
+            <p role="status" className="field-help">
+                {sample && result + ". "}Only the text is checked. Nothing is posted
+            </p>
+        </>
+    )
+}
 function ResponseFields({
     props,
     kind,
@@ -210,16 +244,6 @@ function ResponseFields({
                 />
                 Response enabled
             </label>
-            <MessageBuilder
-                profile="response"
-                value={String(values.content)}
-                disabled={disabled}
-                onChange={(content) => edit("content", content)}
-            />
-            <p className="field-help">
-                Replies support text or a basic embed with title, description and color. Supported placeholders:{" "}
-                {"{user.name}, {user.id}, {user.mention}, {channel.id}, {server.id}, {args}"}
-            </p>
             {kind === "auto" && (
                 <>
                     <ChoiceField
@@ -242,16 +266,33 @@ function ResponseFields({
                             onChange={(event) => edit("triggerText", event.target.value)}
                         />
                     </label>
+                    <TriggerExample values={values} prefix={props.prefix} />
                 </>
             )}
-            <NumberField
-                label="Response priority"
-                value={String(values.priority)}
-                onChange={(value) => edit("priority", value)}
+            {kind === "custom" && (
+                <p>
+                    Member command{" "}
+                    {props.prefix ? (
+                        <code>
+                            {props.prefix}
+                            {String(values.name).trim().toLowerCase() || "hello"} Alex
+                        </code>
+                    ) : (
+                        "Loading server prefix…"
+                    )}{" "}
+                    · Alex fills {"{args}"}
+                </p>
+            )}
+            <MessageBuilder
+                profile="response"
+                value={String(values.content)}
                 disabled={disabled}
-                min={-100}
-                max={100}
+                onChange={(content) => edit("content", content)}
             />
+            <p className="field-help">
+                Replies support text or a basic embed with title, description and color. Supported placeholders:{" "}
+                {"{user.name}, {user.id}, {user.mention}, {channel.id}, {server.id}, {args}"}
+            </p>
             <SearchPicker
                 {...picks}
                 label="Allowed response channels"
@@ -274,14 +315,27 @@ function ResponseFields({
                 Up to {RESPONSE_SCOPE_CHANNELS} channels and {RESPONSE_SCOPE_ROLES} roles, as many as a server can have.
                 Paste several IDs or mentions at once. Empty selections allow all channels and roles
             </p>
-            <NumberField
-                label="Response cooldown (seconds)"
-                value={String(values.cooldownSeconds)}
-                onChange={(value) => edit("cooldownSeconds", value)}
-                disabled={disabled}
-                min={0}
-                max={3600}
-            />
+            <details>
+                <summary>
+                    Limits · priority {values.priority} · {values.cooldownSeconds}s cooldown
+                </summary>
+                <NumberField
+                    label="Response priority"
+                    value={String(values.priority)}
+                    onChange={(value) => edit("priority", value)}
+                    disabled={disabled}
+                    min={-100}
+                    max={100}
+                />
+                <NumberField
+                    label="Response cooldown (seconds)"
+                    value={String(values.cooldownSeconds)}
+                    onChange={(value) => edit("cooldownSeconds", value)}
+                    disabled={disabled}
+                    min={0}
+                    max={3600}
+                />
+            </details>
         </>
     )
 }

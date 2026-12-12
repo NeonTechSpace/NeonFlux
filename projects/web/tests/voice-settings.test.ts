@@ -236,7 +236,8 @@ test("A generator missing from the loaded channel list reloads it once, then sho
 
 test("Attaching an existing voice channel offers only non-generator voice channels and queues existingChannelId", async () => {
     const { ui, calls } = setup({ generators: [generator], rooms: 0 })
-    const attach = section(ui, "Attach existing voice channel")
+    const attach = section(ui, "Add generator")
+    fireEvent.change(attach.getByLabelText("Generator channel"), { target: { value: "attach" } })
     const picker = attach.getByRole("combobox", { name: "Voice channel", hidden: true })
     // 501 is already a generator and 123 is text, so neither is offered
     fireEvent.change(picker, { target: { value: "Join" } })
@@ -245,7 +246,11 @@ test("Attaching an existing voice channel offers only non-generator voice channe
     assert.ok(attach.queryByRole("option", { name: /General/, hidden: true }) === null)
     cleanup()
     const fresh = setup({ generators: [], rooms: 0 }),
-        form = section(fresh.ui, "Attach existing voice channel")
+        form = section(fresh.ui, "Add generator")
+    fireEvent.change(form.getByLabelText("Room name template"), { target: { value: "{owner} study" } })
+    fireEvent.change(form.getByLabelText("Generator channel"), { target: { value: "attach" } })
+    assert.ok(form.getByText(/Rin study/))
+    assert.equal(form.queryByLabelText("New generator name"), null)
     const voicePicker = form.getByRole("combobox", { name: "Voice channel", hidden: true })
     fireEvent.change(voicePicker, { target: { value: "Join" } })
     fireEvent.keyDown(voicePicker, { key: "Enter" })
@@ -260,7 +265,7 @@ test("Attaching an existing voice channel offers only non-generator voice channe
                 existingChannelId: "501",
                 channelName: "Join to create",
                 categoryId: "789",
-                template: "{owner}'s room",
+                template: "{owner} study",
                 userLimit: null,
                 region: null,
                 panel: true,

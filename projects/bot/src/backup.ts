@@ -1,4 +1,4 @@
-import { dmServerHint, serverCommands, serverLabel, serverReply } from "./server-scope.ts"
+import { serverOption, serverCommands, serverLabel, serverReply } from "./server-scope.ts"
 import {
     BACKUP_RESTORE_LIMITS,
     backupChannelSemantic,
@@ -1690,7 +1690,7 @@ export function handleBackupCommand(
         if (message.guildId !== undefined) {
             if (message.guildId === config.serverId)
                 yield* context.reply({
-                    content: `Use !backup help in a direct message with NeonFlux${dmServerHint(config)}. Backup and restore require the current server Owner`,
+                    content: `Use !backup${serverOption(config)} help in a direct message with NeonFlux. Backup and restore require the current server Owner`,
                 })
             return
         }

@@ -4,6 +4,7 @@ import { isId } from "@neonflux/contracts/common"
 import { deliverablePublishingContent } from "@neonflux/contracts/publishing-base"
 import type { PublishingDraft } from "@neonflux/contracts/publishing"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
+import { useDraftScope } from "./drafts"
 import { dashboardApi } from "./dashboard-api"
 import { ChoiceField } from "./configuration-fields"
 import { JobStatus } from "./job-status"
@@ -37,6 +38,7 @@ export function SavedMessageSend({
     catalogError: boolean
     drafts: PublishingDraft[]
 }) {
+    const serverName = useDraftScope()?.serverName
     const { data, error: jobsError } = useLiveQuery(client, dashboardApi.messages, { sessionToken, serverId })
     const [selected, setSelected] = useState(""),
         [channel, setChannel] = useState(""),
@@ -173,6 +175,12 @@ export function SavedMessageSend({
                             This saved version is empty. Add content before sending
                         </p>
                     )}
+                    <p aria-live="polite">
+                        {serverName || "Server " + serverId} ·{" "}
+                        {selectedChannelLabel
+                            ? "#" + selectedChannelLabel + " (" + channel + ")"
+                            : "Choose a channel from the search results"}
+                    </p>
                     <div className="actions">
                         <button type="submit" disabled={!effectiveConnected || sending || locked || !draft || empty}>
                             {sending ? "Sending…" : locked ? "Sent to bot" : "Send"}

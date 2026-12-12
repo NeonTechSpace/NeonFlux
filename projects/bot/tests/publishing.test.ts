@@ -1360,8 +1360,8 @@ test("a milestone post's recovery reply names the DM command", async () => {
                     p.replies.requests().map((request) => (request.body as { content: string }).content),
                     [
                         `Post #${grant.postNo} is a ${grant.consumer.kind} celebration. Use ` +
-                            `\`!milestone reconcile ${grant.consumer.kind} ${grant.postNo}\` ` +
-                            "in a DM with NeonFlux, adding --server with this server's ID",
+                            `\`!milestone --server ${f.ids.guild} reconcile ${grant.consumer.kind} ${grant.postNo}\` ` +
+                            "in a DM with NeonFlux",
                     ],
                 )
             }),

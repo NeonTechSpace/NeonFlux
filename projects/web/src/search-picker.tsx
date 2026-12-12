@@ -33,6 +33,7 @@ export function SearchPicker({
         [opened, setOpen] = useState(false),
         [active, setActive] = useState(0)
     const rootRef = useRef<HTMLDivElement | null>(null),
+        inputRef = useRef<HTMLInputElement>(null),
         optionRefs = useRef<Array<HTMLButtonElement | null>>([]),
         keyboardNavRef = useRef(false),
         chipsRef = useRef<HTMLDivElement | null>(null),
@@ -63,13 +64,12 @@ export function SearchPicker({
     const chipsPresence = useAnimatedMount(value.length > 0, 180)
     const displayedSelected = value.length > 0 ? value : lastSelectedRef.current
     useFlipOrder(chipsRef, value.join(","))
-    const results = fuzzyOptions(options, query).filter((option) => !multiple || !value.includes(option.id))
-    if (
-        allowManual &&
-        isId(query.trim()) &&
-        !options.some((option) => option.id === query.trim()) &&
-        !value.includes(query.trim())
-    )
+    const names = new Map(options.map((option) => [option.id, option.name]))
+    const selectedIds = new Set(value)
+    const selection =
+        value.length && value.length <= 5 ? ", " + value.map((item) => names.get(item) ?? item).join(", ") : ""
+    const results = fuzzyOptions(options, query).filter((option) => !multiple || !selectedIds.has(option.id))
+    if (allowManual && isId(query.trim()) && !names.has(query.trim()) && !value.includes(query.trim()))
         results.push({ id: query.trim(), name: `Use ID ${query.trim()}` })
     const clampedActive = results.length ? Math.min(active, results.length - 1) : -1
     const lastResultsRef = useRef(results)
@@ -94,7 +94,8 @@ export function SearchPicker({
         }
         setQuery("")
         setActive(0)
-        setOpen(false)
+        if (multiple) inputRef.current?.focus({ preventScroll: true })
+        setOpen(multiple)
     }
     return (
         <div
@@ -146,14 +147,16 @@ export function SearchPicker({
                         <div ref={chipsRef} className="selected-options">
                             {displayedSelected.map((selected) => (
                                 <span className="selected-option" key={selected} data-flip-id={selected}>
-                                    {options.find((option) => option.id === selected)?.name ??
-                                        `Unavailable (${selected})`}
+                                    {names.get(selected) ?? `Unavailable (${selected})`}
                                     <button
                                         type="button"
                                         className="secondary"
-                                        aria-label={`Remove ${options.find((option) => option.id === selected)?.name ?? selected}`}
+                                        aria-label={`Remove ${names.get(selected) ?? selected}`}
                                         disabled={disabled}
-                                        onClick={() => onChange(value.filter((item) => item !== selected))}
+                                        onClick={() => {
+                                            onChange(value.filter((item) => item !== selected))
+                                            inputRef.current?.focus({ preventScroll: true })
+                                        }}
                                     >
                                         ×
                                     </button>
@@ -165,7 +168,10 @@ export function SearchPicker({
                                     type="button"
                                     className="secondary picker-clear"
                                     disabled={disabled}
-                                    onClick={() => onChange([])}
+                                    onClick={() => {
+                                        onChange([])
+                                        inputRef.current?.focus({ preventScroll: true })
+                                    }}
                                 >
                                     Remove all {label.replace(/^./, (letter) => letter.toLowerCase())}
                                 </button>
@@ -174,7 +180,11 @@ export function SearchPicker({
                     </div>
                 </div>
             )}
+            <span className="visually-hidden" aria-live="polite" aria-atomic="true">
+                {loading ? "Loading choices" : multiple ? label + ": " + value.length + " selected" + selection : ""}
+            </span>
             <input
+                ref={inputRef}
                 id={`${id}-input`}
                 role="combobox"
                 aria-autocomplete="list"
@@ -186,6 +196,7 @@ export function SearchPicker({
                 disabled={disabled || loading}
                 placeholder={loading ? "Loading choices…" : "Type to search…"}
                 onFocus={() => setOpen(true)}
+                onClick={() => setOpen(true)}
                 onChange={(event) => {
                     setQuery(event.target.value)
                     setActive(0)
@@ -205,7 +216,12 @@ export function SearchPicker({
                     setActive(0)
                 }}
                 onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return
                     if (event.key === "Escape") {
+                        if (open) {
+                            event.preventDefault()
+                            event.stopPropagation()
+                        }
                         setOpen(false)
                         return
                     }
@@ -215,12 +231,21 @@ export function SearchPicker({
                         if (results.length) {
                             keyboardNavRef.current = true
                             setActive((current) =>
-                                Math.max(
-                                    0,
-                                    Math.min(results.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)),
-                                ),
+                                !open
+                                    ? event.key === "ArrowDown"
+                                        ? 0
+                                        : results.length - 1
+                                    : Math.max(
+                                          0,
+                                          Math.min(results.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)),
+                                      ),
                             )
                         }
+                    }
+                    if (multiple && !query && event.key === "Backspace" && !event.repeat && value.length) {
+                        event.preventDefault()
+                        onChange(value.slice(0, -1))
+                        setActive(0)
                     }
                     if (open && !query && results.length && (event.key === "Home" || event.key === "End")) {
                         event.preventDefault()
@@ -254,6 +279,7 @@ export function SearchPicker({
                                             }}
                                             id={`${id}-option-${index}`}
                                             role="option"
+                                            tabIndex={-1}
                                             aria-label={hint ? `${option.name} ${hint}` : option.name}
                                             aria-selected={displayedActive === index}
                                             key={option.id}
@@ -267,7 +293,15 @@ export function SearchPicker({
                                     )
                                 })
                             ) : (
-                                <p className="muted">No matching choices</p>
+                                <p className="muted">
+                                    {query.trim()
+                                        ? "No matching choices"
+                                        : !options.length
+                                          ? allowManual
+                                              ? "No choices available. Enter an ID"
+                                              : "No choices available"
+                                          : "All choices selected"}
+                                </p>
                             )}
                         </div>
                     </div>

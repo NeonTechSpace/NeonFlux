@@ -5,11 +5,17 @@ import { permissionKeyTitles } from "@neonflux/contracts/permission-names"
 import type { StaffClass } from "@neonflux/contracts/moderation"
 import type { DashboardOverviewState, SetupProblem } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
-import { sectionDescriptions, type NavigationGroup, type SectionId } from "./dashboard-location"
+import {
+    readRecentTasks,
+    searchSections,
+    taskTarget,
+    sectionDescriptions,
+    type NavigationGroup,
+    type SectionId,
+} from "./dashboard-location"
 import type { SectionProps } from "./dashboard-sections"
 import { Icon, navigation, sectionIcons, sectionLink, sectionNames } from "./dashboard-sections"
-import { useDraftSections } from "./drafts"
-import { fuzzyOptions } from "./fuzzy"
+import { useDraftForms } from "./drafts"
 import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import {
@@ -553,40 +559,40 @@ const starterPresets: ReadonlyArray<{
     art: string
     motion: EmblemMotion
     tone: "blue" | "violet" | "pink"
-    focusGroup: "security" | "community"
+    preset: "balanced" | "gaming" | "support"
     description: string
     manifest: string
     cta: string
 }> = [
     {
-        title: "Moderation and safety",
+        title: "Balanced safety",
         kicker: "Safety baseline",
         art: "/art/b-15-guard-shield.webp",
         motion: "lift",
         tone: "blue",
-        focusGroup: "security",
+        preset: "balanced",
         description: "Block spam, dangerous files, raids, and suspicious alts with layered moderation",
         manifest: "AutoMod · Alt guard · Probation · Lockdown prep",
         cta: "Preview safety bundle",
     },
     {
-        title: "Community essentials",
+        title: "Gaming community",
         kicker: "Community kit",
         art: "/art/b-46-levels-trophy.webp",
         motion: "swing",
         tone: "violet",
-        focusGroup: "community",
+        preset: "gaming",
         description: "Launch XP leveling, event threads, profiles, giveaways, reminders, and analytics",
         manifest: "Leveling · Events · Profiles · Giveaways · Reminders",
         cta: "Preview community kit",
     },
     {
-        title: "Support desk",
+        title: "Support server",
         kicker: "Help and tickets",
         art: "/art/b-39-support-lifebuoy.webp",
         motion: "spin",
         tone: "pink",
-        focusGroup: "community",
+        preset: "support",
         description: "Open private support tickets with a starter category, 90-day history, and templates",
         manifest: "Tickets · Help desk · Drafts and templates · Analytics",
         cta: "Preview support kit",
@@ -596,49 +602,38 @@ const starterPresets: ReadonlyArray<{
 const starterFeatureIds: readonly FeatureSectionId[] = ["greetings", "reaction", "logs", "custom"]
 const starterFeatures: readonly CatalogItem[] = starterFeatureIds.map((id) => catalogById.get(id)!)
 
-const normalizeSearch = (value: string) =>
-    value
-        .normalize("NFC")
-        .replace(/[\uFE0E\uFE0F]/g, "")
-        .toLowerCase()
-        .trim()
+const setupSteps: Partial<Record<FeatureSectionId, [string, FeatureSectionId?, string?]>> = {
+    custom: ["Create or enable a custom command", "custom", "form-create-custom-command"],
+    auto: ["Create or enable an automatic reply", "auto", "form-create-autoresponder"],
+    cleanup: ["Enable a cleanup policy for a channel", "cleanup", "form-create-cleanup-policy"],
+    logs: ["Choose a log channel for a category or event", "logs", "form-log-routing"],
+    reaction: ["Enable and publish a panel with role mappings", "reaction", "form-create-a-reaction-panel"],
+    autorole: ["Choose a starter role or reserve one for a member"],
+    verification: ["Check the access role and publish the verification panel"],
+    rolepicker: ["Add roles to a menu", "rolepicker", "form-add-menu"],
+    onboarding: ["Add a step a newcomer can complete"],
+    schedules: ["Enable a schedule with an upcoming post", "schedules", "form-create-schedule"],
+    tickets: ["Create or enable a ticket category", "tickets", "form-create-ticket-category"],
+    milestones: ["Set up and enable a birthday or anniversary route"],
+    suggestions: ["Choose a channel or forum for suggestions", "suggestions", "form-suggestion-destination"],
+    alerts: ["Route security logs to a staff channel", "logs", "form-log-routing"],
+    antinuke: ["Route moderation or security logs to a staff channel", "logs", "form-log-routing"],
+    lfg: ["Choose a group channel and a voice generator", "lfg", "form-group-settings"],
+    showcase: ["Choose a showcase channel"],
+    youtube: ["Enable a followed YouTube channel"],
+    twitch: ["Enable a followed Twitch channel"],
+    feeds: ["Enable a followed account"],
+    jail: ["Set up the jail role and channel", "jail", "form-set-up-jail"],
+    rights: ["Grant a bot right to a staff role", "rights", "form-grant-rights-to-a-role"],
+    boards: ["Check the destination and permissions for a board"],
+    counters: ["Enable a counter channel"],
+}
 
 function actionLabel(state: DashboardOverviewState | undefined, forceFeature = false): string {
     if (state === "on") return "Configure"
     if (state === "setup") return "Finish setup"
     if (state === "off" || forceFeature) return "Set up"
     return "Open"
-}
-
-function searchCatalog(items: readonly CatalogItem[], rawQuery: string): CatalogItem[] {
-    const needle = normalizeSearch(rawQuery)
-    if (!needle) return [...items]
-    const direct: Array<{ item: CatalogItem; rank: number }> = []
-    const matched = new Set<FeatureSectionId>()
-    for (const item of items) {
-        const name = normalizeSearch(item.name)
-        const id = normalizeSearch(item.id)
-        const group = normalizeSearch(item.group)
-        const description = normalizeSearch(item.description)
-        let rank = Infinity
-        if (id === needle || name.startsWith(needle)) rank = 0
-        else if (name.includes(needle)) rank = 1
-        else if (group.startsWith(needle) || description.includes(needle) || id.includes(needle)) rank = 2
-        if (Number.isFinite(rank)) {
-            direct.push({ item, rank })
-            matched.add(item.id)
-        }
-    }
-    direct.sort((a, b) => a.rank - b.rank || a.item.name.localeCompare(b.item.name))
-    const remaining = items.filter((item) => !matched.has(item.id))
-    const fuzzyIds = fuzzyOptions(
-        remaining.map(({ id, name }) => ({ id, name })),
-        needle,
-    )
-    const fuzzy = fuzzyIds
-        .map((option) => catalogById.get(option.id as FeatureSectionId))
-        .filter((item): item is CatalogItem => item !== undefined)
-    return [...direct.map((entry) => entry.item), ...fuzzy]
 }
 
 /** The landing page of a server: Calm setup summary, permission check, focused next steps, and a filterable catalog */
@@ -654,7 +649,16 @@ export function OverviewSection({
 }: SectionProps) {
     const { data, error } = useLiveQuery(client, dashboardApi.overview, { sessionToken, serverId })
     const permissionCheck = usePermissionCheck({ client, sessionToken, serverId, connected, connectionStatus })
-    const drafts = useDraftSections(userId, serverId)
+    const forms = useDraftForms(userId, serverId)
+    const drafts = useMemo(() => new Set(forms.map((form) => form.section)), [forms])
+    const [recent, setRecent] = useState<SectionId[]>([])
+    useEffect(() => setRecent(readRecentTasks(userId, serverId)), [userId, serverId])
+    const jump = (id: SectionId, target?: string) =>
+        sectionLink(
+            id,
+            () => sectionHref(id) + (target ? "#" + target : ""),
+            () => openSection(id, target),
+        )
     const [modeHint, setModeHint] = useState<"fresh" | null>(null)
     useIsomorphicLayoutEffect(() => {
         setModeHint(readOverviewModeHint(serverId))
@@ -662,14 +666,8 @@ export function OverviewSection({
     const [filter, setFilter] = useState<OverviewFilter>("all")
     const [category, setCategory] = useState<CategoryFilter>("Basics")
     const [query, setQuery] = useState("")
-    const [catalogOpen, setCatalogOpen] = useState<boolean | null>(null)
-    const prevDraftCountRef = useRef(drafts.size)
-    useEffect(() => {
-        if (prevDraftCountRef.current === 0 && drafts.size > 0) {
-            setCatalogOpen(true)
-        }
-        prevDraftCountRef.current = drafts.size
-    }, [drafts.size])
+    const [catalogOpen, setCatalogOpen] = useState(false)
+    const [allActive, setAllActive] = useState(false)
     const catalogSearchId = useId()
     const filtersRef = useRef<HTMLDivElement>(null)
     const categoriesRef = useRef<HTMLDivElement>(null)
@@ -700,8 +698,7 @@ export function OverviewSection({
         } catch {}
     }, [data, isFresh, serverId])
     const expectFresh = data !== undefined ? isFresh : modeHint === "fresh"
-    const effectiveCatalogOpen = catalogOpen ?? drafts.size > 0
-    const showCatalog = data !== undefined && (!isFresh || effectiveCatalogOpen)
+    const showCatalog = data !== undefined && catalogOpen
     const catalogPresence = useAnimatedMount(showCatalog, 340)
     useEffect(() => {
         if (!showCatalog) return
@@ -733,7 +730,7 @@ export function OverviewSection({
             if (activeFilter === "drafts") return drafts.has(item.id)
             return states.get(item.id) === activeFilter
         })
-        if (trimmedQuery) return searchCatalog(byState, trimmedQuery)
+        if (trimmedQuery) return searchSections(trimmedQuery).flatMap((id) => byState.filter((item) => item.id === id))
         if (activeFilter === "all" && category !== "all") {
             return byState.filter((item) => item.group === category)
         }
@@ -770,6 +767,7 @@ export function OverviewSection({
     }
 
     const renderSetupStripCard = (item: CatalogItem) => {
+        const [step, destination = item.id, target] = setupSteps[item.id] ?? [item.description]
         const hasDraft = drafts.has(item.id)
         const art = SECTION_ART[item.id]
         return (
@@ -778,7 +776,7 @@ export function OverviewSection({
                     className={`feature-card state-setup${hasDraft ? " has-draft" : ""}`}
                     data-state="setup"
                     data-group={item.group.toLowerCase()}
-                    {...sectionLink(item.id, sectionHref, openSection)}
+                    {...jump(destination, target)}
                 >
                     {item.id === "logs" ? (
                         <LiveObject name="logs-scroll" size={44} />
@@ -791,9 +789,11 @@ export function OverviewSection({
                             <span className="feature-card-meta">{item.group}</span>
                             {hasDraft && <span className="draft-tag">Unsaved draft</span>}
                         </div>
-                        <p className="feature-card-desc">{item.description}</p>
+                        <p className="feature-card-desc">{step}</p>
                     </div>
-                    <span className="feature-card-action">Finish setup</span>
+                    <span className="feature-card-action">
+                        {destination === item.id ? "Finish setup" : sectionNames[destination]}
+                    </span>
                 </a>
             </li>
         )
@@ -834,6 +834,7 @@ export function OverviewSection({
     }
 
     const renderCatalogCard = (item: CatalogItem, showMeta: boolean, index: number) => {
+        const unavailable = (item.id === "youtube" || item.id === "twitch") && data?.integrations?.[item.id] === false
         const state = states.get(item.id)
         const hasDraft = drafts.has(item.id)
         return (
@@ -842,7 +843,7 @@ export function OverviewSection({
                     className={`feature-card${state ? ` state-${state}` : ""}${hasDraft ? " has-draft" : ""}`}
                     data-state={state ?? "tool"}
                     data-group={item.group.toLowerCase()}
-                    {...sectionLink(item.id, sectionHref, openSection)}
+                    {...jump(item.id, taskTarget(item.id, trimmedQuery))}
                 >
                     <div className="feature-card-top">
                         <Icon path={sectionIcons[item.id]} />
@@ -857,7 +858,9 @@ export function OverviewSection({
                         ) : showMeta ? (
                             <span className="feature-card-meta">{item.group}</span>
                         ) : null}
-                        <span className="feature-card-action">{actionLabel(state)}</span>
+                        <span className="feature-card-action">
+                            {unavailable ? "Operator setup needed" : actionLabel(state)}
+                        </span>
                     </div>
                 </a>
             </li>
@@ -867,7 +870,9 @@ export function OverviewSection({
     const setupPercent = setup > 0 ? Math.max(6, Math.round((setup / Math.max(total, 1)) * 100)) : 0
     const rawOnPercent = on > 0 ? Math.max(8, Math.round((on / Math.max(total, 1)) * 100)) : 0
     const onPercent = setup > 0 ? Math.min(rawOnPercent, 100 - setupPercent) : rawOnPercent
-    const presetsLink = sectionLink("presets", sectionHref, openSection)
+    const resume = allCatalogItems.find((item) => drafts.has(item.id))?.id ?? recent[0]
+    const firstSetup = setupItems[0]
+    const repair = firstSetup && setupSteps[firstSetup.id]
 
     const permissionDock = <PermissionCheckStrip model={permissionCheck} />
 
@@ -878,8 +883,7 @@ export function OverviewSection({
                 {drafts.size > 0 && (
                     <p className="visually-hidden" role="status">
                         Unsaved drafts in{" "}
-                        {[...drafts].map((id) => sectionNames[id as keyof typeof sectionNames] ?? id).join(", ")}. They
-                        stay in this tab until you save or discard them
+                        {[...drafts].map((id) => sectionNames[id as keyof typeof sectionNames] ?? id).join(", ")}
                     </p>
                 )}
             </>
@@ -917,7 +921,7 @@ export function OverviewSection({
                             </span>
                             {drafts.size > 0 && (
                                 <span className="draft-tag">
-                                    {drafts.size === 1 ? "1 unsaved draft" : `${drafts.size} unsaved drafts`}
+                                    {forms.length === 1 ? "1 unsaved change" : `${forms.length} unsaved changes`}
                                 </span>
                             )}
                         </div>
@@ -938,11 +942,11 @@ export function OverviewSection({
                             </p>
                         ) : on === 0 && setup === 0 ? (
                             <p className="overview-subtitle">
-                                0 of {total} features are on. Pick a preset or turn on a feature below
+                                0 of {total} tracked features are on. Pick a preset or turn on a feature below
                             </p>
                         ) : (
                             <p className="overview-subtitle">
-                                {on} of {total} features are on
+                                {on} of {total} tracked features are on
                                 {setup
                                     ? `. ${setup} ${setup === 1 ? "needs" : "need"} setup, such as a channel or first rule`
                                     : ""}
@@ -958,26 +962,28 @@ export function OverviewSection({
                                 <>
                                     <a
                                         className="button command-cta-primary"
+                                        {...sectionLink("greetings", sectionHref, openSection)}
+                                    >
+                                        Set up a welcome
+                                    </a>
+                                    <a
+                                        className="button secondary command-cta-secondary"
                                         {...sectionLink("presets", sectionHref, openSection)}
                                     >
                                         Explore presets
                                     </a>
-                                    <a
-                                        className="button secondary command-cta-secondary"
-                                        {...sectionLink("general", sectionHref, openSection)}
-                                    >
-                                        General settings
-                                    </a>
                                 </>
-                            ) : setupItems.length > 0 ? (
+                            ) : firstSetup ? (
                                 <>
                                     <a
                                         className="button command-cta-primary"
-                                        {...sectionLink(setupItems[0]!.id, sectionHref, openSection)}
+                                        {...(setupItems.length === 1
+                                            ? jump(repair?.[1] ?? firstSetup.id, repair?.[2])
+                                            : { href: "#overview-setup-title" })}
                                     >
                                         {setupItems.length === 1
                                             ? "Finish setup"
-                                            : `Finish setup (${setupItems.length})`}
+                                            : `Review setup (${setupItems.length})`}
                                     </a>
                                     <a
                                         className="button secondary command-cta-secondary"
@@ -988,17 +994,14 @@ export function OverviewSection({
                                 </>
                             ) : (
                                 <>
-                                    <a
-                                        className="button command-cta-primary"
-                                        {...sectionLink("presets", sectionHref, openSection)}
-                                    >
-                                        Setup presets
+                                    <a className="button command-cta-primary" {...jump(resume ?? "presets")}>
+                                        {resume ? "Resume " + sectionNames[resume] : "Setup presets"}
                                     </a>
                                     <a
                                         className="button secondary command-cta-secondary"
-                                        {...sectionLink("general", sectionHref, openSection)}
+                                        {...jump(resume ? "presets" : "general")}
                                     >
-                                        General settings
+                                        {resume ? "Setup presets" : "General settings"}
                                     </a>
                                 </>
                             )}
@@ -1050,8 +1053,7 @@ export function OverviewSection({
                 {drafts.size > 0 && (
                     <p className="visually-hidden" role="status">
                         Unsaved drafts in{" "}
-                        {[...drafts].map((id) => sectionNames[id as keyof typeof sectionNames] ?? id).join(", ")}. They
-                        stay in this tab until you save or discard them
+                        {[...drafts].map((id) => sectionNames[id as keyof typeof sectionNames] ?? id).join(", ")}
                     </p>
                 )}
                 <div className="command-stage-dock">{permissionDock}</div>
@@ -1079,24 +1081,7 @@ export function OverviewSection({
                                     className="starter-card"
                                     data-tone={starter.tone}
                                     style={{ "--i": index } as CSSProperties}
-                                    {...presetsLink}
-                                    onClick={(event) => {
-                                        if (
-                                            event.button === 0 &&
-                                            !event.metaKey &&
-                                            !event.ctrlKey &&
-                                            !event.shiftKey &&
-                                            !event.altKey
-                                        ) {
-                                            try {
-                                                window.sessionStorage.setItem(
-                                                    "neonflux:preset-focus",
-                                                    starter.focusGroup,
-                                                )
-                                            } catch {}
-                                        }
-                                        presetsLink.onClick(event)
-                                    }}
+                                    {...jump("presets", "preset-" + starter.preset)}
                                 >
                                     <div className="starter-card-head">
                                         <ArtEmblem src={starter.art} motion={starter.motion} size={64} />
@@ -1120,14 +1105,6 @@ export function OverviewSection({
                                     Start small with one core tool and add more whenever needed
                                 </p>
                             </div>
-                            <button
-                                type="button"
-                                className="ghost-action overview-browse-btn"
-                                aria-expanded={showCatalog}
-                                onClick={() => setCatalogOpen((current) => !(current ?? drafts.size > 0))}
-                            >
-                                {showCatalog ? "Hide feature catalog" : `Browse all sections (${allSectionCount})`}
-                            </button>
                         </div>
                         <ul className="quick-launch-grid">
                             {starterFeatures.map((item, index) => renderQuickLaunchCard(item, index))}
@@ -1139,13 +1116,46 @@ export function OverviewSection({
                 <section className="overview-section" aria-labelledby="overview-setup-title">
                     <div className="overview-section-head">
                         <div>
-                            <h3 id="overview-setup-title">Needs setup</h3>
+                            <h3 id="overview-setup-title" tabIndex={-1}>
+                                Needs setup
+                            </h3>
                             <p className="overview-section-sub">
                                 Turned on, waiting for a channel, role, or first rule
                             </p>
                         </div>
                     </div>
                     <ul className="setup-strip-list">{setupItems.map((item) => renderSetupStripCard(item))}</ul>
+                </section>
+            )}
+            {data && (recent.length > 0 || drafts.size > 0) && (
+                <section className="overview-section task-links" aria-label="Recent tasks and drafts">
+                    {drafts.size > 0 && (
+                        <div>
+                            <h3>Pending changes</h3>
+                            {[...drafts]
+                                .map((id) => catalogById.get(id as FeatureSectionId))
+                                .map(
+                                    (item) =>
+                                        item && (
+                                            <a key={item.id} {...jump(item.id)}>
+                                                {item.name} ({forms.filter((form) => form.section === item.id).length})
+                                            </a>
+                                        ),
+                                )}
+                        </div>
+                    )}
+                    {recent.some((id) => !drafts.has(id)) && (
+                        <div>
+                            <h3>Recent tasks</h3>
+                            {recent
+                                .filter((id) => !drafts.has(id))
+                                .map((id) => (
+                                    <a key={id} {...jump(id)}>
+                                        {sectionNames[id]}
+                                    </a>
+                                ))}
+                        </div>
+                    )}
                 </section>
             )}
             {data && !isFresh && activeItems.length > 0 && (
@@ -1156,10 +1166,32 @@ export function OverviewSection({
                             <p className="overview-section-sub">Running on this server right now</p>
                         </div>
                     </div>
+                    {activeItems.length > 3 && (
+                        <button
+                            className="secondary"
+                            type="button"
+                            aria-expanded={allActive}
+                            onClick={() => setAllActive(!allActive)}
+                        >
+                            {allActive ? "Show fewer" : "Show all " + on + " active features"}
+                        </button>
+                    )}
                     <ul className="feature-grid active-switchboard-grid">
-                        {activeItems.map((item) => renderActiveSwitchboardCard(item))}
+                        {(allActive ? activeItems : activeItems.slice(0, 3)).map((item) =>
+                            renderActiveSwitchboardCard(item),
+                        )}
                     </ul>
                 </section>
+            )}
+            {data && (
+                <button
+                    type="button"
+                    className="secondary overview-browse-btn"
+                    aria-expanded={showCatalog}
+                    onClick={() => setCatalogOpen(!catalogOpen)}
+                >
+                    {showCatalog ? "Hide feature catalog" : `Browse all sections (${allSectionCount})`}
+                </button>
             )}
             {catalogPresence.mounted && (
                 <div
@@ -1197,6 +1229,16 @@ export function OverviewSection({
                                             autoComplete="off"
                                             value={query}
                                             placeholder="Search features and tools…"
+                                            onKeyDown={(event) => {
+                                                const first = catalogItems[0]
+                                                if (
+                                                    event.key === "Enter" &&
+                                                    !event.nativeEvent.isComposing &&
+                                                    first &&
+                                                    trimmedQuery
+                                                )
+                                                    openSection(first.id, taskTarget(first.id, trimmedQuery))
+                                            }}
                                             onChange={(event) => setQuery(event.target.value)}
                                         />
                                     </div>

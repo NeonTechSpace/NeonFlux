@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
-import { dashboardHref, type SectionId } from "./dashboard-location"
-import { fuzzyOptions } from "./fuzzy"
+import { dashboardHref, searchServers, sectionNames, type SectionId } from "./dashboard-location"
 import { useAnimatedMount } from "./neonflux-art"
 
 type Server = DashboardSession["servers"][number]
@@ -97,6 +96,7 @@ interface ServerPickerProps {
     servers: Server[]
     memberServers?: MemberServer[]
     section?: SectionId | undefined
+    target?: string | undefined
     inviteUrl?: string | undefined
     onSelect: (serverId: string) => void
     onInvite?: () => void
@@ -108,6 +108,7 @@ export function ServerPicker({
     servers,
     memberServers = [],
     section,
+    target,
     inviteUrl,
     onSelect,
     onInvite,
@@ -146,8 +147,7 @@ export function ServerPicker({
     }
     const noticePresence = useAnimatedMount(Boolean(invited && onCheckServers), 220)
     const searchable = servers.length + memberServers.length >= SERVER_SEARCH_FROM
-    const filter = <T extends Server>(list: T[]) =>
-        searchable && query.trim() ? (fuzzyOptions(list, query) as T[]) : list
+    const filter = <T extends Server>(list: T[]) => (searchable && query.trim() ? searchServers(list, query) : list)
     const managed = filter(servers),
         joined = filter(memberServers),
         none = searchable && query.trim() && !managed.length && !joined.length
@@ -188,6 +188,10 @@ export function ServerPicker({
                 autoComplete="off"
                 value={query}
                 placeholder="Type a server name…"
+                onKeyDown={(event) => {
+                    const first = managed[0] ?? joined[0]
+                    if (event.key === "Enter" && first && !event.nativeEvent.isComposing) onSelect(first.id)
+                }}
                 onChange={(event) => setQuery(event.target.value)}
             />
             <p className="visually-hidden" role="status">
@@ -198,9 +202,10 @@ export function ServerPicker({
     const members = joined.length > 0 && (
         <section className="server-select" aria-labelledby="member-select-title">
             <h2 id="member-select-title">Your member features</h2>
-            <p className="muted">Servers where you can use self-serve roles, showcases, profiles, or voice rooms</p>
+            <p className="muted">Available member features depend on each server</p>
             <ul className="server-grid">
                 {joined.map((server, index) => {
+                    const unavailable = section && !server.features.some((id) => id === section)
                     const roles = server.features.includes("rolepicker"),
                         cases = server.features.includes("private"),
                         names = server.features.map((feature) => memberFeatureLabels[feature])
@@ -208,22 +213,29 @@ export function ServerPicker({
                         <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
                                 className="server-card"
-                                href={dashboardHref({ server: server.id })}
+                                href={dashboardHref({ server: server.id, section, target })}
                                 aria-label={
-                                    roles && names.length === 1
-                                        ? `Choose roles in ${server.name}`
-                                        : cases && names.length === 1
-                                          ? `View private cases in ${server.name}`
-                                          : `Open member features in ${server.name}`
+                                    unavailable
+                                        ? sectionNames[section] +
+                                          " is unavailable in " +
+                                          server.name +
+                                          ". View member features"
+                                        : roles && names.length === 1
+                                          ? `Choose roles in ${server.name}`
+                                          : cases && names.length === 1
+                                            ? `View private cases in ${server.name}`
+                                            : `Open member features in ${server.name}`
                                 }
                                 onClick={(event) => handleCardClick(event, server.id)}
                             >
                                 <ServerIcon server={server} large />
                                 <span className="server-card-name">{server.name}</span>
                                 <span className="server-card-action">
-                                    {roles && cases && names.length === 2
-                                        ? "Open roles and private cases"
-                                        : `Open ${names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}`}
+                                    {unavailable
+                                        ? sectionNames[section] + " unavailable · View alternatives"
+                                        : roles && cases && names.length === 2
+                                          ? "Open roles and private cases"
+                                          : `Open ${names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}`}
                                 </span>
                             </a>
                         </li>
@@ -292,13 +304,15 @@ export function ServerPicker({
                         <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
                                 className="server-card"
-                                href={dashboardHref({ server: server.id, section })}
+                                href={dashboardHref({ server: server.id, section, target })}
                                 aria-label={`Configure ${server.name}`}
                                 onClick={(event) => handleCardClick(event, server.id)}
                             >
                                 <ServerIcon server={server} large />
                                 <span className="server-card-name">{server.name}</span>
-                                <span className="server-card-action">Open settings</span>
+                                <span className="server-card-action">
+                                    {section ? "Open " + sectionNames[section] : "Open settings"}
+                                </span>
                             </a>
                         </li>
                     ))}

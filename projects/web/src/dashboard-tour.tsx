@@ -8,11 +8,11 @@ export const tourSteps: ReadonlyArray<{ title: string; text: string }> = [
     },
     {
         title: "Sections",
-        text: "Use the sidebar to jump between features, or open Server structure to rename and reorder channels",
+        text: "Search the sidebar by section or task, like welcome, XP or automod. Use the section outline to jump to a form",
     },
     {
         title: "Drafts and saving",
-        text: "Unsaved edits stay as drafts in this tab until you save or discard them",
+        text: "This tab can keep up to 50 drafts. Large edits or blocked storage may prevent recovery. Signing out clears drafts",
     },
     {
         title: "The audit log",
@@ -20,7 +20,7 @@ export const tourSteps: ReadonlyArray<{ title: string; text: string }> = [
     },
     {
         title: "Chat commands",
-        text: "In chat, run !setup to check progress, !health to check permissions, or !help for commands",
+        text: "With the default prefix, !setup checks progress, !health checks permissions and !help lists commands",
     },
 ]
 const storageKey = (userId: string) => `neonflux:dashboard-tour:${userId}`

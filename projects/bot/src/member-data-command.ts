@@ -7,15 +7,15 @@ type MemberDataCommand =
     | { type: "help" }
     | { type: "list"; next?: true }
     | ({ type: "show" } & Server)
-    | { type: "export"; serverId?: string }
+    | { type: "export"; serverId?: string; next?: true }
     | ({ type: "delete"; confirm: boolean } & Server)
 
 export const memberDataHelp = [
     "!mydata [next]: The servers where NeonFlux stores something about you, numbered",
     "!mydata <number or server ID>: What it stores in one of them, by feature",
-    "!mydata export [server ID]: Get it as a JSON file, for every server or one",
+    "!mydata export [server ID] [next]: Get a JSON copy for every server or one. Add next for another part within 15 minutes",
     "!mydata delete <number or server ID>: See what would be deleted and what is kept, then confirm",
-    "Use these in a DM with NeonFlux",
+    "Use these in a DM with NeonFlux. Lists, confirmations and export progress expire after 15 minutes or a restart",
 ].join("\n")
 const usage =
     "Use !mydata, !mydata <number>, !mydata export or !mydata delete <number>. A server ID also works in place of a number. !mydata help explains each"
@@ -43,10 +43,11 @@ export function parseMemberDataCommand(content: string): MemberDataCommand | { e
     }
     const shown = server(action)
     if (shown && second === undefined) return { type: "show", ...shown }
-    if (verb === "export" && third === undefined) {
+    if (verb === "export" && (third === undefined || third.toLowerCase() === "next")) {
         if (second === undefined) return { type: "export" }
+        if (second.toLowerCase() === "next" && third === undefined) return { type: "export", next: true }
         return validServerId(second)
-            ? { type: "export", serverId: second }
+            ? { type: "export", serverId: second, ...(third ? { next: true } : {}) }
             : { error: "Use a numeric server ID, such as !mydata export 123456789012345678" }
     }
     if (verb === "delete") {

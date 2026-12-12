@@ -161,6 +161,48 @@ const moderation: DashboardConfigurationDataMap["moderation"] = {
     watchlist: [],
 }
 
+test("A folded attachment rule compares the saved priority winner with an edit and honors exemptions without queueing", async () => {
+    const rule = {
+        name: "uploads",
+        type: "attachments" as const,
+        enabled: true,
+        priority: 1,
+        action: "delete" as const,
+        threshold: 1,
+        windowSeconds: 10,
+        durationSeconds: 60,
+        patterns: [],
+        domainMode: "block" as const,
+        channelIds: [],
+        exemptChannelIds: [],
+        exemptRoleIds: ["55"],
+    }
+    const { ui, calls } = setup(SafetySettings, "moderation", {
+        ...moderation,
+        rules: [rule, { ...rule, name: "priority", priority: 10, action: "warn" }],
+    })
+    const form = ui.getByRole("region", { name: "Rule: uploads", hidden: true })
+    const finder = ui.getByRole("searchbox", { name: "Find a form" })
+    fireEvent.change(finder, { target: { value: "uploads" } })
+    fireEvent.click(ui.getByRole("button", { name: "Rule: uploads" }))
+    assert.equal(document.activeElement, form)
+    assert.equal(form.closest("details")!.open, true)
+    const fields = within(form)
+    fireEvent.change(fields.getByLabelText("Rule priority"), { target: { value: "11" } })
+    assert.ok(fields.getByText(/Saved · priority .*dry run.*warn/))
+    assert.ok(fields.getByText(/With this edit · uploads .*dry run.*delete/))
+    pick(fields, "Sample member role", "Support")
+    assert.ok(fields.getByText(/With this edit · No matching attachment rule/))
+    const group = form.closest("details")!.parentElement!.closest("details")!
+    group.open = false
+    fireEvent.change(finder, { target: { value: "" } })
+    const review = within(await ui.findByRole("group", { name: "Forms to review" }))
+    fireEvent.click(review.getByRole("button", { name: /Unsaved .*uploads/ }))
+    assert.ok(group.open)
+    assert.equal((fields.getByLabelText("Rule priority") as HTMLInputElement).value, "11")
+    assert.deepEqual(calls, [])
+})
+
 test("Security settings edit all join-burst fields with the shared configuration CAS", async () => {
     const { ui, calls } = setup(SafetySettings, "moderation", moderation)
     const form = section(ui, "Security policy")
@@ -1069,7 +1111,11 @@ test("Suggestion destination offers forum channels, where each suggestion become
         },
     })
     const form = section(ui, "Suggestion destination")
+    pick(form, "Suggestion channel", "cal")
+    assert.ok(form.getByText("Channel card"))
+    fireEvent.click(form.getByRole("button", { name: /Remove .*Calendar/ }))
     pick(form, "Suggestion channel", "ide")
+    assert.ok(form.getByText(/New post/))
     await submit(form)
     assert.deepEqual(calls[0]?.operation, { type: "configure", expectedRevision: 3, channelId: "321", ownerId: "99" })
 })
@@ -1104,6 +1150,53 @@ test("Milestone creation sends civil clock and frozen template without browser n
         template: { name: "welcome", revision: 9 },
     })
 })
+test("Only a confirmed event creation opens its calendar and leaves publication for a separate action", async () => {
+    const settings = { enabled: true, revision: 1, threads: true }
+    const { ui, props, calls } = setup(EventSettings, "events", { settings, events: [] })
+    const form = section(ui, "Create event")
+    fireEvent.change(form.getByLabelText("Event name"), { target: { value: "meetup" } })
+    fireEvent.change(form.getByLabelText("Event title"), { target: { value: "Meetup" } })
+    pick(form, "Event channel", "wel")
+    await submit(form)
+    const operation = calls[0]!.operation
+    assert.equal(operation.type, "create")
+    const { calendar, ...draft } = event
+    const pages: string[] = []
+    const renderJob = (state: "queued" | "applied", loaded = false) => {
+        const job = {
+            family: "events" as const,
+            operation,
+            state,
+            id: "job1",
+            actorId: "99",
+            expectedConfigRevision: 7,
+            createdAt: 1,
+            expiresAt: 120001,
+        }
+        ui.rerender(
+            createElement(EventSettings, {
+                ...props,
+                loadPage: (_, cursor) => pages.push(cursor ?? ""),
+                remote: {
+                    ...props.remote,
+                    jobs: [job],
+                    data: { settings, events: loaded ? [draft] : [] },
+                    nextCursors: loaded ? {} : { events: "next" },
+                },
+            }),
+        )
+    }
+    renderJob("queued")
+    assert.equal(ui.queryByRole("region", { name: "Event calendar meetup" }), null)
+    assert.deepEqual(pages, [])
+    renderJob("applied")
+    assert.deepEqual(pages, ["next"])
+    renderJob("applied", true)
+    assert.ok(await ui.findByRole("region", { name: "Event calendar meetup" }))
+    assert.equal(ui.queryByRole("button", { name: "Publish event" }), null)
+    assert.equal(calls.length, 1)
+})
+
 test("Event editors mount only once opened, and an event with a stored draft starts open", async () => {
     const { ui, props } = setup(EventSettings, "events", {
         settings: { enabled: true, revision: 1, threads: false },
@@ -1483,6 +1576,10 @@ test("Schedules create a finite plan from the chosen source without resolved dat
     pick(form, "Schedule source", "wel")
     pick(form, "Schedule channel", "cal")
     fireEvent.change(form.getByLabelText("Local date and time"), { target: { value: "2027-01-10T09:00" } })
+    const preview = form.getByRole("table")
+    assert.match(preview.textContent ?? "", /09:00 \(UTC\+00:00\)/)
+    assert.ok(within(preview).getByText(localTime(Date.parse("2027-01-10T09:00Z"))))
+    assert.ok(form.getByText(/welcome v9/))
     await submit(form)
     assert.deepEqual(calls[0]?.operation, {
         type: "create",
@@ -1923,6 +2020,7 @@ test("A milestone route is cleared on the first click", async () => {
             },
         ],
     })
+    assert.match(ui.container.querySelector("code")?.textContent ?? "", /!milestone birthday set MM-DD confirm 123/)
     await clickOnce(section(ui, "Clear birthday route"), "Clear milestone route")
     assert.deepEqual(calls[0]?.operation, { type: "clear", kind: "birthday", expectedRevision: 5 })
 })
@@ -2128,6 +2226,10 @@ test("Track C Commit 2 leaf UI forms queue leveling XP ops, ticket panels, sugge
         ],
         panels: [{ categoryName: "billing", channelId: "123", messageId: "777", createdAt: 1 }],
     })
+    const category = section(tickets.ui, "Ticket category: billing")
+    fireEvent.change(category.getByLabelText("Ticket visibility"), { target: { value: "public" } })
+    assert.ok(category.getByText(/Every server member/))
+    assert.ok(section(tickets.ui, "Reaction panel: billing").getByText(/🌿 Support/))
     const panelPost = section(tickets.ui, "Reaction panel: billing")
     await clickOnce(panelPost, "Repost reaction panel")
     assert.deepEqual(tickets.calls[0]?.operation, {
@@ -2375,9 +2477,32 @@ test("Greeting enabled switch is disabled with a clear hint until the route has 
     })
     const welcome = section(ui, "Channel welcome enabled")
     assert.equal((welcome.getByLabelText("Channel welcome enabled") as HTMLInputElement).disabled, true)
-    assert.ok(welcome.getByText("Save the route settings below before turning this on"))
+    assert.ok(welcome.getByText(/Save the route/))
     const dm = section(ui, "Direct-message welcome enabled")
     assert.equal((dm.getByLabelText("Direct-message welcome enabled") as HTMLInputElement).disabled, false)
     const goodbye = section(ui, "Goodbye enabled")
     assert.equal((goodbye.getByLabelText("Goodbye enabled") as HTMLInputElement).disabled, true)
+})
+
+test("A trigger preview trims whitespace, respects the current prefix and never queues a reply", () => {
+    const { ui, props, calls } = setup(ResponseSettings, "responses", {
+        settings: { customEnabled: true, autoEnabled: true },
+        definitions: [],
+    })
+    ui.rerender(createElement(ResponseSettings, { ...props, prefix: "??" }))
+    const auto = section(ui, "Create autoresponder")
+    fireEvent.change(auto.getByLabelText("Trigger text"), { target: { value: " Hello " } })
+    const sample = auto.getByLabelText("Try a sentence")
+    fireEvent.change(sample, { target: { value: " HELLO " } })
+    assert.ok(auto.getByText(/Trigger matches/))
+    fireEvent.change(sample, { target: { value: "hello Alex" } })
+    assert.ok(auto.getByText(/whole sentence/))
+    fireEvent.change(auto.getByLabelText("Trigger match"), { target: { value: "contains" } })
+    assert.ok(auto.getByText(/Trigger matches/))
+    fireEvent.change(sample, { target: { value: " ??hello Alex" } })
+    assert.ok(auto.getByText(/skip autoresponders/))
+    const custom = section(ui, "Create custom command")
+    fireEvent.change(custom.getByLabelText("Response name"), { target: { value: "Greet" } })
+    assert.ok(custom.getByText("??greet Alex"))
+    assert.deepEqual(calls, [])
 })

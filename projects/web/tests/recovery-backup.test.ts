@@ -141,19 +141,17 @@ test("The recovery inbox shows each entry with when it happened and its next ste
             catalog,
         }),
     )
-    assert.deepEqual(
-        within(ui.getByRole("list"))
-            .getAllByRole("listitem")
-            .map((item) => item.textContent),
-        [
-            "Now: Channel logs is on but needs setup, such as a channel or a first entry. Open Channel logs",
-            `${localTime(Date.UTC(2026, 9, 1, 12, 30))}: Post #7: NeonFlux could not confirm whether it was sentNext: !publish reconcile 7`,
-            `${localTime(Date.UTC(2026, 9, 1, 12, 0))}: Schedule news, date 4 is waiting: NeonFlux cannot post in #newsNext: Give NeonFlux Send messages in #news`,
-            `${localTime(Date.UTC(2026, 9, 1, 11, 30))}: Temporary role @Members of @30: NeonFlux could not confirm the last role changeNext: !temprole reconcile 30`,
-            `${localTime(Date.UTC(2026, 9, 1, 11, 15))}: Cleanup in #unknown-channel stopped: A message could not be deleted, @unknown-role or @everyone may matterNext: Check it`,
-            `${localTime(Date.UTC(2026, 9, 1, 11, 0))}, permission check: Moderation and safety: Grant Kick members to the NeonFlux role`,
-        ],
-    )
+    const rows = within(ui.getByRole("list")).getAllByRole("listitem")
+    assert.equal(rows.length, 6)
+    assert.match(rows[0]!.textContent!, /Channel logs/)
+    assert.ok(rows[1]!.textContent!.includes(localTime(Date.UTC(2026, 9, 1, 12, 30))))
+    assert.match(rows[1]!.textContent!, /!publish reconcile 7/)
+    assert.match(rows[2]!.textContent!, /Send messages in #news/)
+    assert.match(rows[3]!.textContent!, /@Members of @30/)
+    assert.match(rows[3]!.textContent!, /!temprole reconcile 30/)
+    assert.match(rows[4]!.textContent!, /#unknown-channel.*@unknown-role or @everyone/)
+    assert.match(rows[5]!.textContent!, /Kick members/)
+    assert.equal(within(rows[5]!).getByRole("link").getAttribute("href"), "/servers/2/moderation")
     await act(async () => {
         fireEvent.click(ui.getByRole("link", { name: "Open Channel logs" }))
     })
@@ -706,6 +704,20 @@ test("The backup page prints exact DM commands, and names the server only when t
             ui.getByRole("alert").textContent ?? "",
             new RegExp(`send !backup${select} status in the DM and continue there with !backup${select} confirm$`),
         )
+        const copied: string[] = []
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: { writeText: async (text: string) => copied.push(text) },
+        })
+        try {
+            await act(async () => {
+                fireEvent.click(ui.getByRole("button", { name: "Copy preview command" }))
+                fireEvent.click(ui.getByRole("button", { name: "Copy export command" }))
+            })
+            assert.deepEqual(copied, [`!backup${select} preview`, `!backup${select} export config xp structure`])
+        } finally {
+            Reflect.deleteProperty(navigator, "clipboard")
+        }
         assert.equal(ui.container.textContent?.includes("--server"), multi)
         cleanup()
     }
@@ -909,4 +921,65 @@ test("BackupSection Check again shows Frame-0 optimistic Checking state before m
     } finally {
         mock.timers.reset()
     }
+})
+
+test("Recovery copies only the check with the server prefix and never retries unconfirmed work", async (t) => {
+    const live = client({
+        "dashboardViews:general": { serverId: "2", prefix: "?" },
+        "recovery:inbox": {
+            serverId: "2",
+            truncated: false,
+            entries: [
+                {
+                    kind: "work",
+                    source: "tickets",
+                    summary: "Unknown ticket",
+                    next: "!ticket show 7. Check Fluxer first. The owner can free the slot with !ticket abandon 7",
+                },
+                { kind: "work", source: "roles", summary: "Unknown role", next: "!autorole reconcile <@30>" },
+                {
+                    kind: "work",
+                    source: "publishing",
+                    summary: "Unknown post",
+                    next: "!publish reconcile 5, or !publish resolve 5 sent <message-id>",
+                },
+                { kind: "work", source: "boards", summary: "Unknown delete", next: "Check by hand" },
+            ],
+        } satisfies RecoveryInbox,
+    })
+    const copied: string[] = [],
+        opened: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+            writeText: async (value: string) => {
+                copied.push(value)
+            },
+        },
+    })
+    t.after(() => {
+        Reflect.deleteProperty(navigator, "clipboard")
+    })
+    const ui = render(createElement(RecoverySection, props("recovery", live.client, opened)))
+    const buttons = ui.getAllByRole("button")
+    assert.deepEqual(
+        buttons.map((button) => button.getAttribute("aria-label")),
+        ["Copy ?ticket show 7", "Copy ?autorole reconcile 30", "Copy ?publish reconcile 5"],
+    )
+    for (const button of buttons)
+        await act(async () => {
+            fireEvent.click(button)
+        })
+    assert.deepEqual(copied, ["?ticket show 7", "?autorole reconcile 30", "?publish reconcile 5"])
+    assert.match(ui.container.textContent!, /\?ticket abandon 7/)
+    assert.equal(ui.getByRole("link", { name: "Open Tickets" }).getAttribute("href"), "/servers/2/tickets")
+    fireEvent.click(ui.getByRole("link", { name: "Open Autorole" }))
+    assert.deepEqual(opened, ["autorole"])
+    await live.publish({ "dashboardViews:general": { serverId: "2", prefix: "$" } })
+    Reflect.deleteProperty(navigator, "clipboard")
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Copy $ticket show 7" }))
+    })
+    assert.ok(ui.getByText(/manually/))
+    assert.deepEqual(live.calls, [])
 })

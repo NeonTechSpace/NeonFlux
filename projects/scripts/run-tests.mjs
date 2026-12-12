@@ -352,7 +352,14 @@ function runChild(command, args, { shell = false } = {}) {
 
 async function main() {
     const cli = parseCli(process.argv.slice(2))
-    const expanded = expandFileArgs(cli.files)
+    const expanded = cli.files.flatMap((pattern) => {
+        const matches = expandFileArgs([pattern])
+        if (!matches.length) {
+            console.error(`No test files matched ${pattern}`)
+            process.exit(1)
+        }
+        return matches
+    })
     const workers = testWorkers()
     const cwd = process.cwd()
     const tsxName = process.platform === "win32" ? "tsx.cmd" : "tsx"
@@ -373,7 +380,10 @@ async function main() {
         timings: cachedTimings,
     })
 
-    if (batches.length === 0) process.exit(0)
+    if (!batches.some((batch) => batch.files.length > 0)) {
+        console.error("No test files selected")
+        process.exit(1)
+    }
 
     if (batches.length === 1 && batches[0].kind === "single-runner") {
         const batch = batches[0]

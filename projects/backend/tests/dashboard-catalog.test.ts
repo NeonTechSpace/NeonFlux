@@ -290,3 +290,31 @@ test("Templates export and preview prefer a fresh bot catalog with forum channel
         globalThis.fetch = originalFetch
     }
 })
+
+test("Expired catalog reads do not hide live work before retention runs", async () => {
+    setTestEnv({
+        NEONFLUX_SERVER_MODE: "single",
+        NEONFLUX_SERVER_ID: SERVER_ID,
+        NEONFLUX_BOT_API_SECRET: "synthetic-secret-value-at-least-32-chars",
+    })
+    const t = convexBackend(modules)
+    await seedSession(t)
+    await t.run(async (ctx) => {
+        const now = Date.now()
+        for (let i = 0; i < 125; i++)
+            await ctx.db.insert("dashboardCatalogJobs", {
+                serverId: SERVER_ID,
+                userId: String(100 + i),
+                state: "queued",
+                createdAt: now - CATALOG_JOB_MS,
+                expiresAt: now,
+                cleanupAt: now + 86400000,
+            })
+    })
+    const queued = await t.mutation(api.dashboardCatalog.request, { sessionToken: SESSION, serverId: SERVER_ID })
+    const dispatch = await (await botCall(t, "/service/work", { cursor: null, requestedAt: Date.now() })).json()
+    assert.deepEqual(dispatch.dashboard, { [SERVER_ID]: ["catalog"] })
+    assert.equal(dispatch.cursor, null)
+    const ready = await botCall(t, "/dashboard-catalog/ready", { serverId: SERVER_ID })
+    assert.deepEqual(await ready.json(), { jobs: [{ userId: OWNER_ID, requestedAt: queued.requestedAt }] })
+})

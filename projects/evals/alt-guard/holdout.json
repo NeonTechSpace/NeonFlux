@@ -1,0 +1,232 @@
+[
+    {
+        "name": "Exactly at the 24-hour boundary",
+        "family": "account-age",
+        "flagged": false,
+        "input": {
+            "userId": "43000",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1781568000000,
+            "username": "maple_garden",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "One minute below the configured age",
+        "family": "account-age",
+        "flagged": true,
+        "input": {
+            "userId": "43001",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1781568060000,
+            "username": "maple_garden",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Older account with an optional avatar",
+        "family": "avatar",
+        "flagged": false,
+        "input": {
+            "userId": "43002",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1780340400000,
+            "username": "maple_garden",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Avatar required for an established account",
+        "family": "avatar",
+        "flagged": true,
+        "input": {
+            "userId": "43003",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1780340400000,
+            "username": "maple_garden",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": true,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Custom four-hour policy allows five hours",
+        "family": "account-age",
+        "flagged": false,
+        "input": {
+            "userId": "43004",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1781636400000,
+            "username": "maple_garden",
+            "hasAvatar": true,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 4,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Disabled checks ignore a new member",
+        "family": "policy",
+        "flagged": false,
+        "input": {
+            "userId": "43005",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1781653680000,
+            "username": "maple_garden",
+            "hasAvatar": false,
+            "flags": 64
+        },
+        "policy": {
+            "altGuardEnabled": false,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": true,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Flag policy on an established member",
+        "family": "flags",
+        "flagged": true,
+        "input": {
+            "userId": "43006",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1780790400000,
+            "username": "maple_garden",
+            "hasAvatar": true,
+            "flags": 64
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Unrelated account flags at the age boundary",
+        "family": "flags",
+        "flagged": false,
+        "input": {
+            "userId": "43007",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1781568000000,
+            "username": "maple_garden",
+            "hasAvatar": true,
+            "flags": 1
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Flag handling disabled by policy",
+        "family": "policy",
+        "flagged": false,
+        "input": {
+            "userId": "43008",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1779854400000,
+            "username": "maple_garden",
+            "hasAvatar": true,
+            "flags": 64
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": false,
+            "altFlagSpammer": false,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    },
+    {
+        "name": "Two independent signals",
+        "family": "combined",
+        "flagged": true,
+        "input": {
+            "userId": "43009",
+            "joinedAt": 1781654400000,
+            "accountCreatedAt": 1781611200000,
+            "username": "maple_garden",
+            "hasAvatar": false,
+            "flags": 0
+        },
+        "policy": {
+            "altGuardEnabled": true,
+            "altMinAccountAgeHours": 24,
+            "altRequireAvatar": true,
+            "altFlagSpammer": true,
+            "altBanEvaderNames": true,
+            "altSuspiciousNames": true,
+            "altAction": "log",
+            "altQuarantineSeconds": 3600
+        }
+    }
+]

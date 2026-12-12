@@ -23,6 +23,8 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { defineCapabilities, evaluatePreflight, type FeatureCapability } from "@neontechspace/fluxerly/preflight"
 import { Effect, Schema } from "effect"
+import { dashboardUrl } from "./install-note.ts"
+import type { BotConfig } from "./config.ts"
 import { createBackendRequest } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 import { managerReadFailed, readServerManagerAuthority, withPrefix } from "./general-settings.ts"
@@ -86,7 +88,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Metadata logs",
         permissions: Permissions.ViewAuditLog,
         on: "Turn it on with `!logs metadata module on`",
-        setup: "Send a category to a channel with `!logs metadata route`",
+        setup: "Choose a staff channel for security logs with `!logs metadata route security #channel on`",
     },
     reaction: {
         name: "Reaction roles",
@@ -110,7 +112,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Role picker",
         permissions: Permissions.ManageRoles,
         on: "Turn it on with `!rolepicker on`",
-        setup: "Add a menu with `!rolepicker menu add <name> single|multi`",
+        setup: "Add a menu with `!rolepicker menu add interests multi`",
     },
     temproles: {
         name: "Temporary roles",
@@ -121,7 +123,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Newcomer checklist",
         permissions: Permissions.ManageRoles,
         on: "Add a step with `!onboarding add rules`, then `!onboarding on`",
-        setup: "Add a rules, panel or menu step with `!onboarding add`",
+        setup: "Add the rules step with `!onboarding add rules`",
     },
     publishing: { name: "Publishing", permissions: 0n, on: "Turn it on with `!publish module on`" },
     greetings: {
@@ -133,20 +135,20 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Scheduled posts",
         permissions: 0n,
         on: "Turn it on with `!publish schedule module on`",
-        setup: "Create one with `!publish schedule create`",
+        setup: "Choose a draft, channel and future time, for example `!publish schedule create update draft news #channel 2030-01-15T12:00 UTC reject`",
     },
     tickets: {
         name: "Tickets",
         permissions: Permissions.ManageChannels | Permissions.ManageRoles,
         on: "Turn it on with `!ticket module on`",
-        setup: "Create a category with `!ticket category create`",
+        setup: "Create a private category with `!ticket category create support private none none`",
     },
     leveling: { name: "Leveling", permissions: 0n, on: "Turn it on with `!level module on`" },
     milestones: {
         name: "Birthdays and anniversaries",
         permissions: 0n,
         on: "Turn it on with `!milestone module on`",
-        setup: "Set a route with `!milestone configure birthday|anniversary`",
+        setup: "Choose a channel and template, for example `!milestone configure birthday #channel UTC 09:00 reject template birthday`",
     },
     // Each new card gets the bot's 👍 and 👎, which members vote with
     suggestions: {
@@ -174,8 +176,8 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
     alerts: {
         name: "Security alerts",
         permissions: Permissions.ViewAuditLog | Permissions.ManageGuild,
-        on: "Turn one on with `!alerts on <alert>`, such as `!alerts on bots`",
-        setup: "Turn on metadata logs and send the security category to a staff channel with `!logs metadata route security`",
+        on: "Turn on new bot alerts with `!alerts on bots`",
+        setup: "Turn on metadata logs and send the security category to a staff channel with `!logs metadata route security #channel on`",
     },
     helpdesk: {
         name: "Help desk",
@@ -224,7 +226,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Anti-nuke",
         permissions: Permissions.ViewAuditLog | Permissions.ManageRoles | Permissions.KickMembers,
         on: "Turn it on with `!antinuke module on`, which starts in test mode. It needs View activity log to see what accounts do",
-        setup: "Choose where its alerts go with `!logs channel #channel`, or turn on metadata logs and send the security category to a staff channel with `!logs metadata route security`",
+        setup: "Choose a staff channel for alerts with `!logs channel #channel`",
     },
     // Alerts need permissions only in their channels, which NeonFlux checks before each alert
     twitch: {
@@ -748,6 +750,7 @@ export function handleSetupCommand(
     prefix: string,
     args: readonly string[],
     context: BotEventContext<"messageCreate">,
+    config?: BotConfig,
 ) {
     return Effect.gen(function* () {
         const manager = yield* readServerManagerAuthority(context.client, serverId, context.message.author.id)
@@ -770,7 +773,8 @@ export function handleSetupCommand(
         }
         const status = yield* store.status(serverId)
         if (id) {
-            const feature = features[id],
+            const page = dashboardUrl(config?.websiteUrl, serverId, config?.scope?.mode === "multi", id),
+                feature = features[id],
                 state = status.sections.find((row) => row.id === id)?.state ?? "off"
             yield* replyCard(context, serverId, {
                 title: feature.name,
@@ -778,7 +782,11 @@ export function handleSetupCommand(
                     state === "on" ? "On" : state === "off" ? "Off" : "On, but it needs a step before it works",
                 ...(state === "on"
                     ? {}
-                    : { note: withPrefix(`Next: ${(state === "setup" && feature.setup) || feature.on}`, prefix) }),
+                    : {
+                          note:
+                              withPrefix(`Next: ${(state === "setup" && feature.setup) || feature.on}`, prefix) +
+                              (page ? `\nDashboard: ${page}` : ""),
+                      }),
             })
             return
         }

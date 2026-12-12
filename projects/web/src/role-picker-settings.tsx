@@ -32,6 +32,35 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
         common = { queue: props.queue, connected: props.connected, jobs }
     const roles = selectableRoles(props.catalog),
         picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true }
+    const menuPreview = (values: FormValues) => {
+        const labels = ids(values.roleIds).map((id) => roles.find((role) => role.id === id)?.name ?? `Role ${id}`)
+        return (
+            <div className="mapping-row">
+                <h3>Member preview · {values.mode === "single" ? "Choose one" : "Choose any number"}</h3>
+                {values.description && <p>{values.description}</p>}
+                {labels.length ? (
+                    <ul className="panel-list">
+                        {labels.map((label, index) => (
+                            <li key={index}>{label}</li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p>Choose roles to preview the menu</p>
+                )}
+                {labels.length > 1 && (
+                    <span className="field-help">
+                        Example ·{" "}
+                        {values.mode === "single"
+                            ? `Claiming ${labels[1]} replaces ${labels[0]} if the bot can remove it`
+                            : `Members can keep both ${labels[0]} and ${labels[1]}`}
+                    </span>
+                )}
+                {!settings.enabled && (
+                    <p className="field-help">Role picker is off. Enable it separately to make menus available</p>
+                )}
+            </div>
+        )
+    }
     const menuFields = (
         values: FormValues,
         edit: (key: string, value: string | boolean) => void,
@@ -65,6 +94,7 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
                 disabled={disabled}
                 onChange={(next) => edit("roleIds", JSON.stringify(next))}
             />
+            {menuPreview(values)}
             <p className="field-help">
                 {`The menus hold up to ${ROLE_PICKER_ROLES} roles together. Each role must sit below the bot's top role and yours, carry no moderation or management permissions and belong to one menu only`}
             </p>

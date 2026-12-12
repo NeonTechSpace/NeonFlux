@@ -61,7 +61,7 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
             <ConfigForm<"tickets">
                 {...common}
                 title="Tickets"
-                description="Set up ticket categories and how long closed ticket messages are kept"
+                description="Create a category, choose who can read new tickets, then open the category to post a reaction panel"
                 snapshot={{
                     revision,
                     values: { enabled: settings.enabled, retentionDays: String(settings.retentionDays) },
@@ -88,14 +88,17 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                             />
                             Tickets enabled
                         </label>
-                        <NumberField
-                            label="Ticket body retention (days)"
-                            value={String(values.retentionDays)}
-                            onChange={(value) => edit("retentionDays", value)}
-                            disabled={disabled}
-                            min={1}
-                            max={365}
-                        />
+                        <details>
+                            <summary>Retention policy · {values.retentionDays || "?"} days after closing</summary>
+                            <NumberField
+                                label="Ticket body retention (days)"
+                                value={String(values.retentionDays)}
+                                onChange={(value) => edit("retentionDays", value)}
+                                disabled={disabled}
+                                min={1}
+                                max={365}
+                            />
+                        </details>
                     </>
                 )}
             />
@@ -157,106 +160,6 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                                     />
                                 )}
                             />
-                            {category.cannedReplies.map((reply) => (
-                                <ConfigForm<"tickets">
-                                    {...card}
-                                    key={reply.name}
-                                    title={`Canned reply: ${category.name}/${reply.name}`}
-                                    description="Choose the template this canned reply uses, or remove it"
-                                    snapshot={{
-                                        revision,
-                                        values: {
-                                            source: JSON.stringify({
-                                                kind: "template",
-                                                name: reply.templateName,
-                                                revision: reply.templateRevision,
-                                            }),
-                                            remove: false,
-                                        },
-                                    }}
-                                    operation={(values) => {
-                                        if (values.remove)
-                                            return {
-                                                type: "canned-remove",
-                                                name: category.name,
-                                                expectedRevision: category.revision,
-                                                cannedName: reply.name,
-                                            }
-                                        const source = templateValue(values.source)
-                                        return {
-                                            type: "canned-set",
-                                            name: category.name,
-                                            expectedRevision: category.revision,
-                                            cannedName: reply.name,
-                                            templateName: source.name,
-                                            expectedTemplateRevision: source.revision,
-                                        }
-                                    }}
-                                    fields={(values, edit, disabled) => (
-                                        <>
-                                            <label>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={Boolean(values.remove)}
-                                                    disabled={disabled}
-                                                    onChange={(event) => edit("remove", event.target.checked)}
-                                                />
-                                                Remove this canned reply
-                                            </label>
-                                            {!values.remove && (
-                                                <TemplatePicker
-                                                    {...templates}
-                                                    follows
-                                                    label="Canned reply template"
-                                                    value={String(values.source)}
-                                                    onChange={(value) => edit("source", value)}
-                                                    disabled={disabled}
-                                                />
-                                            )}
-                                        </>
-                                    )}
-                                />
-                            ))}
-                            <ConfigForm<"tickets">
-                                {...card}
-                                title={`Add canned reply: ${category.name}`}
-                                description="Choose the template this canned reply uses"
-                                snapshot={{ revision, values: { name: "", source: "" } }}
-                                submitLabel="Add canned reply"
-                                operation={(values) => {
-                                    const source = templateValue(values.source)
-                                    return {
-                                        type: "canned-set",
-                                        name: category.name,
-                                        expectedRevision: category.revision,
-                                        cannedName: nameValue(values.name, "canned reply name"),
-                                        templateName: source.name,
-                                        expectedTemplateRevision: source.revision,
-                                    }
-                                }}
-                                fields={(values, edit, disabled) => (
-                                    <>
-                                        <label>
-                                            Canned reply name
-                                            <input
-                                                required
-                                                maxLength={32}
-                                                value={String(values.name)}
-                                                disabled={disabled}
-                                                onChange={(event) => edit("name", event.target.value)}
-                                            />
-                                        </label>
-                                        <TemplatePicker
-                                            {...templates}
-                                            follows
-                                            label="Canned reply template"
-                                            value={String(values.source)}
-                                            onChange={(value) => edit("source", value)}
-                                            disabled={disabled}
-                                        />
-                                    </>
-                                )}
-                            />
                             <ConfigForm<"tickets">
                                 {...card}
                                 draftKey={`ticket-panel-post:${category.name}`}
@@ -280,16 +183,30 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                                     channelId: idValue(values.channelId, "reaction panel channel"),
                                 })}
                                 fields={(values, edit, disabled) => (
-                                    <SearchPicker
-                                        catalog
-                                        label={`Reaction panel channel for ${category.name}`}
-                                        options={publicationChannels(props.catalog)}
-                                        loading={props.catalogLoading}
-                                        allowManual={props.catalogError}
-                                        value={values.channelId ? [String(values.channelId)] : []}
-                                        disabled={disabled}
-                                        onChange={(ids) => edit("channelId", ids[0] ?? "")}
-                                    />
+                                    <>
+                                        <SearchPicker
+                                            catalog
+                                            label={`Reaction panel channel for ${category.name}`}
+                                            options={publicationChannels(props.catalog)}
+                                            loading={props.catalogLoading}
+                                            allowManual={props.catalogError}
+                                            value={values.channelId ? [String(values.channelId)] : []}
+                                            disabled={disabled}
+                                            onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                                        />
+                                        <div className="message-preview">
+                                            <strong>🎫 {category.name} · Saved category</strong>
+                                            <p>Reacting starts private intake. Opening answers stay private</p>
+                                            <TicketAudience
+                                                props={props}
+                                                visibility={category.visibility}
+                                                roles={category.supportRoleIds}
+                                            />
+                                            {(!settings.enabled || !category.enabled) && (
+                                                <p>Tickets and this category must both be enabled to open tickets</p>
+                                            )}
+                                        </div>
+                                    </>
                                 )}
                             />
                             {panel && (
@@ -305,6 +222,111 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
                                     fields={() => null}
                                 />
                             )}
+                            <details>
+                                <summary>Canned replies ({category.cannedReplies.length})</summary>
+                                <div className="role-section">
+                                    {category.cannedReplies.map((reply) => (
+                                        <ConfigForm<"tickets">
+                                            {...card}
+                                            key={reply.name}
+                                            title={`Canned reply: ${category.name}/${reply.name}`}
+                                            description="Choose the template this canned reply uses, or remove it"
+                                            snapshot={{
+                                                revision,
+                                                values: {
+                                                    source: JSON.stringify({
+                                                        kind: "template",
+                                                        name: reply.templateName,
+                                                        revision: reply.templateRevision,
+                                                    }),
+                                                    remove: false,
+                                                },
+                                            }}
+                                            operation={(values) => {
+                                                if (values.remove)
+                                                    return {
+                                                        type: "canned-remove",
+                                                        name: category.name,
+                                                        expectedRevision: category.revision,
+                                                        cannedName: reply.name,
+                                                    }
+                                                const source = templateValue(values.source)
+                                                return {
+                                                    type: "canned-set",
+                                                    name: category.name,
+                                                    expectedRevision: category.revision,
+                                                    cannedName: reply.name,
+                                                    templateName: source.name,
+                                                    expectedTemplateRevision: source.revision,
+                                                }
+                                            }}
+                                            fields={(values, edit, disabled) => (
+                                                <>
+                                                    <label>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={Boolean(values.remove)}
+                                                            disabled={disabled}
+                                                            onChange={(event) => edit("remove", event.target.checked)}
+                                                        />
+                                                        Remove this canned reply
+                                                    </label>
+                                                    {!values.remove && (
+                                                        <TemplatePicker
+                                                            {...templates}
+                                                            follows
+                                                            label="Canned reply template"
+                                                            value={String(values.source)}
+                                                            onChange={(value) => edit("source", value)}
+                                                            disabled={disabled}
+                                                        />
+                                                    )}
+                                                </>
+                                            )}
+                                        />
+                                    ))}
+                                    <ConfigForm<"tickets">
+                                        {...card}
+                                        title={`Add canned reply: ${category.name}`}
+                                        description="Choose the template this canned reply uses"
+                                        snapshot={{ revision, values: { name: "", source: "" } }}
+                                        submitLabel="Add canned reply"
+                                        operation={(values) => {
+                                            const source = templateValue(values.source)
+                                            return {
+                                                type: "canned-set",
+                                                name: category.name,
+                                                expectedRevision: category.revision,
+                                                cannedName: nameValue(values.name, "canned reply name"),
+                                                templateName: source.name,
+                                                expectedTemplateRevision: source.revision,
+                                            }
+                                        }}
+                                        fields={(values, edit, disabled) => (
+                                            <>
+                                                <label>
+                                                    Canned reply name
+                                                    <input
+                                                        required
+                                                        maxLength={32}
+                                                        value={String(values.name)}
+                                                        disabled={disabled}
+                                                        onChange={(event) => edit("name", event.target.value)}
+                                                    />
+                                                </label>
+                                                <TemplatePicker
+                                                    {...templates}
+                                                    follows
+                                                    label="Canned reply template"
+                                                    value={String(values.source)}
+                                                    onChange={(value) => edit("source", value)}
+                                                    disabled={disabled}
+                                                />
+                                            </>
+                                        )}
+                                    />
+                                </div>
+                            </details>
                             <ConfigForm<"tickets">
                                 {...card}
                                 title={`Delete ticket category: ${category.name}`}
@@ -349,6 +371,25 @@ export function TicketSettings(props: ConfigSectionProps<"tickets">) {
         </div>
     )
 }
+function TicketAudience({
+    props,
+    visibility,
+    roles,
+}: {
+    props: ConfigSectionProps<"tickets">
+    visibility: FormValues[string] | undefined
+    roles: readonly string[]
+}) {
+    const names = roles.map((id) => props.catalog?.roles.find((role) => role.id === id)?.name ?? "role " + id)
+    return (
+        <p>
+            {visibility === "public"
+                ? "Public ticket · Every server member can read the conversation"
+                : "Private ticket · The requester, owner and administrators can read the conversation" +
+                  (names.length ? ", along with " + names.join(", ") : "")}
+        </p>
+    )
+}
 function CategoryFields({
     props,
     values,
@@ -362,6 +403,7 @@ function CategoryFields({
     disabled: boolean
     existing?: boolean
 }) {
+    const roles = JSON.parse(String(values.supportRoleIds)) as string[]
     const picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true }
     return (
         <>
@@ -420,11 +462,15 @@ function CategoryFields({
                 label="Ticket support roles"
                 options={selectableRoles(props.catalog)}
                 multiple
-                value={JSON.parse(String(values.supportRoleIds)) as string[]}
+                value={roles}
                 disabled={disabled}
                 onChange={(ids) => edit("supportRoleIds", JSON.stringify(ids))}
             />
             <span className="field-help">Changing support roles needs a current Owner or Administrator</span>
+            <div className="message-preview">
+                <strong>Sample ticket after saving</strong>
+                <TicketAudience props={props} visibility={values.visibility} roles={roles} />
+            </div>
             {existing && (
                 <StringList
                     label="Intake questions"

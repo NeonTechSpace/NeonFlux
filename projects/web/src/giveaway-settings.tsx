@@ -9,6 +9,7 @@ import {
     type Giveaway,
     type GiveawayProblem,
 } from "@neonflux/contracts/giveaways"
+import { localTime } from "./time"
 import { publicationChannels, selectableRoles } from "./catalog-options"
 import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
@@ -54,6 +55,14 @@ const problems: Record<GiveawayProblem, string> = {
         "NeonFlux does not know whether its card was updated, and never updates it twice. !giveaway show reads the card",
     reaction: "NeonFlux could not add the entry emoji. Members can add it themselves, or give NeonFlux Add reactions",
 }
+function drawTime(duration: FormValues[string] | undefined) {
+    try {
+        const seconds = durationValue(duration, ...GIVEAWAY_LENGTH_SECONDS, "duration")
+        return localTime(Date.now() + seconds * 1000)
+    } catch {
+        return null
+    }
+}
 const when = (ms: number) => new Date(ms).toLocaleString()
 const stateText = (row: Giveaway) =>
     row.state === "cancelled"
@@ -75,6 +84,10 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
     const channelName = (id: string) =>
         props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
     const userName = (id: string) => `Member ${id}`
+    const role = data.settings.requiredRoleId
+    const eligibility = role
+        ? "Members with " + (props.catalog?.roles.find((item) => item.id === role)?.name ?? "role " + role)
+        : "All current members"
     const running = data.running ?? data.giveaways.filter((row) => row.state === "running").length
     return (
         <div className="role-section">
@@ -198,6 +211,21 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                                 required={false}
                                 onChange={(value) => edit("winners", value)}
                             />
+                            <div className="message-preview" aria-label="Draw preview">
+                                <strong>
+                                    {values.channelId ? channelName(String(values.channelId)) : "Choose a channel"} ·{" "}
+                                    {values.winners || "?"} {values.winners === "1" ? "winner" : "winners"}
+                                </strong>
+                                <p>{eligibility} at draw time, excluding bots. Uses the saved role setting</p>
+                                <p>
+                                    Estimated local end if started now ·{" "}
+                                    {drawTime(values.duration) ?? "Check the duration"}
+                                </p>
+                                <span className="field-help">
+                                    Starting requires giveaways and publishing to be on and DEFCON 3 or higher. Existing
+                                    draws wait while giveaways are off or DEFCON is below 3
+                                </span>
+                            </div>
                         </>
                     )}
                 />

@@ -357,3 +357,30 @@ test("Retention expires watchlist rows after 365 days, settled anti-nuke inciden
         { serverId: "11", invites: true, hasList: true, hasExpiry: true },
     ])
 })
+
+test("Protected ticket tombstones cannot hold up later ones with the same expiry", async (tc) => {
+    const t = backend()
+    await t.run(async (ctx) => {
+        for (let ticketNo = 1; ticketNo <= 10; ticketNo++)
+            await insertDocument(ctx, "tickets", "10", {
+                ticketNo,
+                state: "retired",
+                retiredAt: now - 86400000,
+                erased: true,
+                nativeProtected: ticketNo <= 4,
+                tombstoneExpiresAt: ticketNo === 10 ? now + 1 : now,
+            })
+    })
+    await step(t)
+    await t.finishAllScheduledFunctions(() => tc.mock.timers.tick(0))
+    const remaining = () => t.run(async (ctx) => (await ctx.db.query("tickets").collect()).map((row) => row.ticketNo))
+    assert.deepEqual(await remaining(), [1, 2, 3, 4, 10])
+    await t.run(async (ctx) => {
+        for (const row of await ctx.db.query("tickets").collect())
+            await ctx.db.patch(row._id, { nativeProtected: false })
+    })
+    now += RETENTION_INTERVAL_MS
+    await step(t)
+    await t.finishAllScheduledFunctions(() => tc.mock.timers.tick(0))
+    assert.deepEqual(await remaining(), [])
+})

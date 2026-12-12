@@ -20,7 +20,7 @@ import {
     type Client,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, type Types } from "effect"
-import { dmServerHint, serverCommands, serverLabel, serverOption, serverReply } from "./server-scope.ts"
+import { scopePrivateHelp, serverCommands, serverLabel, serverOption, serverReply } from "./server-scope.ts"
 import {
     actionPermission,
     executeAction,
@@ -667,7 +667,7 @@ export function handleSafetyCommand(
         const prefix = replyPrefix(config.serverId, message.guildId)
         if (command.kind === "help") {
             const help = withPrefix(safetyHelp(name), prefix)
-            yield* respond(privateInvocation ? serverCommands(help, config) : help)
+            yield* respond(privateInvocation ? serverCommands(help, config) : scopePrivateHelp(help, config))
             return
         }
         if (command.kind === "rights") {
@@ -695,9 +695,7 @@ export function handleSafetyCommand(
                 : { ...card, fields: [...(card.fields ?? []), ["Next", code(`${text(name, page.list)} next`)]] }
         }
         if (command.kind === "member-appeal" && !privateInvocation) {
-            yield* respond(
-                `Send ${code("!appeal")} commands in a private direct message with NeonFlux${dmServerHint(config)}`,
-            )
+            yield* respond(`Send ${code(dmText("appeal", "cases"))} in a private direct message with NeonFlux`)
             return
         }
         if (page?.next && position === undefined) {

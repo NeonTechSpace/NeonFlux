@@ -31,6 +31,8 @@ Each greeting follows its template by name. An edit to the template reaches the 
 
 ## Set it up
 
+Under **Greetings**, choose a channel and timing. **Create template** opens the template editor and returns to the welcome setup after creation. Review the sample, save the route and then enable it. Checklist previews show which steps can be delivered using the loaded settings
+
 1. Write the message as a template, for example `!publish template create arrival` and `!publish template set arrival content "Welcome {user.mention} to {server.name}"`
 2. Set the channel welcome with `!welcome configure arrival #welcome join`
 3. Optionally write two more templates the same way, named `private_arrival` and `departure`. Then set a DM greeting with `!welcome dm configure private_arrival verified` and a goodbye with `!goodbye configure departure #departures`

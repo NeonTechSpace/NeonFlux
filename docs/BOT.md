@@ -175,10 +175,10 @@ When a moderation action, a role panel, autorole, verification, role picker or t
 | Help desk | A thread budget warning of the last seven days |
 | YouTube alerts | Followed channels whose alerts NeonFlux turned off because their channel is gone or it cannot post there, with the fix, and channels whose subscription with YouTube keeps failing |
 | DEFCON | A level below 3, which pauses automation |
-| Features | Features that are on but need setup, such as a channel or a first entry. Custom commands and autoresponders start on, so having none is not listed |
+| Features | Features that are on but need setup, such as a channel or a first entry. An enabled custom command or autoresponder module needs an enabled definition |
 | Permission check | The problems of the latest dashboard permission check, with the time it ran. `!health` checks again |
 
-Each source reads at most 50 records and shows its newest 10, and the inbox shows at most 100 entries. Role removals list every stopped removal: `!recovery removals` shows 10 at a time with each one's command, and `next` goes on to older ones until the last. Event reminder deliveries without a post, suggestion cards waiting for a channel, level rewards, moderation case and log recovery, backup restore items and dashboard requests are not included. Their own status commands and sections show them
+Each source uses bounded reads and shows up to 10 recent entries. Uncertain tickets are read by state, so newer healthy tickets do not hide them, and the inbox shows at most 100 entries. Role removals list every stopped removal: `!recovery removals` shows 10 at a time with each one's command, and `next` goes on to older ones until the last. Event reminder deliveries without a post, suggestion cards waiting for a channel, level rewards, moderation case and log recovery, backup restore items and dashboard requests are not included. Their own status commands and sections show them
 
 ### Setup presets
 
@@ -641,7 +641,7 @@ The send reply gives a post number. To change the sent message, update the draft
 
 A message has up to 2000 code units of content and one embed with up to 25 fields and 6000 code units of embed text. URLs must use HTTP or HTTPS and fit in 2048 code units. The bot does not fetch media or upload files
 
-When a send or edit has an unknown outcome, `reconcile` reads the known message, or staff use `resolve` to record what happened. Edit and forget work again once the outcome is known. Deleting a draft or forgetting a post never deletes the message. Attempt history is kept for 180 days. Publishing starts enabled. DEFCON 2 still allows Administrators to publish, and DEFCON 1 allows only disabling, status, the post list and reconcile
+When a send or edit has an unknown outcome, `reconcile` reads the known message, or staff use `resolve` to record what happened. Edit and forget work again once the outcome is known. Deleting a draft or forgetting a post never deletes the message. Attempt history is kept for 180 days. Publishing starts off. Enable saved sends with `!publish module on`. DEFCON 2 still allows Administrators to publish, and DEFCON 1 allows only disabling, status, the post list and reconcile
 
 ### Scheduled publishing
 
@@ -2051,7 +2051,7 @@ NeonFlux counts server activity for the dashboard's Analytics section. It keeps 
 | `!stats off`  | Stop counting for this server                                                                                                                                                                                             |
 | `!stats help` | Show syntax                                                                                                                                                                                                               |
 
-Like `!prefix`, these commands work for the server owner and members with Administrator or Manage community, and other members get a refusal. Analytics starts on. The dashboard has the same switch
+Like `!prefix`, these commands work for the server owner and members with Administrator or Manage community, and other members get a refusal. Analytics starts off. Enable it with `!stats on`. The dashboard has the same switch
 
 - Member joins and leaves are counted per UTC day, and so are members who finish the [newcomer checklist](#newcomer-checklist)
 - Messages are counted per channel and UTC hour. Only ordinary and reply messages from human members count, commands included. Bot, webhook and system messages are never counted
@@ -2072,7 +2072,7 @@ Any member can see, export and delete what NeonFlux stores about them. These com
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `!mydata [next]`                               | List the servers where NeonFlux stores something under the member's user ID, numbered, 10 to a page, with a record count for each |
 | `!mydata <number or server ID>`                | Show what it stores in that server per feature, and what deletion keeps and why                                           |
-| `!mydata export [server ID]`                   | Send that data as a JSON file, for every server or for one                                                                |
+| `!mydata export [server ID] [next]`                   | Send that data as a JSON file, for every server or for one                                                                |
 | `!mydata delete <number or server ID>`         | Show what deleting the member's data in that server removes and what it keeps                                                     |
 | `!mydata delete <number or server ID> confirm` | Delete it. This cannot be undone                                                                                          |
 | `!mydata help`                                 | Show syntax                                                                                                               |
@@ -2100,14 +2100,9 @@ Some data stays because a rule needs it, and the reply says why:
 - Security records are not listed: Spam detection counts and verification links keep their own expiry, watchlist entries stay until staff remove them, and security alert records expire after 30 days
 - NeonFlux keeps that the member deleted their data in the server and when, nothing else, so restoring a backup made before cannot bring the member's XP back. A backup can be restored at any time, so this record stays while NeonFlux keeps the server's data
 
-One request reads or deletes a bounded amount. An export of every server first searches each kind of data for the
-servers that hold the member's data, in up to 20 bounded backend calls, so a server is not missed because the `!mydata` listing
-counts only the first 50 rows of a kind. If that search has not finished, the export holds the servers it found and says
-that others are missing, and `!mydata export <server ID>` exports one of them. `!mydata delete <server ID>` deletes in
-one the list left out. An export reads at most 50 backend pages, which is up to 5,000 records and fewer when the data
-spans many servers. It says how many records it read, marks a server it cut short and lists the servers it did not reach in
-the file. `!mydata export <server ID>` exports a server it did not reach. A deletion that leaves more asks for the
-same command to be sent again. The server's managers see in the dashboard's audit log that the member deleted data and from which features, never the data itself
+One export part reads up to 50 pages or 5,000 records. Large records can make a part shorter. The bot sends numbered JSON files and gives the next command when more remains. Use `!mydata export next` for an all-server export or `!mydata export <server ID> next` for one server. Keep every part. A deletion that has more work left continues with the same confirmation command. Each committed page advances its position, including pages of retained records
+
+Numbering stays fixed while paging the same server list. A fresh list invalidates the previous deletion preview. The bot keeps progress in memory for up to 15 minutes. After expiry or a bot restart, a new export starts at the beginning and deletion requires a new preview. The server audit log records the features affected by deletion without storing the deleted content
 
 ## Multiple servers
 

@@ -40,7 +40,7 @@ A panel maps up to 20 emojis. Toggle panels allow any combination and exclusive 
 2. Add roles with `!rolepicker menu role add colors @Red @Blue`
 3. Turn it on with `!rolepicker on`
 
-Members then open the dashboard for the server and use **Choose your roles**. Each menu shows **Claim** or **Drop** next to every role. In a single choice menu, claiming a role drops the member's other role from that menu
+Members then open the dashboard for the server and use **Choose your roles**. Each menu shows **Claim** or **Drop** next to every role. In a single choice menu, choosing a role can replace a role granted by that menu. A role assigned elsewhere may need staff help to remove
 
 ### Autorole and reservations
 

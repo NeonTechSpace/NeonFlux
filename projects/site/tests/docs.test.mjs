@@ -4,7 +4,14 @@ import { join, posix } from "node:path"
 import { test } from "node:test"
 import { buildNav, docsTargets, pageHref, parseStableVersion, versionLinks, versions } from "../src/docs/versions.js"
 import { FE, featurePath } from "../src/features.js"
-import { collapseLongCode, longCodeLines, remarkLongCode, shownCodeLines } from "../src/docs/long-code.mjs"
+import {
+    collapseLongCode,
+    enableLongCode,
+    longCodeLines,
+    remarkLongCode,
+    shownCodeLines,
+} from "../src/docs/long-code.mjs"
+import { directGuide } from "../src/docs/search.js"
 import remarkEntries from "../src/docs/remark-entries.mjs"
 import rehypeTables from "../src/docs/rehype-tables.mjs"
 
@@ -202,7 +209,17 @@ test("A long code block shows its start and keeps the rest for its button", () =
     collapseLongCode.code.call({ options: { meta: { __raw: "collapse" } } }, node)
     const shown = node.children.filter((child) => child.tagName === "span" && !child.properties.class)
     assert.equal(shown.length, shownCodeLines)
-    assert.equal(node.children.at(-1).properties.hidden, "until-found")
+    assert.equal(node.children.at(-1).properties.hidden, undefined, "No script is needed to read the entire example")
+    assert.equal(
+        node.children.at(-1).children.filter((child) => child.tagName === "span").length,
+        longCodeLines + 1 - shownCodeLines,
+    )
+    assert.match(tree.children[2].value, /\bhidden\b/)
+    const more = { hidden: true }
+    const rest = node.children.at(-1).properties
+    enableLongCode({ setAttribute: (name, value) => (rest[name] = value) }, more)
+    assert.equal(rest.hidden, "until-found")
+    assert.equal(more.hidden, false)
 })
 
 test("Tables of sentences or long commands become entries, and tables of short cells stay tables", () => {
@@ -257,4 +274,58 @@ test("Rendered docs tables wrap in a named region container and mark numeric col
     assert.equal(headCells[1].properties.className, undefined)
     assert.deepEqual(headCells[2].properties.className, ["num"])
     assert.deepEqual(bodyCells[2].properties.className, ["num"])
+})
+
+test("Guide shortcuts resolve against the active version, including commands with arguments", () => {
+    const pages = [
+        "moderation",
+        "leveling",
+        "mcp",
+        "messages",
+        "birthdays",
+        "automod",
+        "welcome",
+        "analytics",
+        "first-steps",
+        "overview",
+        "docker-compose",
+        "bot",
+    ].map((slug) => ({ slug, title: slug.replaceAll("-", " ") }))
+    for (const [query, expected] of [
+        ["XP", "leveling"],
+        ["token", "mcp"],
+        ["bot token", "bot"],
+        ["birthday", "birthdays"],
+        ["automod", "automod"],
+        ["welcome", "welcome"],
+        ["!stats on", "analytics"],
+        ["!setup welcome", "welcome"],
+        ["!publish module on", "messages"],
+        ["!health permissions", "first-steps"],
+        ["install", "overview"],
+        ["Docker Compose", "docker-compose"],
+    ])
+        assert.equal(directGuide(query, pages)?.slug, expected, query)
+    assert.equal(
+        directGuide(
+            "xp",
+            pages.filter(({ slug }) => slug !== "leveling"),
+        ),
+        undefined,
+    )
+    assert.equal(directGuide("random phrase", pages), undefined)
+})
+
+test("The planner links every hosting path and includes only choices, never credential fields", () => {
+    const page = readFileSync(join(dist, "docs/self-hosting/overview/index.html"), "utf8")
+    const plan = /<section[^>]*id="install"[^>]*>([\s\S]*?)<\/section>/.exec(page)?.[1]
+    assert.ok(plan)
+    const inputs = [...plan.matchAll(/<input\b([^>]*)>/g)].map(([, attrs]) => attrs)
+    assert.equal(inputs.length, 5)
+    for (const attrs of inputs) assert.match(attrs, /type="(?:radio|checkbox)"/)
+    for (const route of ["docker-compose", "portainer", "managed-cloud", "backend", "dashboard"])
+        assert.ok(plan.includes(`href="/docs/self-hosting/${route}/"`))
+    assert.ok(plan.includes("docker-compose.self-hosted.example.yml"))
+    assert.match(plan, /data-route="compose"[^>]*>[^<]*<code>docker compose up -d bot</)
+    assert.match(plan, /class="web"[^>]*>[\s\S]*?docker compose --profile dashboard up -d dashboard/)
 })

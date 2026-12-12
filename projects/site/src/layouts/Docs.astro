@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import BrandMark from "../components/BrandMark.astro"
+import InstallPlan from "../components/InstallPlan.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardUrl } from "../dashboard-url.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
@@ -56,10 +57,13 @@ const flat = [{ slug: "index", title: homeTitle }, ...nav.flatMap((section) => s
 const index = flat.findIndex((page) => page.slug === slug)
 const previous = index > 0 ? flat[index - 1] : undefined
 const next = index >= 0 ? flat[index + 1] : undefined
+const showPlan = target.folder === "nightly" && slug === "self-hosting/overview"
 const outline = [
+    ...(showPlan ? [{ depth: 2, slug: "install", text: "Plan an installation" }] : []),
     ...headings.filter((heading) => heading.depth === 2),
     ...(onHome ? [{ depth: 2, slug: "feature-overviews", text: "Feature overviews" }] : []),
 ]
+const dashboardStep = outline.find((heading) => heading.slug.includes("optional") && heading.slug.includes("web-dashboard"))
 const links = versionLinks(targets, slugsByFolder, target, slug)
 const crumbs = [
     { name: "Home", path: "/" },
@@ -403,6 +407,20 @@ const speculation = {
                             )
                         }
                     </div>
+                    {
+                        outline.length > 1 && (
+                            <div class="mobile-outline" data-pagefind-ignore>
+                                {dashboardStep && <a class="dashboard-step" href={`#${dashboardStep.slug}`}>Dashboard setup</a>}
+                                <details>
+                                    <summary>On this page</summary>
+                                    <nav aria-label="On this page">
+                                        {outline.map((heading) => <a href={`#${heading.slug}`}>{heading.text}</a>)}
+                                    </nav>
+                                </details>
+                            </div>
+                        )
+                    }
+                    {showPlan && <InstallPlan {target} />}
                     <slot />
                     {
                         onHome && (

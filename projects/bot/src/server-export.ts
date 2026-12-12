@@ -10,7 +10,7 @@ import { Clock, Effect } from "effect"
 import { readBackupContext } from "./backup-permissions.ts"
 import type { BotConfig } from "./config.ts"
 import { notSetUp } from "./reply-style.ts"
-import { dmServerHint, serverCommands, serverLabel, serverText } from "./server-scope.ts"
+import { serverOption, serverCommands, serverLabel, serverText } from "./server-scope.ts"
 import type { ServerExportStore } from "./server-export-store.ts"
 
 /** A large export arrives as several files of at most this size, each a complete file of the same format */
@@ -62,7 +62,7 @@ export function handleServerExportCommand(
         if (message.guildId !== undefined) {
             if (message.guildId === config.serverId)
                 yield* context.reply({
-                    content: `Use !export in a direct message with NeonFlux${dmServerHint(config)}. Only the server owner can export the server's data`,
+                    content: `Use !export${serverOption(config)} in a direct message with NeonFlux. Only the server owner can export the server's data`,
                 })
             return
         }

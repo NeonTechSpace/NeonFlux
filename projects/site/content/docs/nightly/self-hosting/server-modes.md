@@ -30,15 +30,17 @@ The bot refuses to start while its own environment sets either variable
 
 ## What differs
 
-|                           | Single mode                                           | Multi mode                                                                               |
-| ------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Servers                   | The one in `NEONFLUX_SERVER_ID`                       | Every server the bot is in                                                               |
-| Adding the bot            | [Invite link](./bot.md#create-the-fluxer-application) | The dashboard's **Add NeonFlux to a server**, or the same link                           |
-| Dashboard opens on        | The configured server                                 | A server picker                                                                          |
-| Note on joining           | None                                                  | One short note naming `!help`, `!setup` and the dashboard link                           |
-| Bot presence              | DEFCON level, and the custom status at DEFCON 3       | Only the custom status                                                                   |
-| Commands in a DM          | Sent as they are                                      | Add `--server <server ID>` after the command name, such as `!backup --server 123 status` |
-| Bot removed from a server | Data is never purged                                  | Data stays for 30 days, then the backend deletes it                                      |
+|                           | Single mode                                           | Multi mode                                                                                              |
+| ------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Servers                   | The one in `NEONFLUX_SERVER_ID`                       | Every server the bot is in                                                                              |
+| Adding the bot            | [Invite link](./bot.md#create-the-fluxer-application) | The dashboard's **Add NeonFlux to a server**, or the same link                                          |
+| Dashboard opens on        | The configured server                                 | A server picker                                                                                         |
+| Note on joining           | None                                                  | One short note naming `!help`, `!setup` and the dashboard link                                          |
+| Bot presence              | DEFCON level, and the custom status at DEFCON 3       | Only the custom status                                                                                  |
+| Commands in a DM          | Sent as they are                                      | Add `--server <server ID>` after the command name, such as `!backup --server 123456789012345678 status` |
+| Bot removed from a server | Data is never purged                                  | Data stays for 30 days, then the backend deletes it                                                     |
+
+Use the fixed `!` prefix for [direct messages](../features/first-steps.md#direct-messages). The `!mydata` commands span all servers and never accept `--server`
 
 ## What stays the same in multi mode
 

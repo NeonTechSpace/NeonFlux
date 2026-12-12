@@ -113,6 +113,11 @@ function CounterSidebarPreview({
                     </span>
                 )}
             </div>
+            {channel && (
+                <p className="field-help">
+                    Current name <strong>{channel.name}</strong> → Example after saving
+                </p>
+            )}
             <div className="fx-sidebar-frame">
                 {isCategory ? (
                     <div className="fx-sidebar-category fx-sidebar-category--active">
@@ -146,6 +151,9 @@ function CounterSidebarPreview({
                     </>
                 )}
             </div>
+            <p className="field-help">
+                Checked every 10 minutes while enabled. The channel is renamed only when the name changes
+            </p>
         </div>
     )
 }
@@ -163,11 +171,7 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
     const counted = (row: Counter) => (row.roleId ? `Members of ${roleName(row.roleId)}` : "Server members")
     const saved = savedRows(data.counters, props.removedDefinitions, (row) => `counter:${row.channelId}`)
     const help = (
-        <p className="field-help">
-            Write the name with {"{count}"} where the number goes, such as Members: {"{count}"}. NeonFlux checks every
-            10 minutes and renames the channel only when the name would change. It needs View channel and Manage
-            channels there
-        </p>
+        <p className="field-help">Use {"{count}"} for the number. NeonFlux needs View channel and Manage channels</p>
     )
     return (
         <div className="role-section">

@@ -38,7 +38,7 @@ export function ReminderSettingsSection(props: ConfigSectionProps<"reminders">) 
                 connected={props.connected}
                 jobs={jobs}
                 title="Personal reminders"
-                description="Members set reminders with !remind 2h take out the bins, and NeonFlux sends them by DM. The chat commands !remind module and !remind limit change the same settings"
+                description="Personal reminder text stays out of the dashboard"
                 submitLabel="Save reminders"
                 snapshot={{
                     revision,
@@ -72,6 +72,19 @@ export function ReminderSettingsSection(props: ConfigSectionProps<"reminders">) 
                             />
                             Reminders are on
                         </label>
+                        <div className="message-preview">
+                            <code>!remind 2h water the plants</code> (default prefix)
+                            <p>
+                                NeonFlux sends a DM first. If Fluxer refuses it, the reminder may appear once in the
+                                original channel if permissions and automod allow it
+                            </p>
+                            {!values.enabled && (
+                                <strong>
+                                    Paused after saving · No new reminders. Pending reminders wait for reactivation and
+                                    expire after 30 days overdue. Members can still list or cancel them
+                                </strong>
+                            )}
+                        </div>
                         <NumberField
                             label="Reminders each member keeps"
                             value={String(values.memberLimit)}
@@ -81,11 +94,6 @@ export function ReminderSettingsSection(props: ConfigSectionProps<"reminders">) 
                             required={false}
                             onChange={(value) => edit("memberLimit", value)}
                         />
-                        <p className="field-help">
-                            While reminders are off, members cannot set new ones and those already set wait. A member
-                            who has closed their DMs gets one post in the channel they set the reminder in, unless the
-                            server's automod rules would catch its text
-                        </p>
                     </>
                 )}
             />

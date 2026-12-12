@@ -1,5 +1,6 @@
 import type { DashboardCatalog, DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
-import { ChannelType } from "@neontechspace/fluxerly/core"
+import { visibleText } from "@neonflux/contracts/common"
+import { ChannelType, text } from "@neontechspace/fluxerly/core"
 import {
     VOICE_GENERATOR_LIMIT,
     VOICE_ROOM_LIMIT,
@@ -10,7 +11,8 @@ import {
 import { useEffect, useRef, useState } from "react"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { NumberField } from "./configuration-fields"
+import { selectGenerator, useGeneratorSelection } from "./group-generator"
+import { ChoiceField, NumberField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
@@ -51,6 +53,7 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         saved = savedRows(data.generators, props.removedDefinitions, (generator) => `generator:${generator.channelId}`)
+    const group = useGeneratorSelection(props, "voice")
     const catalogNameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name
     const initialAppliedIdsRef = useRef<Set<string> | null>(null)
     if (initialAppliedIdsRef.current === null) {
@@ -210,6 +213,17 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                     onChange={(event) => edit("template", event.target.value)}
                 />
             </label>
+            <p className="field-help">
+                Sample room ·{" "}
+                {isVoiceTemplate(String(values.template).trim())
+                    ? visibleText(
+                          text.truncate(visibleText(String(values.template).replaceAll("{owner}", "Rin")), {
+                              maxLength: 100,
+                              suffix: "",
+                          }),
+                      ) || "Voice room"
+                    : "Use a name with only the {owner} placeholder"}
+            </p>
             <NumberField
                 label="Default member limit"
                 value={String(values.userLimit)}
@@ -274,17 +288,40 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                     Members who join a generator get their own room, which NeonFlux deletes after it has been empty for
                     45 seconds
                 </p>
+                {group && props.openSection && (
+                    <div className="actions">
+                        {saved.map((generator) => (
+                            <button
+                                key={generator.channelId}
+                                type="button"
+                                className="secondary"
+                                disabled={!props.connected}
+                                onClick={() => {
+                                    selectGenerator(props, "lfg", generator.channelId)
+                                    props.openSection?.("lfg")
+                                }}
+                            >
+                                Use {label(generator.channelId)} for groups
+                            </button>
+                        ))}
+                        <button className="secondary" type="button" onClick={() => props.openSection?.("lfg")}>
+                            Return to group settings
+                        </button>
+                    </div>
+                )}
             </section>
             <ConfigForm<"voice">
                 {...common}
                 title="Add generator"
-                description="NeonFlux creates a new voice channel and uses it as a generator"
+                description="Choose the channel members join, then set the defaults for their rooms"
                 resetAfterApplied
                 submitLabel="Add generator"
                 submitUnchanged
                 snapshot={{
                     revision,
                     values: {
+                        mode: "create",
+                        existingChannelId: "",
                         channelName: "Join to create",
                         categoryId: "",
                         template: "{owner}'s room",
@@ -298,50 +335,18 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                         throw new FormInputError(
                             `A server can have at most ${VOICE_GENERATOR_LIMIT} generators. Remove one first`,
                         )
+                    const attach = values.mode === "attach"
+                    if (attach && !values.existingChannelId) throw new FormInputError("Choose a voice channel")
+                    const existingChannelId = attach ? idValue(values.existingChannelId, "voice channel") : undefined
+                    const known = existingChannelId && nameOf(existingChannelId)?.trim()
                     return {
                         type: "generator-add",
-                        channelName: channelName(values.channelName),
-                        categoryId: categoryValue(values.categoryId),
-                        template: templateValue(values.template),
-                        userLimit: limitValue(values.userLimit),
-                        region: regionValue(values.region),
-                        panel: Boolean(values.panel),
-                    }
-                }}
-                fields={(values, edit, disabled) => fields(values, edit, disabled, "New generator name")}
-            />
-            <ConfigForm<"voice">
-                {...common}
-                title="Attach existing voice channel"
-                description="Use an existing voice channel as a generator without creating a new channel"
-                resetAfterApplied
-                submitLabel="Attach channel"
-                snapshot={{
-                    revision,
-                    values: {
-                        existingChannelId: "",
-                        categoryId: "",
-                        template: "{owner}'s room",
-                        userLimit: "",
-                        region: "",
-                        panel: true,
-                    },
-                }}
-                operation={(values) => {
-                    if (saved.length >= VOICE_GENERATOR_LIMIT)
-                        throw new FormInputError(
-                            `A server can have at most ${VOICE_GENERATOR_LIMIT} generators. Remove one first`,
-                        )
-                    const existingChannelId =
-                        typeof values.existingChannelId === "string" && values.existingChannelId
-                            ? idValue(values.existingChannelId, "voice channel")
-                            : ""
-                    if (!existingChannelId) throw new FormInputError("Choose a voice channel")
-                    const known = nameOf(existingChannelId)?.trim()
-                    return {
-                        type: "generator-add",
-                        existingChannelId,
-                        channelName: known && isVoiceChannelName(known) ? known : "Voice generator",
+                        ...(existingChannelId
+                            ? {
+                                  existingChannelId,
+                                  channelName: known && isVoiceChannelName(known) ? known : "Voice generator",
+                              }
+                            : { channelName: channelName(values.channelName) }),
                         categoryId: categoryValue(values.categoryId),
                         template: templateValue(values.template),
                         userLimit: limitValue(values.userLimit),
@@ -351,16 +356,39 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                 }}
                 fields={(values, edit, disabled) => (
                     <>
-                        <SearchPicker
-                            catalog
-                            label="Voice channel"
-                            options={attachable}
-                            loading={props.catalogLoading}
-                            allowManual={props.catalogError}
-                            value={values.existingChannelId ? [String(values.existingChannelId)] : []}
+                        <ChoiceField
+                            label="Generator channel"
+                            value={String(values.mode)}
                             disabled={disabled}
-                            onChange={(ids) => edit("existingChannelId", ids[0] ?? "")}
+                            onChange={(mode) => edit("mode", mode)}
+                            options={[
+                                { value: "create", label: "Create a new voice channel" },
+                                { value: "attach", label: "Attach existing voice channel" },
+                            ]}
                         />
+                        {values.mode === "attach" ? (
+                            <SearchPicker
+                                catalog
+                                label="Voice channel"
+                                options={attachable}
+                                loading={props.catalogLoading}
+                                allowManual={props.catalogError}
+                                value={values.existingChannelId ? [String(values.existingChannelId)] : []}
+                                disabled={disabled}
+                                onChange={(ids) => edit("existingChannelId", ids[0] ?? "")}
+                            />
+                        ) : (
+                            <label>
+                                New generator name
+                                <input
+                                    required
+                                    maxLength={100}
+                                    value={String(values.channelName)}
+                                    disabled={disabled}
+                                    onChange={(event) => edit("channelName", event.target.value)}
+                                />
+                            </label>
+                        )}
                         {roomFields(values, edit, disabled)}
                     </>
                 )}

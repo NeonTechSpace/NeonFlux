@@ -524,7 +524,18 @@ export function initBelowFold(ctx) {
         if (b) deckShow(b.dataset.k)
     })
     ctx.enhance($("try"))
-    deckShow(initDeckK, true)
+    const demoObserver = new IntersectionObserver(
+        (entries, observer) => {
+            if (!entries.some((entry) => entry.isIntersecting) || !ctx.homeOn()) return
+            observer.disconnect()
+            if (!deckGen)
+                void deckShow(initDeckK, true).catch(() => {
+                    if (deckGen === 1) $("stage").textContent = "The example could not load. Select a tool to try again"
+                })
+        },
+        { rootMargin: "240px 0px" },
+    )
+    demoObserver.observe($("try"))
 
     /* ---------- the dashboard, as an example ---------- */
     const BW = [

@@ -43,6 +43,7 @@ const modules = Object.fromEntries(
 )
 const now = Date.parse("2026-01-01T00:00:00Z"),
     secret = "synthetic-dashboard-configuration-test-secret"
+let time = now
 const test = scopedTest({
     env: {
         NEONFLUX_SERVER_ID: "10",
@@ -52,7 +53,8 @@ const test = scopedTest({
     },
     setup: (t) => {
         t.mock.timers.enable({ apis: ["setTimeout"] })
-        t.mock.method(Date, "now", () => now)
+        time = now
+        t.mock.method(Date, "now", () => time)
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = String(input)
             if (url === "https://fluxer.com/.well-known/fluxer") return Response.json(fluxerDiscovery())
@@ -1720,4 +1722,46 @@ test("Ticket panel-post fails fast in claim when its category no longer exists a
     assert.equal(mergeResult.conflicts[0]?.aba, true)
     assert.equal(mergeResult.conflicts[0]?.meta?.rev, 5)
     assert.equal(mergeResult.conflicts[0]?.meta?.actorName, "Latest")
+})
+
+test("Claimed and expired jobs do not crowd out ready changes, and dispatch wakes again when the lease ends", async () => {
+    const f = await fixture()
+    const claim = async (jobId: string) => botCall(f.t, "/dashboard-configuration/claim", { serverId: "10", jobId })
+    const ready = async () => (await botCall(f.t, "/dashboard-configuration/ready", { serverId: "10" })).json()
+    const work = async () => (await botCall(f.t, "/service/work", { cursor: null, requestedAt: time })).json()
+    const first = await f.queue("memberlist", { type: "reset" })
+    const response = await claim(first.jobId!)
+    const token = (await response.json()).claimToken
+    assert.ok(token)
+    const delay = Number(response.headers.get("X-Due-In"))
+    assert.ok(delay > 0)
+    const sleeping = await work()
+    assert.deepEqual(sleeping.kinds.dashboard, [])
+    assert.equal(sleeping.nextDueIn, delay)
+    await f.t.run(async (ctx) => {
+        const [row] = await ctx.db.query("dashboardConfigurationJobs").collect()
+        const { _id, _creationTime, ...fields } = row!
+        for (let i = 0; i < 5; i++)
+            await ctx.db.insert("dashboardConfigurationJobs", {
+                ...fields,
+                requestId: String(i),
+                expiresAt: time,
+                createdAt: time - 1000,
+            })
+    })
+    const second = await f.queue("rolepicker", { type: "module", enabled: true })
+    assert.equal(second.queued, true)
+    assert.deepEqual(
+        (await ready()).jobs.map((job: { id: string }) => job.id),
+        [second.jobId],
+    )
+    await f.execute(second.jobId!)
+    time += delay - 1
+    assert.deepEqual((await ready()).jobs, [])
+    assert.equal((await work()).nextDueIn, 1)
+    time++
+    assert.deepEqual((await work()).dashboard, { "10": ["configuration"] })
+    assert.equal((await ready()).jobs[0].id, first.jobId)
+    const replacement = (await (await claim(first.jobId!)).json()).claimToken
+    assert.ok(replacement && replacement !== token)
 })

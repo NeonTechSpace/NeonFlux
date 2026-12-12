@@ -5,6 +5,8 @@ description: Setup guides, command reference and self-hosting instructions for N
 
 NeonFlux is an open-source Fluxer bot backed by Convex and an optional web dashboard. Most features stay off until enabled, so staff turn on only what the server needs
 
+For a new installation, [choose a hosting route](./self-hosting/overview.md). For an existing bot, use the dashboard address supplied by its operator or follow [First steps](./features/first-steps.md) in chat
+
 ## First commands
 
 Send these commands in a staff channel before changing settings:

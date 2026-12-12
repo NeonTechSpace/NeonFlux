@@ -95,15 +95,9 @@ export function runDoctor(root, env = process.env) {
         const expected = readFileSync(pinPath, "utf8").trim()
         if (!/^\d+\.\d+\.\d+$/.test(expected)) throw new Error(`Invalid projects/.node-version: ${expected}`)
         const actual = (env.NEONFLUX_DOCTOR_NODE_VERSION ?? process.versions.node).replace(/^v/, "").trim()
-        const [expectedMajor, expectedMinor] = expected.split(".").map(Number)
-        const [actualMajor, actualMinor] = actual.split(".").map(Number)
-        if (!Number.isInteger(actualMajor) || !Number.isInteger(actualMinor))
-            throw new Error(`Invalid Node version: ${actual}`)
-        if (actualMajor < expectedMajor || (actualMajor === expectedMajor && actualMinor < expectedMinor))
-            throw new Error(`Node ${actual} is older than pinned ${expected} in projects/.node-version`)
-        return actual === expected
-            ? `Node ${actual} matches pin ${expected}`
-            : `Node ${actual} satisfies minimum pin ${expected}`
+        if (actual !== expected)
+            throw new Error(`Node ${actual} does not match the development pin ${expected} in projects/.node-version`)
+        return `Node ${actual} matches pin ${expected}`
     })
 
     // 2. pnpm version pin

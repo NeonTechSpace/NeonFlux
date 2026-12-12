@@ -4,6 +4,8 @@ import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import type { ConfigSectionProps } from "../src/configuration-form.tsx"
+import { VoiceSettings } from "../src/voice-settings.tsx"
+import { DraftScopeProvider } from "../src/drafts.ts"
 import { LfgSettings } from "../src/lfg-settings.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -69,6 +71,61 @@ async function submit(form: ReturnType<typeof within>) {
         )
     })
 }
+
+test("Voice setup returns the selected generator to the unsaved group form without applying either form", async () => {
+    const opened: string[] = []
+    const saved: DashboardConfigurationOperationMap["lfg"][] = []
+    const common = { catalog, connected: true, userId: "9", openSection: (section: string) => opened.push(section) }
+    const remote = { serverId: "2", configRevision: 1, jobs: [] }
+    const groups = (generators: string[]) =>
+        createElement(
+            DraftScopeProvider,
+            { value: { userId: "9", serverId: "2", section: "lfg" } },
+            createElement(LfgSettings, {
+                ...common,
+                remote: { ...remote, family: "lfg", data: { settings, generators, open: 0 } },
+                queue: async (op) => {
+                    saved.push(op)
+                    return { queued: true, conflict: false, revision: 1, jobId: "one" }
+                },
+            }),
+        )
+    const ui = render(groups([]))
+    fireEvent.change(ui.getByLabelText("Largest group size"), { target: { value: "6" } })
+    fireEvent.click(ui.getByRole("button", { name: "Set up temporary voice" }))
+    ui.rerender(
+        createElement(VoiceSettings, {
+            ...common,
+            remote: {
+                ...remote,
+                family: "voice",
+                data: {
+                    generators: ["500", "501"].map((channelId) => ({
+                        channelId,
+                        categoryId: null,
+                        template: "{owner}",
+                        userLimit: null,
+                        region: null,
+                        revision: 1,
+                        createdAt: 1,
+                        updatedAt: 2,
+                    })),
+                    rooms: 0,
+                },
+            },
+            queue: async () => {
+                throw new Error("Unexpected save")
+            },
+        }),
+    )
+    fireEvent.click(ui.getByRole("button", { name: "Use Lounge for groups" }))
+    assert.deepEqual(opened, ["voice", "lfg"])
+    ui.rerender(groups(["500", "501"]))
+    assert.equal(saved.length, 0)
+    await submit(within(ui.getByRole("region", { name: "Group settings" })))
+    assert.equal(saved[0]?.patch.maxSize, 6)
+    assert.equal(saved[0]?.patch.generatorChannelId, "501")
+})
 
 test("Saving queues every group setting, offers only voice generators and checks the bounds first", async () => {
     const { ui, calls } = setup()

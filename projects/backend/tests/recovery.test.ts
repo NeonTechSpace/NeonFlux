@@ -281,7 +281,12 @@ test("the recovery inbox collects open and recent problems from each source, cur
             reason: "configuration",
             createdAt: now - 5 * hour,
         })
-        await insertDocument(ctx, "tickets", "10", { ticketNo: 3, state: "uncertain", createdAt: now - 6 * hour })
+        await insertDocument(ctx, "tickets", "10", {
+            ticketNo: 3,
+            state: "uncertain",
+            active: true,
+            createdAt: now - 6 * hour,
+        })
         await insertDocument(ctx, "roleAttempts", "10", {
             userId: "33",
             roleId: "42",
@@ -382,7 +387,7 @@ test("the recovery inbox collects open and recent problems from each source, cur
         "events: Reminder of event #4: Post #10 could not be sent in channel <#1>, and nothing changed | The event was forgotten, so NeonFlux cannot recheck the post. Check the channel in Fluxer if it matters",
         "greetings: Goodbye greeting #4 for <@32>: Not sent because the greeting settings changed | !goodbye status 4. NeonFlux never sends a greeting twice",
         "cleanup: Cleanup in <#51>: A message could not be deleted | !cleanup status <#51> messages shows it. NeonFlux never repeats a deletion, so check the message yourself",
-        "tickets: Ticket #3: NeonFlux could not confirm whether its channel was created | !ticket reconcile 3, or !ticket abandon 3 if no channel was created",
+        "tickets: Ticket #3: NeonFlux could not confirm whether its channel was created | !ticket show 3. Check Fluxer for a leftover channel. The owner or an Administrator can free the slot with !ticket abandon 3",
         "milestones: Birthday post for <@35> is waiting: NeonFlux cannot post in <#53> | Give NeonFlux View channel, Send messages and Embed links in that channel. It tries again on its own",
         "twitch: Twitch alerts for Synthetic Streamer are off: NeonFlux cannot post in <#55> | Give NeonFlux View channel, Send messages and Embed links in that channel, then turn the alerts back on with !twitch add Synthetic Streamer #channel",
         "feeds: Bluesky posts of news.example.test are off: NeonFlux cannot post in <#56> | Give NeonFlux View channel, Send messages and Embed links in that channel, then turn the posts back on with !feed add bluesky news.example.test #channel",
@@ -590,4 +595,80 @@ test("a full inbox still shows the first 10 stopped role removals, so the next p
     assert.deepEqual(removals, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2])
     assert.deepEqual([first.entries.length, first.truncated], [100, true])
     assert.equal(first.nextRemovalsBefore, now - hour + 2)
+})
+
+test("Recovery selects work before limiting each page, even behind healthy or settled rows", async () => {
+    const t = backend(),
+        args = await session(t)
+    await t.run(async (ctx) => {
+        await insertDocument(ctx, "tickets", "10", {
+            state: "uncertain",
+            ticketNo: 7,
+            channelId: "20",
+            transition: "close",
+            createdAt: now - hour,
+        })
+        await insertDocument(ctx, "tickets", "11", { state: "uncertain", ticketNo: 8 })
+        await insertDocument(ctx, "greetingDeliveries", "10", { state: "uncertain", createdAt: now - hour })
+        await insertDocument(ctx, "roleAttempts", "10", {
+            outcome: "uncertain",
+            createdAt: now - hour,
+            dispatchExpiresAt: now - hour,
+        })
+        await insertDocument(ctx, "publishingAttempts", "10", {
+            outcome: "uncertain",
+            unresolved: true,
+            createdAt: now - hour,
+        })
+        await insertDocument(ctx, "temporaryRoleGrants", "10", { problem: "permission", nextCheckAt: now + hour })
+        for (const table of ["scheduleDeliveries", "milestoneDeliveries"] as const)
+            await insertDocument(ctx, table, "10", {
+                active: true,
+                state: "blocked",
+                dueAt: now - hour,
+                createdAt: now - hour,
+                nextCheckAt: now + hour,
+            })
+        for (let i = 0; i < 55; i++) {
+            await insertDocument(ctx, "tickets", "10", { state: "retired", ticketNo: 8 + i, createdAt: now })
+            await insertDocument(ctx, "greetingDeliveries", "10", { state: "sent", createdAt: now })
+            await insertDocument(ctx, "roleAttempts", "10", {
+                outcome: "uncertain",
+                observationAt: now,
+                createdAt: now,
+                dispatchExpiresAt: now,
+            })
+            await insertDocument(ctx, "publishingAttempts", "10", {
+                outcome: "uncertain",
+                unresolved: false,
+                createdAt: now,
+            })
+            await insertDocument(ctx, "temporaryRoleGrants", "10", { problem: "waiting", nextCheckAt: now })
+            for (const table of ["scheduleDeliveries", "milestoneDeliveries"] as const)
+                await insertDocument(ctx, table, "10", { active: true, createdAt: now, nextCheckAt: now })
+        }
+    })
+    const entries = (await t.query(api.recovery.inbox, args)).entries.flatMap((entry) =>
+        entry.kind === "work" ? [entry] : [],
+    )
+    assert.deepEqual(entries.map((entry) => entry.source).sort(), [
+        "greetings",
+        "milestones",
+        "publishing",
+        "roles",
+        "schedules",
+        "temproles",
+        "tickets",
+    ])
+    assert.match(entries.find((entry) => entry.source === "tickets")!.next, /ticket reconcile 7/)
+})
+
+test("An unknown opening whose slot was freed offers no further abandon or channel check command", async () => {
+    const t = backend(),
+        args = await session(t)
+    await t.run((ctx) => insertDocument(ctx, "tickets", "10", { state: "uncertain", ticketNo: 7, active: false }))
+    const [entry] = (await t.query(api.recovery.inbox, args)).entries
+    assert.ok(entry?.kind === "work" && entry.source === "tickets")
+    assert.match(entry.next, /!ticket show 7/)
+    assert.doesNotMatch(entry.next, /!ticket (abandon|reconcile)/)
 })

@@ -7,6 +7,8 @@ import type {
     ResponseManageResult,
 } from "@neonflux/contracts/responses"
 import { cleanupResponses } from "../convex/responses.ts"
+import { backupWriteConfig } from "../convex/backupWrites.ts"
+import { applyResponseConfiguration } from "../convex/configurationResponses.ts"
 import { retentionPass } from "../convex/retentionStore.ts"
 import { internal } from "../convex/_generated/api.js"
 import { CLEANUP_BATCH, RECEIPT_RETENTION } from "../convex/responseDomain.ts"
@@ -855,4 +857,117 @@ test("Role IDs are requested only when a definition could reply", async (ctx) =>
         400,
         "Invalid request",
     )
+})
+
+test("Legacy rules compete with indexed rules immediately and keep their original cooldowns", async (tc) => {
+    const f = fixture(tc)
+    await f.enable()
+    await f.create("partial", "auto", { trigger: { mode: "contains", text: "world" } })
+    const legacy = await f.t.run(async (ctx) => {
+        const rule = {
+            serverId,
+            kind: "auto" as const,
+            name: "legacy",
+            enabled: true,
+            reply: { type: "text" as const, text: "Legacy" },
+            trigger: { mode: "exact" as const, text: "Hello World" },
+            roleIds: ["40"],
+            channelIds: ["30"],
+            priority: 0,
+            cooldownSeconds: 60,
+            createdAt: f.now(),
+            updatedAt: f.now(),
+        }
+        await ctx.db.insert("responseDefinitions", { ...rule, serverId: "11", priority: 100 })
+        const id = await ctx.db.insert("responseDefinitions", rule)
+        await ctx.db.insert("responseCooldowns", {
+            serverId,
+            definitionId: id,
+            userId: "21",
+            nextEligibleAt: f.now() + 60000,
+        })
+        return id
+    })
+    const sample = await f.manage({ type: "test", text: "Hello World", channelId: "30", roleIds: ["40"] }, "auto")
+    assert.ok(!sample.duplicate && sample.type === "test" && sample.outcome === "answer")
+    assert.equal(sample.answer?.name, "legacy")
+    assert.equal((await f.t.run((ctx) => ctx.db.get(legacy)))?.matcherId, undefined)
+    const run = (userId: string, roleIds: string[]) =>
+        f.evaluate("  HELLO WORLD  ", { userId, roleIds, channelId: "31", parentChannelId: "30" })
+    const first = await run("20", ["40"])
+    assert.ok(first.send && first.ruleName === "legacy")
+    assert.ok((await f.t.run((ctx) => ctx.db.get(legacy)))?.matcherId)
+    for (const [userId, roleIds] of [
+        ["20", ["40"]],
+        ["21", ["40"]],
+        ["22", []],
+    ] as const) {
+        const next = await run(userId, [...roleIds])
+        assert.ok(next.send && next.ruleName === "partial")
+    }
+    const fresh = await run("23", ["40"])
+    assert.ok(fresh.send && fresh.ruleName === "legacy")
+})
+
+test("Dashboard saves, restores and template imports replace the live matcher with the saved definition", async (tc) => {
+    const f = fixture(tc)
+    await f.enable()
+    const definition = {
+        name: "welcomeprobe",
+        enabled: true,
+        reply: { type: "text" as const, text: "Dashboard" },
+        trigger: { mode: "exact" as const, text: "Wave" },
+        roleIds: [],
+        channelIds: [],
+        priority: 0,
+        cooldownSeconds: 0,
+    }
+    await f.t.run((ctx) =>
+        applyResponseConfiguration(
+            ctx,
+            serverId,
+            { kind: "auto", operation: { type: "definition-create", definition } },
+            f.now(),
+        ),
+    )
+    const first = await f.evaluate("WaVE")
+    assert.ok(first.send && first.reply.type === "text" && first.reply.text === "Dashboard")
+    const restore = (origin: "backup" | "template", enabled: boolean) =>
+        f.t.run((ctx) =>
+            backupWriteConfig(
+                { ctx, serverId, origin, key: origin, ownerId: "20", roles: [], now: f.now() },
+                {
+                    family: "response",
+                    sourceId: "auto_welcomeprobe",
+                    value: {
+                        ...definition,
+                        kind: "auto",
+                        enabled,
+                        roleIds: ["44"],
+                        channelIds: ["30"],
+                        trigger: { mode: "contains", text: "HOWDY" },
+                        reply: { type: "text", text: origin },
+                    },
+                },
+            ),
+        )
+    await restore("backup", true)
+    assert.deepEqual(await f.evaluate("wave", { roleIds: ["44"] }), { send: false })
+    assert.deepEqual(await f.evaluate("howdy there"), { send: false })
+    const after = await f.evaluate("howdy there", { roleIds: ["44"] })
+    assert.ok(after.send && after.reply.type === "text" && after.reply.text === "backup")
+    await restore("template", false)
+    assert.deepEqual(await f.evaluate("howdy there", { roleIds: ["44"] }), { send: false, autoIdle: true })
+    await f.manage({ type: "enable", name: definition.name }, "auto")
+    const enabled = await f.evaluate("howdy there", { roleIds: ["44"] })
+    assert.ok(enabled.send && enabled.reply.type === "text" && enabled.reply.text === "template")
+    await f.manage(
+        { type: "update", name: definition.name, field: "trigger", trigger: { mode: "exact", text: "New" } },
+        "auto",
+    )
+    assert.deepEqual(await f.evaluate("howdy there", { roleIds: ["44"] }), { send: false })
+    assert.equal((await f.evaluate("new", { roleIds: ["44"] })).send, true)
+    await f.manage({ type: "delete", name: definition.name }, "auto")
+    assert.deepEqual(await f.evaluate("new", { roleIds: ["44"] }), { send: false, autoIdle: true })
+    assert.deepEqual(await f.t.run((ctx) => ctx.db.query("responseMatchers").collect()), [])
 })

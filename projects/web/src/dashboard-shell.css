@@ -1,0 +1,196 @@
+/* The shell follows the dashboard palette and leaves motion to the shared controls */
+.section-outline:empty {
+    display: none;
+}
+.section-outline summary,
+.task-links h3 {
+    font-size: 15px;
+    font-weight: 650;
+}
+.section-outline details {
+    margin: 0;
+}
+.section-outline summary {
+    margin-left: 0;
+    color: var(--link);
+    cursor: pointer;
+    width: fit-content;
+    padding: 8px 0;
+}
+.section-outline nav,
+.task-links > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+.task-links h3 {
+    margin: 0;
+}
+.section-outline a,
+.task-links a {
+    padding: 8px 12px;
+    color: var(--link);
+    background: rgb(157 188 255 / 6%);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.section-content :is([data-draft-key], .preset-card, #overview-setup-title, input, select, textarea) {
+    scroll-margin-block: calc(var(--topbar-height) + 68px) 110px;
+}
+.section-content :is(.preset-card[data-focused], [data-draft-key]:focus) {
+    outline: 2px solid var(--link);
+    outline-offset: 3px;
+}
+.section-content .overview-browse-btn {
+    justify-self: start;
+    align-self: start;
+}
+.form-server,
+.form-diff dd,
+.draft-review {
+    overflow-wrap: anywhere;
+}
+.form-diff dl {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 12px;
+    max-height: 18rem;
+    overflow: auto;
+}
+.form-diff dt {
+    font-weight: 650;
+}
+.form-diff dd {
+    white-space: pre-wrap;
+    margin: 0;
+    font-size: 14px;
+}
+.form-diff dd span {
+    display: inline-block;
+    min-width: 5em;
+}
+.floating-draft-bar {
+    width: min(360px, calc(100% - 24px));
+    max-height: 70dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 8px 12px;
+    gap: 6px 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+}
+.floating-draft-bar .draft-review-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--amber);
+}
+.draft-storage {
+    font-size: 13px;
+    color: var(--muted);
+    flex: 1;
+    min-width: 7em;
+}
+.draft-review {
+    flex: 1 0 100%;
+    max-height: min(48dvh, 30rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    min-width: 0;
+    font-size: 14px;
+    padding: 10px 0;
+    border-block: 1px solid var(--border);
+}
+.draft-review h3 {
+    margin: 12px 0 6px;
+    font-size: 16px;
+}
+.draft-review button.secondary {
+    width: 100%;
+    text-align: left;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: 6px;
+    min-height: 42px;
+    white-space: normal;
+}
+.draft-review small {
+    color: var(--muted);
+    font-size: 13px;
+}
+.draft-review strong {
+    grid-column: 1 / -1;
+    color: var(--amber);
+}
+.floating-draft-bar:has(.draft-review) {
+    width: min(460px, calc(100% - 24px));
+}
+@media (max-width: 760px) {
+    .content > .section-content {
+        gap: 14px;
+    }
+    .content .server-header {
+        gap: 6px;
+        padding-bottom: 8px;
+    }
+    .content .server-toolbar-actions {
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+    .content .server-toolbar-actions .ghost-action {
+        padding-inline: 5px;
+    }
+    .section-content .section-stage {
+        padding-bottom: 12px;
+    }
+    .section-content .section-stage-desc {
+        margin-top: 0;
+        line-height: 1.4;
+    }
+    .section-outline a,
+    .task-links a {
+        padding-block: 10px;
+    }
+    .task-links h3 {
+        width: 100%;
+    }
+    .section-content .command-stage-main {
+        gap: 10px;
+    }
+    .section-content .bench-telemetry {
+        display: none;
+    }
+    .section-content .quick-launch-copy .feature-card-desc {
+        line-height: 1.35;
+    }
+    .section-content .active-switchboard-grid .feature-card-desc {
+        display: none;
+    }
+    .floating-draft-bar {
+        padding: 6px 10px;
+        gap: 6px;
+    }
+    .content.has-draft-bar :is(button, input, textarea, select):focus {
+        scroll-margin-bottom: 90px;
+    }
+}
+@media (max-width: 360px) {
+    .server-toolbar-actions .search-trigger-label {
+        display: none;
+    }
+    .server-toolbar-actions .search-trigger {
+        padding-inline: 6px;
+        min-width: 36px;
+    }
+}
+@media (max-width: 480px) {
+    .floating-draft-bar .draft-review button {
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: start;
+    }
+}

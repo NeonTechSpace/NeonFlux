@@ -27,7 +27,8 @@ export function ServerExportSection({
     sessionToken,
     serverId,
     multi = false,
-}: Pick<SectionProps, "client" | "sessionToken" | "serverId" | "multi">) {
+    openSection,
+}: Pick<SectionProps, "client" | "sessionToken" | "serverId" | "multi"> & Partial<Pick<SectionProps, "openSection">>) {
     const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
     const [state, setState] = useState<Phase>({ phase: "idle" })
     const sessionScope = `${sessionIdentity(sessionToken)}:${serverId}`
@@ -182,9 +183,10 @@ export function ServerExportSection({
     return (
         <section className="panel" aria-labelledby="export-title">
             <h2 id="export-title">Server export</h2>
-            <p className="muted">
-                Download a readable JSON file of this server's settings, XP, profiles, and moderation cases. Separate
-                from encrypted backups
+            <h3>Readable records for server {serverId}</h3>
+            <p className="notice">
+                Keep this JSON file private. It includes moderation cases and appeals alongside settings, XP, profiles
+                and showcases
             </p>
             <p className="muted">
                 Server owner only. Every export is logged in the audit log, or DM{" "}
@@ -235,6 +237,29 @@ export function ServerExportSection({
                     </button>
                 )}
             </div>
+            {openSection && (
+                <div>
+                    <h3>For moving or restoring settings</h3>
+                    <div className="actions">
+                        <button
+                            className="secondary"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => openSection("templates")}
+                        >
+                            Portable settings for another server
+                        </button>
+                        <button
+                            className="secondary"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => openSection("backup")}
+                        >
+                            Encrypted backup for this server
+                        </button>
+                    </div>
+                </div>
+            )}
         </section>
     )
 }

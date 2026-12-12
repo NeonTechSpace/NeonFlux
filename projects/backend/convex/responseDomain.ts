@@ -52,7 +52,12 @@ export function command(content: string, prefix = "!"): { name: string; args: st
     return match ? { name: match[1]!.toLowerCase(), args: (match[2] ?? "").trim() } : { name: "", args: "" }
 }
 
-export function eligible(definition: ResponseDefinition, event: ResponseEvaluateRequest): boolean {
+type ResponseRule = Pick<
+    ResponseDefinition,
+    "kind" | "name" | "trigger" | "channelIds" | "roleIds" | "enabled" | "priority"
+>
+
+export function eligible(definition: ResponseRule, event: ResponseEvaluateRequest): boolean {
     return (
         definition.enabled &&
         (!definition.channelIds.length ||
@@ -61,7 +66,7 @@ export function eligible(definition: ResponseDefinition, event: ResponseEvaluate
     )
 }
 
-export function matches(definition: ResponseDefinition, event: ResponseEvaluateRequest, prefix = "!"): boolean {
+export function matches(definition: ResponseRule, event: ResponseEvaluateRequest, prefix = "!"): boolean {
     const parsed = command(event.content, prefix)
     if (definition.kind === "custom") return parsed?.name === definition.name
     if (parsed || !definition.trigger) return false
@@ -70,7 +75,7 @@ export function matches(definition: ResponseDefinition, event: ResponseEvaluateR
     return definition.trigger.mode === "exact" ? content === needle : content.includes(needle)
 }
 
-export function compareDefinitions(a: ResponseDefinition, b: ResponseDefinition): number {
+export function compareDefinitions(a: ResponseRule, b: ResponseRule): number {
     return (
         b.priority - a.priority ||
         Number(b.trigger?.mode === "exact") - Number(a.trigger?.mode === "exact") ||

@@ -108,7 +108,7 @@ NeonFlux's `CONVEX_URL` check permits only `https://...` or loopback `http://127
 | Backend answers `503 Backend not configured`             | Missing or invalid scope variable, invalid `NEONFLUX_WEBSITE_URL`, or a short or space-padded bot secret | Check the Convex deployment's logs (they name the variable to fix, never its value) and update it in **Settings -> Environment Variables** |
 | `pnpm run deploy:prod` ignores self-hosted Convex        | `CONVEX_DEPLOY_KEY` is still set in `backend/.env.local`                                                 | Remove or comment out `CONVEX_DEPLOY_KEY` when using `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY`                           |
 | Bot prints `Set CONVEX_URL to the Convex deployment URL` | Used `.convex.site`, `http://convex-backend:3210` or a URL with a path                                   | Use `.convex.cloud`, an HTTPS proxy origin (`https://convex.example.com`), or `http://127.0.0.1:3210` with loopback network sharing        |
-| Bot prints `The backend refused the bot's key`           | `NEONFLUX_BOT_API_SECRET` differs between Convex and the bot                                             | Set the exact same text in Convex and the bot together, then restart the bot                                                               |
+| Bot prints `The backend refused the bot's key`           | `NEONFLUX_BOT_API_SECRET` differs between Convex and the bot                                             | Set the same text in Convex and the bot. After editing `bot/.env` with Compose, run `docker compose up -d --no-deps --force-recreate bot`  |
 
 ## Next step
 

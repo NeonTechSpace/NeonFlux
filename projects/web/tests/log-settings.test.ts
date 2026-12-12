@@ -500,3 +500,14 @@ test("Fresh unconfigured logs default to the 1-Channel preset and send enabled i
     await submit(routing)
     assert.equal(bases[0]?.enabled, false)
 })
+
+test("Saved route links focus the category destination without changing the preset", () => {
+    const { ui, calls } = setup()
+    const routing = section(ui, "Log routing")
+    fireEvent.click(ui.getByRole("button", { name: "Edit Members route" }))
+    assert.equal(document.activeElement, routing.getByRole("combobox", { name: "Members destination" }))
+    fireEvent.change(routing.getByLabelText("Routing preset"), { target: { value: "three-channel" } })
+    fireEvent.click(ui.getByRole("button", { name: "Edit Security route" }))
+    assert.equal(document.activeElement, routing.getByRole("combobox", { name: "Moderation and Security channel" }))
+    assert.equal(calls.length, 0)
+})

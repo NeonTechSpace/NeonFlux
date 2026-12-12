@@ -8,7 +8,7 @@ import type {
     DashboardConfigurationJob,
     DashboardConfigurationOperationMap,
 } from "@neonflux/backend/dashboard-contracts"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
@@ -329,8 +329,12 @@ export function TemplatePicker({
     loadMore,
     hasMore = false,
     follows = false,
+    createTemplate,
+    initialSelection,
 }: Field & {
     templates?: TemplateOption[] | undefined
+    createTemplate?: (() => void) | undefined
+    initialSelection?: TemplateOption | undefined
     /** The route sends the template's latest content, so the chosen version only confirms the template */
     follows?: boolean | undefined
     loading?: boolean | undefined
@@ -341,6 +345,14 @@ export function TemplatePicker({
 }) {
     const selected = value ? (JSON.parse(value) as TemplateBinding) : undefined
     const key = (row: TemplateBinding) => JSON.stringify({ kind: row.kind, name: row.name, revision: row.revision })
+    // The form hydrates its stored draft when the first fresh snapshot arrives. Wait for the edit to survive hydration.
+    const restored = useRef(false)
+    useEffect(() => {
+        if (initialSelection && !disabled && !restored.current) {
+            if (value === key(initialSelection)) restored.current = true
+            else onChange(key(initialSelection))
+        }
+    }, [initialSelection, disabled, onChange, value])
     const options = (templates ?? [])
         .filter((row) => kinds.includes(row.kind))
         .map((row) => ({ id: key(row), name: `${row.name} (${row.kind}, version ${row.revision})` }))
@@ -354,14 +366,23 @@ export function TemplatePicker({
         })
     return (
         <div>
-            <SearchPicker
-                label={label}
-                options={options}
-                value={selected ? [key(selected)] : []}
-                onChange={(values) => onChange(values[0] ?? "")}
-                disabled={disabled}
-                loading={loading && !selected}
-            />
+            {createTemplate && !options.length && !loading && !error && !hasMore ? (
+                <p className="field-help">No saved templates yet</p>
+            ) : (
+                <SearchPicker
+                    label={label}
+                    options={options}
+                    value={selected ? [key(selected)] : []}
+                    onChange={(values) => onChange(values[0] ?? "")}
+                    disabled={disabled}
+                    loading={loading && !selected}
+                />
+            )}
+            {createTemplate && (
+                <button type="button" className="secondary" disabled={disabled} onClick={createTemplate}>
+                    Create template
+                </button>
+            )}
             <p className="field-help">
                 {follows
                     ? "Follows this template. Edits apply to the next post right away"

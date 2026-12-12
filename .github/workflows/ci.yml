@@ -138,7 +138,7 @@ jobs:
           save-cache: false
       - name: Install web dashboard dependencies
         working-directory: projects
-        run: pnpm install --frozen-lockfile --filter @neonflux/web...
+        run: pnpm install --frozen-lockfile --filter @neonflux/web... --filter @neonflux/bot...
       - name: Restore web typecheck and test timing caches
         id: web_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -153,6 +153,12 @@ jobs:
       - name: Build, typecheck and test web dashboard
         working-directory: projects
         run: pnpm --filter @neonflux/web run check
+      - name: Install Chromium for dashboard journeys
+        working-directory: projects/web
+        run: pnpm exec playwright install --with-deps chromium --only-shell
+      - name: Replay dashboard journeys through the bot offline
+        working-directory: projects/web
+        run: pnpm run test:browser
       - name: Verify Cloudflare Workers bundle compiles
         working-directory: projects
         run: pnpm --filter @neonflux/web run build:cloudflare

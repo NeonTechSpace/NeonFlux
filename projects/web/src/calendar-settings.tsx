@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
 import {
     EVENTS_DESCRIPTION_LIMIT,
     EVENTS_REMINDERS,
@@ -21,12 +21,13 @@ import {
 import { calendarValue, idValue, nameValue, numberValue, stringsValue, templateValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
+import { PAGE_WINDOW } from "./configuration-live"
 import { SearchPicker } from "./search-picker"
 import { postChannels, publicationChannels } from "./catalog-options"
 import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
 import type { FeaturePreset } from "./feature-presets"
 import { DisclosureCollapse } from "./neonflux-art"
-import { SchedulePreview } from "./schedule-preview"
+import { SchedulePreview, ScheduleDraftPreview } from "./schedule-preview"
 
 interface EventPresetValues extends Record<string, boolean> {
     enabled: boolean
@@ -377,6 +378,44 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
     )
     const fresh = useContext(ConfigurationFreshContext)
     const awaiting = Boolean(jobs?.some((job) => job.state === "queued" || (job.state as string) === "configured"))
+    const [created, setCreated] = useState<{ name: string; jobId: string | undefined }>()
+    const requestedPages = useRef(new Set<string>())
+    const createdSummary = useRef<HTMLSpanElement>(null)
+    const createState = created?.jobId ? jobs.find((job) => job.id === created.jobId)?.state : "applied"
+    const createdDraft =
+        fresh && created && createState === "applied"
+            ? data.events.find((event) => event.name === created.name && event.state === "draft")
+            : undefined
+    // New drafts sort last. Look through at most one page window before offering manual pagination.
+    const nextEvents = props.remote.nextCursors?.events
+    useEffect(() => {
+        if (
+            !created ||
+            !fresh ||
+            !props.connected ||
+            createState !== "applied" ||
+            createdDraft ||
+            !nextEvents ||
+            !props.loadPage ||
+            props.loadingPage
+        )
+            return
+        const seen = requestedPages.current
+        if (seen.has(nextEvents) || seen.size >= PAGE_WINDOW) return
+        seen.add(nextEvents)
+        props.loadPage("events", nextEvents)
+    }, [created, fresh, props.connected, createState, createdDraft, nextEvents, props.loadPage, props.loadingPage])
+    useEffect(() => {
+        if (createState === "failed" || createState === "conflict") setCreated(undefined)
+        if (!createdDraft) return
+        const summary = createdSummary.current?.closest("summary")
+        const details = summary?.closest("details")
+        if (!summary || !details) return
+        if (!details.open) details.open = true
+        summary.focus()
+        summary.scrollIntoView?.({ block: "start" })
+        setCreated(undefined)
+    }, [createdDraft, createState])
     const presetGroup = useFeaturePresetGroup<EventPresetValues>({
         enabled: data.settings.enabled,
         threads: data.settings.threads,
@@ -458,6 +497,18 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
             />
             <ConfigForm<"events">
                 {...common}
+                queue={async (operation, ...rest) => {
+                    const result = await props.queue(operation, ...rest)
+                    if (
+                        operation.type === "create" &&
+                        !result.conflict &&
+                        (result.applied || (result.queued && result.jobId))
+                    ) {
+                        requestedPages.current.clear()
+                        setCreated({ name: operation.name, jobId: result.applied ? undefined : result.jobId })
+                    }
+                    return result
+                }}
                 title="Create event"
                 description="Create a draft, then configure its calendar, capacity, reminders and optional template before publishing"
                 resetAfterApplied
@@ -496,6 +547,16 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                     </>
                 )}
             />
+            {created && createState === "applied" && !createdDraft && props.remote.nextCursors?.events && (
+                <div className="notice">
+                    Looking for draft {created.name} on later pages
+                    <ConfigurationPages
+                        nextCursors={{ events: props.remote.nextCursors.events }}
+                        loadPage={props.loadPage}
+                        loading={props.loadingPage}
+                    />
+                </div>
+            )}
             {data.events.map((event) => {
                 const binding = { eventNo: event.eventNo, expectedRevision: event.revision },
                     calendarLocked = event.state === "cancelled" || event.state === "completed"
@@ -503,7 +564,11 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                 return (
                     <EditorDetails
                         key={event.eventNo}
-                        summary={`${event.name}: ${event.state}, version ${event.revision}`}
+                        summary={
+                            <span
+                                ref={createdDraft === event ? createdSummary : undefined}
+                            >{`${event.name}: ${event.state}, version ${event.revision}`}</span>
+                        }
                         row={card.row}
                     >
                         {() => (
@@ -514,24 +579,31 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                         check whether it moved
                                     </p>
                                 )}
-                                <ConfigForm<"events">
-                                    {...card}
-                                    title={`Event content ${event.name}`}
-                                    description="Edit the title and description of this event"
-                                    snapshot={{
-                                        revision,
-                                        values: { title: event.title, description: event.description },
-                                    }}
-                                    operation={(values) => ({
-                                        type: "content",
-                                        ...binding,
-                                        title: String(values.title).trim(),
-                                        description: String(values.description),
-                                    })}
-                                    fields={(values, edit, disabled) => (
-                                        <EventContent values={values} edit={edit} disabled={disabled} />
-                                    )}
-                                />
+                                {event.state === "draft" && !missing && (
+                                    <div className="message-preview">
+                                        <strong>
+                                            {!event.calendar
+                                                ? "Next · Save a future date and time"
+                                                : event.calendar.dates.some((date) => date.startsAt <= Date.now())
+                                                  ? "Move the calendar to a future date"
+                                                  : !data.settings.enabled
+                                                    ? "Enable Events above before publishing"
+                                                    : "Next · Review the destination and publish"}
+                                        </strong>
+                                        <p>
+                                            Capacity, reminders and a custom template are optional. Publishing opens
+                                            RSVPs in{" "}
+                                            {props.catalog?.channels.find((channel) => channel.id === event.channelId)
+                                                ?.name ?? "channel " + event.channelId}
+                                        </p>
+                                        {data.settings.threads && (
+                                            <p>
+                                                Discussion opens with the card. The thread or forum post locks and
+                                                archives when the event ends or is cancelled
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
                                 <ConfigForm<"events">
                                     {...card}
                                     connected={card.connected && !calendarLocked}
@@ -563,6 +635,24 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                             onChange={(value) => edit("calendar", value)}
                                             disabled={disabled}
                                         />
+                                    )}
+                                />
+                                <ConfigForm<"events">
+                                    {...card}
+                                    title={`Event content ${event.name}`}
+                                    description="Edit the title and description of this event"
+                                    snapshot={{
+                                        revision,
+                                        values: { title: event.title, description: event.description },
+                                    }}
+                                    operation={(values) => ({
+                                        type: "content",
+                                        ...binding,
+                                        title: String(values.title).trim(),
+                                        description: String(values.description),
+                                    })}
+                                    fields={(values, edit, disabled) => (
+                                        <EventContent values={values} edit={edit} disabled={disabled} />
                                     )}
                                 />
                                 {!calendarLocked && (event.occurrences?.length ?? 0) > 0 && (
@@ -774,16 +864,18 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                     })}
                                     fields={channelField}
                                 />
-                                <ConfigForm<"events">
-                                    {...card}
-                                    title={`Publish event ${event.name}`}
-                                    description="Publish this draft so members can RSVP"
-                                    submitLabel="Publish event"
-                                    submitUnchanged
-                                    snapshot={{ revision, values: {}, context: event.revision }}
-                                    operation={() => ({ type: "publish", ...binding })}
-                                    fields={() => null}
-                                />
+                                {event.state === "draft" && event.calendar && data.settings.enabled && (
+                                    <ConfigForm<"events">
+                                        {...card}
+                                        title={`Publish event ${event.name}`}
+                                        description="Publish this draft so members can RSVP"
+                                        submitLabel="Publish event"
+                                        submitUnchanged
+                                        snapshot={{ revision, values: {}, context: event.revision }}
+                                        operation={() => ({ type: "publish", ...binding })}
+                                        fields={() => null}
+                                    />
+                                )}
                                 {(["cancel", "forget"] as const).map((action) => (
                                     <ConfigForm<"events">
                                         {...card}
@@ -918,6 +1010,7 @@ export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
                             onChange={(value) => edit("calendar", value)}
                             disabled={disabled}
                         />
+                        <ScheduleDraftPreview values={values} enabled={data.settings.enabled} />
                     </>
                 )}
             />

@@ -9,8 +9,10 @@ These steps cover Docker Compose, Portainer Stacks, managed cloud hosting (Conve
 
 Update the Convex backend functions before updating the bot or dashboard. When backend and bot versions disagree, the bot can stop at startup and ask for both to be deployed from the same version
 
-1. Pull the latest NeonFlux code on the machine holding `projects/backend/.env.local`
-2. From `projects/`, install dependencies and publish the backend functions:
+1. Record the current backend commit, image digests, configuration and a tested [recovery point](./keeping-it-running.md#restore-drill)
+2. Choose one target commit. For containers, check the image build records for the matching bot and optional dashboard digests. Replace each tag with `@sha256:<digest>` where supported. If an image is missing or its revision cannot be verified, stop before changing Convex
+3. Check schema changes and rollback compatibility on a disposable installation. Prepare the backend checkout at the target commit. Use the same commit for any source or Worker builds
+4. From `projects/`, install dependencies and publish the backend functions. Run just the command for the deployment in use
 
 ```sh
 pnpm install --frozen-lockfile
@@ -20,13 +22,25 @@ pnpm run deploy:prod
 pnpm run deploy:dev
 ```
 
-3. Update the bot and optional dashboard for the hosting route in use:
-    - **Docker Compose:** From `projects/`, pull newer GHCR images and recreate containers with `docker compose pull && docker compose up -d` (add `--profile dashboard` when running the dashboard container)
-    - **Portainer:** Open **Stacks -> `neonflux` -> Editor**, click **Update the stack**, turn on **Re-pull image and redeploy**, and confirm
-    - **Managed cloud:** Click **Redeploy** on the Railway bot service, and rebuild and redeploy the Cloudflare Worker dashboard if used (`pnpm --filter @neonflux/web run build:cloudflare` followed by `pnpm --dir web dlx wrangler deploy`)
+5. Update the bot and optional dashboard for the hosting route in use:
+    - **Docker Compose:** From `projects/`, use the verified digests in `docker-compose.yml`, then run `docker compose up -d --no-deps bot` and, when needed, `docker compose --profile dashboard up -d --no-deps dashboard`. Upgrade Convex itself separately
+    - **Portainer:** Open **Stacks -> `neonflux` -> Editor**, set the verified image references and click **Update the stack**
+    - **Managed cloud:** Verify the selected digest on Railway, redeploy the bot service, and rebuild and redeploy the Cloudflare Worker dashboard if used (`pnpm --filter @neonflux/web run build:cloudflare` followed by `pnpm --dir web dlx wrangler deploy`)
     - **Source checkout:** Stop the bot and dashboard, run `pnpm run build`, then start the bot with `pnpm run start` and the dashboard with `pnpm --filter @neonflux/web run start`
 
 > **How to check it worked:** Confirm the bot logs print `NeonFlux started in ...`, send `!ping` in Fluxer and run `!health` in a staff channel
+
+If a check fails, stop new writes and compare the deployed revisions first. Only revert code against a compatible schema. Otherwise recover a tested snapshot with its matching code in isolation and account for changes since that snapshot before resuming
+
+## Check the installation
+
+Run these checks after setup, changes or a restart. Stop at the first failure
+
+1. Confirm the correct Convex deployment lists the backend functions. For Compose, run the [local service check](./docker-compose.md#check-local-services). For other routes, inspect service status and the [bot startup log](./bot.md#common-startup-failures)
+2. Send `!ping` in the intended server. No reply means checking the invite, configured server ID, prefix and channel permissions first
+3. As a manager, send `!health` in a staff channel. Expect **Connection** to say **OK**. For storage errors, check the deployment URL and matching bot API secret privately. Review `!health permissions` and `!health safety`, fix missing access or role order and run the checks again
+4. Use `!setup` to check the intended features. If a dashboard is installed, sign in at its configured origin, open the correct server and verify a reversible setting in a test server. Save, reload, check it in chat and restore the old value
+5. Inspect `!recovery`, then an area such as `!recovery publishing`. Check the destination and reconcile an uncertain post with [`!publish reconcile <post-number>`](../features/messages.md) before considering a retry. Never blindly replay a send
 
 ## Logs worth watching
 
@@ -63,15 +77,28 @@ When self-hosting Convex in Docker or Portainer, back up the `convex-data` Docke
 
 [Backup archives](../features/backup.md) are made per server by its owner. They are not a full server, database or message backup, and Fluxer attachments are not durable storage for them
 
+## Restore drill
+
+Practice away from production before relying on a backup. Record the snapshot time, restore duration and any gap between the snapshot and the latest writes
+
+1. Save a consistent database snapshot including file storage. For self-hosted Convex, stop writers and Convex before copying the complete `convex-data` volume. Preserve any external storage separately. For cloud hosting, verify which files the provider export includes
+2. Restore into an isolated deployment or a new volume under a separate Compose project. Keep production credentials and traffic out, block outbound delivery and leave the bot and dashboard stopped. Never mount the live volume in the drill
+3. Check expected settings, record counts and a sample file. Compare the restored deletion records with erasures processed since the snapshot. Reapply missing deletions and reconcile queued work before allowing any traffic
+4. Use only a disposable bot and test server for the [installation checks](./keeping-it-running.md#check-the-installation). Record missed steps and time to resume. Keep production offline during a real cutover until the checks pass
+
+The bot-wide archive key stays with the operator. If it is missing, recover the original offline copy before attempting an archive restore. A new key only helps with new archives
+
 ## What happens on a restart
 
 - Greeting, schedule and cleanup queues live in the backend, and workers pick them up again
 - DEFCON levels come back as they were
 - A scheduled post that came due while the bot was down still sends, until local midnight after its due time
 - Anything whose outcome is unknown is never resent. It stays visible as uncertain, and `!recovery` lists most such work
-- Dashboard changes wait up to two minutes for the bot. After that they fail and nothing changes
+- Check the result of a pending dashboard save before trying again. Reload and verify the actual setting in chat
 - Lists sent with `next` start again from the first page
-- A backup owner sends `!backup status` to pick up the newest plan again
+- The owner checks the latest [backup plan](../features/backup.md) with `!backup status` in single mode or `!backup --server <server ID> status` in multi mode
+
+After editing a Compose environment file, recreate only the affected container with `docker compose up -d --no-deps --force-recreate bot` or `docker compose --profile dashboard up -d --no-deps --force-recreate dashboard`
 
 Restart the bot after changing the server mode, server ID or website origin in Convex. Restart the dashboard after changing the origin or the application ID
 
@@ -85,6 +112,6 @@ Multi-arch container images (`linux/amd64` and `linux/arm64`) are published to G
 - **Dashboard (optional):** `ghcr.io/neontechspace/neonflux-dashboard:nightly` (non-root UID 1000, port `3000`, `HOST=0.0.0.0`, `PORT=3000`, read-only rootfs with `tmpfs: [/tmp]`)
 - **Backend:** No NeonFlux backend container image exists. Push `projects/backend/convex/` into self-hosted Convex (`ghcr.io/get-convex/convex-backend:latest` and `ghcr.io/get-convex/convex-dashboard:latest`) or Convex Cloud via `pnpm run deploy:prod`
 
-Only `:nightly` and commit tags (`:sha-<7>`) are published today. `:latest` and versioned Stable tags such as `:1000.0.0` begin once Stable releases start
+The tags above identify the example repositories. Record the exact digests used, including the Convex images for a self-hosted deployment
 
 See [Docker Compose](./docker-compose.md), [Portainer](./portainer.md) or [Managed cloud](./managed-cloud.md) for complete hosting setups

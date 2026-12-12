@@ -289,6 +289,7 @@ export function VerificationChallenge({
     const seqRef = useRef(0)
     const abortRef = useRef<AbortController | null>(null)
     const prevTokenRef = useRef(token)
+    const pollDelay = useRef(2000)
     useEffect(() => {
         mountedRef.current = true
         return () => {
@@ -360,11 +361,13 @@ export function VerificationChallenge({
             if (!mountedRef.current || seqRef.current !== seq || controller.signal.aborted) return
             setFailedOperation(operation)
             setError(
-                operation === "start"
-                    ? "Verification could not start. Complete the browser check again, then retry or request staff assistance"
-                    : "Verification could not complete. " +
-                          (trace.length ? "Your path has been kept. " : "") +
-                          "Check your account, link and connection, then try again",
+                operation === "inspect" && (view?.status === "solved" || view?.status === "redeemed")
+                    ? "Access could not be checked. Try again when the connection is back"
+                    : operation === "start"
+                      ? "Verification could not start. Complete the browser check again, then retry or request staff assistance"
+                      : "Verification could not complete. " +
+                        (trace.length ? "Your path has been kept. " : "") +
+                        "Check your account, link and connection, then try again",
             )
         } finally {
             if (abortRef.current === controller) abortRef.current = null
@@ -383,6 +386,8 @@ export function VerificationChallenge({
     useEffect(() => {
         if (prevTokenRef.current !== token) {
             prevTokenRef.current = token
+            pollDelay.current = 2000
+            setAssistanceOpen(false)
             abortRef.current?.abort()
             abortRef.current = null
             seqRef.current++
@@ -417,7 +422,29 @@ export function VerificationChallenge({
         return () => window.clearInterval(timer)
     }, [ticking])
     const active = view?.status === "started" && !expired && !final,
-        solved = view?.status === "solved" || view?.status === "redeemed"
+        solved = view?.status === "solved" || view?.status === "redeemed",
+        pending = solved && !view.deliveryOutcome && !final,
+        review = `${view?.prefix ?? "!"}verify review`
+    // Inspect only while this page is visible. Stop on errors so a rate limit or outage needs an explicit retry.
+    useEffect(() => {
+        if (!pending || busy || error) return
+        let timer: number | undefined
+        const schedule = () => {
+            window.clearTimeout(timer)
+            if (document.hidden) return
+            timer = window.setTimeout(() => {
+                if (document.hidden) return
+                pollDelay.current = Math.min(30000, pollDelay.current * 2)
+                void request("inspect")
+            }, pollDelay.current)
+        }
+        schedule()
+        document.addEventListener("visibilitychange", schedule)
+        return () => {
+            window.clearTimeout(timer)
+            document.removeEventListener("visibilitychange", schedule)
+        }
+    }, [pending, busy, error, token, view])
     return (
         <section className="panel verification-card">
             <div className="verification-heading">
@@ -463,6 +490,36 @@ export function VerificationChallenge({
                     <VerificationCardSkeleton />
                 </div>
             )}
+            {view && !solved && !view.deliveryExpired && !final && (
+                <details
+                    className="verification-assistance"
+                    onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}
+                >
+                    <summary>Request staff assistance</summary>
+                    <p>
+                        Send the reference privately to server staff for manual review. Keep the verification link
+                        private
+                    </p>
+                    <p className="verification-ref-row">
+                        <span>
+                            Your request reference: <code>{view.challengeId}</code>
+                        </span>
+                        <CopyButton value={view.challengeId} label="request reference" />
+                    </p>
+                    <p className="verification-ref-row">
+                        <span>
+                            Give them this reference and ask an administrator to run this in the server{" "}
+                            <code>
+                                {review} {view.challengeId}
+                            </code>
+                        </span>
+                        <CopyButton value={`${review} ${view.challengeId}`} label="review command" />
+                    </p>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
+                        Check review status
+                    </button>
+                </details>
+            )}
             {view?.status === "issued" && !expired && !final && (
                 <>
                     <h2>Guide the spark</h2>
@@ -472,7 +529,7 @@ export function VerificationChallenge({
                     </p>
                     <p className="muted">
                         You get {attemptsText(view.attemptsRemaining)} and {solveSeconds} seconds once you start. If
-                        motion is uncomfortable, request staff assistance below
+                        motion is uncomfortable, request staff assistance above
                     </p>
                     <aside className="verification-privacy" aria-label="Verification privacy notice">
                         <p>
@@ -483,8 +540,11 @@ export function VerificationChallenge({
                             . NeonFlux does not save your IP or track you across servers
                         </p>
                         <p>
-                            Prefer human review? Ask staff to run <code>!verify review</code>. DM <code>!mydata</code>{" "}
-                            to NeonFlux to export or delete your data
+                            Prefer human review? Ask staff to run{" "}
+                            <code>
+                                {review} {view.challengeId}
+                            </code>
+                            . DM <code>!mydata</code> to NeonFlux to export or delete your data
                         </p>
                     </aside>
                     {view.turnstileSiteKey ? (
@@ -553,8 +613,20 @@ export function VerificationChallenge({
                             <path d="M12 7v5l3 2" />
                         </svg>
                     </span>
-                    <h2>Time's up</h2>
-                    <p>Return to the server and react to the verification panel for a new link</p>
+                    {view?.deliveryExpired ? (
+                        <>
+                            <h2>Access was not confirmed in time</h2>
+                            <p>
+                                The challenge passed. Check <code>{view.prefix ?? "!"}verify status</code> in the server
+                                and ask staff for help if access is missing
+                            </p>
+                        </>
+                    ) : (
+                        <>
+                            <h2>Time's up</h2>
+                            <p>Return to the server and react to the verification panel for a new link</p>
+                        </>
+                    )}
                 </div>
             )}
             {view?.status === "failed" && !final && (
@@ -567,11 +639,17 @@ export function VerificationChallenge({
                     <h2>No attempts remaining</h2>
                     <p>
                         Return to the server and react to the verification panel for a new link, or request staff
-                        assistance below
+                        assistance above
                     </p>
                 </div>
             )}
-            {solved && !final && (
+            {pending && (
+                <div className="verification-result" role="status">
+                    <h2>Challenge passed</h2>
+                    <p>Access is pending. If the role does not arrive, ask server staff to check your access</p>
+                </div>
+            )}
+            {solved && view.deliveryOutcome && !final && (
                 <div
                     className={"verification-result " + (view.deliveryOutcome === "failed" ? "warning" : "success")}
                     role={view.deliveryOutcome === "failed" ? "alert" : "status"}
@@ -591,13 +669,11 @@ export function VerificationChallenge({
                     <p>
                         {view.deliveryOutcome === "succeeded"
                             ? "Your access role was applied"
-                            : view.deliveryOutcome === "failed"
-                              ? "The challenge passed, but the role could not be applied. Ask server staff for assistance"
-                              : "Challenge accepted. Your access role is pending"}
+                            : "The challenge passed, but the role could not be applied. Ask server staff for assistance"}
                     </p>
                 </div>
             )}
-            {solved && !view.deliveryOutcome && !final && (
+            {pending && !error && (
                 <button
                     type="button"
                     disabled={busy}
@@ -624,30 +700,6 @@ export function VerificationChallenge({
                     )}
                 </p>
             )}
-            <details
-                className="verification-assistance"
-                onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}
-            >
-                <summary>Request staff assistance</summary>
-                <p>Cannot complete the challenge? Send server staff your code below for manual review</p>
-                {view && !solved && !final && (
-                    <>
-                        <p className="verification-ref-row">
-                            <span>
-                                Your request reference: <code>{view.challengeId}</code>
-                            </span>
-                            <CopyButton value={view.challengeId} label="request reference" />
-                        </p>
-                        <p className="verification-ref-row">
-                            <span>
-                                Give them this reference, or ask an admin to run{" "}
-                                <code>!verify review {view.challengeId}</code>
-                            </span>
-                            <CopyButton value={`!verify review ${view.challengeId}`} label="review command" />
-                        </p>
-                    </>
-                )}
-            </details>
         </section>
     )
 }

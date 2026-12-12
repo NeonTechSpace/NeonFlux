@@ -3,6 +3,7 @@ import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { ChannelType } from "@neontechspace/fluxerly/core"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
+import { localTime } from "./time"
 import { NumberField } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
 import { FormInputError } from "./settings-form"
@@ -68,6 +69,12 @@ function answerName(value: string | boolean | undefined) {
     return name
 }
 
+function reminderExample(hours: FormValues[string] | undefined) {
+    if (!hours) return "Reply reminders are off"
+    const wait = Number(hours)
+    if (!Number.isInteger(wait) || wait < 1 || wait > 168) return "Choose 1 to 168 hours"
+    return "If still open and unanswered, one reminder for the author is due " + localTime(Date.now() + wait * 3600000)
+}
 export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
@@ -235,6 +242,12 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                             required={false}
                             onChange={(value) => edit("nudgeHours", value)}
                         />
+                        <div className="message-preview">
+                            <strong>Sample post just opened · “How do I join a group?”</strong>
+                            {values.greeting && <p>{values.greeting}</p>}
+                            <p>{reminderExample(values.nudgeHours)}</p>
+                            {!settings.forumIds.length && <p>Add a forum above to start serving posts</p>}
+                        </div>
                         <SearchPicker
                             catalog
                             label="Thread warnings channel"
@@ -261,6 +274,19 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                     </>
                 )}
             />
+            <section className="panel">
+                <h2>Escalate a post to a ticket</h2>
+                <p>
+                    Enable tickets and a category first. In the post, the owner, an administrator or a support role for
+                    that category can run <code>!escalate support</code> (default prefix). Replace support with the
+                    category name
+                </p>
+                {props.openSection && (
+                    <button type="button" className="secondary" onClick={() => props.openSection?.("tickets")}>
+                        Set up ticket categories
+                    </button>
+                )}
+            </section>
             <section className="panel">
                 <h2>Saved answers</h2>
                 <p className="muted">

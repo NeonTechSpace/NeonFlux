@@ -63,8 +63,10 @@ export function parseCheckArgs(argv = []) {
     let buildOnly = false
     let changed = false
     const groups = []
+    let plan = false
     for (const arg of argv) {
-        if (arg === "--build-only") {
+        if (arg === "--plan") plan = true
+        else if (arg === "--build-only") {
             buildOnly = true
         } else if (arg === "--changed") {
             changed = true
@@ -82,7 +84,7 @@ export function parseCheckArgs(argv = []) {
     if (changed && groups.length > 0) {
         throw new Error("Use --changed without explicit group names")
     }
-    return { buildOnly, changed, groups }
+    return { buildOnly, changed, groups, ...(plan ? { plan } : {}) }
 }
 
 /** Filters planned steps to the requested groups and prunes edges to unselected upstream steps */
@@ -805,7 +807,8 @@ async function main() {
         console.error(error.message)
         process.exit(1)
     }
-    const groups = parsed.changed ? changedGroups() : parsed.groups
+    const files = parsed.changed ? changedFiles() : []
+    const groups = parsed.changed ? changedGroups(files) : parsed.groups
     if (parsed.changed) {
         if (groups.length === 0) {
             console.log("No changed files to check")
@@ -814,7 +817,23 @@ async function main() {
         console.log(`Changed groups: ${groups.join(", ")}`)
     }
     const budget = hostBudget(process.env)
-    const steps = planCheckSteps(budget, process.env, { buildOnly: parsed.buildOnly, groups })
+    const steps =
+        files.length && files.every((file) => file === "AGENTS.md" || file.startsWith("docs/"))
+            ? ["em-dashes", "doc-links", "repository-guide"].map((name) => ({
+                  name,
+                  command: process.execPath,
+                  args: [`scripts/${name}.mjs`, ".."],
+                  cwd: workspace,
+                  env: process.env,
+                  weight: 1,
+                  after: [],
+              }))
+            : planCheckSteps(budget, process.env, { buildOnly: parsed.buildOnly, groups })
+    if (parsed.plan) {
+        for (const file of files) console.log(`${file} → ${changedGroups([file]).join(", ")}`)
+        for (const step of steps) console.log(step.name)
+        return
+    }
     const results = await runDag(steps, budget, runStep, (result) => {
         if (result.skipped) {
             console.log(`SKIP ${result.name}`)

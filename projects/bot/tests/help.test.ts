@@ -5,7 +5,8 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Effect, Redacted } from "effect"
 import { alertsHelp, invitesHelp } from "../src/alerts-command.ts"
 import { statsHelp } from "../src/analytics-command.ts"
-import { backupHelp } from "../src/backup-command.ts"
+import { selectServerCommand, serverOption, scopePrivateHelp } from "../src/server-scope.ts"
+import { backupHelp, parseBackupCommand } from "../src/backup-command.ts"
 import { createBotOptions } from "../src/bot.ts"
 import { cleanupHelp, cleanupHelpAll } from "../src/cleanup-command.ts"
 import { eventHelp, eventHelpAll } from "../src/event-command.ts"
@@ -26,7 +27,7 @@ import { memberDataHelp } from "../src/member-data-command.ts"
 import { memberListHelp } from "../src/memberlist-command.ts"
 import { metadataLogHelp, metadataLogHelpAll } from "../src/metadata-log-command.ts"
 import { milestoneHelp, milestoneHelpAll } from "../src/milestone-command.ts"
-import { safetyHelp, safetyHelpAll, safetyNames } from "../src/moderation-command.ts"
+import { safetyHelp, safetyHelpAll, safetyNames, parseSafetyCommand } from "../src/moderation-command.ts"
 import { onboardingHelp } from "../src/onboarding-command.ts"
 import { presetHelp } from "../src/preset-command.ts"
 import { profileHelp } from "../src/profile-command.ts"
@@ -546,4 +547,26 @@ test("withPrefix only skips lines instructing invocation in a DM, not lines desc
             "?logs counters: Log counts, sent by DM to the owner or Administrators",
         ].join("\n"),
     )
+})
+
+test("Help sends DM commands to the right server and keeps staff commands in the channel prefix", () => {
+    for (const scope of [{ mode: "single" as const, serverIds: ["20"] }, { mode: "multi" as const }]) {
+        const config = { serverId: "20", scope }
+        const allowed = new Set<Audience>(["everyone", "admin", "manager"])
+        const dm = (command: string) => {
+            const selected = selectServerCommand(command, scope, (id) => ["10", "20"].includes(id))
+            assert.ok(selected && "serverId" in selected && selected.serverId === "20")
+            return selected.content
+        }
+        const card = helpCard("?", allowed, "backup", [], serverOption(config))
+        assert.ok(typeof card !== "string")
+        const backup = card.description!.split("`").find((word) => word.startsWith("!backup"))!
+        assert.deepEqual(parseBackupCommand(dm(backup).split(" ").slice(1)), { type: "help" })
+        const mixed = scopePrivateHelp(withPrefix(safetyHelp("appeal"), "?"), config)
+        const cases = mixed.split(" [next]")[0]!
+        const parsed = parseSafetyCommand("appeal", dm(cases).split(" ").slice(1))
+        assert.ok("kind" in parsed && parsed.kind === "member-appeal")
+        assert.match(mixed, /^\?appeal review /m)
+        assert.doesNotMatch(mixed, /\?appeal --server/)
+    }
 })

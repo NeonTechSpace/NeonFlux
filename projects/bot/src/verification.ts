@@ -78,12 +78,22 @@ export function verificationReviewFailure(error: unknown) {
 }
 
 type LinkReply =
-    "sent" | "verified" | "react-first" | "unavailable" | "refused" | "republish" | "limit" | "undelivered" | "failed"
+    | "sent"
+    | "pending"
+    | "verified"
+    | "react-first"
+    | "unavailable"
+    | "refused"
+    | "republish"
+    | "limit"
+    | "undelivered"
+    | "failed"
 
 /** The answer to !verify for each outcome of a link request. Commands print with the prefix the member used */
 export const verificationLinkReplies = {
     sent: "Check your direct messages for your verification link",
     verified: "You are already verified",
+    pending: "Rules accepted. Access is not confirmed yet. Check with !verify status or ask server staff for help",
     "react-first": "React to the rules panel first, then send !verify again",
     unavailable: "Verification is not open right now. Ask server staff",
     refused:
@@ -130,7 +140,10 @@ export function requestVerificationLink(
         )
         if (!panel && target) return undefined
         if (!panel?.enabled || panel.withdrawing || !current.settings.verificationEnabled) return "unavailable" as const
-        if (current.acknowledgment.acknowledged && current.acknowledgment.accessRolePresent) return "verified" as const
+        if (current.acknowledgment.acknowledged && current.acknowledgment.accessRolePresent)
+            return current.acknowledgment.accessConfirmed && panel.published?.revision === panel.revision
+                ? ("verified" as const)
+                : ("pending" as const)
         if (!config.websiteUrl) return yield* Effect.fail(new VerificationHandlingError({ stage: "configuration" }))
         const snapshot = yield* verifyRolePanel(client, config.serverId, userId, panel).pipe(
             // Staff deleted the rules message or its channel
@@ -251,9 +264,25 @@ export function processVerificationRequest(
             if (Exit.isSuccess(applied) && applied.value.autoroleFailed)
                 return yield* Effect.fail(new VerificationHandlingError({ stage: "delivery" }))
             const after = yield* roleMemberContext(client, config.serverId, request.userId)
+            if (after.context.joinedAt !== request.joinedAt) return yield* settle("failed")
+            if (!panel.mappings.every((mapping) => after.context.roleIds.includes(mapping.roleId))) return
+            // A native role can be present while its change is still unconfirmed in the backend.
+            const confirmed = yield* roles.memberQuery({ serverId: config.serverId, context: after.context })
             if (
-                after.context.joinedAt === request.joinedAt &&
-                panel.mappings.every((mapping) => after.context.roleIds.includes(mapping.roleId))
+                confirmed.acknowledgment.accessConfirmed &&
+                confirmed.acknowledgment.accessRolePresent &&
+                confirmed.settings.verificationEnabled &&
+                confirmed.settings.advancedVerificationEnabled &&
+                confirmed.panels.some(
+                    (item) =>
+                        item.kind === "verification" &&
+                        item.enabled &&
+                        !item.withdrawing &&
+                        item.name === request.panelName &&
+                        item.revision === request.revision &&
+                        item.published?.revision === request.revision &&
+                        item.published.messageId === request.messageId,
+                )
             )
                 yield* settle("succeeded")
         }),

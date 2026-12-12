@@ -3,9 +3,13 @@ title: Backup
 description: Save a Fluxer server's NeonFlux configuration to an encrypted backup file, preview and restore it later, or export readable settings data as owner
 ---
 
-Backup saves chosen parts of NeonFlux's setup, so the owner can restore it later or on another server. A separate export gives the same data as a readable file other bots can load. Both are for the current server Owner only
+## Choose the right file
 
-This is not a full backup of a server, its database or its messages
+- **Member records** · Send [`!mydata export`](./your-data.md) in a DM for personal data. It never uses `--server`
+- **Readable server records** · The owner uses **Server export** or `!export` for JSON. Treat the download as private. It cannot be restored as a backup
+- **Reusable settings** · Open **Settings templates** on the dashboard to map roles and channels, preview changes and have the destination owner apply them
+- **Encrypted restore** · The owner uses `!backup` for settings, XP or channel structure. The bot operator keeps the encryption key
+- **Installation recovery** · The operator saves the database, files and configuration separately and [rehearses a restore](../self-hosting/keeping-it-running.md#restore-drill)
 
 ## How it works
 
@@ -42,26 +46,30 @@ A file over about 4 MiB arrives as several numbered files, each complete. The ow
 
 ## Set it up
 
+The short commands below assume single mode. In [multi mode](./first-steps.md#direct-messages), supply the ID immediately after the command name every time, including `!export --server 123456789012345678` and `!backup --server 123456789012345678 status`
+
 1. Make sure the host has set `NEONFLUX_BACKUP_KEY`, as the [bot setup](../self-hosting/bot.md) describes. Without it, backup export, inspect and preview are off
 2. Open a direct message with the bot as the server Owner
 3. Send `!backup export config xp structure`, or name only the categories wanted
-4. Keep the file or files safe, and keep a copy of the key
+4. Save all parts privately outside Fluxer. Only the operator keeps the bot-wide key, offline and separate from the archives. Never request it in chat
 5. To restore, attach every part of the backup to one message and send `!backup preview`
 6. Read the plan, then send `!backup confirm`
 
-A lost key makes its backups unreadable, and a changed key does the same until the old one is back. Backups larger than 4 MiB are sent as numbered parts, each in its own DM message. Rename a copy such as `neonflux-backup-0123abcd-1of3 (1).nfb` before attaching it
+If a key is missing, stop and contact the operator. A replacement key cannot decrypt existing archives. The operator must recover the original key from secure storage. Backups larger than 4 MiB are sent as numbered parts, each in its own DM message. Rename a copy such as `neonflux-backup-0123abcd-1of3 (1).nfb` before attaching it
 
 In the dashboard, the **Backup restore** section shows the latest preview, and the **Server export** section offers the readable export as a download
 
 ## Example
 
+In multi mode, replace the example ID with the source server for export and the intended destination for preview and confirmation. Verify the destination before confirming. In single mode, omit `--server` and the ID
+
 ```text
-Owner:  !backup export config xp
+Owner:  !backup --server 123456789012345678 export config xp
 Bot:    (sends neonflux-backup-0123abcd.nfb)
 
-Owner:  (attaches the file) !backup preview
+Owner:  (attaches the file) !backup --server 123456789012345678 preview
 Bot:    (shows the plan, problems first, 10 items to a page)
-Owner:  !backup confirm
+Owner:  !backup --server 123456789012345678 confirm
 Bot:    (posts the outcome in the DM when the restore ends)
 ```
 

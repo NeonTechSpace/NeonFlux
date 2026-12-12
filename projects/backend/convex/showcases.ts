@@ -24,6 +24,7 @@ import {
     type ShowcaseState,
 } from "@neonflux/contracts/showcases"
 import type { DashboardMemberQueueResult, DashboardShowcaseMember } from "../dashboard-contracts.js"
+import { serverPrefix } from "./generalSettings.ts"
 import { jailHolds } from "./jailStore.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { memberSession } from "./dashboard.ts"
@@ -248,15 +249,26 @@ export const member = query({
             settings: await readShowcaseSettings(ctx, serverId),
             showcases: await Promise.all(rows.page.map((row) => publicShowcase(ctx, row))),
             nextCursor: rows.isDone ? null : rows.continueCursor,
-            requests: (await recentMemberRequests(ctx, serverId, SHOWCASE_FAMILY, session.userId)).map(
-                publicMemberJob<ShowcaseMemberOperation>,
+            requests: await Promise.all(
+                (await recentMemberRequests(ctx, serverId, SHOWCASE_FAMILY, session.userId)).map(async (row) => {
+                    const job = publicMemberJob<ShowcaseMemberOperation>(row)
+                    if (job.state !== "failed" || !row.attemptId) return job
+                    // A late confirmation or staff resolution can settle the post after the queue closed.
+                    const attempt = await ctx.db.get(row.attemptId)
+                    if (attempt?.unresolved) return { ...job, unconfirmed: true as const }
+                    if (attempt?.outcome === "sent" || attempt?.resolution?.matched === "intended") {
+                        const { error: _error, ...confirmed } = job
+                        return { ...confirmed, state: "applied" as const }
+                    }
+                    return job
+                }),
             ),
         }
     },
 })
 
-const unconfirmed = (postNo: number) =>
-    `Fluxer did not confirm the last post of this showcase, and it is never sent again automatically. Ask staff to check it with !publish reconcile ${postNo}`
+const unconfirmed = (postNo: number, prefix: string) =>
+    `Fluxer did not confirm the last post of this showcase, and it is never sent again automatically. Ask staff to check it with ${prefix}publish reconcile ${postNo}`
 // Settles a send or edit from its publishing attempt. A pending attempt waits for its outcome or the expiry
 async function settleShowcase(ctx: MutationCtx, job: Doc<"dashboardConfigurationJobs">, fix?: string) {
     let attempt = (await ctx.db.get(job.attemptId!))!
@@ -278,7 +290,7 @@ async function settleShowcase(ctx: MutationCtx, job: Doc<"dashboardConfiguration
         attempt.outcome === "sent"
             ? undefined
             : attempt.outcome === "uncertain"
-              ? unconfirmed(attempt.postNo)
+              ? unconfirmed(attempt.postNo, await serverPrefix(ctx, job.serverId))
               : `The showcase could not be ${op.type === "create" ? "posted" : "updated"}. ${fix ?? "Ask a server manager to check that NeonFlux can send messages and embed links in the showcase channel"}`,
     )
 }
@@ -357,7 +369,7 @@ export const start = serviceMutation({
             const attempt = (await ctx.db.get(row.attemptId))!
             if (attempt.outcome === "pending")
                 return finish("This showcase is still being posted. Try again in a minute")
-            if (attempt.unresolved) return finish(unconfirmed(row.postNo))
+            if (attempt.unresolved) return finish(unconfirmed(row.postNo, await serverPrefix(ctx, serverId)))
         }
         // Members can always delete their own showcase and its message or forum post. A showcase whose send staff recorded as failed has no message
         const post = row ? await postRow(ctx, serverId, row.postNo) : null

@@ -5,7 +5,7 @@ description: Step-by-step beginner guide to self-hosting NeonFlux and self-hoste
 
 This guide runs the entire NeonFlux stack on one Linux VPS, home server or local computer with zero cloud database accounts: Self-hosted Convex for storage, the Convex admin dashboard web UI, the NeonFlux bot container and optionally the NeonFlux web dashboard container
 
-Only `:nightly` (and commit tags such as `:sha-<7>`) are published on GitHub Container Registry today. `:latest` and versioned Stable tags such as `:1000.0.0` begin once Stable releases start
+The examples use a moving `:nightly` tag. Before deploying, [verify the backend commit and pin the corresponding image digests](./keeping-it-running.md#update)
 
 ## What each piece does
 
@@ -86,7 +86,7 @@ cd NeonFlux/projects
 cp docker-compose.self-hosted.example.yml docker-compose.yml
 ```
 
-The copied `docker-compose.yml` defines four services:
+The copied `docker-compose.yml` defines four services. Replace the NeonFlux image tags with the verified digests before starting
 
 ```yaml
 services:
@@ -171,6 +171,7 @@ Skip that `.env` file for Option A (local machine or bot-only without a domain)
 3. Start only the Convex containers first so functions and settings are ready before the bot connects:
 
 ```sh
+test -e bot/.env || cp bot/.env.example bot/.env
 docker compose up -d convex-backend convex-dashboard
 ```
 
@@ -236,13 +237,7 @@ ssh -L 6791:127.0.0.1:6791 -L 3210:127.0.0.1:3210 <user>@<server-ip>
 
 ## Step 6: Configure and start the NeonFlux bot container
 
-1. Copy the bot environment template from `projects/`:
-
-```sh
-cp bot/.env.example bot/.env
-```
-
-2. Edit `bot/.env` and fill in the required values:
+1. Edit `bot/.env` created in Step 3 and fill in the required values
 
 ```dotenv
 FLUXER_BOT_TOKEN=<private bot token from Step 1>
@@ -259,7 +254,7 @@ NEONFLUX_BOT_API_SECRET=<exact same secret as Step 5>
 
 Leave `NEONFLUX_SERVER_ID` and `NEONFLUX_SERVER_MODE` out of `bot/.env`. Convex owns both settings, and the bot refuses to start if either appears in `bot/.env`
 
-3. Start the bot container from `projects/`:
+2. Start the bot container from `projects/`
 
 ```sh
 docker compose up -d bot
@@ -269,7 +264,7 @@ docker compose up -d bot
 
 ## Step 7 (optional): Enable the web dashboard behind an HTTPS reverse proxy
 
-Skip this step when running chat commands only. Every NeonFlux feature can be inspected and configured without the web dashboard
+Skip this step for chat only. The web role picker, browser verification and dashboard settings require a website
 
 1. In Fluxer application OAuth settings, register this redirect callback URL:
 
@@ -295,13 +290,19 @@ dashboard.example.com {
 Nginx Proxy Manager (with **Websockets Support** enabled on both proxy hosts), Traefik and Cloudflare Tunnel work the same way
 
 3. Confirm `NEONFLUX_SESSION_ENCRYPTION_KEY`, `FLUXER_CLIENT_ID` and `NEONFLUX_WEBSITE_URL=https://dashboard.example.com` are saved in the Convex admin dashboard (Step 5)
-4. Update `CONVEX_URL=https://convex.example.com` in `bot/.env` if using Option B, then restart the bot so it adopts `NEONFLUX_WEBSITE_URL`:
+4. Update `CONVEX_URL=https://convex.example.com` in `bot/.env` if using Option B, then recreate just the bot. A restart alone keeps the old container environment. This leaves the Convex data volume in place
 
 ```sh
-docker compose restart bot
+docker compose up -d --no-deps --force-recreate bot
 ```
 
-5. Copy the dashboard environment template and fill in `web/.env`:
+For Option B, substitute the actual public backend address and run this check. It compares only the address and prints no values. Exit code 0 means it matches
+
+```sh
+docker compose exec -T bot node -e 'process.exit(process.env.CONVEX_URL === "https://convex.example.com" ? 0 : 1)' && echo "Backend address matches"
+```
+
+5. On a fresh install, copy the dashboard environment template and fill in `web/.env`. Skip the copy for an existing file
 
 ```sh
 cp web/.env.example web/.env
@@ -325,18 +326,46 @@ docker compose --profile dashboard up -d
 
 > **How to check it worked:** Open `https://dashboard.example.com`, sign in with Fluxer and confirm the server's **Overview** opens with live settings
 
+## Check local services
+
+From `projects/`, run this after setup or a restart. For a dashboard install, change `dashboard=no` to `dashboard=yes`. The check stops at the first missing service and keeps environment values out of the output
+
+```sh
+(
+  dashboard=no
+  check() {
+    service=$1
+    shift
+    docker compose "$@" ps --status running --services | grep -Fxq "$service" ||
+      { echo "$service is down. Check its startup logs and configuration"; exit 1; }
+  }
+  check convex-backend
+  curl -fsS --max-time 5 http://127.0.0.1:3210/version >/dev/null ||
+    { echo "Convex API unavailable. Check port 3210 and the data volume"; exit 1; }
+  check bot
+  if [ "$dashboard" = yes ]; then
+    check dashboard --profile dashboard
+    curl -fsS --max-time 5 http://127.0.0.1:3000/ >/dev/null ||
+      { echo "Dashboard unavailable. Check the local port and proxy"; exit 1; }
+  fi
+  echo "Services running. Check !ping and !health in Fluxer"
+)
+```
+
+A running container can still have the wrong credentials or server. Continue with [connection, permission and recovery checks](./keeping-it-running.md#check-the-installation)
+
 ## Common mistakes and fixes
 
-| Symptom or error                                                                              | Cause                                                                                                     | Fix                                                                                                                                               |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bot exits with code 1 and prints `Set CONVEX_URL to the Convex deployment URL`                | `CONVEX_URL` used a plain container hostname such as `http://convex-backend:3210` or included a path      | Use `CONVEX_URL=http://127.0.0.1:3210` with `network_mode: "service:convex-backend"`, or use an HTTPS domain such as `https://convex.example.com` |
-| Bot exits with code 1 and prints `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE` | Server scope variable was placed in `bot/.env`                                                            | Delete `NEONFLUX_SERVER_ID` and `NEONFLUX_SERVER_MODE` from `bot/.env` and set them only in Convex **Settings -> Environment Variables**          |
-| `pnpm run deploy:prod` tries to reach Convex Cloud instead of self-hosted Convex              | `CONVEX_DEPLOY_KEY` is still set in `backend/.env.local`                                                  | Remove or comment out `CONVEX_DEPLOY_KEY` in `backend/.env.local` and keep only `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY`       |
-| Bot prints `The backend refused the bot's key`                                                | `NEONFLUX_BOT_API_SECRET` differs between `bot/.env` and Convex, or has trailing spaces                   | Copy the exact same 64-character hex string into both places with no outer spaces and run `docker compose restart bot`                            |
-| Bot logs `NeonFlux is not in server <id>` or ignores `!ping`                                  | Bot was not invited to that server, lacks channel permissions, or `NEONFLUX_SERVER_ID` is wrong           | Invite the bot using the Step 1 link, confirm `NEONFLUX_SERVER_ID` in Convex and restart the bot                                                  |
-| Dashboard sign-in fails or rejects the redirect                                               | Reverse proxy did not pass `Host` or `X-Forwarded-Proto: https`, or the OAuth callback URL does not match | Verify proxy headers, set `TRUST_PROXY=forwarded`, confirm `https://<domain>/auth/fluxer/callback` in Fluxer OAuth and restart `dashboard`        |
-| Dashboard stays stuck on syncing or shows a WebSocket error                                   | Reverse proxy blocks WebSocket upgrades to port `3210`                                                    | Enable WebSocket support on the `convex.example.com` reverse proxy host                                                                           |
-| `docker compose up -d convex-backend` broke bot connectivity                                  | Recreating `convex-backend` replaces the shared network namespace                                         | Run `docker compose up -d` (without naming only one service) so Compose recreates `bot` alongside `convex-backend`                                |
+| Symptom or error                                                                              | Cause                                                                                                     | Fix                                                                                                                                                                                                        |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bot exits with code 1 and prints `Set CONVEX_URL to the Convex deployment URL`                | `CONVEX_URL` used a plain container hostname such as `http://convex-backend:3210` or included a path      | Use `CONVEX_URL=http://127.0.0.1:3210` with `network_mode: "service:convex-backend"`, or use an HTTPS domain such as `https://convex.example.com`                                                          |
+| Bot exits with code 1 and prints `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE` | Server scope variable was placed in `bot/.env`                                                            | Delete `NEONFLUX_SERVER_ID` and `NEONFLUX_SERVER_MODE` from `bot/.env` and set them only in Convex **Settings -> Environment Variables**                                                                   |
+| `pnpm run deploy:prod` tries to reach Convex Cloud instead of self-hosted Convex              | `CONVEX_DEPLOY_KEY` is still set in `backend/.env.local`                                                  | Remove or comment out `CONVEX_DEPLOY_KEY` in `backend/.env.local` and keep only `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY`                                                                |
+| Bot prints `The backend refused the bot's key`                                                | `NEONFLUX_BOT_API_SECRET` differs between `bot/.env` and Convex, or has trailing spaces                   | Copy the exact same 64-character hex string into both places with no outer spaces and run `docker compose up -d --no-deps --force-recreate bot`                                                            |
+| Bot logs `NeonFlux is not in server <id>` or ignores `!ping`                                  | Bot was not invited to that server, lacks channel permissions, or `NEONFLUX_SERVER_ID` is wrong           | Invite the bot using the Step 1 link, confirm `NEONFLUX_SERVER_ID` in Convex and restart the bot                                                                                                           |
+| Dashboard sign-in fails or rejects the redirect                                               | Reverse proxy did not pass `Host` or `X-Forwarded-Proto: https`, or the OAuth callback URL does not match | Verify proxy headers, set `TRUST_PROXY=forwarded`, confirm `https://<domain>/auth/fluxer/callback` in Fluxer OAuth and run `docker compose --profile dashboard up -d --no-deps --force-recreate dashboard` |
+| Dashboard stays stuck on syncing or shows a WebSocket error                                   | Reverse proxy blocks WebSocket upgrades to port `3210`                                                    | Enable WebSocket support on the `convex.example.com` reverse proxy host                                                                                                                                    |
+| `docker compose up -d convex-backend` broke bot connectivity                                  | Recreating `convex-backend` replaces the shared network namespace                                         | Run `docker compose up -d` (without naming only one service) so Compose recreates `bot` alongside `convex-backend`                                                                                         |
 
 ## Next steps
 

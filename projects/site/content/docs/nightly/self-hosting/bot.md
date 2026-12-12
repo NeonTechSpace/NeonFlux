@@ -49,10 +49,10 @@ Without a backend, leave both backend variables out and set `NEONFLUX_SERVER_ID`
 
 ### Option A: Published GHCR container image
 
-Pull `ghcr.io/neontechspace/neonflux-bot:nightly` (non-root UID 1000, read-only rootfs compatible with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux` directory, no HTTP port). Only `:nightly` and `:sha-<7>` exist today. `:latest` and versioned Stable tags such as `:1000.0.0` publish once Stable releases begin
+Use `ghcr.io/neontechspace/neonflux-bot@sha256:<digest>` (non-root UID 1000, read-only rootfs compatible with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux` directory, no HTTP port). Verify the [image digest against the backend commit](./keeping-it-running.md#update) before starting
 
 - Full self-host with self-hosted Convex: Copy `projects/docker-compose.self-hosted.example.yml` to `projects/docker-compose.yml` and follow [Docker Compose](./docker-compose.md) or [Portainer](./portainer.md)
-- Container with Convex Cloud: Copy `projects/docker-compose.example.yml` to `projects/docker-compose.yml` and run `docker compose up -d`, or deploy `ghcr.io/neontechspace/neonflux-bot:nightly` on Railway following [Managed cloud](./managed-cloud.md)
+- Container with Convex Cloud: Copy `projects/docker-compose.example.yml` to `projects/docker-compose.yml` and run `docker compose up -d`, or deploy the verified bot image on Railway following [Managed cloud](./managed-cloud.md)
 
 ### Option B: Source checkout
 

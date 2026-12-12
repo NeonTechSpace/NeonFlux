@@ -685,19 +685,31 @@ export async function cleanupTickets(ctx: MutationCtx, now: number) {
     return { more: [receipts, intakes, expiring, pending, terminal].some((page) => page.length === TICKET_BATCH) }
 }
 
-/** Schedules purges for settled tombstones. A purge that finds its ticket still protected leaves it for a later pass, so this never reports more */
-export async function scheduleTicketPurges(ctx: MutationCtx, now: number) {
+/** Each page advances past protected tickets too. The next retention run rechecks them from the start */
+export async function scheduleTicketPurges(ctx: MutationCtx, now: number, cursor: string | null = null) {
     const expired = await ctx.db
         .query("tickets")
         .withIndex("by_tombstone_expiry", (q) => q.gt("tombstoneExpiresAt", 0).lte("tombstoneExpiresAt", now))
-        .take(4)
-    for (const row of expired)
+        .paginate({ numItems: 4, cursor })
+    for (const row of expired.page)
         await ctx.scheduler.runAfter(0, internal.ticketLifecycle.purge, {
             serverId: row.serverId,
             ticketNo: row.ticketNo,
         })
+    if (!expired.isDone)
+        await ctx.scheduler.runAfter(0, internal.ticketLifecycle.continuePurges, {
+            now,
+            cursor: expired.continueCursor,
+        })
     return { more: false }
 }
+
+export const continuePurges = internalMutation({
+    args: { now: v.number(), cursor: v.string() },
+    handler: async (ctx, { now, cursor }) => {
+        await scheduleTicketPurges(ctx, now, cursor)
+    },
+})
 
 export const purge = internalMutation({
     args: { serverId: v.string(), ticketNo: v.number() },

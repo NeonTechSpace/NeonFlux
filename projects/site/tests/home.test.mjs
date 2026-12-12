@@ -257,3 +257,13 @@ test("Homepage hero avoids mandatory scroll-snap bounces, offscreen canvas hidin
         "Hero pointer parallax must clamp normalized pointer coordinates so offscreen pointermove cannot invert the 3D cube",
     )
 })
+
+test("Direct feature visits offer a local sample and a hosting plan before sign-in", () => {
+    for (const feature of FE) {
+        const html = readFileSync(join(dist, featurePath(feature), "index.html"), "utf8")
+        const header = html.slice(html.indexOf('<main id="main"'), html.indexOf('class="sec pad fov"'))
+        assert.ok(header.includes('href="/docs/self-hosting/overview/#install"'))
+        assert.ok(header.includes('href="#sample"') && html.includes('id="sample"'))
+        assert.doesNotMatch(html, /<(?:link|script)[^>]+(?:hero-render|home-demos)\./)
+    }
+})

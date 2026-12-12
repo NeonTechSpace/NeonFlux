@@ -1,14 +1,12 @@
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
 import type { Showcase, ShowcaseContent, ShowcaseMemberOperation } from "@neonflux/contracts/showcases"
-import { dashboardApi } from "./dashboard-api"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { MemberRequests } from "./member-requests"
-
-const REQUEST_SAFETY_MS = 10_000
 
 const statusText: Record<Showcase["status"], string> = {
     posting: "Being posted",
@@ -87,8 +85,8 @@ function ShowcaseForm({
                     {submitLabel}
                 </button>
                 {onCancel && (
-                    <button type="button" className="secondary" disabled={disabled} onClick={onCancel}>
-                        Cancel
+                    <button type="button" className="secondary" onClick={onCancel}>
+                        {disabled ? "Close editor" : "Cancel"}
                     </button>
                 )}
             </div>
@@ -97,27 +95,25 @@ function ShowcaseForm({
 }
 
 // The member view. The bot reads the member, checks the server's rules and posts, edits or deletes its message, so each request shows as pending first
-export function ShowcaseMember({
-    client,
-    sessionToken,
-    serverId,
-    connected,
-}: {
+type ShowcaseProps = {
     client: ConvexReactClient
     sessionToken: string
     serverId: string
     connected: boolean
-}) {
+}
+
+export function ShowcaseMember(props: ShowcaseProps) {
+    return <ShowcasePage key={JSON.stringify([sessionIdentity(props.sessionToken), props.serverId])} {...props} />
+}
+function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcaseProps) {
     const [cursors, setCursors] = useState<string[]>([])
     const cursor = cursors.at(-1) ?? null
     const view = useLiveQuery(client, dashboardApi.showcaseMember, { sessionToken, serverId, cursor })
     const [sending, setSending] = useState(false),
         [notice, setNotice] = useState(""),
         [editing, setEditing] = useState<number>(),
-        [creating, setCreating] = useState(0),
-        [pendingJobs, setPendingJobs] = useState<
-            Array<{ jobId: string; operation: ShowcaseMemberOperation; at: number }>
-        >([])
+        [closed, setClosed] = useState<string[]>([]),
+        [pendingJobs, setPendingJobs] = useState<Array<{ jobId: string; operation: ShowcaseMemberOperation }>>([])
     const sendingRef = useRef(false)
     const mountedRef = useRef(true)
     useEffect(() => {
@@ -126,41 +122,62 @@ export function ShowcaseMember({
             mountedRef.current = false
         }
     }, [])
-    const remote = view.data
-    const activePendingJobs = pendingJobs.filter(
-        (item) => !(remote?.requests.some((row) => row.id === item.jobId) ?? false),
-    )
+    const remote = view.data?.serverId === serverId ? view.data : undefined
+    // Keep the submitted fields until the matching job settles, even if the subscription is slow or disconnected.
     useEffect(() => {
-        if (activePendingJobs.length !== pendingJobs.length) {
-            setPendingJobs(activePendingJobs)
-        }
-    }, [activePendingJobs.length, pendingJobs.length])
-    useEffect(() => {
-        if (!pendingJobs.length) return
-        const now = Date.now()
-        const earliest = Math.min(...pendingJobs.map((item) => item.at + REQUEST_SAFETY_MS))
-        const delay = Math.max(0, earliest - now)
-        const timer = setTimeout(() => {
-            if (!mountedRef.current) return
-            const cutoff = Date.now() - REQUEST_SAFETY_MS
-            setPendingJobs((current) => current.filter((item) => item.at > cutoff))
-        }, delay)
-        return () => clearTimeout(timer)
-    }, [pendingJobs])
-    const createPending =
-        (remote?.requests.some((row) => row.state === "queued" && row.operation.type === "create") ?? false) ||
-        activePendingJobs.some((item) => item.operation.type === "create")
-    const pending = (showcaseNo: number) =>
-        (remote?.requests.some(
-            (row) =>
-                row.state === "queued" && row.operation.type !== "create" && row.operation.showcaseNo === showcaseNo,
-        ) ??
-            false) ||
-        activePendingJobs.some((item) => item.operation.type !== "create" && item.operation.showcaseNo === showcaseNo)
+        if (!view.fresh || !remote || !pendingJobs.length) return
+        const remaining = pendingJobs.filter(({ jobId, operation }) => {
+            const job = remote.requests.find((row) => row.id === jobId)
+            if (!job || job.state === "queued" || job.unconfirmed) return true
+            if (job.state === "applied" && operation.type === "edit")
+                setEditing((current) => (current === operation.showcaseNo ? undefined : current))
+            return false
+        })
+        if (remaining.length !== pendingJobs.length) setPendingJobs(remaining)
+    }, [remote, view.fresh, pendingJobs])
+    const matches = (operation: ShowcaseMemberOperation, no?: number) =>
+        operation.type === "create" ? no === undefined : operation.showcaseNo === no
+    const pending = (no?: number) =>
+        pendingJobs.some((item) => matches(item.operation, no)) ||
+        !!remote?.requests.some((row) => (row.state === "queued" || row.unconfirmed) && matches(row.operation, no))
+    // Recent requests already belong to this session's member and server. Recover a submitted draft on returning.
+    const latest = (no?: number) => remote?.requests.find((job) => matches(job.operation, no))
+    const creation = latest()
+    const recoverCreate =
+        creation && creation.state !== "applied" && creation.operation.type === "create"
+            ? creation.operation
+            : undefined
+    const createPending = pending()
+    const editor =
+        editing ??
+        remote?.showcases.find(({ showcaseNo, status }) => {
+            const job = latest(showcaseNo)
+            return (
+                status !== "failed" &&
+                job?.operation.type === "edit" &&
+                !closed.includes(job.id) &&
+                job.state !== "applied"
+            )
+        })?.showcaseNo
+    const result = (no?: number) => {
+        const job = latest(no)
+        if (job?.unconfirmed)
+            return (
+                <p role="alert" className="notice error">
+                    {job.error}
+                </p>
+            )
+        if (pending(no)) return <p role="status">Waiting for the bot to confirm this request</p>
+        return job?.state === "failed" && !closed.includes(job.id) && job.operation.type !== "delete" ? (
+            <p role="alert" className="notice error">
+                {job.error}
+            </p>
+        ) : null
+    }
     async function send(operation: ShowcaseMemberOperation) {
-        if (!connected || sendingRef.current) return false
-        if (operation.type === "create" && createPending) return false
-        if (operation.type !== "create" && pending(operation.showcaseNo)) return false
+        if (!connected || !view.fresh || sendingRef.current) return
+        if (operation.type === "create" && createPending) return
+        if (operation.type !== "create" && pending(operation.showcaseNo)) return
         sendingRef.current = true
         setSending(true)
         setNotice("")
@@ -171,17 +188,11 @@ export function ShowcaseMember({
                 requestId: crypto.randomUUID(),
                 operation,
             })
-            const jobId =
-                result && typeof result === "object" && "jobId" in result
-                    ? (result as { jobId?: unknown }).jobId
-                    : undefined
-            if (mountedRef.current && typeof jobId === "string" && jobId) {
-                setPendingJobs((current) => [...current, { jobId, operation, at: Date.now() }])
+            if (mountedRef.current) {
+                setPendingJobs((current) => [...current, { jobId: result.jobId, operation }])
             }
-            return true
         } catch (cause) {
             if (mountedRef.current) setNotice(requestError(cause))
-            return false
         } finally {
             sendingRef.current = false
             if (mountedRef.current) setSending(false)
@@ -207,6 +218,12 @@ export function ShowcaseMember({
             : operation.type === "edit"
               ? `Edit ${operation.title}`
               : `Delete ${titled(operation.showcaseNo)}`
+    const editContent = (row: Showcase) => {
+        const job = latest(row.showcaseNo)
+        return job && !closed.includes(job.id) && job.state !== "applied" && job.operation.type === "edit"
+            ? job.operation
+            : row
+    }
     const limits = [
         settings.maxPerMember !== null ? `up to ${settings.maxPerMember} showcases per member` : "",
         settings.intervalMinutes !== null ? `one every ${settings.intervalMinutes} minutes` : "",
@@ -226,16 +243,13 @@ export function ShowcaseMember({
                     anyone{limits ? `. This server allows ${limits}` : ""}
                 </p>
                 <ShowcaseForm
-                    key={creating}
-                    initial={{ title: "", text: "", links: [] }}
+                    key={recoverCreate ? creation?.id : "new"}
+                    initial={recoverCreate ?? { title: "", text: "", links: [] }}
                     submitLabel="Post showcase"
-                    disabled={!connected || sending || createPending || !settings.channelId}
-                    onSubmit={(content) =>
-                        void send({ type: "create", ...content }).then((sent) => {
-                            if (mountedRef.current && sent) setCreating((value) => value + 1)
-                        })
-                    }
+                    disabled={!connected || !view.fresh || sending || createPending || !settings.channelId}
+                    onSubmit={(content) => void send({ type: "create", ...content })}
                 />
+                {result()}
                 {notice && (
                     <p role="alert" className="notice error">
                         {notice}
@@ -253,21 +267,36 @@ export function ShowcaseMember({
                         <p className="muted">
                             {statusText[row.status]}. Last changed {localTime(row.updatedAt)}
                         </p>
-                        <div className="phase-stage" key={editing === row.showcaseNo ? "edit" : "view"}>
-                            {editing === row.showcaseNo ? (
-                                <ShowcaseForm
-                                    initial={row}
-                                    submitLabel="Save changes"
-                                    disabled={!connected || sending || pending(row.showcaseNo)}
-                                    onCancel={() => setEditing(undefined)}
-                                    onSubmit={(content) =>
-                                        void send({ type: "edit", showcaseNo: row.showcaseNo, ...content }).then(
-                                            (sent) => {
-                                                if (mountedRef.current && sent) setEditing(undefined)
-                                            },
-                                        )
-                                    }
-                                />
+                        <div className="phase-stage" key={editor === row.showcaseNo ? "edit" : "view"}>
+                            {editor === row.showcaseNo ? (
+                                <>
+                                    <ShowcaseForm
+                                        initial={editContent(row)}
+                                        submitLabel="Save changes"
+                                        disabled={
+                                            !connected ||
+                                            !view.fresh ||
+                                            sending ||
+                                            pending(row.showcaseNo) ||
+                                            row.status !== "posted"
+                                        }
+                                        onCancel={() => {
+                                            const job = latest(row.showcaseNo)
+                                            if (job)
+                                                setClosed((ids) => [
+                                                    ...ids.filter((id) =>
+                                                        remote.requests.some((request) => request.id === id),
+                                                    ),
+                                                    job.id,
+                                                ])
+                                            setEditing(undefined)
+                                        }}
+                                        onSubmit={(content) =>
+                                            void send({ type: "edit", showcaseNo: row.showcaseNo, ...content })
+                                        }
+                                    />
+                                    {result(row.showcaseNo)}
+                                </>
                             ) : (
                                 <>
                                     <p style={{ whiteSpace: "pre-wrap" }}>{row.text}</p>
@@ -288,6 +317,8 @@ export function ShowcaseMember({
                                             className="secondary"
                                             disabled={
                                                 !connected ||
+                                                !view.fresh ||
+                                                editor !== undefined ||
                                                 sending ||
                                                 pending(row.showcaseNo) ||
                                                 row.status !== "posted"
@@ -299,7 +330,7 @@ export function ShowcaseMember({
                                         <button
                                             type="button"
                                             className="secondary danger-secondary"
-                                            disabled={!connected || sending || pending(row.showcaseNo)}
+                                            disabled={!connected || !view.fresh || sending || pending(row.showcaseNo)}
                                             aria-label={`Delete ${row.title}`}
                                             onClick={() => void send({ type: "delete", showcaseNo: row.showcaseNo })}
                                         >
@@ -316,7 +347,7 @@ export function ShowcaseMember({
                         <button
                             type="button"
                             className="secondary"
-                            disabled={!cursors.length || !view.current}
+                            disabled={!cursors.length || !view.current || editing !== undefined}
                             onClick={() => setCursors((current) => current.slice(0, -1))}
                         >
                             Newer
@@ -324,7 +355,7 @@ export function ShowcaseMember({
                         <button
                             type="button"
                             className="secondary"
-                            disabled={!next}
+                            disabled={!next || editing !== undefined}
                             onClick={() => {
                                 if (next) setCursors((current) => [...current, next])
                             }}

@@ -66,6 +66,19 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
             onChange={(ids) => onChange(ids[0] ?? "")}
         />
     )
+    const example = (values: FormValues) => (
+        <div className="message-preview" aria-label="Sample board post">
+            <strong>Rin · “The new map is ready!”</strong>
+            <p>
+                {String(values.emoji || "Choose an emoji")} × {values.threshold || "?"} →{" "}
+                {values.channelId ? channelName(String(values.channelId)) : "Choose a destination"}
+            </p>
+            <span className="field-help">
+                The author's reaction {values.selfReactions ? "counts" : "does not count"}. Bot and webhook messages{" "}
+                {values.bots ? "can qualify" : "are excluded"}
+            </span>
+        </div>
+    )
     const emojiField = (values: FormValues, edit: (key: string, value: string) => void, disabled: boolean) => (
         <>
             <label>
@@ -179,6 +192,7 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
                                             />
                                             Messages of bots and webhooks can be reposted
                                         </label>
+                                        {example(values)}
                                     </>
                                 )}
                             />
@@ -244,7 +258,7 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
                 <ConfigForm<"boards">
                     {...common}
                     title="Add a board"
-                    description="Choose its name, emoji, channel and how many reactions a message needs. A member's own reaction and messages of bots do not count until changed"
+                    description="Choose the reaction and destination. Save the board to customize which messages qualify"
                     submitLabel="Add board"
                     snapshot={{
                         revision,
@@ -283,6 +297,7 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
                             {channelPicker("Channel for the posts", values.channelId, disabled, (id) =>
                                 edit("channelId", id),
                             )}
+                            {example(values)}
                         </>
                     )}
                 />

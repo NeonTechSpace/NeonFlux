@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import {
     PrivateAccessReady,
     PrivateAccessRecordResult,
@@ -142,5 +143,6 @@ export function processPrivateAccessPass(
                 )
             }
         }
+        return dashboardPage(ready.checks, 10) ?? dashboardPage(ready.actions ?? [])
     })
 }

@@ -40,12 +40,11 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
         const channelLabel = channel ? `#${channel.name}` : channelId ? `#channel-${channelId}` : "#channel"
         const glyphKind = channel?.type === ChannelType.Announcement ? "announcement" : "text"
         const parsedInterval = Number(values.intervalSeconds)
-        const intervalLabel =
+        const validInterval =
             Number.isInteger(parsedInterval) &&
             parsedInterval >= STICKY_MIN_INTERVAL &&
             parsedInterval <= STICKY_MAX_INTERVAL
-                ? `Reposts at most every ${parsedInterval}s`
-                : "Pinned at channel bottom"
+        const intervalLabel = validInterval ? `Reposts at most every ${parsedInterval}s` : "Pinned at channel bottom"
         return (
             <>
                 <label>
@@ -72,6 +71,12 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
                     After members post, NeonFlux sends the text again and deletes its previous copy, at most once per
                     interval, so a busy channel stays readable. Mentions in the text do not notify anyone
                 </p>
+                {validInterval && (
+                    <p className="field-help">
+                        Example: If someone posts right after the sticky, the next copy can appear after{" "}
+                        {parsedInterval} seconds. The old copy is removed once the new one posts
+                    </p>
+                )}
                 <div className="fx-sticky-preview">
                     <div className="fx-sticky-banner">
                         <span className="fx-sticky-banner-label">

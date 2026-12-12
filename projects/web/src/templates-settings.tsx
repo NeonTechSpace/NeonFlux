@@ -267,7 +267,7 @@ export function TemplatesSettingsSection({
     const [previewing, setPreviewing] = useState(false)
     const [previewError, setPreviewError] = useState<string | null>(null)
     const [previewResult, setPreviewResult] = useState<TemplatePreviewResult | null>(null)
-    const [previewStale, setPreviewStale] = useState(false)
+    const [previewStale, setPreviewStale] = useState("")
 
     const [ownerConfirmed, setOwnerConfirmed] = useState(false)
     const [applying, setApplying] = useState(false)
@@ -285,7 +285,7 @@ export function TemplatesSettingsSection({
     if (template) lastTemplateRef.current = template
     else if (!templateMappingPresence.mounted && !templatePreviewPanelPresence.mounted) lastTemplateRef.current = null
 
-    const previewStalePresence = useAnimatedMount(previewStale, 240)
+    const previewStalePresence = useAnimatedMount(Boolean(previewStale), 240)
 
     const previewResultPresence = useAnimatedMount(Boolean(previewResult), 240)
     const lastPreviewResultRef = useRef<TemplatePreviewResult | null>(null)
@@ -367,9 +367,9 @@ export function TemplatesSettingsSection({
         [matchResult],
     )
 
-    const invalidatePreview = () => {
+    const invalidatePreview = (reason = "The selected settings changed") => {
         previewSeqRef.current++
-        if (previewResult) setPreviewStale(true)
+        if (previewResult || previewStale) setPreviewStale(reason)
         setPreviewResult(null)
         setPreviewError(null)
         setOwnerConfirmed(false)
@@ -475,7 +475,7 @@ export function TemplatesSettingsSection({
             setSelectedFamilies(includedFamilies)
             setPreviewResult(null)
             setPreviewError(null)
-            setPreviewStale(false)
+            setPreviewStale("")
             setOwnerConfirmed(false)
             setApplyResult(null)
             setApplyError(null)
@@ -536,7 +536,7 @@ export function TemplatesSettingsSection({
             setRoleMappings({ ...nextMatch.suggestedMapping.roles })
             setChannelMappings({ ...nextMatch.suggestedMapping.channels })
             setIdMapStatus(parsedMap.inverted ? "Loaded ID map (reversed)" : "Loaded ID map")
-            invalidatePreview()
+            invalidatePreview("A new ID map replaced the matches")
         } catch {
             if (mountedRef.current && fileSeqRef.current === fileSeq) setIdMapError("ID map file could not be read")
         }
@@ -550,7 +550,7 @@ export function TemplatesSettingsSection({
             else delete next[sourceId]
             return next
         })
-        invalidatePreview()
+        invalidatePreview("The target role changed")
     }
 
     const handleChannelMappingChange = (sourceId: string, targetId: string) => {
@@ -561,7 +561,7 @@ export function TemplatesSettingsSection({
             else delete next[sourceId]
             return next
         })
-        invalidatePreview()
+        invalidatePreview("The target channel changed")
     }
 
     const toggleFamily = (family: BackupConfigFamily, checked: boolean) => {
@@ -582,7 +582,7 @@ export function TemplatesSettingsSection({
         const seq = ++previewSeqRef.current
         setPreviewing(true)
         setPreviewError(null)
-        setPreviewStale(false)
+        setPreviewStale("")
         setOwnerConfirmed(false)
         setApplyResult(null)
         setApplyError(null)
@@ -656,6 +656,19 @@ export function TemplatesSettingsSection({
     const mappedChannelCount = shownTemplate
         ? shownTemplate.channels.filter((channel) => Boolean(channelMappings[channel.id])).length
         : 0
+    const mappedCount = mappedRoleCount + mappedChannelCount
+    const references = [
+        ...(shownTemplate?.roles ?? []).map((ref) => ({
+            kind: "role" as const,
+            ref,
+            target: roleMappings[ref.id] ?? "",
+        })),
+        ...(shownTemplate?.channels ?? []).map((ref) => ({
+            kind: "channel" as const,
+            ref,
+            target: channelMappings[ref.id] ?? "",
+        })),
+    ].sort((a, b) => Number(Boolean(a.target)) - Number(Boolean(b.target)))
     const applicableCount = shownPreviewResult
         ? shownPreviewResult.summary.create + shownPreviewResult.summary.update
         : 0
@@ -847,174 +860,98 @@ export function TemplatesSettingsSection({
                                 </div>
                             )}
 
-                            {shownTemplate.roles.length > 0 && (
-                                <div>
-                                    <h3>Role mapping</h3>
-                                    <table className="audit-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Source role</th>
-                                                <th>Status</th>
-                                                <th>Target role</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {shownTemplate.roles.map((roleRef) => {
-                                                const selectedId = roleMappings[roleRef.id] ?? ""
-                                                const match = roleMatchById.get(roleRef.id)
-                                                const status = selectedId
-                                                    ? "matched"
-                                                    : match?.status === "ambiguous"
-                                                      ? "ambiguous"
-                                                      : "unmapped"
-                                                const displayName = formatRoleName(roleRef.name)
-                                                return (
-                                                    <tr key={roleRef.id}>
-                                                        <td data-label="Source role">
-                                                            <strong>{displayName}</strong>
-                                                            <span className="field-help">{roleRef.id}</span>
-                                                        </td>
-                                                        <td data-label="Status">
-                                                            <span
-                                                                className={
-                                                                    status === "matched"
-                                                                        ? "restore-badge"
-                                                                        : "restore-badge strong"
-                                                                }
-                                                                data-action={
-                                                                    status === "matched" ? "matched" : undefined
-                                                                }
-                                                            >
-                                                                {MATCH_STATUS_LABELS[status]}
-                                                            </span>
-                                                            {status === "ambiguous" && match && (
-                                                                <span className="field-help">
-                                                                    {plural(
-                                                                        match.candidates.length,
-                                                                        "match",
-                                                                        "matches",
-                                                                    )}{" "}
-                                                                    by name
-                                                                </span>
-                                                            )}
-                                                        </td>
-                                                        <td data-label="Target role">
-                                                            <select
-                                                                aria-label={`Target role for ${displayName}`}
-                                                                value={selectedId}
-                                                                disabled={previewing || applying}
-                                                                onChange={(event) =>
-                                                                    handleRoleMappingChange(
-                                                                        roleRef.id,
-                                                                        event.target.value,
-                                                                    )
-                                                                }
-                                                            >
-                                                                <option value="">Leave unmapped</option>
-                                                                {(catalog?.roles ?? []).map((role) => (
-                                                                    <option key={role.id} value={role.id}>
-                                                                        {formatRoleName(role.name)}
-                                                                    </option>
-                                                                ))}
-                                                            </select>
-                                                        </td>
-                                                    </tr>
-                                                )
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
+                            {references.length > 0 && (
+                                <p className="muted" aria-live="polite">
+                                    {mappedCount} of {references.length} mapped · {references.length - mappedCount}{" "}
+                                    unresolved
+                                </p>
                             )}
-
-                            {shownTemplate.channels.length > 0 && (
-                                <div>
-                                    <h3>Channel mapping</h3>
-                                    <table className="audit-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Source channel</th>
-                                                <th>Status</th>
-                                                <th>Target channel</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {shownTemplate.channels.map((channelRef) => {
-                                                const selectedId = channelMappings[channelRef.id] ?? ""
-                                                const match = channelMatchById.get(channelRef.id)
-                                                const status = selectedId
-                                                    ? "matched"
-                                                    : match?.status === "ambiguous"
-                                                      ? "ambiguous"
-                                                      : "unmapped"
-                                                const displayName =
-                                                    channelRef.type === 4 ? channelRef.name : `#${channelRef.name}`
-                                                const options = compatibleTargetChannels(
-                                                    channelRef.type,
-                                                    catalog?.channels ?? [],
-                                                    selectedId || undefined,
-                                                )
-                                                return (
-                                                    <tr key={channelRef.id}>
-                                                        <td data-label="Source channel">
-                                                            <strong>{displayName}</strong>
+                            {references.length > 0 && (
+                                <table className="audit-table" aria-label="Role and channel mapping">
+                                    <thead>
+                                        <tr>
+                                            <th>Source</th>
+                                            <th>Status</th>
+                                            <th>Target</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {references.map((item) => {
+                                            const { ref, kind, target } = item
+                                            const match = (kind === "role" ? roleMatchById : channelMatchById).get(
+                                                ref.id,
+                                            )
+                                            const status = target
+                                                ? "matched"
+                                                : match?.status === "ambiguous"
+                                                  ? "ambiguous"
+                                                  : "unmapped"
+                                            const displayName =
+                                                kind === "role"
+                                                    ? formatRoleName(ref.name)
+                                                    : ref.type === 4
+                                                      ? ref.name
+                                                      : "#" + ref.name
+                                            const change =
+                                                kind === "role" ? handleRoleMappingChange : handleChannelMappingChange
+                                            return (
+                                                <tr key={kind + ref.id}>
+                                                    <td data-label="Source">
+                                                        <strong>{displayName}</strong>
+                                                        <span className="field-help">
+                                                            {kind === "role"
+                                                                ? "Role"
+                                                                : channelTypeLabel(ref.type) +
+                                                                  (ref.parentName ? " in " + ref.parentName : "")}{" "}
+                                                            · {ref.id}
+                                                        </span>
+                                                    </td>
+                                                    <td data-label="Status">
+                                                        <span
+                                                            className={
+                                                                target ? "restore-badge" : "restore-badge strong"
+                                                            }
+                                                            data-action={target ? "matched" : undefined}
+                                                        >
+                                                            {MATCH_STATUS_LABELS[status]}
+                                                        </span>
+                                                        {status === "ambiguous" && match && (
                                                             <span className="field-help">
-                                                                {channelTypeLabel(channelRef.type)}
-                                                                {channelRef.parentName
-                                                                    ? ` in ${channelRef.parentName}`
-                                                                    : ""}{" "}
-                                                                · {channelRef.id}
+                                                                {plural(match.candidates.length, "match", "matches")} by
+                                                                name
                                                             </span>
-                                                        </td>
-                                                        <td data-label="Status">
-                                                            <span
-                                                                className={
-                                                                    status === "matched"
-                                                                        ? "restore-badge"
-                                                                        : "restore-badge strong"
-                                                                }
-                                                                data-action={
-                                                                    status === "matched" ? "matched" : undefined
-                                                                }
-                                                            >
-                                                                {MATCH_STATUS_LABELS[status]}
-                                                            </span>
-                                                            {status === "ambiguous" && match && (
-                                                                <span className="field-help">
-                                                                    {plural(
-                                                                        match.candidates.length,
-                                                                        "match",
-                                                                        "matches",
-                                                                    )}{" "}
-                                                                    by name
-                                                                </span>
-                                                            )}
-                                                        </td>
-                                                        <td data-label="Target channel">
-                                                            <select
-                                                                aria-label={`Target channel for ${displayName}`}
-                                                                value={selectedId}
-                                                                disabled={previewing || applying}
-                                                                onChange={(event) =>
-                                                                    handleChannelMappingChange(
-                                                                        channelRef.id,
-                                                                        event.target.value,
-                                                                    )
-                                                                }
-                                                            >
-                                                                <option value="">Leave unmapped</option>
-                                                                {options.map((channel) => (
-                                                                    <option key={channel.id} value={channel.id}>
-                                                                        {formatChannelOption(channel, categoriesById)}
-                                                                    </option>
-                                                                ))}
-                                                            </select>
-                                                        </td>
-                                                    </tr>
-                                                )
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                                        )}
+                                                    </td>
+                                                    <td data-label="Target">
+                                                        <select
+                                                            aria-label={`Target ${kind} for ${displayName}`}
+                                                            value={target}
+                                                            disabled={previewing || applying}
+                                                            onChange={(event) => change(ref.id, event.target.value)}
+                                                        >
+                                                            <option value="">Leave unmapped</option>
+                                                            {kind === "role"
+                                                                ? (catalog?.roles ?? []).map((role) => (
+                                                                      <option key={role.id} value={role.id}>
+                                                                          {formatRoleName(role.name)}
+                                                                      </option>
+                                                                  ))
+                                                                : compatibleTargetChannels(
+                                                                      ref.type,
+                                                                      catalog?.channels ?? [],
+                                                                      target || undefined,
+                                                                  ).map((channel) => (
+                                                                      <option key={channel.id} value={channel.id}>
+                                                                          {formatChannelOption(channel, categoriesById)}
+                                                                      </option>
+                                                                  ))}
+                                                        </select>
+                                                    </td>
+                                                </tr>
+                                            )
+                                        })}
+                                    </tbody>
+                                </table>
                             )}
                         </div>
                     </div>
@@ -1057,7 +994,7 @@ export function TemplatesSettingsSection({
                                 >
                                     <div className="disclosure-collapse-inner">
                                         <p className="notice" role="status">
-                                            Mappings or filters changed. Run Preview changes again before applying
+                                            {previewStale}. Run Preview changes again before applying
                                         </p>
                                     </div>
                                 </div>

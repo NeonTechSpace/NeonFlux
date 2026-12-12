@@ -7,11 +7,13 @@ export interface VerificationView {
     challengeId: string
     serverId: string
     panelName: string
+    prefix?: string
     status: VerificationStatus
     linkExpiresAt: number
     expiresAt: number
     attemptsRemaining: number
     instruction: string
     motionFrames?: string
+    deliveryExpired?: true
     deliveryOutcome?: "succeeded" | "failed"
 }

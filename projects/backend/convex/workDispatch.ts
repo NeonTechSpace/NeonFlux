@@ -178,12 +178,15 @@ const dashboardSources = (Object.entries(DASHBOARD_JOB_STATES) as [DashboardJobT
                 kind: "dashboard",
                 key: `${table}.${state}`,
                 table,
-                index: "by_state",
+                index: table === "dashboardCatalogJobs" ? "by_live_state" : "by_state",
                 prefix: [["state", state]],
-                order: "createdAt",
+                order: table === "dashboardCatalogJobs" ? "expiresAt" : "createdAt",
                 undated: true,
-                // Expired jobs are failed or completed by their scheduled expiry
-                work: (_ctx, row, now) => row.expiresAt > now,
+                // A claimed voice change is never repeated. Configuration claims become eligible again at lease expiry
+                work: (_ctx, row, now) =>
+                    row.expiresAt > now &&
+                    (!("leaseExpiresAt" in row) || (row.leaseExpiresAt ?? 0) <= now) &&
+                    (!("family" in row) || row.family !== "member-voice" || row.claimedAt === undefined),
                 pass: DASHBOARD_JOB_WORK[table] as (row: Doc<DashboardJobTable>) => ServiceDashboardWork,
             }),
         ),
@@ -481,6 +484,14 @@ export const WORK_TABLES: ReadonlySet<TableNames> = new Set(WORK_SOURCES.map((so
 // When a row as written makes its worker due, by the same prefix and order its sources read. A source without a due order
 // lists its rows at once. Gates and work checks are left to the dispatch, so a reported time can only be early
 export function rowDueAt(table: TableNames, row: Record<string, unknown>, now: number): number | undefined {
+    // The claim response arms the dispatcher even when there is no further work signal
+    if (table === "dashboardConfigurationJobs" && row.state === "queued") {
+        if (row.family === "member-voice" && row.claimedAt !== undefined) return undefined
+        if (typeof row.leaseExpiresAt === "number" && row.leaseExpiresAt > now)
+            return typeof row.expiresAt === "number" && row.leaseExpiresAt < row.expiresAt
+                ? row.leaseExpiresAt
+                : undefined
+    }
     let earliest: number | undefined
     for (const source of WORK_SOURCES) {
         if (source.table !== table || !source.prefix.every(([field, value]) => row[field] === value)) continue
@@ -508,6 +519,9 @@ async function scan(ctx: QueryCtx, source: Source, now: number, after: Position 
     const rows = ctx.db.query(source.table) as unknown as Rows,
         field = source.order
     const prefix = (q: Range) => source.prefix.reduce((range, [name, value]) => range.eq(name, value), q)
+    // Catalog snapshots can be large and remain queued until retention. Skip expired rows even on a resumed scan
+    const catalog = source.table === "dashboardCatalogJobs"
+    if (catalog && after && after[0] <= now) after = undefined
     const page: Row[] = []
     if (after && field)
         page.push(
@@ -521,6 +535,7 @@ async function scan(ctx: QueryCtx, source: Source, now: number, after: Position 
                 .withIndex(source.index, (q) => {
                     const range = prefix(q)
                     if (!field) return after ? range.gt("_creationTime", after[1]) : range
+                    if (catalog && !after) return range.gt(field, now)
                     const from = after
                         ? range.gt(field, after[0])
                         : source.min !== undefined
@@ -625,7 +640,12 @@ export async function dueWork(
         }
     }
     // The earliest row that becomes due later, one indexed row per timed source, so the bot can sleep until then
-    let nextDueAt: number | undefined
+    // A restart or an earlier wake can discard the notice from a claim. Recover the next lease from the queue itself
+    const leased = await ctx.db
+        .query("dashboardConfigurationJobs")
+        .withIndex("by_lease", (q) => q.eq("state", "queued").gt("leaseExpiresAt", now))
+        .first()
+    let nextDueAt = leased?.leaseExpiresAt
     for (const source of WORK_SOURCES) {
         const field = source.order
         if (source.undated || !field) continue

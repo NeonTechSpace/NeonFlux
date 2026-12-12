@@ -5,7 +5,7 @@ description: Step-by-step beginner guide to self-hosting NeonFlux and self-hoste
 
 This guide deploys self-hosted Convex, the Convex admin dashboard, the NeonFlux bot and optionally the NeonFlux web dashboard inside Portainer Stacks using published GHCR images and browser controls
 
-Only `:nightly` (and commit tags such as `:sha-<7>`) are published on GitHub Container Registry today. `:latest` and versioned Stable tags such as `:1000.0.0` begin once Stable releases start
+The examples use a moving `:nightly` tag. Before deploying, [verify the backend commit and pin the corresponding image digests](./keeping-it-running.md#update)
 
 ## What each piece does
 
@@ -263,17 +263,13 @@ ssh -L 6791:127.0.0.1:6791 -L 3210:127.0.0.1:3210 <user>@<server-ip>
 | `NEONFLUX_WEBSITE_URL` | `https://dashboard.example.com`                                    |
 | `TURNSTILE_SITE_KEY`   | Optional Cloudflare Turnstile widget key for advanced verification |
 
-7. Click **Update the stack** and restart `neonflux-bot-1` if it did not recreate automatically so it picks up `NEONFLUX_WEBSITE_URL`
+7. Click **Update the stack** and confirm the bot was recreated with the new backend address. Recreate it if necessary. A restart alone retains old environment values
 
 > **How to check it worked:** Open `https://dashboard.example.com`, sign in with Fluxer and confirm the server's **Overview** loads without errors
 
 ## Updating the stack in Portainer
 
-Always push NeonFlux's Convex backend functions BEFORE pulling newer bot and dashboard container images:
-
-1. Pull the updated NeonFlux repository on the machine with `projects/backend/.env.local` and run `pnpm install --frozen-lockfile` followed by `pnpm run deploy:prod` from `projects/`
-2. In Portainer, open **Stacks -> `neonflux` -> Editor**
-3. Click **Update the stack**, turn on **Re-pull image and redeploy**, and confirm
+Follow the [update checklist](./keeping-it-running.md#update). Verify the bot and optional dashboard image digests against the backend commit before deploying functions. Set the verified image references in **Stacks -> `neonflux` -> Editor**, update the stack and [test the installation](./keeping-it-running.md#check-the-installation)
 
 ## Common mistakes and fixes
 
@@ -284,7 +280,7 @@ Always push NeonFlux's Convex backend functions BEFORE pulling newer bot and das
 | Bot logs print `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE`       | Scope variables were added inside Portainer's **Environment variables**                           | Remove them from Portainer and add them only in the Convex admin dashboard (**Settings -> Environment Variables**)                              |
 | Container `neonflux-convex-backend-1` is not in the list                          | A different Portainer stack name was entered in Step 3                                            | Open `<stack-name>-convex-backend-1` instead                                                                                                    |
 | `pnpm run deploy:prod` fails looking for a Convex Cloud key                       | `CONVEX_DEPLOY_KEY` was left set in `backend/.env.local`                                          | Remove or comment out `CONVEX_DEPLOY_KEY` and set only `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY`                              |
-| Updating the stack keeps running the old `:nightly` build                         | **Re-pull image and redeploy** was left off                                                       | Open **Stacks -> `neonflux` -> Editor**, click **Update the stack** and toggle **Re-pull image and redeploy** on                                |
+| Updating the stack keeps running the old build                                    | The stack still refers to the previous image                                                      | Verify the target digest against the backend commit, replace the image reference in the stack editor and update the stack                       |
 | Dashboard sign-in fails behind a reverse proxy                                    | Proxy did not forward `Host` or `X-Forwarded-Proto: https`, or WebSockets are disabled on `:3210` | Enable WebSockets on the Convex proxy host, forward `Host` and `X-Forwarded-Proto: https` on the dashboard host and set `TRUST_PROXY=forwarded` |
 
 ## Next steps

@@ -442,7 +442,10 @@ test("The single verification-panel limit is reflected in the controls", () => {
             connected: true,
         }),
     )
-    assert.ok(ui.queryByRole("button", { name: "Create panel" }) === null)
+    assert.ok(ui.queryByRole("button", { name: /Create (draft panel|and post)/ }) === null)
+    const route = ui.getByRole("region", { name: "Saved verification route" })
+    assert.match(route.textContent!, /Publish the current panel/)
+    assert.doesNotMatch(route.textContent!, /React with/)
     assert.ok(ui.getByLabelText("Advanced visual challenge"))
     assert.ok(ui.getByRole("combobox", { name: "Role for mapping 1" }))
 })
@@ -496,7 +499,7 @@ test("Dynamic role mappings and JSON embed publication queue exact structured na
     fireEvent.click(ui.getByRole("button", { name: "Import JSON" }))
     assert.equal(requests.length, 0)
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Create panel" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Create and post" }).closest("form")!)
     })
     assert.deepEqual(requests[0]?.operation, {
         type: "panel-create",
@@ -550,7 +553,7 @@ test("Role mappings reject a repeated emoji or role before a request is queued",
     }
     const submit = () =>
         act(async () => {
-            fireEvent.submit(ui.getByRole("button", { name: "Create panel" }).closest("form")!)
+            fireEvent.submit(ui.getByRole("button", { name: "Create draft panel" }).closest("form")!)
         })
     select("Role for mapping 1", "mbr")
     fireEvent.click(ui.getByRole("button", { name: "Add role mapping" }))

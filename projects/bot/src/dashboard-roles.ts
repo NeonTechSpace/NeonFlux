@@ -25,6 +25,8 @@ import { isDeepStrictEqual } from "node:util"
 import { processDashboardMessagesPass } from "./dashboard-messages.ts"
 import { processDashboardMetadataPass } from "./dashboard-metadata.ts"
 import { processDashboardConfigurationPass, readDashboardHumanIdentity } from "./dashboard-configuration.ts"
+import { dashboardPage } from "./signalled-worker.ts"
+import { workMinGapMs } from "./work-dispatcher.ts"
 import { warnFailure } from "./contained.ts"
 
 // The bot reads only the grant. A reserved attempt is never sent again
@@ -247,6 +249,7 @@ function processDashboardRolesPass(
                 ),
             )
         }
+        return dashboardPage(ready.jobs)
     })
 }
 export function createDashboardPanelPublisher(
@@ -320,24 +323,27 @@ export function createDashboardPanelPublisher(
             }
         })
 }
+type DashboardPass = Effect.Effect<string | void, unknown>
+const dashboardRounds = 4
+
 /** memberRequests runs the role picker's member requests, which share the dashboard job tables and so the dashboard wake */
 export function startDashboardRolesWorker(
     config: BotConfig,
     client: Client,
     publish?: DashboardPanelPublisher,
     publishing?: PublishingStore,
-    memberRequests?: Effect.Effect<void, unknown>,
-    setupChecks?: Effect.Effect<void, unknown>,
-    privateChecks?: Effect.Effect<void, unknown>,
-    backupJobs?: Effect.Effect<void, unknown>,
-    showcaseRequests?: Effect.Effect<void, unknown>,
-    profileRequests?: Effect.Effect<void, unknown>,
-    structureJobs?: Effect.Effect<void, unknown>,
+    memberRequests?: DashboardPass,
+    setupChecks?: DashboardPass,
+    privateChecks?: DashboardPass,
+    backupJobs?: DashboardPass,
+    showcaseRequests?: DashboardPass,
+    profileRequests?: DashboardPass,
+    structureJobs?: DashboardPass,
     syncPanel?: DashboardPanelSync,
-    runtimeReloads?: Effect.Effect<void, unknown>,
-    voiceRequests?: Effect.Effect<void, unknown>,
-    mcpReads?: Effect.Effect<void, unknown>,
-    catalogReads?: Effect.Effect<void, unknown>,
+    runtimeReloads?: DashboardPass,
+    voiceRequests?: DashboardPass,
+    mcpReads?: DashboardPass,
+    catalogReads?: DashboardPass,
 ) {
     return Effect.gen(function* () {
         // The passes the wakes since the last run asked for. A wake that names none runs every pass
@@ -347,113 +353,59 @@ export function startDashboardRolesWorker(
             Effect.sync(() => {
                 pending = !passes || pending === "all" ? "all" : new Set([...pending, ...passes])
             }).pipe(Effect.andThen(Queue.offer(queue, undefined)), Effect.asVoid)
+        const passes: ReadonlyArray<readonly [ServiceDashboardWork, DashboardPass | undefined, string]> = [
+            ["roles", processDashboardRolesPass(config, client, publish, syncPanel), "Dashboard roles paused"],
+            ["metadata", processDashboardMetadataPass(config, client), "Dashboard logging settings paused"],
+            [
+                "configuration",
+                processDashboardConfigurationPass(config, client, publishing),
+                "Dashboard configuration paused",
+            ],
+            [
+                "messages",
+                publishing && processDashboardMessagesPass(config, client, publishing),
+                "Dashboard messages paused",
+            ],
+            ["rolepicker", memberRequests, "Role picker requests paused"],
+            ["setup", setupChecks, "Dashboard permission check paused"],
+            ["private", privateChecks, "Private case access checks paused"],
+            ["preview", backupJobs, "Backup refresh and restore paused"],
+            ["showcase", showcaseRequests, "Showcase requests paused"],
+            ["profile", profileRequests, "Profile requests paused"],
+            ["voice", voiceRequests, "Voice room requests paused"],
+            ["structure", structureJobs, "Server structure requests paused"],
+            ["reload", runtimeReloads, "Runtime cache reload paused"],
+            ["mcp", mcpReads, "MCP channel reads paused"],
+            ["catalog", catalogReads, "Dashboard catalog reads paused"],
+        ]
         yield* Effect.gen(function* () {
+            const pages = new Map<ServiceDashboardWork, { last: string; rounds: number }>()
             for (;;) {
                 yield* Queue.take(queue)
-                const run = pending,
-                    has = (pass: ServiceDashboardWork) => run === "all" || run.has(pass)
+                const run = pending
                 pending = new Set()
-                yield* Effect.gen(function* () {
-                    if (has("roles")) yield* processDashboardRolesPass(config, client, publish, syncPanel)
-                    if (has("metadata")) yield* processDashboardMetadataPass(config, client)
-                    if (has("configuration")) yield* processDashboardConfigurationPass(config, client, publishing)
-                    if (publishing && has("messages")) yield* processDashboardMessagesPass(config, client, publishing)
-                }).pipe(
-                    Effect.catchCause((cause) =>
-                        Cause.hasInterrupts(cause)
-                            ? Effect.failCause(cause)
-                            : warnFailure("Dashboard configuration paused", cause),
-                    ),
-                )
-                // A failing manager pass never holds back member requests
-                if (memberRequests && has("rolepicker"))
-                    yield* memberRequests.pipe(
+                // Give each requested pass one page before continuing any of them. Wakes during a round merge with its continuations
+                const more: ServiceDashboardWork[] = []
+                for (const [name, pass, warning] of passes) {
+                    if (!pass || (run !== "all" && !run.has(name))) continue
+                    const page = yield* pass.pipe(
                         Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Role picker requests paused", cause),
+                            Cause.hasInterrupts(cause) ? Effect.failCause(cause) : warnFailure(warning, cause),
                         ),
                     )
-                if (setupChecks && has("setup"))
-                    yield* setupChecks.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Dashboard permission check paused", cause),
-                        ),
-                    )
-                if (privateChecks && has("private"))
-                    yield* privateChecks.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Private case access checks paused", cause),
-                        ),
-                    )
-                if (backupJobs && has("preview"))
-                    yield* backupJobs.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Backup refresh and restore paused", cause),
-                        ),
-                    )
-                if (showcaseRequests && has("showcase"))
-                    yield* showcaseRequests.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Showcase requests paused", cause),
-                        ),
-                    )
-                if (profileRequests && has("profile"))
-                    yield* profileRequests.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Profile requests paused", cause),
-                        ),
-                    )
-                if (voiceRequests && has("voice"))
-                    yield* voiceRequests.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Voice room requests paused", cause),
-                        ),
-                    )
-                if (structureJobs && has("structure"))
-                    yield* structureJobs.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Server structure requests paused", cause),
-                        ),
-                    )
-                if (runtimeReloads && has("reload"))
-                    yield* runtimeReloads.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Runtime cache reload paused", cause),
-                        ),
-                    )
-                if (mcpReads && has("mcp"))
-                    yield* mcpReads.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("MCP channel reads paused", cause),
-                        ),
-                    )
-                if (catalogReads && has("catalog"))
-                    yield* catalogReads.pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("Dashboard catalog reads paused", cause),
-                        ),
-                    )
+                    const previous = pages.get(name)
+                    pages.delete(name)
+                    if (!page) continue
+                    const rounds = (previous?.rounds ?? 0) + 1
+                    if (previous?.last === page || rounds >= dashboardRounds) {
+                        // Hand remaining work back to the paced dispatcher instead of looping on a stalled or busy queue
+                        config.backend?.onWorkDue?.((yield* Clock.currentTimeMillis) + workMinGapMs)
+                    } else {
+                        pages.set(name, { last: page, rounds })
+                        more.push(name)
+                    }
+                }
+                if (more.length) yield* notify(more)
             }
         }).pipe(Effect.forkScoped({ startImmediately: true }))
         // The work dispatcher wakes this worker when the backend holds dashboard jobs for this server, naming the passes with work

@@ -19,6 +19,7 @@ export const MCP_NAME_MAX_LENGTH = 64
 export const MCP_MAX_FILTER_CHANNELS = 100
 export const MCP_MAX_MESSAGE_LIMIT = 50
 export const MCP_DEFAULT_MESSAGE_LIMIT = 20
+export const MCP_READ_JOB_EXPIRY_MS = 30_000
 
 /**
  * Configuration families blocked over MCP. Currently empty so every dashboard configuration family
@@ -89,6 +90,7 @@ export interface DashboardMcpView {
 export const McpChannelFilterModeSchema = Schema.Literals(["allowlist", "denylist"])
 
 export const McpReadJobWork = Schema.Union([
+    Schema.Struct({ type: Schema.Literal("manager") }),
     Schema.Struct({
         type: Schema.Literal("channels"),
         catalogOnly: Schema.optionalKey(Schema.Boolean),
@@ -154,6 +156,12 @@ export const McpReadMessage = Schema.Struct({
 export type McpReadMessage = typeof McpReadMessage.Type
 
 export const McpReadResult = Schema.Union([
+    Schema.Struct({
+        type: Schema.Literal("manager"),
+        originServerId: Id,
+        actorId: Id,
+        managerAuthorized: Schema.Literal(true),
+    }),
     Schema.Struct({
         type: Schema.Literal("channels"),
         channels: List(McpReadChannel, 500),

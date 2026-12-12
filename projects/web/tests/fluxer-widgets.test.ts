@@ -138,7 +138,7 @@ test("Member list dark role color helper lifts very dark Fluxer colors while pre
     assert.equal(item?.style.getPropertyValue("--fx-role-color"), liftedBlack)
 })
 
-test("Greeting routes show live Fluxer message previews with channel or DM headers and placeholder pills", () => {
+test("Greeting routes preview a sample member in a channel or DM and never reuse stale template content", () => {
     const welcomeRoute = {
         revision: 2,
         enabled: true,
@@ -172,11 +172,12 @@ test("Greeting routes show live Fluxer message previews with channel or DM heade
     const welcomeForm = section(ui, "Channel welcome route")
     const welcomePreview = welcomeForm.getByRole("region", { name: "Message preview", hidden: true })
     assert.equal(welcomePreview.querySelector(".fx-preview-title")?.textContent, "welcome")
-    const pills = Array.from(welcomePreview.querySelectorAll(".fx-placeholder")).map((el) => el.textContent)
-    assert.deepEqual(pills, ["{user.mention}", "{server.name}", "{channel.id}"])
-
+    assert.match(welcomePreview.textContent ?? "", /Welcome @Alex/)
+    assert.match(welcomePreview.textContent ?? "", /Hello Alex/)
+    assert.match(welcomePreview.textContent ?? "", /Posted in 127/)
     pick(welcomeForm, "Channel welcome channel", "news")
     assert.equal(welcomePreview.querySelector(".fx-preview-title")?.textContent, "news")
+    assert.match(welcomePreview.textContent ?? "", /Posted in 124/)
 
     const dmForm = section(ui, "Direct-message welcome route")
     const dmPreview = dmForm.getByRole("region", { name: "Message preview", hidden: true })
@@ -189,10 +190,7 @@ test("Greeting routes show live Fluxer message previews with channel or DM heade
     assert.equal(goodbyeForm.queryByRole("region", { name: "Message preview", hidden: true }), null)
 
     pick(welcomeForm, "Channel welcome template", "farewell")
-    assert.match(
-        welcomeForm.getByRole("region", { name: "Message preview", hidden: true }).textContent ?? "",
-        /Save this route to preview its message here/,
-    )
+    assert.equal(welcomeForm.queryByRole("region", { name: "Message preview", hidden: true }), null)
     cleanup()
 
     // Selecting a newer revision of the same template must not show stale saved content
@@ -216,10 +214,8 @@ test("Greeting routes show live Fluxer message previews with channel or DM heade
     )
     const revForm = section(newerRevision.ui, "Channel welcome route")
     pick(revForm, "Channel welcome template", "version 2")
-    const revPreview = revForm.getByRole("region", { name: "Message preview", hidden: true })
-    assert.ok(revPreview.querySelector(".fx-msg") === null)
-    assert.match(revPreview.textContent ?? "", /Save this route to preview the updated message here/)
-    assert.match(revForm.getByText(/Template: welcome v2/).textContent ?? "", /\(saved v1\)/)
+    assert.equal(revForm.queryByRole("region", { name: "Message preview", hidden: true }), null)
+    assert.match(revForm.getByText(/welcome v2/).textContent ?? "", /saved v1/)
 })
 
 test("Sticky settings show live Fluxer channel-bottom previews for both existing and new stickies", () => {

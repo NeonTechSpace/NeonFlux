@@ -1,5 +1,7 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import {
     STRUCTURE_ARCHIVED,
+    STRUCTURE_JOBS,
     STRUCTURE_THREADS,
     places,
     threadParents,
@@ -328,6 +330,8 @@ function runJob(store: StructureStore, serverId: string, client: Client, job: St
 /** The structure editor's waiting requests for this server, each answered with the bot's own reads */
 export function processStructurePass(store: StructureStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
-        for (const job of (yield* store.ready(serverId)).jobs) yield* runJob(store, serverId, client, job)
+        const ready = yield* store.ready(serverId)
+        for (const job of ready.jobs) yield* runJob(store, serverId, client, job)
+        return dashboardPage(ready.jobs, STRUCTURE_JOBS)
     })
 }

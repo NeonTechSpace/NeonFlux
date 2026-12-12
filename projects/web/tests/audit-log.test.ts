@@ -142,6 +142,10 @@ function setup(options: SetupOptions = {}) {
               }
 
     const client = {
+        query: async (ref: unknown, args: { cursor: string }) => {
+            assert.equal(getFunctionName(ref as never), "auditLog:timeline")
+            return page(args)
+        },
         watchQuery: (
             ref: unknown,
             args: {
@@ -879,4 +883,19 @@ test("AuditLogSection keeps rendered tbody stable while the next page loads, del
     assert.notEqual(tbodyAfter, tbodyBefore)
     assert.equal(tbodyAfter.getAttribute("data-loading"), null)
     assert.ok(ui.getByText("Changed prefix to !"))
+})
+
+test("An explicit search jumps to an older matching page without loading private case details", async () => {
+    const { ui, asked, privateCalls } = setup({ includeCases: true })
+    fireEvent.change(ui.getByRole("searchbox"), { target: { value: "enabled" } })
+    const find = await ui.findByRole("button", { name: "Find older match" })
+    assert.equal(asked.length, 1)
+    await act(async () => {
+        fireEvent.click(find)
+    })
+    assert.equal(asked.at(-1)?.cursor, "older")
+    assert.equal(rows(ui).length, 1)
+    assert.equal(privateCalls.length, 0)
+    fireEvent.change(ui.getByLabelText("Through date"), { target: { value: "2020-01-01" } })
+    assert.equal(ui.queryByRole("table"), null)
 })

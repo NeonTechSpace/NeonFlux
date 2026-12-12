@@ -374,6 +374,7 @@ test("An unconfirmed post is never sent again, blocks changes and stays with the
         job.error,
         `Fluxer did not confirm the last post of this showcase, and it is never sent again automatically. Ask staff to check it with !publish reconcile ${grant.postNo}`,
     )
+    assert.equal(job.unconfirmed, true)
     assert.equal((await f.view()).showcases[0]!.status, "unconfirmed")
     const removal = await f.ask({ type: "delete", showcaseNo: 1 })
     assert.equal((await f.start(removal)).job.error, job.error)
@@ -396,6 +397,7 @@ test("An unconfirmed post is never sent again, blocks changes and stays with the
         actor: manager,
         operation: { type: "resolve", postNo: grant.postNo, expectedGeneration: 1, outcome: "failed" },
     })
+    assert.equal((await f.view()).requests.find((row) => row.id === jobId)?.unconfirmed, undefined)
     assert.equal((await f.view()).showcases[0]!.status, "failed")
     const cleared = await f.ask({ type: "delete", showcaseNo: 1 })
     assert.deepEqual([(await f.start(cleared)).job.state, (await f.view()).showcases], ["applied", []])

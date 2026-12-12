@@ -62,6 +62,33 @@ function exclusionIds(value: string | boolean | undefined, label: string) {
     return ids
 }
 
+function CleanupPreview({ values }: { values: FormValues }) {
+    let ms: number
+    try {
+        ms = ageValue(values)
+    } catch (error) {
+        if (error instanceof FormInputError) return <p className="field-help">{error.message}</p>
+        throw error
+    }
+    const age = ageDraft(ms)
+    const unit = age.age === "1" ? age.ageUnit.slice(0, -1) : age.ageUnit
+    return (
+        <div role="status">
+            <h3>Example sweep when enabled</h3>
+            <ul className="panel-list">
+                <li>
+                    Exactly {age.age} {unit} old or newer · Keep
+                </li>
+                <li>One minute older · An unpinned member reply outside the exclusions qualifies for deletion</li>
+                <li>Any age · Keep pins, excluded messages and authors, bot, webhook and system posts</li>
+            </ul>
+            <span className="field-help">
+                No messages read. The bot checks permissions, timestamps and message details again
+            </span>
+        </div>
+    )
+}
+
 export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
@@ -105,6 +132,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                 Allowed age: One hour to 365 days. Choose a whole-number amount in the selected unit. Exact saved ages
                 use the smallest required unit
             </p>
+            <CleanupPreview values={values} />
             <label>
                 Responsible admin ID
                 <input
@@ -210,55 +238,6 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                             />
                             <ConfigForm<"cleanup">
                                 {...card}
-                                title={`Enable cleanup ${policy.channelId}`}
-                                description="Deletes old messages in this channel and its active threads. Pinned and excluded messages stay safe"
-                                snapshot={{
-                                    revision,
-                                    values: { enabled: policy.enabled, confirm: false },
-                                    context: policy.revision,
-                                }}
-                                operation={(values) => {
-                                    if (values.enabled && !values.confirm)
-                                        throw new FormInputError("Confirm deletion before enabling cleanup")
-                                    return {
-                                        type: "enable",
-                                        channelId: policy.channelId,
-                                        expectedRevision: policy.revision,
-                                        enabled: Boolean(values.enabled),
-                                        ...(values.enabled ? { confirm: true } : {}),
-                                    }
-                                }}
-                                fields={(values, edit, disabled) => (
-                                    <>
-                                        <label>
-                                            <input
-                                                type="checkbox"
-                                                checked={Boolean(values.enabled)}
-                                                disabled={disabled}
-                                                onChange={(event) => {
-                                                    edit("enabled", event.target.checked)
-                                                    if (!event.target.checked) edit("confirm", false)
-                                                }}
-                                            />
-                                            Channel cleanup enabled
-                                        </label>
-                                        <DisclosureCollapse open={Boolean(values.enabled)}>
-                                            <label>
-                                                <input
-                                                    type="checkbox"
-                                                    className="confirm-check"
-                                                    checked={Boolean(values.confirm)}
-                                                    disabled={disabled}
-                                                    onChange={(event) => edit("confirm", event.target.checked)}
-                                                />
-                                                Confirm automatic message deletion
-                                            </label>
-                                        </DisclosureCollapse>
-                                    </>
-                                )}
-                            />
-                            <ConfigForm<"cleanup">
-                                {...card}
                                 title={`Cleanup exclusions ${policy.channelId}`}
                                 description={`Messages by these authors and these messages are never deleted. Paste IDs separated by spaces, commas, or new lines. Up to ${CLEANUP_EXCLUSIONS_PER_LIST} per list, and ${CLEANUP_SERVER_EXCLUSIONS} across the server`}
                                 snapshot={{
@@ -292,6 +271,65 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                                             disabled={disabled}
                                             max={CLEANUP_EXCLUSIONS_PER_LIST}
                                         />
+                                    </>
+                                )}
+                            />
+                            <ConfigForm<"cleanup">
+                                {...card}
+                                title={`Enable cleanup ${policy.channelId}`}
+                                description="Deletes old messages in this channel and its active threads. Pinned and excluded messages stay safe"
+                                snapshot={{
+                                    revision,
+                                    values: { enabled: policy.enabled, confirm: false },
+                                    context: policy.revision,
+                                }}
+                                operation={(values) => {
+                                    if (values.enabled && !values.confirm)
+                                        throw new FormInputError("Confirm deletion before enabling cleanup")
+                                    return {
+                                        type: "enable",
+                                        channelId: policy.channelId,
+                                        expectedRevision: policy.revision,
+                                        enabled: Boolean(values.enabled),
+                                        ...(values.enabled ? { confirm: true } : {}),
+                                    }
+                                }}
+                                fields={(values, edit, disabled) => (
+                                    <>
+                                        <p>
+                                            Saved exclusions · {policy.excludedAuthorIds.length} authors and{" "}
+                                            {policy.excludedMessageIds.length} messages. Review and save exclusions
+                                            before enabling deletion
+                                        </p>
+                                        {!data.settings.enabled && (
+                                            <p className="field-help">
+                                                Server cleanup is off. Enabled policies can run once it is on
+                                            </p>
+                                        )}
+                                        <label>
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(values.enabled)}
+                                                disabled={disabled}
+                                                onChange={(event) => {
+                                                    edit("enabled", event.target.checked)
+                                                    if (!event.target.checked) edit("confirm", false)
+                                                }}
+                                            />
+                                            Channel cleanup enabled
+                                        </label>
+                                        <DisclosureCollapse open={Boolean(values.enabled)}>
+                                            <label>
+                                                <input
+                                                    type="checkbox"
+                                                    className="confirm-check"
+                                                    checked={Boolean(values.confirm)}
+                                                    disabled={disabled}
+                                                    onChange={(event) => edit("confirm", event.target.checked)}
+                                                />
+                                                Confirm automatic message deletion
+                                            </label>
+                                        </DisclosureCollapse>
                                     </>
                                 )}
                             />

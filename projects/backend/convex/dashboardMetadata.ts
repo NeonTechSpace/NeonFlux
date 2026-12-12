@@ -314,16 +314,16 @@ export const cleanup = internalMutation({
 export const ready = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<DashboardMetadataReadyResult> => {
+        const now = Date.now()
         const input = decode(DashboardReadyRequest, request)
         return {
             jobs: (
                 await ctx.db
                     .query("dashboardMetadataJobs")
                     .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "queued"))
+                    .filter((q) => q.gt(q.field("expiresAt"), now))
                     .take(4)
-            )
-                .filter((row) => row.expiresAt > Date.now())
-                .map(publicDashboardMetadataJob),
+            ).map(publicDashboardMetadataJob),
         }
     },
 })

@@ -352,20 +352,39 @@ export function MemberListSettings(
         <div className="role-section">
             <section className="panel">
                 <h2>Member list order</h2>
-                <p className="muted">
-                    The order of the role groups in the member list, separate from the role hierarchy and its
-                    permissions. Only roles set to show separately appear here. The chat command !memberlist changes the
-                    same settings
-                </p>
+                {order.length > 0 && (
+                    <p className="muted">
+                        The order of the role groups in the member list, separate from the role hierarchy and its
+                        permissions. Only roles set to show separately appear here. The chat command !memberlist changes
+                        the same settings
+                    </p>
+                )}
             </section>
             {props.catalogLoading && !props.catalog ? (
                 <SectionSkeleton variant="form" label="Loading roles…" />
             ) : !order.length ? (
                 <section className="panel">
-                    <p className="muted">
-                        No role is shown separately in the member list. Turn on that role setting in Fluxer, then
-                        refresh the role list
-                    </p>
+                    {props.catalogError || !props.catalog ? (
+                        <p>Refresh the role list to check which groups can be moved</p>
+                    ) : (
+                        <>
+                            <h3>Show a role separately in Fluxer first</h3>
+                            <p>
+                                Open the role in server settings and turn on separate display in the member list.
+                                Refresh the list here to start ordering groups
+                            </p>
+                        </>
+                    )}
+                    {refreshCatalog && (
+                        <button
+                            type="button"
+                            className="secondary"
+                            onClick={refreshCatalog}
+                            disabled={props.catalogLoading}
+                        >
+                            Refresh role list
+                        </button>
+                    )}
                 </section>
             ) : (
                 <ConfigForm<"memberlist">
@@ -391,26 +410,29 @@ export function MemberListSettings(
                     )}
                 />
             )}
-            <ConfigForm<"memberlist">
-                {...common}
-                title="Reset member list order"
-                description="Clears every display position, including roles above yours, so the member list follows the role hierarchy again. Needs the server owner or an Administrator"
-                submitLabel="Reset order"
-                snapshot={{ revision, values: { confirm: false } }}
-                operation={() => ({ type: "reset" })}
-                fields={(values, edit, disabled) => (
-                    <label>
-                        <input
-                            type="checkbox"
-                            className="confirm-check"
-                            checked={Boolean(values.confirm)}
-                            disabled={disabled}
-                            onChange={(event) => edit("confirm", event.target.checked)}
-                        />
-                        Confirm resetting the member list order
-                    </label>
-                )}
-            />
+            <details>
+                <summary>Reset all display positions · Owner or Administrator</summary>
+                <ConfigForm<"memberlist">
+                    {...common}
+                    title="Reset member list order"
+                    description="Clears every display position, including roles above yours, so the member list follows the role hierarchy again. Needs the server owner or an Administrator"
+                    submitLabel="Reset order"
+                    snapshot={{ revision, values: { confirm: false } }}
+                    operation={() => ({ type: "reset" })}
+                    fields={(values, edit, disabled) => (
+                        <label>
+                            <input
+                                type="checkbox"
+                                className="confirm-check"
+                                checked={Boolean(values.confirm)}
+                                disabled={disabled}
+                                onChange={(event) => edit("confirm", event.target.checked)}
+                            />
+                            Confirm resetting the member list order
+                        </label>
+                    )}
+                />
+            </details>
         </div>
     )
 }

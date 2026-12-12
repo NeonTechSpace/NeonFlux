@@ -695,6 +695,15 @@ export function AnalyticsSection({
             .filter((row) => !catalog?.channels.some((channel) => channel.id === row.channelId))
             .map((row) => ({ id: row.channelId, name: row.channelId })) ?? []),
     ]
+    // A snapshot covers only the requested windows. Keep the 30-day lookup reachable even on a quiet week.
+    const hasCounts =
+        remote &&
+        (remote.members.some((day) => day.joins || day.leaves || day.onboarded) ||
+            remote.messages.some((day) => day.count) ||
+            remote.topChannels.some((row) => row.count) ||
+            remote.hours.some((day) => day.counts.some(Boolean)))
+    const [inspectHistory, setInspectHistory] = useState(false)
+    const setupOnly = remote && !remote.enabled && !hasCounts && !inspectHistory && range === 7 && !channelId
     const topTotal = remote?.topChannels[0]?.count ?? 0
     const rangeStale = remote !== undefined && remote.range !== range
     const channelStale = remote !== undefined && (remote.channelId ?? undefined) !== channelId
@@ -759,7 +768,24 @@ export function AnalyticsSection({
                                     />
                                     Count server activity
                                 </label>
-                                {remote.enabled ? (
+                                {setupOnly ? (
+                                    <div className="notice">
+                                        <p>
+                                            Collection is off. No activity counts are available in these ranges. Enable
+                                            counting and save to start collecting new activity
+                                        </p>
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            onClick={() => {
+                                                setInspectHistory(true)
+                                                setRange(30)
+                                            }}
+                                        >
+                                            Check 30 days of channel history
+                                        </button>
+                                    </div>
+                                ) : remote.enabled ? (
                                     <span className="field-help">
                                         The bot saves new counts about every five minutes. Channel counts are kept for
                                         35 days and daily member counts for 400 days
@@ -773,94 +799,106 @@ export function AnalyticsSection({
                             </>
                         )}
                     />
-                    <section className="panel" aria-label="Joins and leaves">
-                        <h2>Joins and leaves</h2>
-                        <p className="muted">Members who joined or left, per day for the last 30 days</p>
-                        <MemberChart days={remote.members} />
-                    </section>
-                    <section className="panel" aria-label="Messages">
-                        <h2>Messages</h2>
-                        <p className="muted">
-                            Member messages per day for the last 14 days. Bot, webhook and system messages are not
-                            counted
-                        </p>
-                        <MessageChart days={remote.messages} />
-                    </section>
-                    <section className="panel" aria-label="Top channels">
-                        <div className="panel-heading">
-                            <div className="panel-heading-title">
-                                <h2>Top channels</h2>
-                                {rangeDim && (
-                                    <span className="muted panel-heading-status" role="status">
-                                        Loading the selected range…
-                                    </span>
+                    {!setupOnly && (
+                        <>
+                            <p className="muted">
+                                {!remote.enabled && "Retained counts only. "}UTC ranges · Members 30 days · Messages 14
+                                days · Channels and hours {remote.range} days
+                            </p>
+                            <section className="panel" aria-label="Joins and leaves">
+                                <h2>Joins and leaves</h2>
+                                <p className="muted">Members who joined or left, per day for the last 30 days</p>
+                                <MemberChart days={remote.members} />
+                            </section>
+                            <section className="panel" aria-label="Messages">
+                                <h2>Messages</h2>
+                                <p className="muted">
+                                    Member messages per day for the last 14 days. Bot, webhook and system messages are
+                                    not counted
+                                </p>
+                                <MessageChart days={remote.messages} />
+                            </section>
+                            <section className="panel" aria-label="Top channels">
+                                <div className="panel-heading">
+                                    <div className="panel-heading-title">
+                                        <h2>Top channels</h2>
+                                        {rangeDim && (
+                                            <span className="muted panel-heading-status" role="status">
+                                                Loading the selected range…
+                                            </span>
+                                        )}
+                                    </div>
+                                    <label className="inline-field">
+                                        Range
+                                        <select
+                                            value={range}
+                                            onChange={(event) => setRange(Number(event.target.value) === 30 ? 30 : 7)}
+                                        >
+                                            <option value={7}>Last 7 days</option>
+                                            <option value={30}>Last 30 days</option>
+                                        </select>
+                                    </label>
+                                </div>
+                                {remote.topChannels.length ? (
+                                    <ol
+                                        key={remote.range}
+                                        className="top-channels"
+                                        data-stale={rangeDim ? "true" : undefined}
+                                    >
+                                        {remote.topChannels.map((row, index) => (
+                                            <li key={row.channelId}>
+                                                <span className="top-channel-name">{channelName(row.channelId)}</span>
+                                                <span className="top-channel-meter" aria-hidden="true">
+                                                    <span
+                                                        style={
+                                                            {
+                                                                width: `${Math.max(2, (row.count / topTotal) * 100)}%`,
+                                                                "--i": index,
+                                                            } as CSSProperties
+                                                        }
+                                                    />
+                                                </span>
+                                                <span className="top-channel-count">{formatCount(row.count)}</span>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                ) : (
+                                    <p className="muted">No messages counted in this range yet</p>
                                 )}
-                            </div>
-                            <label className="inline-field">
-                                Range
-                                <select
-                                    value={range}
-                                    onChange={(event) => setRange(Number(event.target.value) === 30 ? 30 : 7)}
-                                >
-                                    <option value={7}>Last 7 days</option>
-                                    <option value={30}>Last 30 days</option>
-                                </select>
-                            </label>
-                        </div>
-                        {remote.topChannels.length ? (
-                            <ol key={remote.range} className="top-channels" data-stale={rangeDim ? "true" : undefined}>
-                                {remote.topChannels.map((row, index) => (
-                                    <li key={row.channelId}>
-                                        <span className="top-channel-name">{channelName(row.channelId)}</span>
-                                        <span className="top-channel-meter" aria-hidden="true">
-                                            <span
-                                                style={
-                                                    {
-                                                        width: `${Math.max(2, (row.count / topTotal) * 100)}%`,
-                                                        "--i": index,
-                                                    } as CSSProperties
-                                                }
-                                            />
-                                        </span>
-                                        <span className="top-channel-count">{formatCount(row.count)}</span>
-                                    </li>
-                                ))}
-                            </ol>
-                        ) : (
-                            <p className="muted">No messages counted in this range yet</p>
-                        )}
-                    </section>
-                    <section className="panel" aria-label="Busiest hours">
-                        <div className="panel-heading">
-                            <div className="panel-heading-title">
-                                <h2>Busiest hours</h2>
-                                {hoursDim && channelStale && (
-                                    <span className="muted panel-heading-status" role="status">
-                                        Loading the selected channel…
-                                    </span>
-                                )}
-                            </div>
-                        </div>
-                        <p className="muted">
-                            Messages per UTC hour over the last {remote.range} days, the range chosen for top channels.
-                            Leave the channel empty for every channel
-                        </p>
-                        <SearchPicker
-                            label="Channel"
-                            options={channelOptions}
-                            value={channelId ? [channelId] : []}
-                            loading={catalogLoading ?? !catalog}
-                            allowManual={catalogError}
-                            onChange={(ids) => setChannelId(ids[0])}
-                        />
-                        <div data-stale={hoursDim ? "true" : undefined}>
-                            <BusiestHours
-                                days={remote.hours}
-                                range={remote.range}
-                                channelId={remote.channelId ?? undefined}
-                            />
-                        </div>
-                    </section>
+                            </section>
+                            <section className="panel" aria-label="Busiest hours">
+                                <div className="panel-heading">
+                                    <div className="panel-heading-title">
+                                        <h2>Busiest hours</h2>
+                                        {hoursDim && channelStale && (
+                                            <span className="muted panel-heading-status" role="status">
+                                                Loading the selected channel…
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                                <p className="muted">
+                                    Messages per UTC hour over the last {remote.range} days, the range chosen for top
+                                    channels. Leave the channel empty for every channel
+                                </p>
+                                <SearchPicker
+                                    label="Channel"
+                                    options={channelOptions}
+                                    value={channelId ? [channelId] : []}
+                                    loading={catalogLoading ?? !catalog}
+                                    allowManual={catalogError}
+                                    onChange={(ids) => setChannelId(ids[0])}
+                                />
+                                <div data-stale={hoursDim ? "true" : undefined}>
+                                    <BusiestHours
+                                        days={remote.hours}
+                                        range={remote.range}
+                                        channelId={remote.channelId ?? undefined}
+                                    />
+                                </div>
+                            </section>
+                        </>
+                    )}
                 </>
             )}
         </>

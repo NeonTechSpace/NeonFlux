@@ -1677,12 +1677,22 @@ button.fx-staged-revert::before {
     transform: none;
 }
 
+.fx-structure-section button.fx-back-channels {
+    display: none;
+}
+
 /* Responsive stacking aligned with workspace container and mobile drawer breakpoint */
 @container workspace (max-width: 820px) {
     .fx-workbench {
+        --stacked-inspector: 1;
         grid-template-columns: minmax(0, 1fr);
     }
-
+    .fx-workbench[data-inspecting] .fx-sidebar {
+        display: none;
+    }
+    .fx-workbench[data-inspecting] button.fx-back-channels {
+        display: block;
+    }
     .fx-inspector-rail {
         position: static;
         max-height: none;
@@ -1692,9 +1702,15 @@ button.fx-staged-revert::before {
 
 @media (max-width: 900px) {
     .fx-workbench {
+        --stacked-inspector: 1;
         grid-template-columns: minmax(0, 1fr);
     }
-
+    .fx-workbench[data-inspecting] .fx-sidebar {
+        display: none;
+    }
+    .fx-workbench[data-inspecting] button.fx-back-channels {
+        display: block;
+    }
     .fx-inspector-rail {
         position: static;
         max-height: none;

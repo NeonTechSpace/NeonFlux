@@ -108,6 +108,8 @@ The [Node version file](../projects/.node-version) owns the exact development ru
 
 ## Find a feature
 
+From `projects/`, `pnpm run feature welcome` finds the bot, backend, shared contract, dashboard, public guide, MCP tool and matching tests for Greetings. Other section names and search terms work the same way. The lookup uses the table below and dashboard registrations
+
 Each feature uses the same file prefix in both packages.
 In the bot, `<prefix>-command.ts` owns command grammar, `-management.ts` owns management replies, `-permissions.ts` owns native permission checks, which actions read fresh, `-store.ts` decodes backend answers with the feature's shared schemas and `-worker.ts` runs scoped background work.
 In the backend, `<prefix>.ts` owns queries and mutations, `Domain.ts` owns domain rules, `Store.ts` owns state helpers and `Validators.ts` owns persisted shapes.
@@ -173,8 +175,10 @@ pnpm run check
 ```
 
 pnpm selects the exact version pinned in the workspace manifest.
+The fast loop is `pnpm run verify:changed`. Add `--plan` to print the selected steps. Changes confined to repository guides run just the repository scans
+
 The aggregate check checks formatting with Prettier, then runs the lint, then the tests of the workspace scripts, then the contracts typecheck, then the backend checks, then the bot typecheck, build and tests, then the web build, which regenerates the route tree, and the web typecheck and tests, then the site build and tests.
-Tests need no live credentials.
+Tests need no live credentials. Dashboard browser journeys use `pnpm --dir web exec playwright install --only-shell chromium` once and `pnpm --filter @neonflux/web run test:browser` after that. The browser runs on synthetic data through the in-process backend, message worker and simulated Fluxer transport. CI runs these journeys separately.
 The opt-in live smoke runs separately through `pnpm run smoke:live` and is not part of the aggregate check
 
 Use `pnpm run build` to compile the bot, website and public site and `pnpm run start` to run the bot's last build.

@@ -27,7 +27,7 @@ import type {
     StructureResult,
 } from "../dashboard-contracts.js"
 import { recordAudit } from "./auditLog.ts"
-import { dashboardSession } from "./dashboard.ts"
+import { dashboardSession, liveGrant } from "./dashboard.ts"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { decode, fail } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
@@ -77,22 +77,24 @@ const publicStructure = (row: Row): DashboardStructure => ({
 async function queue(
     ctx: MutationCtx,
     row: Row | null,
-    owner: { serverId: string; userId: string; userName: string; source?: "dashboard" | "mcp" | undefined },
+    owner: { serverId: string; userId: string; userName: string },
     work: Row["work"],
     now: number,
+    token?: Doc<"dashboardMcpTokens">,
 ) {
     const fields = {
         state: "queued" as const,
         work,
         createdAt: now,
-        expiresAt: now + STRUCTURE_MS,
+        expiresAt: Math.min(now + STRUCTURE_MS, token?.expiresAt ?? Infinity),
         cleanupAt: now + STRUCTURE_KEEP_MS,
         userName: owner.userName,
-        ...(work.type === "save" ? { source: owner.source ?? ("dashboard" as const) } : {}),
     }
     if (row)
         await ctx.db.patch(row._id, {
             ...fields,
+            source: token ? "mcp" : "dashboard",
+            mcpTokenId: token?._id,
             failure: undefined,
             ...(work.type === "save" ? { save: undefined } : {}),
         })
@@ -175,7 +177,7 @@ export async function saveStructureForActor(
     userName: string,
     base: unknown,
     draft: unknown,
-    source: "dashboard" | "mcp" = "dashboard",
+    token?: Doc<"dashboardMcpTokens">,
 ): Promise<{ queued: boolean; requestedAt?: number }> {
     const layouts = structureDraft(base, draft),
         row = await rowOf(ctx, serverId, userId),
@@ -185,7 +187,7 @@ export async function saveStructureForActor(
     if (count > STRUCTURE_CHANGES) fail(413, `Save at most ${STRUCTURE_CHANGES} changes at once`)
     if (!row?.read) fail(409, "Load the structure first")
     if (busy(row, now)) return { queued: false }
-    await queue(ctx, row, { serverId, userId, userName, source }, { type: "save", ...layouts }, now)
+    await queue(ctx, row, { serverId, userId, userName }, { type: "save", ...layouts }, now, token)
     await ringWork(ctx)
     return { queued: true, requestedAt: now }
 }
@@ -241,7 +243,7 @@ export const save = mutation({
     args: layoutArgs,
     handler: async (ctx, { sessionToken, serverId, base, draft }) => {
         const session = await dashboardSession(ctx, sessionToken, serverId)
-        return saveStructureForActor(ctx, serverId, session.userId, session.userName, base, draft, "dashboard")
+        return saveStructureForActor(ctx, serverId, session.userId, session.userName, base, draft)
     },
 })
 
@@ -298,19 +300,16 @@ export const ready = serviceQuery({
     handler: async (ctx, { request }): Promise<StructureReadyResult> => {
         const { serverId } = decode(StructureReadyRequest, request),
             now = Date.now()
-        const { page: rows } = await ctx.db
+        const rows = await ctx.db
             .query("dashboardStructureJobs")
-            .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
-            .paginate({ numItems: 2 * STRUCTURE_JOBS, cursor: null, maximumBytesRead: STRUCTURE_READ_BYTES })
+            .withIndex("by_live_work", (q) => q.eq("serverId", serverId).eq("state", "queued").gt("expiresAt", now))
+            .take(STRUCTURE_JOBS)
         return {
-            jobs: rows
-                .filter((row) => row.expiresAt > now)
-                .slice(0, STRUCTURE_JOBS)
-                .map((row) => ({
-                    userId: row.userId,
-                    requestedAt: row.createdAt,
-                    work: row.work.type === "save" ? { type: "save" } : row.work,
-                })),
+            jobs: rows.map((row) => ({
+                userId: row.userId,
+                requestedAt: row.createdAt,
+                work: row.work.type === "save" ? { type: "save" } : row.work,
+            })),
         }
     },
 })
@@ -361,6 +360,14 @@ export const claim = serviceMutation({
         origin(r)
         const row = await waiting(ctx, r, "save")
         if (!row || row.work.type !== "save") return { claimed: false, applyUntil: 0, apply: [] }
+        // Older MCP saves without a token binding must also fail closed.
+        if (row.source === "mcp" || row.mcpTokenId) {
+            const grant = await liveGrant(ctx, { ...row, actorId: row.userId })
+            if (!grant) {
+                await ctx.db.patch(row._id, { state: "failed", failure: "access" })
+                return { claimed: false, applyUntil: 0, apply: [] }
+            }
+        }
         const items = structureMerge(row.work.base as StructureEntry[], row.work.draft as StructureEntry[], r.current)
         const apply = items.flatMap((item) => (item.apply ? [item.apply] : []))
         // Until the bot confirms them, changes it may write count as uncertain

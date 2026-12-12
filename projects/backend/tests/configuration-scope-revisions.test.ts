@@ -197,7 +197,13 @@ test("Phase 3: supports all 6 canonical change sources, deletes scope rows on it
         expectedRevision: 0,
         prefix: "$",
     })
-    assert.equal(mcpSave.saved, true)
+    const confirmed = await botCall(backend, "/dashboard-mcp/read-answer", {
+        serverId: "10",
+        jobId: mcpSave.jobId,
+        ok: true,
+        result: { type: "manager", originServerId: "10", actorId: "20", managerAuthorized: true },
+    })
+    assert.deepEqual(await confirmed.json(), { recorded: true })
     const generalAfterMcp = await backend.query(api.dashboardViews.general, session)
     assert.equal(generalAfterMcp.fieldMeta?.prefix?.source, "mcp")
 

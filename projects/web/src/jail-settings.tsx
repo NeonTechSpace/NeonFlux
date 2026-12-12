@@ -23,9 +23,21 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                     Run !mod jail in chat to swap a member's roles for the jail role and restrict them to the jail
                     channel. Run !mod unjail to restore their roles
                 </p>
+                <h3>
+                    {!settings.roleId || !settings.channelId
+                        ? "Run setup or choose the missing items below"
+                        : setup?.state === "running"
+                          ? "Setting up channel restrictions"
+                          : setup?.problems.length || setup?.moreProblems
+                            ? "Check channel restrictions"
+                            : settings.enabled
+                              ? "Jail settings"
+                              : "Turn on jail to allow new jails"}
+                </h3>
                 <ul className="panel-list">
                     <li>Role: {settings.roleId ? roleName(settings.roleId) : "None"}</li>
                     <li>Channel: {settings.channelId ? channelName(settings.channelId) : "None"}</li>
+                    <li>New jails · {settings.enabled ? "Enabled" : "Off"}</li>
                     <li>
                         Jailed: {data.count}. Their names follow the rule of private cases, so !jail list shows them
                     </li>
@@ -35,6 +47,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                             {setup.done} of {setup.total} channels
                         </li>
                     )}
+                    {setup?.moreProblems ? <li>{setup.moreProblems} more channels need review</li> : null}
                     {setup?.problems.map((problem) => (
                         <li key={problem.channelId}>
                             {channelName(problem.channelId)}: {problem.state === "failed" ? "Failed" : "Not confirmed"}
@@ -47,7 +60,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                 connected={common.connected && setup?.state !== "running"}
                 draftKey="setup"
                 title="Set up jail"
-                description="Makes the Jailed role and a jail channel when none is set, or uses the channel named here, then denies the role every other channel, one at a time. Needs the owner or an Administrator, and NeonFlux needs Manage roles and Manage channels"
+                description="Enables jail. Makes the Jailed role and a jail channel when none is set, or uses the channel named here, then denies the role every other channel, one at a time. Needs the owner or an Administrator, and NeonFlux needs Manage roles and Manage channels"
                 submitLabel="Run setup"
                 submitUnchanged
                 snapshot={{ revision, values: { channelId: "" } }}

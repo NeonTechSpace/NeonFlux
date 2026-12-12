@@ -106,11 +106,12 @@ export async function memberRequestJob(
 }
 /** Up to four queued requests the bot can still act on and has not claimed, oldest first */
 export async function readyMemberRequests(ctx: Pick<QueryCtx, "db">, serverId: string, family: MemberContentFamily) {
-    const rows = await ctx.db
+    const now = Date.now()
+    return ctx.db
         .query("dashboardConfigurationJobs")
         .withIndex("by_family_work", (q) => q.eq("serverId", serverId).eq("family", family).eq("state", "queued"))
-        .take(8)
-    return rows.filter((row) => row.expiresAt > Date.now() && row.claimedAt === undefined).slice(0, 4)
+        .filter((q) => q.and(q.gt(q.field("expiresAt"), now), q.eq(q.field("claimedAt"), undefined)))
+        .take(4)
 }
 /** The member's recent requests, newest first */
 export const recentMemberRequests = (

@@ -36,6 +36,8 @@ Running the dashboard with this challenge needs a Turnstile key, as described in
 
 ## Set it up
 
+The page checks access after the challenge passes. Pending means the role has not been confirmed yet. Staff assistance is available before starting, and the review command uses the server prefix
+
 1. Write the rules message as a draft with `!publish create rules`, then `!publish set rules content "Read and accept the current server rules"`
 2. Choose the access role and reaction with `!verify configure @Member ✅`
 3. Post the panel with `!verify publish #rules rules`

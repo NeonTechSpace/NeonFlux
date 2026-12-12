@@ -10,7 +10,8 @@ import type {
     DashboardTemplatesView,
 } from "@neonflux/backend/dashboard-contracts"
 import { ConfigurationFreshContext } from "./configuration-form"
-import type { ConfigSectionProps, ConfigurationQueue, TemplateOption } from "./configuration-form"
+import { useLiveQuery, registerLiveCacheCleaner } from "./live-query"
+import type { ConfigSectionProps, ConfigurationQueue, GreetingTask, TemplateOption } from "./configuration-form"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { lazyComponents, memberViews, sectionNames, useMemberView } from "./dashboard-sections"
 import type { SectionProps } from "./dashboard-sections"
@@ -73,13 +74,14 @@ interface ConfigurationSectionProps {
     catalog?: DashboardCatalog | undefined
     catalogLoading: boolean
     catalogError: boolean
+    prefix?: string | undefined
     templates?: TemplateOption[] | undefined
     templatesLoading?: boolean | undefined
     templatesError?: boolean | undefined
     templatesHasMore?: boolean | undefined
     loadTemplatesPage?: (() => void) | undefined
     refreshCatalog?: (() => void) | undefined
-    openSection?: ((section: SectionProps["section"]) => void) | undefined
+    openSection?: SectionProps["openSection"] | undefined
 }
 type SectionFamily = (typeof configurationSections)[ConfigurationSectionId]["family"]
 type Form = ComponentType<
@@ -252,6 +254,11 @@ export function useTemplateOptions(client: ConvexReactClient, sessionToken: stri
 export function ConfigurationView(props: SectionProps & { section: ConfigurationSectionId }) {
     const { client, sessionToken, serverId, section } = props,
         consumer = templateFamilies.has(configurationSections[section].family)
+    const general = useLiveQuery(
+        client,
+        dashboardApi.general,
+        ["custom", "auto", "commandrules", "sidebar"].includes(section) ? { sessionToken, serverId } : undefined,
+    )
     const templates = useTemplateOptions(client, sessionToken, serverId, consumer)
     return (
         <ConfigurationSection
@@ -266,6 +273,7 @@ export function ConfigurationView(props: SectionProps & { section: Configuration
             catalogError={props.catalogError}
             refreshCatalog={props.refreshCatalog}
             openSection={props.openSection}
+            prefix={general.fresh ? general.data?.prefix : undefined}
             templates={templates.templates}
             templatesLoading={consumer && !templates.current}
             templatesError={templates.error}
@@ -416,9 +424,76 @@ function ManagerVoiceRoom(
         </details>
     )
 }
+// Only navigation metadata crosses sections. The form draft keeps the route, timing and channel.
+const greetingTasks = new WeakMap<
+    ConvexReactClient,
+    {
+        session: string
+        serverId: string
+        section: "publishing" | "greetings"
+        task: GreetingTask
+    }
+>()
+registerLiveCacheCleaner((client) => {
+    greetingTasks.delete(client)
+})
 export function ConfigurationSection(props: ConfigurationSectionProps) {
     const { client, sessionToken, serverId, section } = props
     const state = useConfigurationState(client, sessionToken, serverId, configurationSections[section].family)
+    const session = sessionIdentity(sessionToken)
+    const [target] = useState(() => greetingTasks.get(client))
+    const greetingTask =
+        target?.session === session && target.serverId === serverId && target.section === section
+            ? target.task
+            : undefined
+    useEffect(() => {
+        if (target && greetingTasks.get(client) === target) greetingTasks.delete(client)
+    }, [client, target])
+    const [check, setCheck] = useState<{
+        session: string
+        serverId: string
+        data: ConfigSectionProps<"onboarding">["checklist"]
+        prefix?: string | undefined
+    }>()
+    // These are point-in-time checks, not three additional live subscriptions.
+    const checkRevision = section === "onboarding" && state.fresh ? state.remote?.configRevision : undefined
+    useEffect(() => {
+        if (checkRevision === undefined) return
+        let disposed = false
+        const args = { sessionToken, serverId }
+        void Promise.allSettled([
+            client.query(dashboardApi.roles, args),
+            client.query(dashboardApi.configurationSnapshot, { ...args, family: "rolepicker" }),
+            client.query(dashboardApi.configurationSnapshot, { ...args, family: "greetings" }),
+        ]).then(([roles, menus, routes]) => {
+            if (disposed) return
+            const panels = roles.status === "fulfilled" ? roles.value : undefined
+            const picker =
+                menus.status === "fulfilled" && menus.value?.family === "rolepicker"
+                    ? menus.value.data.settings
+                    : undefined
+            const greetings =
+                routes.status === "fulfilled" && routes.value?.family === "greetings"
+                    ? routes.value.data.settings.routes
+                    : undefined
+            setCheck({
+                session,
+                serverId,
+                prefix: panels?.general.prefix,
+                data: {
+                    roles: panels?.roles,
+                    menus: picker,
+                    routes: greetings,
+                    error: !panels || !picker || !greetings,
+                },
+            })
+        })
+        return () => {
+            disposed = true
+        }
+    }, [client, sessionToken, serverId, checkRevision])
+    const checklist =
+        check?.serverId === serverId && check.session === session && checkRevision !== undefined ? check : undefined
     const scope = useDraftScope(),
         drafts = useDraftVersion()
     const [memory, setMemory] = useState<{
@@ -461,6 +536,22 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
         loadTemplatesPage: props.loadTemplatesPage,
         removedDefinitions: retention?.missing,
         openSection: props.openSection,
+        prefix: props.prefix ?? checklist?.prefix,
+        greetingTask,
+        openGreetingTask: props.openSection
+            ? (destination: "publishing" | "greetings", task: GreetingTask) => {
+                  greetingTasks.set(client, { session, serverId, section: destination, task })
+                  const id =
+                      task.route === "welcome"
+                          ? "channel-welcome"
+                          : task.route === "dm"
+                            ? "direct-message-welcome"
+                            : "goodbye"
+                  props.openSection?.(destination, destination === "greetings" ? "form-" + id + "-route" : undefined)
+              }
+            : undefined,
+        previewConnection: section === "greetings" ? { client, sessionToken } : undefined,
+        checklist: checklist?.data,
     }
     function queue<F extends DashboardConfigurationFamily>(family: F): ConfigurationQueue<F> {
         return (

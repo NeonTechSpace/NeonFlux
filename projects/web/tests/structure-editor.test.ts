@@ -1311,3 +1311,17 @@ test("Channel tree remains reachable via Tab when the selected row is hidden by 
     assert.deepEqual(treeNames(ui), ["lobby"])
     assert.equal(rowById(ui, "300").tabIndex, 0)
 })
+
+test("The stacked inspector returns focus to the selected channel without losing its staged name", async () => {
+    const { convex } = client(view())
+    const ui = render(createElement(StructureSection, props(convex)))
+    await act(async () => {})
+    const back = ui.getByRole("button", { name: "Back to channels" })
+    back.style.setProperty("--stacked-inspector", "1")
+    await selectRow(ui, "201")
+    assert.equal(document.activeElement, back)
+    fireEvent.change(ui.getByRole("textbox", { name: "Name of text general" }), { target: { value: "lobby" } })
+    fireEvent.click(back)
+    assert.equal(document.activeElement, rowById(ui, "201"))
+    assert.ok(treeNames(ui).includes("lobby"))
+})

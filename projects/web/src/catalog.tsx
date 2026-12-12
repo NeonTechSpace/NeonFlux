@@ -99,11 +99,11 @@ function fetchCatalogFromBot(
             if (reason !== undefined) reject(reason)
         }
 
-        const armTimeout = (ms: number) => {
+        const armTimeout = (ms: number, limit = CATALOG_WAIT_MS) => {
             clock.clearTimeout(waitTimer)
             waitTimer = clock.setTimeout(
                 () => finish({ ok: false, error: new Error("Bot did not answer catalog request in time") }),
-                Math.max(1000, Math.min(CATALOG_WAIT_MS, ms)),
+                Math.max(1000, Math.min(limit, ms)),
             )
         }
 
@@ -161,7 +161,8 @@ function fetchCatalogFromBot(
                                 return
                             }
                             targetRequestedAt = result.requestedAt
-                            armTimeout(Math.max(10_000, result.expiresAt - clock.now()))
+                            // The short offline timeout covers connecting. Once queued, watch until the bot's deadline
+                            armTimeout(result.expiresAt - clock.now(), result.expiresAt - result.requestedAt)
                             inspect()
                         },
                         (error) => finish({ ok: false, error }),

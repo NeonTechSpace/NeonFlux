@@ -156,6 +156,7 @@ export const PURGE_INDEXES = {
     memberDataDeletions: "by_member",
     responseSettings: "by_server",
     responseDefinitions: "by_server",
+    responseMatchers: "by_trigger",
     responseReceipts: "by_server_message",
     responseCooldowns: "by_server",
     ticketTranscriptPages: "by_page",
@@ -230,7 +231,8 @@ async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
         const page: Row[] = []
         for await (const row of source) {
             page.push(row)
-            bytes += JSON.stringify(row).length
+            // Reserve room for the smaller matching record when deleting an autoresponder
+            bytes += JSON.stringify(row).length * (row.matcherId ? 2 : 1)
             if (page.length >= limit || deleted + page.length >= PURGE_ROWS_PER_RUN || bytes >= PURGE_BYTES_PER_RUN)
                 return { page, more: true }
         }
@@ -252,6 +254,11 @@ async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
             feedKeys =
                 table === "feedSubscriptions" ? new Map<string, { provider: FeedProvider; accountId: string }>() : null
         for (const row of parents.page) {
+            // A rejoin stops the next batch. Never leave an enabled matcher pointing to a purged reply
+            if (table === "responseDefinitions" && typeof row.matcherId === "string") {
+                if (deleted + 2 > PURGE_ROWS_PER_RUN) return false
+                await remove({ _id: row.matcherId })
+            }
             // Children are found only through their parent, so the parent stays until they are gone
             for (const [child, link] of children)
                 if (link.parent === table) {
@@ -270,6 +277,7 @@ async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
                     accountId: row.accountId,
                 })
             await remove(row)
+            if (deleted >= PURGE_ROWS_PER_RUN) break
         }
         if (twitchIds) for (const id of twitchIds) await unfollowTwitchSource(ctx, id, now)
         if (youtubeIds) for (const id of youtubeIds) await unfollowYoutubeSource(ctx, id, now)

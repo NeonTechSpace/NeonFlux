@@ -2279,7 +2279,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                         }
                                         if (!privateInvocation && name === "help") {
                                             yield* handleHelpCommand(
-                                                config.serverId,
+                                                config,
                                                 prefix,
                                                 helpMention
                                                     ? mention![2]
@@ -2301,6 +2301,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                 prefix,
                                                 command?.args ?? [],
                                                 context,
+                                                config,
                                             )
                                             return
                                         }

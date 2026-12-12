@@ -90,7 +90,7 @@ For the owner and Administrators:
 | `!ticket delete <ticket> confirm`                        | Deletes a closed ticket's channel             |
 | `!ticket erase <ticket> confirm`                         | Erases stored answers, notes and transcripts  |
 
-Ticket commands work in server channels and in a DM. Staff notes and intake answers appear only in a DM or in a channel that only the ticket's support roles can see, never in the ticket channel, because the requester reads that
+Ticket commands work in server channels and in a DM. In [multi mode](./first-steps.md#direct-messages), a DM command needs the server ID, as in `!ticket --server 123456789012345678 review 1`. Staff notes and intake answers appear only in a DM or in a channel that only the ticket's support roles can see, never in the ticket channel, because the requester reads that
 
 ## Limits
 

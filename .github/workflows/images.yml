@@ -159,6 +159,8 @@ jobs:
             docker logs "$container_id" >&2 || true
             exit 1
           fi
+          # A running HTTP server without deployment settings must report unready
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:38421/api/readyz)" = 503
           docker stop -t 10 "$container_id" >/dev/null
           exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$container_id")"
           if [ "$exit_code" != "0" ] && [ "$exit_code" != "143" ]; then
@@ -549,6 +551,8 @@ jobs:
       group: images-publish-bot
       cancel-in-progress: false
       queue: max
+    outputs:
+      digest: ${{ steps.merge.outputs.digest }}
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry
@@ -757,6 +761,8 @@ jobs:
       group: images-publish-dashboard
       cancel-in-progress: false
       queue: max
+    outputs:
+      digest: ${{ steps.merge.outputs.digest }}
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry
@@ -852,3 +858,24 @@ jobs:
             appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
           }
           NODE
+
+  release-manifest:
+    name: Record matching backend and image revisions
+    needs: [plan, publish-bot, publish-dashboard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the two published manifests
+        env:
+          BOT_DIGEST: ${{ needs.publish-bot.outputs.digest }}
+          DASHBOARD_DIGEST: ${{ needs.publish-dashboard.outputs.digest }}
+          OCI_VERSION: ${{ needs.plan.outputs.oci_version }}
+        run: node projects/scripts/release-manifest.mjs create neonflux-release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neonflux-release
+          path: neonflux-release.json
+          if-no-files-found: error

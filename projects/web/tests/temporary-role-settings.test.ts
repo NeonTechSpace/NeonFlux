@@ -161,7 +161,9 @@ test("Role defaults queue both durations with the shared configuration revision,
     assert.deepEqual(calls[1]?.operation, { type: "role", roleId: "41", defaultSeconds: null, maxSeconds: null })
 })
 
-test("Temporary role member grants queue add, set and remove operations", async () => {
+test("Temporary role member grants queue add, set and remove operations", async (test) => {
+    const now = grant.endsAt - 60000
+    test.mock.timers.enable({ apis: ["Date"], now })
     const { ui, calls } = setup({
         settings: { roles: [{ roleId: "41", defaultSeconds: 3600 }] },
         grants: [grant],
@@ -172,11 +174,13 @@ test("Temporary role member grants queue add, set and remove operations", async 
     const picker = addForm.getByRole("combobox", { name: "Grant role", hidden: true })
     fireEvent.change(picker, { target: { value: "Event" } })
     fireEvent.keyDown(picker, { key: "Enter" })
+    assert.ok(addForm.getByText(/Role default/).textContent?.includes(localTime(now + 3600000)))
     await submit(addForm)
     assert.deepEqual(calls[0]?.operation, { type: "add", userId: "88", roleId: "41" })
 
     const setForm = section(ui, "Change duration for member 70")
     fireEvent.change(setForm.getByLabelText(/New duration/), { target: { value: "2d" } })
+    assert.ok(setForm.getByText(/Replaces remaining time/).textContent?.includes(localTime(now + 172800000)))
     await submit(setForm)
     assert.deepEqual(calls[1]?.operation, { type: "set", userId: "70", roleId: "41", durationSeconds: 172800 })
 

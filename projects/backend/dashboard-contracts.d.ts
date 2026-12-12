@@ -150,6 +150,7 @@ export interface DashboardTemplatesView {
     cursor: string | null
 }
 export interface DashboardOverview {
+    integrations?: { youtube: boolean; twitch: boolean }
     serverId: string
     sections: Array<{ id: DashboardOverviewSection; state: DashboardOverviewState }>
     /** True when any feature is active, needs setup or any server setting or saved configuration exists */
@@ -633,7 +634,7 @@ export interface DashboardShowcaseMember {
     settings: ShowcaseSettings
     showcases: Showcase[]
     nextCursor: string | null
-    requests: ShowcaseJob[]
+    requests: Array<ShowcaseJob & { unconfirmed?: true }>
 }
 /**
  * The member view of profiles: The member's own profile, their current birthday sign-up with their choice to show it on the profile, or

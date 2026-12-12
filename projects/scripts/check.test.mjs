@@ -250,6 +250,7 @@ test("on a 13-token host, backend:test, bot:test, web:test, web:build and format
 })
 
 test("parseCheckArgs and filterStepsByGroups support explicit groups, --changed, --build-only and edge pruning", () => {
+    assert.equal(parseCheckArgs(["--changed", "--plan"]).plan, true)
     assert.deepEqual(parseCheckArgs([]), { buildOnly: false, changed: false, groups: [] })
     assert.deepEqual(parseCheckArgs(["--build-only"]), { buildOnly: true, changed: false, groups: [] })
     assert.deepEqual(parseCheckArgs(["--changed"]), { buildOnly: false, changed: true, groups: [] })

@@ -31,3 +31,9 @@ export function startSignalledWorker<A, E, R>(
         return { wake }
     })
 }
+
+/** A full dashboard page might have a successor. Compare identities so an unchanged queue cannot spin */
+export function dashboardPage(jobs: readonly ({ id: string } | { userId: string; requestedAt?: number })[], limit = 4) {
+    if (jobs.length < limit) return
+    return JSON.stringify(jobs.map((job) => ("id" in job ? job.id : [job.userId, job.requestedAt])))
+}

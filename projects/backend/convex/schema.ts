@@ -303,6 +303,7 @@ export default defineSchema({
         leaseExpiresAt: v.optional(v.number()),
         claimToken: v.optional(v.string()),
     })
+        .index("by_lease", ["state", "leaseExpiresAt"])
         .index("by_request", ["sessionId", "serverId", "requestId"])
         .index("by_mcp_request", ["mcpTokenId", "serverId", "requestId"])
         .index("by_work", ["serverId", "state", "createdAt"])
@@ -397,7 +398,7 @@ export default defineSchema({
         .index("by_server_active", ["serverId", "revokedAt", "expiresAt"])
         .index("by_expiry", ["expiresAt"])
         .index("by_revoked", ["revokedAt"]),
-    // Short-lived live channel/message read jobs executed by the running bot for message-reading MCP tokens
+    // Short-lived MCP reads and manager checks executed by the running bot
     dashboardMcpReadJobs: defineTable({
         serverId: v.string(),
         mcpTokenId: v.id("dashboardMcpTokens"),
@@ -452,6 +453,8 @@ export default defineSchema({
             }),
         ),
     })
+        .index("by_live_state", ["state", "expiresAt"])
+        .index("by_live_work", ["serverId", "state", "expiresAt"])
         .index("by_member", ["serverId", "userId"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_state", ["state", "createdAt"])
@@ -692,6 +695,7 @@ export default defineSchema({
     // One structure editor per manager and server: the latest read for that manager, closed threads loaded on demand and the latest save.
     // A queued row waits for the bot, and an applying row holds a save the bot claimed. The row is deleted a day after its last request, see structure.ts
     dashboardStructureJobs: defineTable({
+        mcpTokenId: v.optional(v.id("dashboardMcpTokens")),
         serverId: v.string(),
         userId: v.string(),
         userName: v.string(),
@@ -709,6 +713,7 @@ export default defineSchema({
             v.object({ requestedAt: v.number(), results: v.array(structureResult), pending: v.array(v.number()) }),
         ),
     })
+        .index("by_live_work", ["serverId", "state", "expiresAt"])
         .index("by_member", ["serverId", "userId"])
         .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_state", ["state", "createdAt"]),
@@ -1591,6 +1596,7 @@ export default defineSchema({
         attemptId: v.optional(v.id("publishingAttempts")),
         historyExpiresAt: v.optional(v.number()),
     })
+        .index("by_recovery", ["serverId", "active", "state", "dueAt"])
         .index("by_member_active", ["serverId", "userId", "active"])
         .index("by_route", ["serverId", "kind", "createdAt"])
         .index("by_history", ["historyExpiresAt"])
@@ -1664,6 +1670,7 @@ export default defineSchema({
     })
         .index("by_number", ["serverId", "scheduleNo"])
         .index("by_name", ["serverId", "name"])
+        .index("by_active", ["serverId", "enabled", "cancelled", "released"])
         .index("by_extend", ["extendAt"]),
     scheduleDeliveries: defineTable({
         serverId: v.string(),
@@ -1688,6 +1695,7 @@ export default defineSchema({
         attemptId: v.optional(v.id("publishingAttempts")),
         historyExpiresAt: v.optional(v.number()),
     })
+        .index("by_recovery", ["serverId", "active", "state", "dueAt"])
         .index("by_schedule_occurrence", ["serverId", "scheduleNo", "occurrenceNo"])
         .index("by_schedule_active_due", ["serverId", "scheduleNo", "active", "dueAt"])
         .index("by_discovery", ["serverId", "active", "nextCheckAt"])
@@ -2038,6 +2046,7 @@ export default defineSchema({
         transcriptFailed: v.optional(v.literal(true)),
         automaticTranscriptNo: v.optional(v.number()),
     })
+        .index("by_recovery", ["serverId", "state", "ticketNo"])
         .index("by_number", ["serverId", "ticketNo"])
         .index("by_user", ["serverId", "requesterId", "active", "ticketNo"])
         .index("by_body_expiry", ["bodyExpiresAt"])
@@ -2204,6 +2213,7 @@ export default defineSchema({
         channelId: v.optional(v.string()),
         expiresAt: v.optional(v.number()),
     })
+        .index("by_recovery", ["serverId", "state", "createdAt"])
         .index("by_number", ["serverId", "deliveryNo"])
         .index("by_epoch_route", ["serverId", "userId", "joinedAt", "route"])
         .index("by_ready", ["serverId", "state", "nextCheckAt"])
@@ -2234,6 +2244,7 @@ export default defineSchema({
     })
         .index("by_server_name", ["serverId", "name"])
         .index("by_server_kind", ["serverId", "kind"])
+        .index("by_published", ["serverId", "kind", "enabled", "withdrawing", "published.revision"])
         .index("by_server_message", ["serverId", "published.messageId"])
         .index("by_native_message", ["serverId", "published.channelId", "published.messageId"]),
     roleAcknowledgments: defineTable({
@@ -2316,6 +2327,7 @@ export default defineSchema({
         expiresAt: v.optional(v.number()),
         observationAt: v.optional(v.number()),
     })
+        .index("by_recovery", ["serverId", "outcome", "observationAt", "createdAt"])
         .index("by_source", ["serverId", "sourceId", "createdAt"])
         .index("by_pending", ["outcome", "dispatchExpiresAt"])
         .index("by_server_pending", ["serverId", "outcome", "dispatchExpiresAt"])
@@ -2387,6 +2399,7 @@ export default defineSchema({
         updatedAt: v.number(),
         problem: v.optional(temporaryRoleProblem),
     })
+        .index("by_recovery", ["serverId", "problem", "updatedAt"])
         .index("by_member_role", ["serverId", "userId", "roleId"])
         .index("by_server_end", ["serverId", "endsAt"])
         .index("by_server_due", ["serverId", "nextCheckAt"])
@@ -2491,6 +2504,7 @@ export default defineSchema({
         lastPostAt: v.optional(v.number()),
     })
         .index("by_server", ["serverId", "youtubeChannelId"])
+        .index("by_enabled", ["serverId", "enabled"])
         .index("by_source", ["youtubeChannelId", "serverId"]),
     // One alert per server, YouTube channel and video, created once when its notification arrives. Deleted 30 days later with its tracked post
     youtubeDeliveries: defineTable({
@@ -2640,7 +2654,9 @@ export default defineSchema({
         createdAt: v.number(),
         updatedAt: v.number(),
         updatedBy: v.string(),
-    }).index("by_server", ["serverId", "channelId"]),
+    })
+        .index("by_enabled", ["serverId", "enabled"])
+        .index("by_server", ["serverId", "channelId"]),
     // At most 10 Twitch channels per server. NeonFlux turns one off with a problem when its destination is gone or it cannot post there
     twitchSubscriptions: defineTable({
         serverId: v.string(),
@@ -2654,6 +2670,7 @@ export default defineSchema({
         lastPostAt: v.optional(v.number()),
     })
         .index("by_server", ["serverId", "twitchChannelId"])
+        .index("by_enabled", ["serverId", "enabled"])
         .index("by_source", ["twitchChannelId", "serverId"]),
     // One alert per server, Twitch broadcaster and stream, created once when its notification arrives. Deleted 30 days later with its tracked post
     twitchDeliveries: defineTable({
@@ -2691,7 +2708,9 @@ export default defineSchema({
         createdAt: v.number(),
         updatedAt: v.number(),
         updatedBy: v.string(),
-    }).index("by_server", ["serverId", "name"]),
+    })
+        .index("by_problem", ["serverId", "problem"])
+        .index("by_server", ["serverId", "name"]),
     // One record per board and message, created once. It holds no message text: The card's text exists only as posted, in the post's publishing
     // attempts. authorId is cleared once a removal is queued. expiresAt is unset while a post stands. removeWanted keeps a removal asked for while
     // the post's outcome is unknown, which runs once staff settle it
@@ -2764,6 +2783,7 @@ export default defineSchema({
         lastPostAt: v.optional(v.number()),
     })
         .index("by_server", ["serverId", "provider", "accountId"])
+        .index("by_enabled", ["serverId", "enabled"])
         .index("by_source", ["provider", "accountId", "serverId"])
         .index("by_source_enabled", ["provider", "accountId", "enabled", "serverId"]),
     // Posts that passed selection and were new, at most 5 per source per tick. Kept a week, longer than any post stays deliverable
@@ -2900,6 +2920,7 @@ export default defineSchema({
             }),
         ),
     })
+        .index("by_recovery", ["serverId", "outcome", "unresolved", "createdAt"])
         .index("by_server_post", ["serverId", "postNo"])
         .index("by_server_post_unresolved", ["serverId", "postNo", "unresolved"])
         .index("by_event_unresolved", ["serverId", "consumer.eventNo", "unresolved"])
@@ -3093,6 +3114,7 @@ export default defineSchema({
     }).index("by_server", ["serverId"]),
     responseDefinitions: defineTable({
         serverId: v.string(),
+        matcherId: v.optional(v.id("responseMatchers")),
         kind: responseKind,
         name: v.string(),
         reply: responseReply,
@@ -3106,7 +3128,19 @@ export default defineSchema({
         updatedAt: v.number(),
     })
         .index("by_server", ["serverId"])
+        .index("by_enabled", ["serverId", "kind", "enabled", "matcherId"])
         .index("by_server_kind_name", ["serverId", "kind", "name"]),
+    // Only enabled autoresponders. Exact triggers use a lowercase key, contains triggers share one bounded range
+    responseMatchers: defineTable({
+        serverId: v.string(),
+        definitionId: v.id("responseDefinitions"),
+        name: v.string(),
+        trigger: responseTrigger,
+        channelIds: v.array(v.string()),
+        roleIds: v.array(v.string()),
+        cooldownSeconds: v.number(),
+        priority: v.number(),
+    }).index("by_trigger", ["serverId", "trigger.mode", "trigger.text"]),
     responseReceipts: defineTable({ serverId: v.string(), messageId: v.string(), expiresAt: v.number() })
         .index("by_server_message", ["serverId", "messageId"])
         .index("by_expiry", ["expiresAt"]),

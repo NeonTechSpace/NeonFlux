@@ -61,6 +61,21 @@ const submit = (form: ReturnType<typeof within>, name: string) =>
     })
 const settings = { enabled: true, requiredRoleId: null }
 
+test("The draw uses the saved role and the local end time for the entered duration", (context) => {
+    context.mock.method(Date, "now", () => at)
+    const { ui, calls } = setup({ settings: { ...settings, requiredRoleId: "77" }, giveaways: [] })
+    const form = section(ui, "Start a giveaway")
+    fireEvent.change(form.getByLabelText(/Duration/), { target: { value: "1d12h" } })
+    const preview = form.getByLabelText("Draw preview")
+    assert.ok(
+        preview.textContent?.includes(
+            new Date(at + 36 * 3600000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+        ),
+    )
+    assert.ok(preview.textContent?.includes("Winners"))
+    assert.deepEqual(calls, [])
+})
+
 test("The switch and the required role queue a settings change", async () => {
     const { ui, calls } = setup({ settings, giveaways: [] })
     const form = section(ui, "Giveaways")

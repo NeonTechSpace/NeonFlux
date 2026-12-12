@@ -21,6 +21,8 @@ The server's automod rules for words, domains, invites and deceptive links read 
 
 ## Set it up
 
+A showcase remains pending while the bot checks it. A rejected submission can be corrected without retyping the original post. A post with an uncertain result needs a check before another attempt
+
 1. Choose a text, announcement, forum or media channel with `!showcase channel #showcase`. NeonFlux needs View channel, Send messages and Embed links there, and Manage threads to delete forum posts
 2. Optionally limit showcases a member may have with `!showcase limit 3`
 3. Turn showcases on with `!showcase on`

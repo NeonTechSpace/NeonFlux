@@ -220,14 +220,17 @@ export function RolePickerMember({
                 )}
                 {!remote.menus.length && <p className="muted">No menus are set up yet</p>}
                 {remote.menus.map((menu) => {
+                    const heldNames = menu.roleIds.filter((id) => snapshot?.roleIds.includes(id)).map(name)
                     const menuPending = menu.mode === "single" && isMenuPending(menu.name, menu.roleIds)
                     return (
                         <fieldset className="mapping-row" key={menu.name}>
                             <legend>{menu.name}</legend>
                             {menu.description && <p>{menu.description}</p>}
-                            <p className="field-help">
+                            <p className="field-help" id={`choice-${menu.name}`}>
                                 {menu.mode === "single"
-                                    ? "Choose one. Claiming a role drops the other role of this menu"
+                                    ? heldNames.length
+                                        ? `Choose one. Claiming another role replaces ${heldNames.join(", ")}. The bot checks that it can remove the previous selection first`
+                                        : "Choose one role at a time"
                                     : "Choose any number"}
                             </p>
                             <ul className="request-list">
@@ -248,6 +251,9 @@ export function RolePickerMember({
                                                 className={held ? "secondary" : undefined}
                                                 disabled={!usable || rolePending || menuPending}
                                                 aria-label={`${held ? "Drop" : "Claim"} ${name(roleId)}`}
+                                                aria-describedby={
+                                                    !held && menu.mode === "single" ? `choice-${menu.name}` : undefined
+                                                }
                                                 onClick={() =>
                                                     void send({
                                                         type: held ? "drop" : "claim",

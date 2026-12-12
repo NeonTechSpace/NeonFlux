@@ -1,4 +1,5 @@
-import { Fragment, useContext } from "react"
+import { PolicyForms, PolicyGroup } from "./policy-group"
+import { useContext } from "react"
 import { ALERT_EXPECTED_LIMIT, ALERT_INVITE_PAGE } from "@neonflux/contracts/alerts"
 import type { AlertAction, AlertKind } from "@neonflux/contracts/alerts"
 import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
@@ -142,90 +143,132 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
         removePermissions: settings.removePermissions,
     })
     return (
-        <div className="role-section">
-            <section className="panel">
-                <h2>Security alerts</h2>
-                <p className="muted">
-                    Route the Security group in Channel logs to a staff-only channel so invite codes stay private.
-                    Actions below only run when their alert is on
-                </p>
-                <FeaturePresetsBar
-                    presets={ALERTS_PRESETS}
-                    values={presetGroup.values}
-                    apply={presetGroup.apply}
-                    disabled={!props.connected || !fresh || awaitingQueuedOrConfigured}
-                    hint="Fill starter values into the alert and action forms below without changing expected lists, then save when ready"
-                />
-            </section>
+        <PolicyForms
+            summary={
+                <>
+                    <h2>Security alerts</h2>
+                    <p className="muted">
+                        Route the Security group in Channel logs to a staff-only channel so invite codes stay private.
+                        Actions below only run when their alert is on
+                    </p>
+                    <FeaturePresetsBar
+                        presets={ALERTS_PRESETS}
+                        values={presetGroup.values}
+                        apply={presetGroup.apply}
+                        disabled={!props.connected || !fresh || awaitingQueuedOrConfigured}
+                        hint="Fill starter values into the alert and action forms below without changing expected lists, then save when ready"
+                    />
+                    <p className="field-help">
+                        Manage community is required. Only the owner or an Administrator can enable automatic actions.
+                        Rows include unsaved edits. Each form saves separately
+                    </p>
+                </>
+            }
+        >
             {alerts.map(([kind, title, description]) => {
                 const action = actions[kind]
                 return (
-                    <Fragment key={kind}>
-                        <ConfigForm<"alerts">
-                            {...common}
-                            title={title}
-                            description={description}
-                            submitLabel={`Save ${title.toLowerCase()}`}
-                            snapshot={{ revision, values: { enabled: settings[kind] } }}
-                            operation={(values) => ({ type: "set", alert: kind, enabled: Boolean(values.enabled) })}
-                            fields={(values, edit, disabled) => (
-                                <>
-                                    <FeaturePresetSync
-                                        signal={presetGroup.signal}
-                                        values={values}
-                                        edit={edit}
-                                        disabled={disabled}
-                                        fields={{ enabled: kind }}
-                                        sync={presetGroup.sync}
-                                    />
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            checked={Boolean(values.enabled)}
-                                            disabled={disabled}
-                                            onChange={(event) => edit("enabled", event.target.checked)}
-                                        />
-                                        {title} on
-                                    </label>
-                                </>
-                            )}
-                        />
-                        {action && (
-                            <ConfigForm<"alerts">
-                                {...common}
-                                title={action[1]}
-                                description={`${action[2]}. ${owner ? "Every action starts off" : "Turning it on needs the server owner or an Administrator. Any alerts manager can turn it off"}`}
-                                submitLabel={`Save ${action[1].toLowerCase()}`}
-                                snapshot={{ revision, values: { enabled: settings[action[0]] } }}
-                                operation={(values) => ({
-                                    type: "action",
-                                    action: action[0],
-                                    enabled: Boolean(values.enabled),
-                                })}
-                                fields={(values, edit, disabled) => (
-                                    <>
-                                        <FeaturePresetSync
-                                            signal={presetGroup.signal}
-                                            values={values}
-                                            edit={edit}
-                                            disabled={disabled}
-                                            fields={{ enabled: action[0] }}
-                                            sync={presetGroup.sync}
-                                        />
-                                        <label>
-                                            <input
-                                                type="checkbox"
-                                                checked={Boolean(values.enabled)}
+                    <PolicyGroup
+                        key={kind}
+                        title={
+                            <span
+                                style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr)",
+                                    gap: "12px",
+                                }}
+                            >
+                                <span>{title}</span>
+                                <span>Alert · {presetGroup.values[kind] ? "On" : "Off"}</span>
+                                <span>
+                                    {action
+                                        ? `Action · ${!presetGroup.values[action[0]] ? "Off" : presetGroup.values[kind] ? "On" : "Paused"}`
+                                        : "Alert only"}
+                                </span>
+                            </span>
+                        }
+                    >
+                        <div
+                            style={{
+                                display: "grid",
+                                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 20rem), 1fr))",
+                                gap: "12px",
+                            }}
+                        >
+                            <div>
+                                <ConfigForm<"alerts">
+                                    {...common}
+                                    title={title}
+                                    description={description}
+                                    submitLabel={`Save ${title.toLowerCase()}`}
+                                    snapshot={{ revision, values: { enabled: settings[kind] } }}
+                                    operation={(values) => ({
+                                        type: "set",
+                                        alert: kind,
+                                        enabled: Boolean(values.enabled),
+                                    })}
+                                    fields={(values, edit, disabled) => (
+                                        <>
+                                            <FeaturePresetSync
+                                                signal={presetGroup.signal}
+                                                values={values}
+                                                edit={edit}
                                                 disabled={disabled}
-                                                onChange={(event) => edit("enabled", event.target.checked)}
+                                                fields={{ enabled: kind }}
+                                                sync={presetGroup.sync}
                                             />
-                                            {action[1]} on
-                                        </label>
-                                    </>
-                                )}
-                            />
-                        )}
-                    </Fragment>
+                                            <label>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={Boolean(values.enabled)}
+                                                    disabled={disabled}
+                                                    onChange={(event) => edit("enabled", event.target.checked)}
+                                                />
+                                                {title} on
+                                            </label>
+                                        </>
+                                    )}
+                                />
+                            </div>
+                            {action && (
+                                <div>
+                                    <ConfigForm<"alerts">
+                                        {...common}
+                                        title={action[1]}
+                                        description={`${action[2]}. ${owner ? "Every action starts off" : "Turning it on needs the server owner or an Administrator. Any alerts manager can turn it off"}`}
+                                        submitLabel={`Save ${action[1].toLowerCase()}`}
+                                        snapshot={{ revision, values: { enabled: settings[action[0]] } }}
+                                        operation={(values) => ({
+                                            type: "action",
+                                            action: action[0],
+                                            enabled: Boolean(values.enabled),
+                                        })}
+                                        fields={(values, edit, disabled) => (
+                                            <>
+                                                <FeaturePresetSync
+                                                    signal={presetGroup.signal}
+                                                    values={values}
+                                                    edit={edit}
+                                                    disabled={disabled}
+                                                    fields={{ enabled: action[0] }}
+                                                    sync={presetGroup.sync}
+                                                />
+                                                <label>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={Boolean(values.enabled)}
+                                                        disabled={disabled}
+                                                        onChange={(event) => edit("enabled", event.target.checked)}
+                                                    />
+                                                    {action[1]} on
+                                                </label>
+                                            </>
+                                        )}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    </PolicyGroup>
                 )
             })}
             {expected.map(([kind, title, ids]) => (
@@ -339,6 +382,6 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                     fields={() => null}
                 />
             )}
-        </div>
+        </PolicyForms>
     )
 }

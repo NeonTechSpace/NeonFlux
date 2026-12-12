@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import type { MemberContentContext } from "@neonflux/contracts/member-content"
 import { errors, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
@@ -116,5 +117,6 @@ export function processShowcasePass(
                         : store.fail({ serverId, jobId: job.id }).pipe(Effect.catch(() => Effect.void)),
                 ),
             )
+        return dashboardPage(ready.jobs)
     })
 }

@@ -16,6 +16,7 @@ import type { DashboardMcpAnswer, DashboardMcpStore } from "../src/dashboard-mcp
 const READ_BITS = Permissions.ViewChannel | Permissions.ReadMessageHistory
 
 function fakeClient(options: {
+    actorServerBits?: bigint
     channels: GuildChannel[]
     roles?: GuildRole[]
     actorBitsByChannel: Record<string, bigint>
@@ -84,7 +85,7 @@ function fakeClient(options: {
         permissions: {
             calculate: ({ member, channel }: { member: { userId: string }; channel?: { id: string } }) =>
                 !channel
-                    ? READ_BITS
+                    ? (options.actorServerBits ?? READ_BITS)
                     : member.userId === "999"
                       ? (options.botBitsByChannel[channel.id] ?? 0n)
                       : (options.actorBitsByChannel[channel.id] ?? 0n),
@@ -525,5 +526,45 @@ test("processDashboardMcpPass lists server roles sorted by position descending w
                 mentionable: false,
             },
         ])
+    }
+})
+
+test("MCP manager checks accept owners, administrators and managers and reject a member without Manage community", async () => {
+    for (const [actorId, actorServerBits, authorized] of [
+        ["99", 0n, true],
+        ["20", Permissions.Administrator, true],
+        ["20", Permissions.ManageGuild, true],
+        ["20", READ_BITS, false],
+    ] as const) {
+        const answers: DashboardMcpAnswer[] = []
+        const client = fakeClient({ actorServerBits, channels: [], actorBitsByChannel: {}, botBitsByChannel: {} })
+        const store: DashboardMcpStore = {
+            ready: () =>
+                Effect.succeed({
+                    jobs: [
+                        {
+                            id: "manager",
+                            actorId,
+                            work: { type: "manager" },
+                            filterMode: "allowlist",
+                            channelIds: [],
+                            createdAt: 1000,
+                            expiresAt: 31000,
+                        },
+                    ],
+                }),
+            answer: (_serverId, _jobId, answer) => {
+                answers.push(answer)
+                return Effect.succeed({ recorded: true })
+            },
+        }
+        await Effect.runPromise(processDashboardMcpPass(store, "10", client))
+        assert.equal(answers.length, 1)
+        assert.equal(answers[0]!.ok, authorized)
+        if (authorized)
+            assert.deepEqual(answers[0], {
+                ok: true,
+                result: { type: "manager", originServerId: "10", actorId, managerAuthorized: true },
+            })
     }
 })

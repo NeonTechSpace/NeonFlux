@@ -326,6 +326,8 @@ export function StructureSection({
     const [undoStack, setUndoStack] = useState<Array<StructureEntry[] | null>>([])
     const lastCoalesceRef = useRef<{ key: string; at: number } | null>(null)
 
+    const [inspect, setInspect] = useState(false)
+    const backToChannels = useRef<HTMLButtonElement>(null)
     const treeRef = useRef<HTMLOListElement | null>(null)
     const inlineInputRef = useRef<HTMLInputElement | null>(null)
     const pendingFocusRowIdRef = useRef<string | null>(null)
@@ -397,6 +399,7 @@ export function StructureSection({
         clearCooldownTimer()
         clearThreadsTimer()
         setSelectedId(null)
+        setInspect(false)
         setEditingId(null)
         setSearchQuery("")
         setCollapsedCategories(new Set())
@@ -1110,6 +1113,19 @@ export function StructureSection({
         [base.value, connected, busy, saving, sent, layout, edit, nameOf],
     )
 
+    const returning = useRef(false)
+    useEffect(() => {
+        if (inspect) backToChannels.current?.focus()
+        else if (returning.current) {
+            returning.current = false
+            treeRef.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()
+        }
+    }, [inspect])
+    const returnToTree = () => {
+        returning.current = true
+        setInspect(false)
+    }
+
     const handleWorkbenchKeyDown = useCallback(
         (event: KeyboardEvent<HTMLElement>) => {
             const target = event.target as HTMLElement | null
@@ -1353,7 +1369,18 @@ export function StructureSection({
                 data-dragging={dragged === entry.id ? "true" : undefined}
                 data-drop-position={rowDropPosition}
                 draggable={allowed && !isInlineEditing}
-                onClick={() => setSelectedId(entry.id)}
+                onClick={() => {
+                    setSelectedId(entry.id)
+                    if (
+                        !isInlineEditing &&
+                        backToChannels.current &&
+                        window
+                            .getComputedStyle(backToChannels.current)
+                            .getPropertyValue("--stacked-inspector")
+                            .trim() === "1"
+                    )
+                        setInspect(true)
+                }}
                 onDoubleClick={() => {
                     if (allowed && !isInlineEditing) startInlineRename(entry)
                 }}
@@ -1576,8 +1603,8 @@ export function StructureSection({
                     <div className="fx-header-copy">
                         <h2 id="structure-title">Server structure</h2>
                         <p className="muted">
-                            Drag channels to reorder, double-click to rename, or inspect details on the right. Create,
-                            delete, and edit permissions in Fluxer
+                            Select a channel to inspect it. Drag to reorder, or double-click to rename. Create, delete,
+                            and edit permissions in Fluxer
                         </p>
                     </div>
                     {data !== undefined && (
@@ -1665,7 +1692,7 @@ export function StructureSection({
             {data === undefined ? (
                 !error && <SectionSkeleton inline variant="structure" label="Loading server structure…" />
             ) : read ? (
-                <div className="fx-workbench">
+                <div className="fx-workbench" data-inspecting={inspect || undefined}>
                     <section className="fx-sidebar" aria-labelledby="structure-tree-title">
                         <div className="fx-sidebar-head">
                             <h3 id="structure-tree-title" className="visually-hidden">
@@ -1829,6 +1856,14 @@ export function StructureSection({
                     </section>
 
                     <aside className="fx-inspector-rail" aria-label="Channel inspector and staged changes">
+                        <button
+                            className="secondary fx-back-channels"
+                            type="button"
+                            ref={backToChannels}
+                            onClick={returnToTree}
+                        >
+                            Back to channels
+                        </button>
                         <section className="panel fx-card fx-inspector-card" aria-labelledby="fx-inspector-title">
                             {selectedEntry ? (
                                 <>

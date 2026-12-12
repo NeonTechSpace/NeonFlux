@@ -214,7 +214,7 @@ const activeView = (): VerificationView => ({
     motionFrames: motionFrames(0),
 })
 
-test("Guide the spark submits one timed path and shows success without the internal panel name", async (context) => {
+test("Guide the spark submits one timed path and waits for role confirmation", async (context) => {
     context.mock.method(Date, "now", () => 100000)
     const motion = motionCanvas(context),
         requests: Array<Record<string, unknown>> = []
@@ -244,8 +244,8 @@ test("Guide the spark submits one timed path and shows success without the inter
     const path = requests[1]!.path as Array<{ x: number; y: number; t: number }>
     assert.deepEqual(path[0], { x: 24, y: 128, t: 0 })
     assert.ok(path.length > 2 && path.length <= 256)
-    assert.ok(ui.getByText("Verification complete"))
-    assert.ok(ui.getByText("Challenge accepted. Your access role is pending"))
+    assert.equal(ui.queryByText("Verification complete"), null)
+    assert.ok(ui.getByText("Challenge passed"))
     assert.ok(ui.queryByRole("application") === null)
 })
 
@@ -290,7 +290,7 @@ test("Staff assistance pauses the canvas and expiry shows how to get a new link"
 test("The assistance block gives the request reference until the request is solved", async (context) => {
     context.mock.method(Date, "now", () => 100000)
     motionCanvas(context)
-    let view = activeView()
+    let view = { ...activeView(), prefix: "??" }
     context.mock.method(globalThis, "fetch", async () => Response.json(view))
     let ui!: ReturnType<typeof render>
     await act(async () => {
@@ -301,7 +301,7 @@ test("The assistance block gives the request reference until the request is solv
     assert.ok(assistance.textContent?.includes("Give them this reference"))
     assert.deepEqual(
         [...assistance.querySelectorAll("code")].map((code) => code.textContent),
-        ["spark1", "!verify review spark1"],
+        ["spark1", "??verify review spark1"],
     )
     assert.ok(!assistance.textContent?.includes("a".repeat(32)))
     view = { ...view, status: "solved", motionFrames: "" }
@@ -404,7 +404,9 @@ test("Double-clicking Submit path again while in flight sends only one answer re
     assert.equal(ui.queryByRole("button", { name: "Submit path again" }), null)
 
     await act(async () => {
-        resolveRetry?.(Response.json({ ...activeView(), status: "solved", motionFrames: undefined }))
+        resolveRetry?.(
+            Response.json({ ...activeView(), status: "solved", deliveryOutcome: "succeeded", motionFrames: undefined }),
+        )
     })
     assert.deepEqual(operations, ["inspect", "answer", "answer"])
     assert.ok(ui.getByText("Verification complete"))
@@ -859,4 +861,101 @@ test("VerificationPage seeds SessionProvider from initialBootstrap without flash
     assert.ok(auth.getByText("Signed in as Bootstrapped Member"))
     assert.equal(auth.queryByText("Checking sign-in…"), null)
     await until(() => auth.container.textContent?.includes("Guide the spark") ?? false)
+})
+
+test("Pending delivery backs off only while visible, preserves manual checks and stops on confirmation", async (context) => {
+    let hidden = true,
+        calls = 0,
+        handle = 0
+    const timers = new Map<number, { run: () => void; delay: number }>()
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden })
+    context.after(() => {
+        Reflect.deleteProperty(document, "hidden")
+    })
+    context.mock.method(window, "setTimeout", (run: () => void, delay: number) => {
+        timers.set(++handle, { run, delay })
+        return handle
+    })
+    context.mock.method(window, "clearTimeout", (id: number) => timers.delete(id))
+    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+        assert.equal(JSON.parse(String(init.body)).operation, "inspect")
+        calls++
+        return Response.json({
+            ...activeView(),
+            status: "redeemed",
+            ...(calls === 3 ? { deliveryOutcome: "succeeded" } : {}),
+        })
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test" }))
+    })
+    assert.equal(timers.size, 0)
+    assert.equal(ui.queryByText("Verification complete"), null)
+    const visibility = (value: boolean) => {
+        hidden = value
+        document.dispatchEvent(new window.Event("visibilitychange"))
+    }
+    visibility(false)
+    assert.equal(timers.get(handle)?.delay, 2000)
+    await act(async () => {
+        timers.get(handle)!.run()
+    })
+    assert.equal(timers.get(handle)?.delay, 4000)
+    visibility(true)
+    assert.equal(timers.size, 0)
+    visibility(false)
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Check access status" }))
+    })
+    assert.ok(ui.getByText("Verification complete"))
+    assert.equal(timers.size, 0)
+    assert.equal(calls, 3)
+})
+
+test("A staff review is available before starting and a timed out role grant points to the server status", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    const received: string[] = []
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+            writeText: async (value: string) => {
+                received.push(value)
+            },
+        },
+    })
+    context.after(() => {
+        if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
+        else Reflect.deleteProperty(navigator, "clipboard")
+    })
+    let checked = false
+    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+        assert.equal(JSON.parse(String(init.body)).operation, "inspect")
+        return Response.json({
+            ...activeView(),
+            prefix: "$$",
+            status: checked ? "expired" : "issued",
+            deliveryExpired: checked,
+        })
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test" }))
+    })
+    const details = ui.container.querySelector("details")!
+    assert.ok(
+        details.compareDocumentPosition(ui.getByRole("button", { name: "Start challenge" })) &
+            window.Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Copy review command" }))
+    })
+    assert.deepEqual(received, ["$$verify review spark1"])
+    checked = true
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Check review status" }))
+    })
+    assert.match(ui.getByRole("alert").textContent!, /\$\$verify status/)
+    assert.equal(ui.queryByRole("button", { name: "Copy review command" }), null)
 })

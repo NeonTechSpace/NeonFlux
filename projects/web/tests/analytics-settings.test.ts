@@ -60,7 +60,7 @@ function snapshot(range: 7 | 30, enabled = true, channelId?: string, quiet = fal
         }),
     }
 }
-function setup(enabled = true, quiet = false) {
+function setup(enabled = true, quiet = false, emptyWeek = false) {
     const watched: string[] = [],
         saves: unknown[] = []
     const client = {
@@ -78,7 +78,18 @@ function setup(enabled = true, quiet = false) {
                 ].join(":"),
             )
             return {
-                localQueryResult: () => snapshot(args.range, enabled, args.channelId, quiet),
+                localQueryResult: () => {
+                    const result = snapshot(args.range, enabled, args.channelId, quiet)
+                    if (emptyWeek && args.range === 7) {
+                        result.members.forEach((day) => Object.assign(day, { joins: 0, leaves: 0 }))
+                        result.messages.forEach((day) => {
+                            day.count = 0
+                        })
+                        result.topChannels = []
+                        result.hours.forEach((day) => day.counts.fill(0))
+                    }
+                    return result
+                },
                 onUpdate: () => () => {},
             }
         },
@@ -209,6 +220,18 @@ test("Busiest hours says when the chosen channel has no messages in the range", 
     const region = within(ui.getByRole("region", { name: "Busiest hours" }))
     assert.ok(region.getByText("No messages counted in this range yet"))
     assert.ok(region.queryByRole("img") === null)
+})
+
+test("Collection off with no visible counts leads with setup but older channel history remains reachable", async () => {
+    const { ui, watched, saves } = setup(false, false, true)
+    assert.equal(ui.queryByRole("region", { name: "Messages" }), null)
+    assert.equal((ui.getByLabelText("Count server activity") as HTMLInputElement).checked, false)
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: /30 days of channel history/ }))
+    })
+    assert.equal(watched.at(-1), "analytics:dashboard:2:30")
+    assert.ok(within(ui.getByRole("region", { name: "Top channels" })).getByText("#events"))
+    assert.deepEqual(saves, [])
 })
 
 test("Analytics off says the bot is not counting and the toggle saves with the current revision", async () => {

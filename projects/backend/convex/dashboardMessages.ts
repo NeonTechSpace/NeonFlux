@@ -213,14 +213,17 @@ export async function dashboardMessagePublishingFence(
 export const ready = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<DashboardMessageReadyResult> => {
+        const now = Date.now()
         const { serverId } = decode(DashboardReadyRequest, request)
         const queued = await ctx.db
             .query("dashboardMessageJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
+            .filter((q) => q.gt(q.field("expiresAt"), now))
             .take(4)
         const reserved = await ctx.db
             .query("dashboardMessageJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "reserved"))
+            .filter((q) => q.gt(q.field("expiresAt"), now))
             .take(4)
         return {
             jobs: [...queued, ...reserved]
@@ -308,7 +311,7 @@ async function completeJob(
                         kind: "setting",
                         feature: "publishing",
                         setting: "dashboard-message",
-                        summary: `Sent ${job.mcpTokenId ? "MCP" : "dashboard"} message to <#${job.channelId}>`,
+                        summary: `Sent ${job.mcpTokenId ? "MCP" : "dashboard"} message to <#${job.channelId}> · Request ${job._id}`,
                     },
                 )
             }

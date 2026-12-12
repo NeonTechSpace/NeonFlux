@@ -1,3 +1,4 @@
+import { dashboardPage } from "./signalled-worker.ts"
 import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import type { ProfileStore } from "./profile-store.ts"
@@ -24,5 +25,6 @@ export function processProfilePass(store: ProfileStore, serverId: string, client
                         : store.fail({ serverId, jobId: job.id }).pipe(Effect.catch(() => Effect.void)),
                 ),
             )
+        return dashboardPage(ready.jobs)
     })
 }

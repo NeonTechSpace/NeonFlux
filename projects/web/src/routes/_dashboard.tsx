@@ -1,4 +1,12 @@
-import { createFileRoute, Outlet, useNavigate, useParams, useSearch } from "@tanstack/react-router"
+import {
+    createFileRoute,
+    Outlet,
+    useBlocker,
+    useLocation,
+    useNavigate,
+    useParams,
+    useSearch,
+} from "@tanstack/react-router"
 import { useCallback, useMemo } from "react"
 import {
     Dashboard,
@@ -9,6 +17,7 @@ import {
     type DashboardLocation,
     type NavigateOptions,
 } from "../dashboard"
+import { hasTemporaryDraft } from "../drafts"
 import { loadSessionBootstrap } from "../session-bootstrap"
 
 export function dashboardRouteTarget(location: DashboardLocation, authError?: AuthError) {
@@ -38,11 +47,23 @@ function DashboardLayout() {
     const navigate = useNavigate()
     const server = isServerId(params.serverId) ? params.serverId : undefined
     const section = isSectionId(params.section) && params.section !== "overview" ? params.section : undefined
-    const location = useMemo<DashboardLocation>(() => ({ server, section }), [server, section])
+    const target = useLocation({ select: (location) => location.hash })
+    const location = useMemo<DashboardLocation>(() => ({ server, section, target }), [server, section, target])
+    useBlocker({
+        shouldBlockFn: ({ current, next }) =>
+            current.pathname !== next.pathname &&
+            hasTemporaryDraft() &&
+            !window.confirm("Some edits could not be stored. Leave and lose those edits?"),
+        enableBeforeUnload: hasTemporaryDraft,
+    })
     const authError = parseAuthError(search.authError)
     const handleNavigate = useCallback(
         (next: DashboardLocation, options?: NavigateOptions) => {
-            void navigate({ ...dashboardRouteTarget(next), ...(options?.replace ? { replace: true } : {}) })
+            void navigate({
+                ...dashboardRouteTarget(next),
+                hash: next.target ?? "",
+                ...(options?.replace ? { replace: true } : {}),
+            })
         },
         [navigate],
     )

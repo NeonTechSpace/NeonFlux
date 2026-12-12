@@ -237,7 +237,7 @@ export function createVerificationHandler(
                     if (!velocity.allowed)
                         return Response.json(
                             {
-                                error: "Too many verification starts from this connection for this server. Ask server staff for manual verification with !verify review",
+                                error: `Too many verification starts from this connection for this server. Ask an administrator to run ${inspected.prefix ?? "!"}verify review ${inspected.challengeId} in the server`,
                             },
                             { status: 429, headers: { ...headers, "Retry-After": String(velocity.retryAfterSeconds) } },
                         )

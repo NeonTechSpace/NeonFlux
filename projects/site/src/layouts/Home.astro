@@ -142,7 +142,7 @@ const liveStyle = (motion) => {
                 </div>
                 <a class="opt keep" href="/docs/">Docs</a
                 ><a class="opt" href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
-                ><a class="opt desk nav-cta" href={dashboardUrl}>Dashboard</a
+                ><a class="opt desk nav-cta" href={dashboardUrl}>Manager dashboard</a
                 ><button class="tog" id="tog" role="switch" aria-checked="true" aria-label="Animations">
                     <i></i><span>Animations</span>
                 </button>
@@ -175,7 +175,7 @@ const liveStyle = (motion) => {
                         </ul>
                         <div class="acts">
                             <a class="main" href="#try">Try the tools</a
-                            ><a class="alt" href="/docs/self-hosting/overview/"
+                            ><a class="alt" href="/docs/self-hosting/overview/#install"
                                 >Run your own</a
                             >
                         </div>
@@ -220,7 +220,7 @@ const liveStyle = (motion) => {
                             <div class="stk h-sub" id="sub"><p class="on">{homeHero.sub}</p></div>
                             <div class="acts" id="hacts">
                                 <a class="main" href="#try">Try the tools</a
-                                ><a class="alt" href="/docs/self-hosting/overview/">Run your own</a>
+                                ><a class="alt" href="/docs/self-hosting/overview/#install">Run your own</a>
                             </div>
                             <div class="ticks" id="ticks" role="group" aria-label="Unbox NeonFlux step by step">
                                 <button
@@ -801,8 +801,8 @@ const liveStyle = (motion) => {
                             <p class="lead rv">Host it for one server, or as a public bot for many</p>
                             <a
                                 class="more"
-                                href="/docs/self-hosting/overview/"
-                                >Read the full guide<svg
+                                href="/docs/self-hosting/overview/#install"
+                                >Choose a hosting route<svg
                                     viewBox="0 0 24 24"
                                     width="16"
                                     height="16"
@@ -946,10 +946,8 @@ pnpm run start</code></pre>
                         </span>
                         <h2 class="rv">If a bot is truly good, it can <span class="g">prove it</span></h2>
                         <div class="acts rv">
-                            <a class="main" href={dashboardUrl}>Open dashboard</a
-                            ><a class="alt" href="/docs/self-hosting/overview/"
-                                >Run your own</a
-                            >
+                            <a class="main" href="/docs/self-hosting/overview/#install">Run your own</a>
+                            <a class="alt" href={dashboardUrl}>Manager dashboard</a>
                         </div>
                     </div>
                     <footer class="foot pad">

@@ -7,7 +7,7 @@ import { AntiNukeIncidents } from "./antinuke-incidents"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
-import { useAnimatedMount, useSlidingThumb } from "./neonflux-art"
+import { useAnimatedMount } from "./neonflux-art"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
@@ -111,8 +111,6 @@ export function PrivateCasesSection({
     const [view, setView] = useState<DashboardPrivateView>({ type: "cases" }),
         [trail, setTrail] = useState<DashboardPrivateView[]>([]),
         [dir, setDir] = useState<"tab" | "forward" | "back">("tab")
-    const viewsRef = useRef<HTMLDivElement>(null)
-    useSlidingThumb(viewsRef, view.type)
     const scopeKey = `${sessionIdentity(sessionToken)}:${serverId}`
     const viewKey = JSON.stringify(view)
     const [resultState, setResultState] = useState<{
@@ -467,7 +465,7 @@ export function PrivateCasesSection({
                         </span>
                     )}
                 </div>
-                <div ref={viewsRef} className="overview-filters" role="group" aria-label="Case views">
+                <div className="actions" style={{ flexWrap: "wrap", minWidth: 0 }} role="group" aria-label="Case views">
                     {caseViews.map((item) => {
                         const active = view.type === item.type
                         return (
