@@ -79,11 +79,11 @@ export async function eventEligible(
             !panel.enabled ||
             panel.withdrawing ||
             !panel.published ||
-            panel.published.revision !== panel.revision ||
-            !ack.accessConfirmed ||
-            !ack.accessRolePresent
+            panel.published.revision !== panel.revision
         )
-            fail(403, "Verified membership required")
+            fail(403, "An administrator must enable verification and publish the current rules panel", "REFUSED")
+        if (!ack.accessConfirmed || !ack.accessRolePresent)
+            fail(403, "Accept the server rules and wait for your access role before trying again", "REFUSED")
     }
     return member
 }

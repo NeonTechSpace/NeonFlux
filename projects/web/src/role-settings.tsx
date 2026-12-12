@@ -31,6 +31,7 @@ import { publicationChannels, selectableRoles } from "./catalog-options"
 
 type RoleSection = "reaction" | "autorole" | "verification"
 interface Props {
+    turnstileSiteConfigured?: boolean
     section: RoleSection
     remote: DashboardRolesView
     sessionToken: string
@@ -56,6 +57,7 @@ export function RolesSection(props: SectionProps & { section: RoleSection }) {
             {remote ? (
                 <RoleSettings
                     section={props.section}
+                    turnstileSiteConfigured={props.turnstileSiteConfigured === true}
                     remote={remote}
                     sessionToken={sessionToken}
                     client={client}
@@ -226,6 +228,12 @@ export function RoleSettings(props: Props) {
         drafts = useDraftVersion()
     const requestRefs = useRef(new Map<string, { key: string; id: string }>())
     const { settings, panels: livePanels, revision, jobs } = remote.roles
+    const missingTurnstile = [
+        !props.turnstileSiteConfigured && "the dashboard site key",
+        !remote.roles.turnstileBackendReady && "the Convex secret and dashboard hostname",
+    ]
+        .filter(Boolean)
+        .join(" and ")
     const [remembered, setRemembered] = useState({ source: livePanels, drafts, panels: livePanels })
     const currentNames = new Set(livePanels.map((panel) => panel.name))
     // A panel removed elsewhere stays while its form holds an unsaved draft, and goes when the draft ends
@@ -387,6 +395,7 @@ export function RoleSettings(props: Props) {
             )}
             {section === "verification" && (
                 <VerificationRoute
+                    missingTurnstile={missingTurnstile}
                     panel={verification}
                     settings={settings}
                     catalog={props.catalog}
@@ -414,6 +423,8 @@ export function RoleSettings(props: Props) {
                 submitLabel="Save changes"
                 save={(draft, expectedRevision, meta) => {
                     const { patch, expectedBase } = settingsPatch(draft, section, meta)
+                    if (patch.advancedVerificationEnabled && missingTurnstile)
+                        throw new FormInputError("Check Turnstile configuration before enabling the challenge")
                     let expectedFieldRevs: Record<string, number> | undefined
                     if (remote.roles.fieldMeta) {
                         const picked: Record<string, number> = {}
@@ -507,7 +518,7 @@ export function RoleSettings(props: Props) {
                                     <input
                                         type="checkbox"
                                         checked={Boolean(draft.advanced)}
-                                        disabled={disabled}
+                                        disabled={disabled || (!!missingTurnstile && !draft.advanced)}
                                         onChange={(event) => edit("advanced", event.target.checked)}
                                     />
                                     Advanced visual challenge
@@ -1181,11 +1192,13 @@ function PanelFields({
 }
 
 function VerificationRoute({
+    missingTurnstile,
     panel,
     settings,
     catalog,
     prefix,
 }: {
+    missingTurnstile: string
     panel: RolesPanel | undefined
     settings: RolesSettings
     catalog: DashboardCatalog | undefined
@@ -1197,6 +1210,7 @@ function VerificationRoute({
     const role = catalog?.roles.find((item) => item.id === mapping?.roleId)
     const blockers = [
         !settings.verificationEnabled && "Enable verification",
+        settings.advancedVerificationEnabled && missingTurnstile && "Finish Turnstile setup",
         !mapping && "Choose an access role and emoji",
         panel?.withdrawing ? "Finish panel withdrawal" : panel && !panel.enabled && "Enable the panel",
         (!published || published.revision !== panel?.revision) && "Publish the current panel",
@@ -1205,7 +1219,19 @@ function VerificationRoute({
     ].filter(Boolean)
     return (
         <section className="panel" aria-label="Saved verification route">
-            <h2>{blockers.length ? "Check verification setup" : "Verification configured"}</h2>
+            <h2>
+                {blockers.length
+                    ? "Check verification setup"
+                    : settings.advancedVerificationEnabled
+                      ? "Rules and visual challenge configured"
+                      : "Rules only · CAPTCHA off"}
+            </h2>
+            {missingTurnstile && (
+                <p className="notice" role="status">
+                    For the visual challenge, check {missingTurnstile}. Enable it before enrolling testers. Earlier
+                    rules acceptance will need to be repeated
+                </p>
+            )}
             {blockers.length > 0 && <p>{blockers.join(" · ")}</p>}
             {!blockers.length && mapping && published && (
                 <p>

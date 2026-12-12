@@ -1497,15 +1497,19 @@ export async function mcpRoute(request: Request): Promise<Response> {
         readOverview: (bearerToken) => client.query(dashboardApi.mcpReadOverview, { bearerToken }),
         readHealth: (bearerToken) => client.query(dashboardApi.mcpReadHealth, { bearerToken }),
         requestHealth: (bearerToken) => client.mutation(dashboardApi.mcpRequestHealth, { bearerToken }),
-        readConfig: (bearerToken, family, options) =>
-            client.query(dashboardApi.mcpReadConfig, {
+        readConfig: async (bearerToken, family, options) => {
+            const result = await client.query(dashboardApi.mcpReadConfig, {
                 bearerToken,
                 family,
                 ...(options?.cursors ? { cursors: options.cursors } : {}),
                 ...(options?.range !== undefined ? { range: options.range } : {}),
                 ...(options?.channelId !== undefined ? { channelId: options.channelId } : {}),
                 ...(options?.removalsBefore !== undefined ? { removalsBefore: options.removalsBefore } : {}),
-            }),
+            })
+            if (family === "roles" && "roles" in result)
+                return { ...result, roles: { ...result.roles, turnstileSiteConfigured: !!settings.turnstileSiteKey } }
+            return result
+        },
         readAuditLog: (bearerToken, options) => client.query(dashboardApi.mcpReadAuditLog, { bearerToken, ...options }),
         readAuditEntry: (bearerToken, entryId) =>
             client.query(dashboardApi.mcpReadAuditEntry, { bearerToken, entryId }),
@@ -1514,7 +1518,18 @@ export async function mcpRoute(request: Request): Promise<Response> {
         updateGeneral: (bearerToken, input) =>
             client.mutation(dashboardApi.mcpUpdateGeneral, { bearerToken, ...input }),
         queueConfig: (bearerToken, input) => client.mutation(dashboardApi.mcpQueueConfig, { bearerToken, ...input }),
-        queueRoles: (bearerToken, input) => client.mutation(dashboardApi.mcpQueueRoles, { bearerToken, ...input }),
+        queueRoles: async (bearerToken, input) => {
+            if (
+                input.section === "verification" &&
+                !settings.turnstileSiteKey &&
+                asRecord(asRecord(input.operation)?.patch)?.advancedVerificationEnabled === true
+            )
+                throw {
+                    status: 400,
+                    message: "Configure the dashboard Turnstile site key before enabling the visual challenge",
+                }
+            return client.mutation(dashboardApi.mcpQueueRoles, { bearerToken, ...input })
+        },
         readRoleJob: (bearerToken, jobId) => client.query(dashboardApi.mcpReadRoleJob, { bearerToken, jobId }),
         queueMessage: (bearerToken, input) => client.mutation(dashboardApi.mcpQueueMessage, { bearerToken, ...input }),
         readMessageJob: (bearerToken, jobId) => client.query(dashboardApi.mcpReadMessageJob, { bearerToken, jobId }),

@@ -459,7 +459,10 @@ function readSafetyAudit(
                         roleIds: hierarchy.isEveryoneRole(role, serverId) ? [] : [role.id],
                         roles,
                     })
-                    const held = baseHeld | rightPermissions(status.rights, role.id)
+                    const delegated = rightPermissions(status.rights, role.id)
+                    // Explicit bot-only grants define a limited moderator. Other actions stay unavailable.
+                    if (staffClass === "moderation" && delegated !== 0n) continue
+                    const held = baseHeld | delegated
                     const lacking = permissionBits.has(held, "Administrator")
                         ? 0n
                         : staffPermissions[staffClass] & ~held
@@ -486,7 +489,19 @@ function readSafetyAudit(
                 roleIds: risky.map((role) => role.id),
                 roles,
             }).unmanageable
-            if (above.length) problems.push({ kind: "antinuke-rank", roles: above.map(named) })
+            const exposed = []
+            for (const role of above) {
+                // A bot cannot outrank itself. Keep warning for shared roles and inconclusive reads.
+                if (bot.roleIds.includes(role.id)) {
+                    const page = yield* client.members
+                        .search(serverId, { roleIds: [role.id], limit: 2 }, { timeoutMs: 5000 })
+                        .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                    if (page && !page.indexing && page.totalResultCount === 1 && page.members[0]?.userId === bot.userId)
+                        continue
+                }
+                exposed.push(named(role))
+            }
+            if (exposed.length) problems.push({ kind: "antinuke-rank", roles: exposed })
         }
         const bypassing = roleGrantingFeatures.filter(on)
         if ((guild.verificationLevel ?? 0) > 0 && bypassing.length)
@@ -531,7 +546,7 @@ const rightBits: Record<BotRight, bigint> = {
 }
 /** The real permissions a role needs no longer because it holds their rights */
 const rightPermissions = (rights: RightsSettings | undefined, roleId: string) =>
-    (rights?.grants.find((grant) => grant.roleId === roleId)?.rights ?? []).reduce(
+    (rights?.enabled ? (rights.grants.find((grant) => grant.roleId === roleId)?.rights ?? []) : []).reduce(
         (bits, right) => bits | rightBits[right],
         0n,
     )

@@ -1,3 +1,4 @@
+import { turnstileBackendReady } from "./turnstile.ts"
 import { v } from "convex/values"
 import { query } from "./_generated/server.js"
 import type {
@@ -86,6 +87,7 @@ export const roles = query({
             serverId,
             general: { prefix: general?.prefix ?? "!" },
             roles: {
+                turnstileBackendReady: turnstileBackendReady(),
                 revision: state?.dashboardRevision ?? 0,
                 settings: state?.config ?? defaultRolesSettings(),
                 panels: panels.map(publicRolePanel),

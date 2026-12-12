@@ -9,6 +9,7 @@ import { clientIpKey, createSlidingWindowRateLimiter, type RateLimiter, type Tru
 import { apiSecurityHeaders } from "./security-headers.ts"
 
 export interface AuthConfig {
+    turnstileSiteConfigured?: boolean
     origin: string
     clientId: string
     clientSecret: string
@@ -428,7 +429,7 @@ export function createDefaultAuthRateLimiters(): AuthRateLimiters {
 }
 
 export interface SessionPeekDependencies {
-    config: Pick<AuthConfig, "origin" | "clientId" | "convexUrl" | "trustProxy">
+    config: Pick<AuthConfig, "origin" | "clientId" | "convexUrl" | "trustProxy" | "turnstileSiteConfigured">
     now: () => number
     peek: (sessionToken: string, signal?: AbortSignal) => Promise<DashboardSessionPeek>
     rateLimiters?: Pick<AuthRateLimiters, "api"> | undefined
@@ -507,6 +508,7 @@ export async function peekSessionBootstrapWithCookies(
             ...publicSession,
             sessionToken: clientToken,
             convexUrl: config.convexUrl,
+            ...(config.turnstileSiteConfigured ? { turnstileSiteConfigured: true } : {}),
             leaseRemainingMs,
             ...(peeked.session.mode === "multi" ? { inviteUrl: inviteUrl(config.clientId) } : {}),
         }
@@ -905,6 +907,7 @@ export function createAuthHandlers(deps: AuthDependencies) {
                         ...publicSession,
                         sessionToken: clientToken,
                         convexUrl: config.convexUrl,
+                        ...(config.turnstileSiteConfigured ? { turnstileSiteConfigured: true } : {}),
                         leaseRemainingMs,
                         ...(session.mode === "multi" ? { inviteUrl: inviteUrl(config.clientId) } : {}),
                     },

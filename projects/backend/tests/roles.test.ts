@@ -14,7 +14,7 @@ import { retentionPass } from "../convex/retentionStore.ts"
 import { ROLES_DAY } from "../convex/rolesDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
-import { scopedTest } from "./test-env.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-roles-secret-not-a-real-credential-000"
 let dateMock: { mock: { restore(): void } } | undefined
@@ -2572,11 +2572,34 @@ test("Native timeout and backend quarantine block public deselection and its dis
 
 test("Turning advanced verification off stays reachable at DEFCON 1 while turning it on is blocked", async (test) => {
     const f = fixture(test)
+    setTestEnv({
+        NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
+        TURNSTILE_SECRET_KEY: "synthetic-widget-secret",
+        TURNSTILE_HOSTNAMES: undefined,
+    })
     await read(await f.settings({ advancedVerificationEnabled: true }))
     await read(await f.http("/moderation/manage", f.manageRequest({ type: "settings", patch: { defcon: 1 } })))
     const off = await read(await f.settings({ advancedVerificationEnabled: false }))
     assert.equal(off.settings.advancedVerificationEnabled, false)
     await status(await f.settings({ advancedVerificationEnabled: true }), 403)
+})
+
+test("Only enable advanced verification with a backend secret and matching dashboard hostname", async (t) => {
+    const f = fixture(t)
+    setTestEnv({
+        NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
+        TURNSTILE_SECRET_KEY: undefined,
+        TURNSTILE_HOSTNAMES: undefined,
+    })
+    const missing = await f.settings({ advancedVerificationEnabled: true })
+    assert.equal(missing.status, 400)
+    assert.equal((await missing.json()).code, "REFUSED")
+    setTestEnv({ TURNSTILE_SECRET_KEY: "synthetic-widget-secret", TURNSTILE_HOSTNAMES: "other.example.test" })
+    await status(await f.settings({ advancedVerificationEnabled: true }), 400)
+    setTestEnv({ TURNSTILE_HOSTNAMES: "dashboard.example.test" })
+    await status(await f.settings({ advancedVerificationEnabled: true }), 200)
+    setTestEnv({ TURNSTILE_SECRET_KEY: undefined })
+    await status(await f.settings({ advancedVerificationEnabled: false }), 200)
 })
 
 test("Changing humansOnly and panelsEnabled records scope field revisions, and dashboard role withdrawals attribute source dashboard", async (test) => {

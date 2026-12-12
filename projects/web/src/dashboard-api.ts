@@ -107,6 +107,7 @@ export function sessionIdentity(sessionToken: string): string {
 
 /** inviteUrl adds NeonFlux to another server and is present only in multi-server mode */
 export type WebSession = DashboardSession & {
+    turnstileSiteConfigured?: boolean
     convexUrl: string
     inviteUrl?: string
     leaseRemainingMs?: number | undefined

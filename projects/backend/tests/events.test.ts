@@ -1263,7 +1263,9 @@ test("Fresh timeout, verification and backend quarantine fences deny participati
             withdrawing: false,
         })
     })
-    await status(await f.http("/events/rsvp", await f.rsvpRequest("going", "22")), 403)
+    const refused = await f.http("/events/rsvp", await f.rsvpRequest("going", "22"))
+    assert.equal(refused.status, 403)
+    assert.equal((await refused.json()).code, "REFUSED")
 })
 
 test("History expiry drains occurrence quotas but retains minimal unknown publication ownership and a discoverable recovery path", async (t) => {

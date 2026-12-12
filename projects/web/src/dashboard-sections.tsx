@@ -73,6 +73,7 @@ export const Icon = memo(function Icon({ path }: { path: string }) {
 
 /** What every section receives. Each section owns its live subscriptions, so only the open section is subscribed */
 export interface SectionProps {
+    turnstileSiteConfigured?: boolean
     section: SectionId
     client: ConvexReactClient
     sessionToken: string

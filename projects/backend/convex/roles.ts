@@ -1,3 +1,4 @@
+import { requireTurnstileBackend } from "./turnstile.ts"
 import { v } from "convex/values"
 import {
     RolesManageOperation,
@@ -384,6 +385,7 @@ export async function applyRoleManagement(
         await ctx.db.patch(current._id, { dashboardRevision: revision + 1 })
     }
     if (op.type === "settings") {
+        if (op.patch.advancedVerificationEnabled === true) requireTurnstileBackend()
         // Chat edits of whole role lists name the revision they read, so a concurrent edit is never overwritten
         if (op.expectedRevision !== undefined && op.expectedRevision !== current.config.revision)
             fail(409, "Role settings changed")

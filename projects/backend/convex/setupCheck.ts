@@ -1,3 +1,4 @@
+import { turnstileBackendReady } from "./turnstile.ts"
 import { v } from "convex/values"
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
@@ -81,7 +82,13 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
         .unique()
     const rulesGate = Boolean(rules && (rules.published || rules.mappings.length)),
-        rulesOpen = Boolean(roles.verificationEnabled && rules?.enabled && rules.published?.revision === rules.revision)
+        rulesOpen = Boolean(
+            roles.verificationEnabled &&
+            rules?.enabled &&
+            !rules.withdrawing &&
+            rules.published?.revision === rules.revision &&
+            (!roles.advancedVerificationEnabled || turnstileBackendReady()),
+        )
     const picker = await readRolePicker(ctx, serverId),
         onboarding = await readOnboarding(ctx, serverId)
     // Temporary roles have no switch. They are on while a grant or a role default exists

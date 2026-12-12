@@ -433,8 +433,9 @@ test("health audits dangerous roles of the everyone role or many members, staff 
     )
 })
 
-test("health stops asking a staff role for a permission it holds as a bot-only right, and warns about limits above the default", async () => {
+test("health recognizes explicitly limited moderation rights and still warns on disabled grants and raised limits", async () => {
     let staffRoleId = ""
+    let enabled = true
     let limits = defaultRightsSettings().limits
     const store: SetupStore = {
         status: () =>
@@ -444,9 +445,9 @@ test("health stops asking a staff role for a permission it holds as a bot-only r
                 staffRoleIds: { moderation: [staffRoleId], cases: [], automod: [], security: [], appeals: [] },
                 threadFeatures: [],
                 rights: {
-                    enabled: true,
+                    enabled,
                     limits,
-                    grants: [{ roleId: staffRoleId, rights: ["kick", "ban", "timeout", "purge"] as const }],
+                    grants: [{ roleId: staffRoleId, rights: ["slowmode"] as const }],
                 },
             })),
         ready: () => Effect.succeed({ queued: false }),
@@ -467,11 +468,12 @@ test("health stops asking a staff role for a permission it holds as a bot-only r
                         indexing: false,
                     },
                 })
-                // Slowmode is not granted, so its permission is the one still asked for, and limits at the default warn about nothing else
                 const [first] = yield* say("!health safety")
-                assert.match(first!, new RegExp(`<@&${p.targetRole.id}> lacks Manage channels,`))
-                assert.doesNotMatch(first!, /lacks.*(Kick members|Ban members|Time out members|Manage messages)/)
-                assert.doesNotMatch(first!, /limits above the default/)
+                assert.doesNotMatch(first!, new RegExp(staffRoleId))
+                enabled = false
+                const [disabled] = yield* say("!health safety")
+                assert.match(disabled!, new RegExp(staffRoleId))
+                enabled = true
                 limits = { ...limits, ban: { count: 20, minutes: 10 } }
                 const [second] = yield* say("!health safety")
                 assert.match(second!, /Bot-only staff rights are on with limits above the default for ban/)
@@ -1130,6 +1132,50 @@ test("While anti-nuke is on, health safety names the dangerous roles that rank a
                 })
                 const [safety] = yield* say("!health safety")
                 assert.match(safety!, new RegExp(`Anti-nuke cannot stop members holding <@&${above.id}>`))
+            }),
+        ),
+    )
+})
+
+test("Anti-nuke only disregards the bot's own top role when no other member holds it", async () => {
+    const store = sectionsStore([{ id: "antinuke", state: "on" }])
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const { bot, p, say } = yield* setupBot(store, { botPermissions: Permissions.Administrator })
+                let shared = false
+                let indexing = false
+                const f = bot.fixtures
+                bot.rest.respond("POST /guilds/:id/members-search", () => ({
+                    body: {
+                        guild_id: f.ids.guild,
+                        page_result_count: indexing ? 0 : 1,
+                        total_result_count: shared ? 2 : 1,
+                        indexing,
+                        members: indexing
+                            ? []
+                            : [
+                                  {
+                                      guild_id: f.ids.guild,
+                                      user_id: f.ids.bot,
+                                      username: "bot",
+                                      discriminator: "0001",
+                                      global_name: null,
+                                      nickname: null,
+                                      role_ids: [p.botRole.id],
+                                      joined_at: 1,
+                                      is_bot: true,
+                                      supplemental: { inviter_id: null, source_invite_code: null },
+                                  },
+                              ],
+                    },
+                }))
+                assert.doesNotMatch((yield* say("!health safety"))[0]!, new RegExp(p.botRole.id))
+                shared = true
+                assert.match((yield* say("!health safety"))[0]!, new RegExp(p.botRole.id))
+                shared = false
+                indexing = true
+                assert.match((yield* say("!health safety"))[0]!, new RegExp(p.botRole.id))
             }),
         ),
     )

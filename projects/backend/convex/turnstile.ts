@@ -16,6 +16,26 @@ export function turnstileHostnames(): string[] {
     return listed
 }
 
+/** Reports only configuration presence and hostname agreement, never the secret or a live challenge result */
+export function turnstileBackendReady(): boolean {
+    if (!process.env.TURNSTILE_SECRET_KEY?.trim()) return false
+    try {
+        const website = configuredWebsiteUrl()
+        return !!website && turnstileHostnames().includes(new URL(website).hostname)
+    } catch {
+        return false
+    }
+}
+
+export function requireTurnstileBackend() {
+    if (!turnstileBackendReady())
+        fail(
+            400,
+            "Configure the Turnstile secret and the dashboard hostname in Convex before enabling advanced verification",
+            "REFUSED",
+        )
+}
+
 export async function verifyTurnstileToken(token: string): Promise<void> {
     if (!token.trim() || token.length > 2048) fail(400, "Complete the Turnstile verification")
     const secret = process.env.TURNSTILE_SECRET_KEY?.trim(),

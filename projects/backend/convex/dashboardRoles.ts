@@ -1,3 +1,4 @@
+import { requireTurnstileBackend } from "./turnstile.ts"
 import { DashboardPublishingContext } from "@neonflux/contracts/publishing"
 import type { RolesManageResult } from "@neonflux/contracts/roles"
 import { v } from "convex/values"
@@ -170,6 +171,7 @@ async function queueRoleJob(
             return { queued: true, conflict: false, revision, jobId: existing._id }
         }
     }
+    if (op.type === "settings" && op.patch.advancedVerificationEnabled === true) requireTurnstileBackend()
     const expectedBase = validExpectedBase(input.expectedBase)
     const expectedFieldRevs = validExpectedFieldRevs(input.expectedFieldRevs)
     let mergedFromRevision: number | undefined

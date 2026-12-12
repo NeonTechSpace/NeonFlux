@@ -167,6 +167,7 @@ function authConfig({ settings, deployment }: WebRuntime): AuthConfig {
         clientId: deployment.clientId,
         clientSecret: settings.clientSecret,
         convexUrl: settings.convexUrl,
+        turnstileSiteConfigured: !!settings.turnstileSiteKey,
         sessionSecret: settings.sessionSecret,
         trustProxy: settings.trustProxy,
     }
@@ -201,11 +202,12 @@ export async function authRoute(
 function peekAuthConfig({
     settings,
     deployment,
-}: WebRuntime): Pick<AuthConfig, "origin" | "clientId" | "convexUrl" | "trustProxy"> {
+}: WebRuntime): Pick<AuthConfig, "origin" | "clientId" | "convexUrl" | "trustProxy" | "turnstileSiteConfigured"> {
     return {
         origin: deployment.websiteUrl,
         clientId: deployment.clientId,
         convexUrl: settings.convexUrl,
+        turnstileSiteConfigured: !!settings.turnstileSiteKey,
         trustProxy: settings.trustProxy,
     }
 }

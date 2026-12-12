@@ -1,6 +1,7 @@
 import { defaultAntiNukeSettings } from "@neonflux/contracts/anti-nuke"
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
+import { withTestEnv } from "./test-env.ts"
 import {
     BACKUP_PLAN_MS,
     BackupManifest,
@@ -2740,6 +2741,15 @@ test("A role setting restored from an archive that leaves out its optional value
     const roles = all.roles.before as Extract<BackupConfigObject, { family: "roles" }>
     const { reservations: _reservations, advancedVerificationEnabled: _advanced, ...plain } = roles.value
     const archived: BackupConfigObject = { ...roles, value: plain }
+    // A restore must warn before it would turn on a challenge that members cannot start.
+    withTestEnv(t, {
+        NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
+        TURNSTILE_SECRET_KEY: undefined,
+        TURNSTILE_HOSTNAMES: undefined,
+    })
+    const advanced: BackupConfigObject = { ...roles, value: { ...plain, advancedVerificationEnabled: true } }
+    assert.equal((await r.plan(r.manifest([advanced]), r.proof())).items[0]!.disposition, "blocked")
+    withTestEnv(t, { TURNSTILE_SECRET_KEY: "synthetic-widget-secret" })
     // The server later got reservations and advanced verification
     await r.restore({
         ...roles,

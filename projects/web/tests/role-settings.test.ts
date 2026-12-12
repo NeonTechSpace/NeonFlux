@@ -450,6 +450,34 @@ test("The single verification-panel limit is reflected in the controls", () => {
     assert.ok(ui.getByRole("combobox", { name: "Role for mapping 1" }))
 })
 
+test("Advanced verification needs both Turnstile settings but can always be switched off", () => {
+    for (const [site, backend, active, blocked] of [
+        [false, false, false, true],
+        [true, false, false, true],
+        [false, true, false, true],
+        [true, true, false, false],
+        [false, false, true, false],
+    ] as const) {
+        const remote = snapshot()
+        remote.roles.turnstileBackendReady = backend
+        remote.roles.settings.advancedVerificationEnabled = active
+        const ui = render(
+            createElement(RoleSettings, {
+                section: "verification",
+                remote,
+                sessionToken: "synthetic-session",
+                client: {} as ConvexReactClient,
+                connected: true,
+                turnstileSiteConfigured: site,
+            }),
+        )
+        const control = ui.getByLabelText("Advanced visual challenge") as HTMLInputElement
+        assert.equal(control.disabled, blocked)
+        assert.equal(control.checked, active)
+        ui.unmount()
+    }
+})
+
 test("Dynamic role mappings and JSON embed publication queue exact structured native content", async () => {
     const requests: Array<Record<string, unknown>> = []
     const client = {

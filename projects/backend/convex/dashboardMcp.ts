@@ -1,3 +1,4 @@
+import { turnstileBackendReady } from "./turnstile.ts"
 import { v } from "convex/values"
 import {
     MCP_ALLOWED_FAMILIES,
@@ -559,6 +560,7 @@ export const readConfig = query({
                 serverId: token.serverId,
                 general: { prefix: general?.prefix ?? "!" },
                 roles: {
+                    turnstileBackendReady: turnstileBackendReady(),
                     revision: state?.dashboardRevision ?? 0,
                     settings: state?.config ?? defaultRolesSettings(),
                     panels: panels.map(publicRolePanel),

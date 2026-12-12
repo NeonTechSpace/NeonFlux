@@ -447,6 +447,8 @@ The bot checks the member's current roles, the server's settings and its automod
 
 ## Web verification
 
+Verification shows whether rules alone or the visual challenge is configured. The dashboard checks for its Turnstile site key and a backend secret with a matching website hostname before offering the challenge. A successful live solve still needs a matching key pair. Switching to advanced verification requires members who only accepted the rules to verify again
+
 Solving a challenge starts a separate role delivery step. The page checks pending delivery and shows completion after confirmation. The staff review command uses the server prefix and is intended for a server channel
 
 Advanced verification replaces the plain rules reaction with a browser challenge. Configure the access role, emoji and channel, then publish the panel. A member who reacts receives a private link, signs in with the same Fluxer account, passes a Cloudflare Turnstile check, presses Start and completes Guide the spark

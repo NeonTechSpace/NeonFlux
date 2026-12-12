@@ -131,6 +131,7 @@ export interface DashboardRolesView {
     serverId: string
     general: { prefix: string }
     roles: {
+        turnstileBackendReady?: boolean
         revision: number
         settings: RolesSettings
         panels: RolesPanel[]
