@@ -116,6 +116,7 @@ const allSections = [
     "youtube",
     "twitch",
     "feeds",
+    "freegames",
     "counters",
     "boards",
     "reminders",
@@ -491,11 +492,11 @@ const mixed = allSections.map((id) => ({
 }))
 const mixedOff =
     "Message cleanup, Metadata logs, Reaction roles, Rules verification, Role picker, Temporary roles, Newcomer checklist, Welcome and goodbye, Scheduled posts, " +
-    "Birthdays and anniversaries, Suggestions, Events, Temporary voice rooms, Analytics, Sticky messages, Dashboard link, Security alerts, Help desk, Looking for group, Showcases, Member profiles, YouTube alerts, Twitch alerts, Bluesky and X feeds, Counter channels, Boards, Personal reminders, Giveaways, Server-wide lockdown, Anti-nuke, Jail, Bot-only staff rights"
+    "Birthdays and anniversaries, Suggestions, Events, Temporary voice rooms, Analytics, Sticky messages, Dashboard link, Security alerts, Help desk, Looking for group, Showcases, Member profiles, YouTube alerts, Twitch alerts, Bluesky and X feeds, Free games, Counter channels, Boards, Personal reminders, Giveaways, Server-wide lockdown, Anti-nuke, Jail, Bot-only staff rights"
 const allNames =
     "Custom commands, Autoresponders, Moderation, Message cleanup, Metadata logs, Reaction roles, Autorole, Rules verification, Role picker, Temporary roles, Newcomer checklist, " +
     "Publishing, Welcome and goodbye, Scheduled posts, Tickets, Leveling, Birthdays and anniversaries, Suggestions, Events, Temporary voice rooms, Analytics, Sticky messages, Dashboard link, " +
-    "Security alerts, Help desk, Looking for group, Showcases, Member profiles, YouTube alerts, Twitch alerts, Bluesky and X feeds, Counter channels, Boards, Personal reminders, Giveaways, Server-wide lockdown, Anti-nuke, Jail, Bot-only staff rights"
+    "Security alerts, Help desk, Looking for group, Showcases, Member profiles, YouTube alerts, Twitch alerts, Bluesky and X feeds, Free games, Counter channels, Boards, Personal reminders, Giveaways, Server-wide lockdown, Anti-nuke, Jail, Bot-only staff rights"
 
 test("a failed read of a member's permissions asks them to try again, and only a member Fluxer does not find is refused", async () => {
     const f = createFixtures()
@@ -665,6 +666,7 @@ test("a feature is found by its ID, its name with or without spaces, in singular
         "YouTube alert": "youtube",
         "Twitch alert": "twitch",
         "Bluesky and X feed": "feeds",
+        "free games": "freegames",
         Counter: "counters",
         Board: "boards",
         Reminder: "reminders",

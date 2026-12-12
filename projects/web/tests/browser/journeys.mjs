@@ -114,6 +114,33 @@ test(
                     { session, serverId, channelId },
                 )
                 await page.goto("https://fixture.invalid/")
+                // Seek to the last frame so the assertion is independent of CPU speed.
+                await page.emulateMedia({ reducedMotion: "no-preference" })
+                const steps = await page.locator(".mcp-capabilities-details").evaluate((box) => {
+                    const root = document.documentElement
+                    root.removeAttribute("data-still")
+                    const height = () => box.getBoundingClientRect().height
+                    const closed = height()
+                    box.open = true
+                    const finish = () => box.getAnimations({ subtree: true }).forEach((a) => a.finish())
+                    finish()
+                    const expanded = height()
+                    box.open = false
+                    const transitions = box.getAnimations({ subtree: true })
+                    for (const animation of transitions) {
+                        animation.pause()
+                        animation.currentTime = Number(animation.effect.getComputedTiming().endTime) - 0.1
+                    }
+                    const last = height()
+                    finish()
+                    const collapsed = height()
+                    root.setAttribute("data-still", "")
+                    return { closed, expanded, last, collapsed, animated: transitions.length }
+                })
+                assert.ok(steps.animated > 0 && steps.expanded > steps.closed)
+                assert.ok(Math.abs(steps.last - steps.collapsed) < 1, JSON.stringify(steps))
+                assert.equal(steps.collapsed, steps.closed)
+                await page.emulateMedia({ reducedMotion: "reduce" })
                 await page.getByLabel(/^Label/).fill("a".repeat(64))
                 await page.getByRole("button", { name: "Create read-only token" }).click()
                 const secretField = page.getByLabel("New MCP bearer token")

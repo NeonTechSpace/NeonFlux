@@ -129,7 +129,7 @@ import {
 } from "./structureValidators.ts"
 import { youtubeDeliveryState, youtubeMode, youtubePreview, youtubeProblem } from "./youtubeValidators.ts"
 import { twitchDeliveryState, twitchMode, twitchProblem } from "./twitchValidators.ts"
-import { feedDeliveryState, feedProblem, feedProvider } from "./feedValidators.ts"
+import { feedDeliveryState, feedProblem, feedProvider, gameOptions, gameOffer } from "./feedValidators.ts"
 import { boardEntryState, boardProblem } from "./boardsValidators.ts"
 import { counterCountProblem, counterKind, counterProblem } from "./countersValidators.ts"
 import { reminderState } from "./remindersValidators.ts"
@@ -2747,6 +2747,8 @@ export default defineSchema({
     // One source per followed account, however many servers follow it. accountId is pending:<handle> until the lookup gives the stable ID.
     // newestSeenId only moves forward, and the first successful read sets it. Sources read only while this table has rows
     feedSources: defineTable({
+        activeFullGames: v.optional(v.number()),
+        activeGameIds: v.optional(v.array(v.string())),
         provider: feedProvider,
         accountId: v.string(),
         handle: v.optional(v.string()),
@@ -2771,6 +2773,7 @@ export default defineSchema({
         .index("by_due", ["dueAt"]),
     // At most 10 followed accounts per server. NeonFlux turns one off with a problem when its destination is gone or it cannot post there
     feedSubscriptions: defineTable({
+        gameOptions: v.optional(gameOptions),
         serverId: v.string(),
         provider: feedProvider,
         accountId: v.string(),
@@ -2784,10 +2787,12 @@ export default defineSchema({
     })
         .index("by_server", ["serverId", "provider", "accountId"])
         .index("by_enabled", ["serverId", "enabled"])
+        .index("by_provider_enabled", ["serverId", "provider", "enabled"])
         .index("by_source", ["provider", "accountId", "serverId"])
         .index("by_source_enabled", ["provider", "accountId", "enabled", "serverId"]),
     // Posts that passed selection and were new, at most 5 per source per tick. Kept a week, longer than any post stays deliverable
     feedItems: defineTable({
+        game: v.optional(gameOffer),
         provider: feedProvider,
         accountId: v.string(),
         itemId: v.string(),
@@ -2803,6 +2808,9 @@ export default defineSchema({
         .index("by_expiry", ["expiresAt"]),
     // One post per server, account and post, created once. Deleted 30 days later with its tracked post
     feedDeliveries: defineTable({
+        gameEnd: v.optional(v.number()),
+        gameExpired: v.optional(v.boolean()),
+        gameChannelId: v.optional(v.string()),
         serverId: v.string(),
         provider: feedProvider,
         accountId: v.string(),

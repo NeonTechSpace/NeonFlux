@@ -1,5 +1,5 @@
 import { cutText } from "@neonflux/contracts/common"
-import { feedProviderNames } from "@neonflux/contracts/feeds"
+import { feedProviderNames, isGameStore } from "@neonflux/contracts/feeds"
 import { v, type Infer } from "convex/values"
 import { internalAction, internalMutation } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
@@ -25,6 +25,7 @@ import type { FeedRead, FeedResolved } from "./feedRead.ts"
 import {
     countFeedSources,
     feedDelivery,
+    queueGameOffer,
     feedItem,
     feedMonth,
     feedPollerRow,
@@ -33,7 +34,7 @@ import {
     wakeFeedPoller,
     xReadsLeft,
 } from "./feedStore.ts"
-import { feedProvider } from "./feedValidators.ts"
+import { feedProvider, gameOffer } from "./feedValidators.ts"
 import { xConfig, X_POLL_READS } from "./feedX.ts"
 
 // Sources are read here, one row per account however many servers follow it. The chain exists only while sources do, so a deployment that
@@ -51,6 +52,7 @@ const claimedSource = v.object({
     accountId: v.string(),
     handle: v.optional(v.string()),
     newestSeenId: v.optional(v.string()),
+    activeGameIds: v.optional(v.array(v.string())),
     resolve: v.boolean(),
 })
 /** Enabled follows one claim checks for a served server. A source with more waits for the next tick, and only a served server counts as demand */
@@ -89,7 +91,8 @@ const claimed = async (ctx: MutationCtx, row: Doc<"feedSources">, interval: numb
         accountId: row.accountId,
         ...(row.handle ? { handle: row.handle } : {}),
         ...(row.newestSeenId ? { newestSeenId: row.newestSeenId } : {}),
-        resolve: !row.resolvedAt,
+        ...(row.activeGameIds ? { activeGameIds: row.activeGameIds } : {}),
+        resolve: !isGameStore(row.provider) && !row.resolvedAt,
     }
 }
 /**
@@ -167,6 +170,7 @@ export const claim = internalMutation({
 })
 
 const readFeedItem = v.object({
+    game: v.optional(gameOffer),
     id: v.string(),
     publishedAt: v.number(),
     text: v.string(),
@@ -209,6 +213,8 @@ function readOutcome(source: Infer<typeof claimedSource>, read: FeedRead, now: n
     if (read.kind === "shape-change")
         return { ...base, kind: "shape-change", ...(read.reads ? { reads: read.reads } : {}) }
     if (read.kind === "empty") return { ...base, kind: "empty", ...(read.reads ? { reads: read.reads } : {}) }
+    if (isGameStore(source.provider))
+        return { ...base, kind: "items", post: read.items.map(({ posted: _posted, ...item }) => item) }
     const plan = planFeedRead(source.newestSeenId, read.items, now),
         posted = read.items.filter((item) => item.posted)
     return {
@@ -290,7 +296,9 @@ async function recordFailure(
     await ctx.db.patch(row._id, {
         failures,
         dueAt: Math.max(now + feedFailureWait(interval, failures), result.retryAt ?? 0),
-        ...(shape || failures >= FEED_ERROR_FAILURES ? { lastError: failureText(result), shapeChange: shape } : {}),
+        ...(shape || isGameStore(row.provider) || failures >= FEED_ERROR_FAILURES
+            ? { lastError: failureText(result), shapeChange: shape }
+            : {}),
     })
 }
 export const record = internalMutation({
@@ -322,6 +330,68 @@ export const record = internalMutation({
                     accountId: result.resolvedId!,
                     handle: result.handle!,
                     ...(result.name ? { name: result.name } : {}),
+                })
+                continue
+            }
+            if (isGameStore(row.provider) && result.kind === "items") {
+                const activeGameIds: string[] = []
+                for (const offer of result.post ?? []) {
+                    if (!offer.game || offer.game.end <= now) continue
+                    activeGameIds.push(offer.id)
+                    const current = await feedItem(ctx, row.provider, row.accountId, offer.id)
+                    if (
+                        current?.game?.end === offer.game.end &&
+                        current.game.kind === offer.game.kind &&
+                        row.activeGameIds?.includes(offer.id) &&
+                        !row.failures &&
+                        (row.lastReadAt ?? 0) > now - 30 * 60000
+                    )
+                        continue
+                    const data = {
+                        provider: row.provider,
+                        accountId: row.accountId,
+                        itemId: offer.id,
+                        text: offer.text,
+                        url: offer.url,
+                        game: offer.game,
+                        ...(offer.image ? { image: offer.image } : {}),
+                        publishedAt: current?.publishedAt ?? offer.publishedAt,
+                        seenAt: now,
+                        expiresAt: offer.game.end + FEED_ITEM_RETENTION_MS,
+                    }
+                    if (current) await ctx.db.replace(current._id, data)
+                    else await ctx.db.insert("feedItems", data)
+                    const page = {
+                        provider: row.provider,
+                        accountId: row.accountId,
+                        itemId: offer.id,
+                        afterServerId: "",
+                    }
+                    await ctx.scheduler.runAfter(0, internal.feedPolling.fanOut, page)
+                    await ctx.scheduler.runAt(offer.game.end, internal.feedPolling.fanOut, page)
+                }
+                // A verified withdrawal closes existing cards. A failed read never closes an offer.
+                for (const itemId of row.activeGameIds ?? []) {
+                    if (activeGameIds.includes(itemId)) continue
+                    const item = await feedItem(ctx, row.provider, row.accountId, itemId)
+                    if (!item?.game || item.game.end <= now) continue
+                    await ctx.db.patch(item._id, { game: { ...item.game, end: now } })
+                    await ctx.scheduler.runAfter(0, internal.feedPolling.fanOut, {
+                        provider: row.provider,
+                        accountId: row.accountId,
+                        itemId,
+                        afterServerId: "",
+                    })
+                }
+                await ctx.db.patch(row._id, {
+                    lastReadAt: now,
+                    activeGameIds,
+                    activeFullGames: (result.post ?? []).filter((o) => o.game?.kind === "keep" && o.game.end > now)
+                        .length,
+                    failures: 0,
+                    lastError: undefined,
+                    shapeChange: undefined,
+                    ...(activeGameIds.length ? { lastItemAt: now } : {}),
                 })
                 continue
             }
@@ -441,7 +511,7 @@ export const resolved = internalMutation({
         }
     },
 })
-/** One post to every server following its source, a page at a time. A server gets only posts newer than its own follow */
+/** One post to every server following its source, a page at a time. Social posts must be newer than the follow. Store alerts include current offers */
 export const fanOut = internalMutation({
     args: { provider: feedProvider, accountId: v.string(), itemId: v.string(), afterServerId: v.string() },
     handler: async (ctx, args) => {
@@ -456,6 +526,11 @@ export const fanOut = internalMutation({
                 .take(FAN_OUT_PAGE)
         let created = 0
         for (const row of page) {
+            if (item.game) {
+                if (row.enabled && (await isServed(ctx, row.serverId)) && (await queueGameOffer(ctx, row, item, now)))
+                    created++
+                continue
+            }
             if (
                 !row.enabled ||
                 row.createdAt > item.publishedAt ||

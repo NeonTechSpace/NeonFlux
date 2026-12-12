@@ -1583,8 +1583,26 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
     ),
     feeds: configGuide(
         "feeds",
-        "Bluesky and X social account post feeds",
+        "Free games on Epic and Steam, and social feeds on Bluesky and X",
         [
+            {
+                type: "add",
+                description:
+                    "Enable Epic PC offers in a text or announcement channel. Use games:de or games:us for either store. Includes currently active free games.",
+                example: { type: "add", provider: "epic", accountId: "games:de", channelId: CH1 },
+            },
+            {
+                type: "add",
+                description:
+                    "Enable Steam PC games in a text or announcement channel. Only games to keep by default. Trials and DLC are independent opt-ins.",
+                example: {
+                    type: "add",
+                    provider: "steam",
+                    accountId: "games:de",
+                    channelId: CH1,
+                    gameOptions: { trials: false, dlc: false },
+                },
+            },
             {
                 type: "add",
                 description:
@@ -1607,7 +1625,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
-            "Max 10 followed accounts per server across Bluesky and X. Use lowercase pending:<handle> for new handles (e.g. pending:example.bsky.social or pending:example_user)",
+            "Up to 10 sources per server including one region per game store. Remove before switching regions. Use lowercase pending:<handle> for new handles (e.g. pending:example.bsky.social or pending:example_user)",
         ],
     ),
     boards: configGuide(

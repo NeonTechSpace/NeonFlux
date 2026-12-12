@@ -50,7 +50,7 @@ export const auditFeatures: Record<DashboardAuditFeature, string> = {
     greetings: "Greetings",
     youtube: "YouTube alerts",
     twitch: "Twitch alerts",
-    feeds: "Bluesky and X feeds",
+    feeds: "Social feeds and free games",
     leveling: "Leveling",
     profile: "Profiles",
     milestones: "Milestones",

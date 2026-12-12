@@ -78,6 +78,7 @@ import type * as eventsWork from "../eventsWork.js";
 import type * as feed from "../feed.js";
 import type * as feedBluesky from "../feedBluesky.js";
 import type * as feedDomain from "../feedDomain.js";
+import type * as feedGames from "../feedGames.js";
 import type * as feedPolling from "../feedPolling.js";
 import type * as feedProviders from "../feedProviders.js";
 import type * as feedRead from "../feedRead.js";
@@ -312,6 +313,7 @@ declare const fullApi: ApiFromModules<{
   feed: typeof feed;
   feedBluesky: typeof feedBluesky;
   feedDomain: typeof feedDomain;
+  feedGames: typeof feedGames;
   feedPolling: typeof feedPolling;
   feedProviders: typeof feedProviders;
   feedRead: typeof feedRead;

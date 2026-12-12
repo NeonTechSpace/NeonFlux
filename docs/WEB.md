@@ -360,6 +360,10 @@ The Twitch alerts section under Messaging follows up to 10 streamers by Twitch l
 
 Saving an alert channel moves and restarts alerts. An already live stream posts nothing on add. Without deployment credentials the section offers no add form. Chat and dashboard share revisions and settings history. See [Twitch live alerts](BOT.md#twitch-live-alerts)
 
+### Free games
+
+Messaging → Free games has separate Epic Games Store and Steam forms backed by the `feeds` family. Each picks a DE or US storefront and a text or announcement channel. Activation includes current free-to-keep games. The Steam form can also select trials and DLC independently. Stop a store before changing its region. The [Free games guide](../projects/site/content/docs/nightly/features/free-games.md) covers verification and delivery limits
+
 ### Bluesky and X feeds
 
 The Bluesky and X feeds section under Messaging follows up to 10 accounts by handle or profile link, in a text, announcement or forum channel. It has the same channel, restart and removal settings as `!feed`. Each account shows its name and handle, last check, latest post, last post sent and any problem

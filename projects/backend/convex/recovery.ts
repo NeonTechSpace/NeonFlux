@@ -24,7 +24,7 @@ import { readJailSettings } from "./jailStore.ts"
 import { JAIL_RECORD_LIMIT } from "@neonflux/contracts/jail"
 import { RIGHTS_SUSPENDED_COUNT_LIMIT } from "@neonflux/contracts/rights"
 import { feedDelivery, feedSource, feedSubscriptions } from "./feedStore.ts"
-import { feedProviderNames } from "@neonflux/contracts/feeds"
+import { isGameStore, feedProviderNames } from "@neonflux/contracts/feeds"
 import { readCounters } from "./countersStore.ts"
 import { counterCountProblemText } from "@neonflux/contracts/counters"
 import { giveawayRow } from "./giveawaysStore.ts"
@@ -747,7 +747,9 @@ async function readFeeds(ctx: QueryCtx, serverId: string) {
     for (const row of await feedSubscriptions(ctx, serverId)) {
         const source = await feedSource(ctx, row.provider, row.accountId),
             service = feedProviderNames[row.provider],
-            name = source?.handle ?? source?.name ?? row.accountId
+            name = isGameStore(row.provider)
+                ? row.accountId.slice(-2)
+                : (source?.handle ?? source?.name ?? row.accountId)
         const again = `then turn the posts back on with !feed add ${row.provider} ${name} #channel`
         if (row.problem === "channel")
             entries.push(

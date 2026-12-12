@@ -2,6 +2,7 @@ import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import {
     FEED_ACCOUNT_HINTS,
     FEED_LIMIT,
+    isGameStore,
     feedAccountKey,
     feedPendingHandle,
     feedProviderNames,
@@ -42,7 +43,8 @@ const problems = {
         "Off: NeonFlux cannot post in its channel. Give NeonFlux View channel, Send messages and Embed links there, then save the channel below to turn the posts back on",
 }
 
-export function FeedSettings(props: ConfigSectionProps<"feeds">) {
+export function FeedSettings(props: ConfigSectionProps<"feeds"> & { gameAlerts?: boolean }) {
+    if (props.gameAlerts) return <GameAlerts {...props} />
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
     const nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
@@ -77,9 +79,9 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
             <section className="panel">
                 <h2>Bluesky and X feeds</h2>
                 <p className="muted">
-                    Follow up to ten accounts. Their own posts and quote posts go out as they appear, checked every few
-                    minutes on Bluesky and less often on X. Reposts, replies and sensitive posts do not, and nothing
-                    published before the follow is posted
+                    Follow up to ten sources, including Free games stores. Their own posts and quote posts go out as
+                    they appear, checked every few minutes on Bluesky and less often on X. Reposts, replies and
+                    sensitive posts do not, and nothing published before the follow is posted
                 </p>
                 {!data.xConfigured && (
                     <p className="muted">The bot operator has not set up an X key, so only Bluesky works</p>
@@ -90,95 +92,97 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
                     </p>
                 )}
             </section>
-            {data.subscriptions.map((row) => {
-                const key = draftKey(row),
-                    { card } = rowCard(common, props.removedDefinitions, key)
-                return (
-                    <details key={key}>
-                        <summary>
-                            {name(row)} in {nameOf(row.channelId)}:{" "}
-                            {row.provider === "x" && !data.xConfigured
-                                ? "Off · X unavailable"
-                                : row.problem
-                                  ? "Off · repair the post channel below"
-                                  : row.enabled
-                                    ? "On"
-                                    : "Off"}
-                        </summary>
-                        <div className="role-section">
-                            <section className="panel" aria-label={`Status of ${name(row)}`}>
-                                <ul className="panel-list">
-                                    {row.problem && <li>{problems[row.problem]}</li>}
-                                    {row.status.error && (
+            {data.subscriptions
+                .filter((row) => !isGameStore(row.provider))
+                .map((row) => {
+                    const key = draftKey(row),
+                        { card } = rowCard(common, props.removedDefinitions, key)
+                    return (
+                        <details key={key}>
+                            <summary>
+                                {name(row)} in {nameOf(row.channelId)}:{" "}
+                                {row.provider === "x" && !data.xConfigured
+                                    ? "Off · X unavailable"
+                                    : row.problem
+                                      ? "Off · repair the post channel below"
+                                      : row.enabled
+                                        ? "On"
+                                        : "Off"}
+                            </summary>
+                            <div className="role-section">
+                                <section className="panel" aria-label={`Status of ${name(row)}`}>
+                                    <ul className="panel-list">
+                                        {row.problem && <li>{problems[row.problem]}</li>}
+                                        {row.status.error && (
+                                            <li>
+                                                Problem: {row.status.error}
+                                                {row.status.stopped ? "" : ". NeonFlux tries again on its own"}
+                                            </li>
+                                        )}
                                         <li>
-                                            Problem: {row.status.error}
-                                            {row.status.stopped ? "" : ". NeonFlux tries again on its own"}
+                                            Last check:{" "}
+                                            {row.status.lastReadAt !== undefined
+                                                ? localTime(row.status.lastReadAt)
+                                                : "None yet"}
                                         </li>
+                                        <li>
+                                            Latest post:{" "}
+                                            {row.status.lastItemAt !== undefined
+                                                ? localTime(row.status.lastItemAt)
+                                                : "None yet"}
+                                        </li>
+                                        <li>
+                                            Last sent here:{" "}
+                                            {row.status.lastPostAt !== undefined
+                                                ? localTime(row.status.lastPostAt)
+                                                : "None yet"}
+                                        </li>
+                                    </ul>
+                                </section>
+                                <ConfigForm<"feeds">
+                                    {...card}
+                                    draftKey={key}
+                                    title={`Post channel for ${name(row)}`}
+                                    description="Saving moves the posts and turns them back on if NeonFlux turned them off"
+                                    submitLabel="Save channel"
+                                    submitUnchanged={!row.enabled}
+                                    snapshot={{ revision, values: { channelId: row.channelId } }}
+                                    operation={(values) => ({
+                                        type: "add",
+                                        provider: row.provider,
+                                        accountId: row.accountId,
+                                        channelId: channelValue(values),
+                                    })}
+                                    fields={(values, edit, disabled) => (
+                                        <>
+                                            {picker(values, edit, disabled)}
+                                            {help}
+                                        </>
                                     )}
-                                    <li>
-                                        Last check:{" "}
-                                        {row.status.lastReadAt !== undefined
-                                            ? localTime(row.status.lastReadAt)
-                                            : "None yet"}
-                                    </li>
-                                    <li>
-                                        Latest post:{" "}
-                                        {row.status.lastItemAt !== undefined
-                                            ? localTime(row.status.lastItemAt)
-                                            : "None yet"}
-                                    </li>
-                                    <li>
-                                        Last sent here:{" "}
-                                        {row.status.lastPostAt !== undefined
-                                            ? localTime(row.status.lastPostAt)
-                                            : "None yet"}
-                                    </li>
-                                </ul>
-                            </section>
-                            <ConfigForm<"feeds">
-                                {...card}
-                                draftKey={key}
-                                title={`Post channel for ${name(row)}`}
-                                description="Saving moves the posts and turns them back on if NeonFlux turned them off"
-                                submitLabel="Save channel"
-                                submitUnchanged={!row.enabled}
-                                snapshot={{ revision, values: { channelId: row.channelId } }}
-                                operation={(values) => ({
-                                    type: "add",
-                                    provider: row.provider,
-                                    accountId: row.accountId,
-                                    channelId: channelValue(values),
-                                })}
-                                fields={(values, edit, disabled) => (
-                                    <>
-                                        {picker(values, edit, disabled)}
-                                        {help}
-                                    </>
-                                )}
-                            />
-                            <ConfigForm<"feeds">
-                                {...card}
-                                draftKey={`feed-remove:${row.provider}:${row.accountId}`}
-                                title={`Stop posts of ${name(row)}`}
-                                description="NeonFlux stops posting this account's posts"
-                                submitLabel="Remove account"
-                                submitUnchanged
-                                snapshot={{
-                                    revision,
-                                    values: {},
-                                    context: { channelId: row.channelId, enabled: row.enabled },
-                                }}
-                                operation={() => ({
-                                    type: "remove",
-                                    provider: row.provider,
-                                    accountId: row.accountId,
-                                })}
-                                fields={() => null}
-                            />
-                        </div>
-                    </details>
-                )
-            })}
+                                />
+                                <ConfigForm<"feeds">
+                                    {...card}
+                                    draftKey={`feed-remove:${row.provider}:${row.accountId}`}
+                                    title={`Stop posts of ${name(row)}`}
+                                    description="NeonFlux stops posting this account's posts"
+                                    submitLabel="Remove account"
+                                    submitUnchanged
+                                    snapshot={{
+                                        revision,
+                                        values: {},
+                                        context: { channelId: row.channelId, enabled: row.enabled },
+                                    }}
+                                    operation={() => ({
+                                        type: "remove",
+                                        provider: row.provider,
+                                        accountId: row.accountId,
+                                    })}
+                                    fields={() => null}
+                                />
+                            </div>
+                        </details>
+                    )
+                })}
             {saved.length < FEED_LIMIT ? (
                 <ConfigForm<"feeds">
                     {...common}
@@ -248,6 +252,173 @@ export function FeedSettings(props: ConfigSectionProps<"feeds">) {
                     </p>
                 </section>
             )}
+        </div>
+    )
+}
+
+function GameAlerts(props: ConfigSectionProps<"feeds">) {
+    const { data, configRevision: revision, jobs } = props.remote
+    const channels = postChannels(props.catalog).filter((channel) => channel.type !== 15)
+    return (
+        <div className="role-section">
+            <p className="muted">
+                Current free games post when alerts start. Checks run every 15 minutes without store logins or member
+                pings
+            </p>
+            <div className="game-alerts">
+                {(["epic", "steam"] as const).map((provider) => {
+                    const row = data.subscriptions.find((s) => s.provider === provider)
+                    const store = feedProviderNames[provider]
+                    const common = { queue: props.queue, connected: props.connected, jobs }
+                    const region = row?.accountId.slice(-2).toUpperCase() ?? "DE"
+                    if (!row && data.subscriptions.length >= FEED_LIMIT)
+                        return (
+                            <section className="panel" key={provider}>
+                                <h2>{store}</h2>
+                                <p>All {FEED_LIMIT} source slots are in use. Remove a social feed or store first</p>
+                            </section>
+                        )
+                    return (
+                        <div className="role-section" key={provider}>
+                            <ConfigForm<"feeds">
+                                {...common}
+                                title={store}
+                                draftKey={"freegames:" + provider}
+                                description={
+                                    row?.enabled
+                                        ? "Active · " +
+                                          region +
+                                          " · " +
+                                          (row.status.lastReadAt
+                                              ? "Last checked " + localTime(row.status.lastReadAt)
+                                              : "Waiting for the first check")
+                                        : "Limited-time PC games to keep"
+                                }
+                                snapshot={{
+                                    revision,
+                                    values: {
+                                        channelId: row?.channelId ?? "",
+                                        region,
+                                        trials: row?.gameOptions?.trials ?? false,
+                                        dlc: row?.gameOptions?.dlc ?? false,
+                                    },
+                                }}
+                                submitLabel={
+                                    row?.enabled ? "Save alerts" : row ? "Restart alerts" : "Start " + store + " alerts"
+                                }
+                                submitUnchanged={!!row && !row.enabled}
+                                operation={(values) => ({
+                                    type: "add",
+                                    provider,
+                                    accountId: "games:" + String(values.region).toLowerCase(),
+                                    channelId: channelValue(values),
+                                    ...(provider === "steam"
+                                        ? { gameOptions: { trials: Boolean(values.trials), dlc: Boolean(values.dlc) } }
+                                        : {}),
+                                })}
+                                fields={(values, edit, disabled) => (
+                                    <>
+                                        {row?.problem && (
+                                            <p className="notice error" role="alert">
+                                                Check the destination and grant View channel, Send messages, Embed links
+                                                and Read message history
+                                            </p>
+                                        )}
+                                        {row?.status.error && (
+                                            <p className="notice error" role="alert">
+                                                {row.status.error}
+                                            </p>
+                                        )}
+                                        {row?.enabled && !row.status.error && row.status.activeFullGames === 0 && (
+                                            <p className="field-help">No full games to keep at the last check</p>
+                                        )}
+                                        {row?.status.lastPostAt && (
+                                            <p className="field-help">Last posted {localTime(row.status.lastPostAt)}</p>
+                                        )}
+                                        {!row && (
+                                            <label>
+                                                Store region
+                                                <select
+                                                    value={String(values.region)}
+                                                    onChange={(event) => edit("region", event.target.value)}
+                                                    disabled={disabled}
+                                                >
+                                                    <option value="DE">Germany</option>
+                                                    <option value="US">United States</option>
+                                                </select>
+                                            </label>
+                                        )}
+                                        <SearchPicker
+                                            label="Alert channel"
+                                            catalog
+                                            options={channels}
+                                            loading={props.catalogLoading}
+                                            allowManual={props.catalogError}
+                                            value={values.channelId ? [String(values.channelId)] : []}
+                                            disabled={disabled}
+                                            onChange={(next) => edit("channelId", next[0] ?? "")}
+                                        />
+                                        {provider === "steam" && (
+                                            <details>
+                                                <summary>Optional alerts</summary>
+                                                <label>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={Boolean(values.trials)}
+                                                        disabled={disabled}
+                                                        onChange={(e) => edit("trials", e.target.checked)}
+                                                    />
+                                                    Free weekends and trials
+                                                </label>
+                                                <label>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={Boolean(values.dlc)}
+                                                        disabled={disabled}
+                                                        onChange={(e) => edit("dlc", e.target.checked)}
+                                                    />
+                                                    DLC that requires the base game
+                                                </label>
+                                            </details>
+                                        )}
+                                        <p className="field-help">
+                                            Cards link to {store} and show the local deadline. Expired offers are marked
+                                            in place
+                                        </p>
+                                    </>
+                                )}
+                            />
+                            {row && (
+                                <details>
+                                    <summary>Stop alerts or change region</summary>
+                                    <ConfigForm<"feeds">
+                                        {...common}
+                                        draftKey={"freegames-stop:" + provider}
+                                        title={"Stop " + store}
+                                        submitLabel="Stop alerts"
+                                        submitUnchanged
+                                        description="Remove this subscription before selecting another region. Existing messages stay in the channel"
+                                        snapshot={{
+                                            revision,
+                                            values: {},
+                                            context: { region, channelId: row.channelId },
+                                        }}
+                                        operation={() => ({ type: "remove", provider, accountId: row.accountId })}
+                                        fields={() => null}
+                                    />
+                                </details>
+                            )}
+                        </div>
+                    )
+                })}
+            </div>
+            <p className="field-help">
+                Steam candidates from{" "}
+                <a href="https://www.freesteamgames.now/feeds/" target="_blank" rel="noreferrer">
+                    FreeSteamGames.now
+                </a>{" "}
+                are checked against Steam. Availability depends on the selected region
+            </p>
         </div>
     )
 }

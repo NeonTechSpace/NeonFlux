@@ -154,13 +154,27 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         boards = await readBoardSettings(ctx, serverId),
         counters = await readCounterSettings(ctx, serverId)
     // An enabled subscription sorts first. A disabled one still distinguishes a broken destination from no subscription
-    const subscription = async (table: "youtubeSubscriptions" | "twitchSubscriptions" | "feedSubscriptions") => {
+    const subscription = async (table: "youtubeSubscriptions" | "twitchSubscriptions") => {
         const first = await ctx.db
             .query(table)
             .withIndex("by_enabled", (q) => q.eq("serverId", serverId))
             .order("desc")
             .first()
         return state(!!first, first?.enabled)
+    }
+    // One indexed row per provider, regardless of how many social accounts a server follows.
+    const feedState = async (providers: ("bluesky" | "x" | "epic" | "steam")[]) => {
+        let configured = false
+        for (const provider of providers) {
+            const row = await ctx.db
+                .query("feedSubscriptions")
+                .withIndex("by_provider_enabled", (q) => q.eq("serverId", serverId).eq("provider", provider))
+                .order("desc")
+                .first()
+            if (row?.enabled) return state(true, true)
+            if (row) configured = true
+        }
+        return state(configured, false)
     }
     const lockdown = await readLockdown(ctx, serverId)
     const jail = publicJailSettings(await readJailSettings(ctx, serverId)),
@@ -354,7 +368,8 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         // Twitch alerts are on while a server follows a channel, and need setup when NeonFlux turned every followed channel off
         { id: "twitch", state: await subscription("twitchSubscriptions") },
         // Feeds are on while a server follows an account, and need setup when NeonFlux turned every followed account off
-        { id: "feeds", state: await subscription("feedSubscriptions") },
+        { id: "feeds", state: await feedState(["bluesky", "x"]) },
+        { id: "freegames", state: await feedState(["epic", "steam"]) },
         // Boards are on when enabled with at least one working board, and need setup when enabled with none
         {
             id: "boards",

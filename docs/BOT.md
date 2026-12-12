@@ -1600,6 +1600,12 @@ Delivery uses the same [publisher](#drafts-templates-and-posts) rules as YouTube
 
 All servers share one Twitch subscription per broadcaster. The last unfollow deletes it, including when a removed server is purged. Failed Twitch requests retry with backoff. A revoked subscription shows Twitch's reason in status and recovery, and only a recoverable delivery or maintenance failure retries automatically. Missing credentials make adds unavailable, as described in [the backend guide](BACKEND.md#twitch-live-alerts)
 
+## Free games
+
+Server managers can run `!feed add epic DE #free-games` and `!feed add steam DE #free-games`. Use `US` for the United States. The store and region identify a follow for `!feed status steam DE`, `!feed test epic DE` and `!feed remove steam DE`. Both stores share the ten-source limit with social feeds
+
+Active offers go out on activation. Each game card stays in its text or announcement channel for deadline and expiry edits. Steam trials and DLC require separate dashboard opt-ins. The [Free games guide](../projects/site/content/docs/nightly/features/free-games.md) covers regional limits
+
 ## Bluesky and X feeds
 
 NeonFlux posts new posts from up to 10 followed accounts per server. Bluesky works through its public API with no key. X needs the bot operator's own paid key and has only been tested against a local copy of X's published API description, never against the real service

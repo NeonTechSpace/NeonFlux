@@ -622,6 +622,7 @@ const setupSteps: Partial<Record<FeatureSectionId, [string, FeatureSectionId?, s
     showcase: ["Choose a showcase channel"],
     youtube: ["Enable a followed YouTube channel"],
     twitch: ["Enable a followed Twitch channel"],
+    freegames: ["Restore posting access for store alerts"],
     feeds: ["Enable a followed account"],
     jail: ["Set up the jail role and channel", "jail", "form-set-up-jail"],
     rights: ["Grant a bot right to a staff role", "rights", "form-grant-rights-to-a-role"],

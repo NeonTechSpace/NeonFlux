@@ -148,7 +148,7 @@ The requests and answers between them live in the feature's module of the [contr
 | Looking for group | `lfg` | `lfg` | `lfg` |
 | Help, setup, health, recovery inbox and permission fixes | `help`, `setup-check`, `permission-fix` | `setupCheck`, `recovery` | `setup` |
 | Twitch live alerts and the EventSub callback | `twitch` | `twitch`, `http` | `twitch` |
-| Bluesky and X feeds | `feed` | `feed` | `feeds` |
+| Bluesky and X feeds and Free games | `feed` | `feed` | `feeds` |
 | YouTube upload alerts and the WebSub callback | `youtube` | `youtube`, `http` | `youtube` |
 | Sticky messages, dashboard link and member list order | `sticky`, `sidebar`, `memberlist` | `sticky`, `sidebar`, `memberList` | `sticky`, `sidebar`, `member-list` |
 | Counter channels | `counter` | `counters` | `counters` |

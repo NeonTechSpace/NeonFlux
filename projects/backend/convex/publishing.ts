@@ -1,3 +1,4 @@
+import { isGameStore } from "@neonflux/contracts/feeds"
 import { changeConfiguration } from "./configurationChange.ts"
 import { v } from "convex/values"
 import { cutText, isName } from "@neonflux/contracts/common"
@@ -258,6 +259,14 @@ export async function reservePublishing(
                 existing.consumer.cardGeneration !== input.consumer.cardGeneration
             )
                 fail(409, "Publishing suggestion consumer changed")
+        } else if (existing.consumer?.type === "feed" && isGameStore(existing.consumer.provider)) {
+            if (
+                input.consumer?.type !== "feed" ||
+                input.consumer.provider !== existing.consumer.provider ||
+                input.consumer.accountId !== existing.consumer.accountId ||
+                input.consumer.itemId !== existing.consumer.itemId
+            )
+                fail(409, "Game offer changed")
         } else if (existing.consumer?.type === "board") {
             if (
                 input.consumer?.type !== "board" ||

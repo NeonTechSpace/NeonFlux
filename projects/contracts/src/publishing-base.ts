@@ -219,12 +219,15 @@ export const PublishingTwitchConsumer = Schema.Struct({
 })
 export type PublishingTwitchConsumer = typeof PublishingTwitchConsumer.Type
 /** A feed account's stable ID, which is a Bluesky DID or an X user ID, and a post's record key or number, used to deduplicate posts */
+export const isGameStore = (provider: string): provider is "epic" | "steam" =>
+    provider === "epic" || provider === "steam"
+export const isGameRegion = (key: string) => /^games:(de|us)$/.test(key)
 export const isFeedAccountId = (value: string) =>
-        /^(?:did:plc:[a-z2-7]{24}|did:web:[a-z0-9.-]{1,80}|[0-9]{1,25})$/.test(value),
+        isGameRegion(value) || /^(?:did:plc:[a-z2-7]{24}|did:web:[a-z0-9.-]{1,80}|[0-9]{1,25})$/.test(value),
     isFeedItemId = (value: string) => /^[a-z0-9]{1,30}$/.test(value)
 export const PublishingFeedConsumer = Schema.Struct({
     type: Schema.Literal("feed"),
-    provider: Schema.Literals(["bluesky", "x"]),
+    provider: Schema.Literals(["bluesky", "x", "steam", "epic"]),
     accountId: Schema.String.check(Schema.makeFilter(isFeedAccountId)),
     itemId: Schema.String.check(Schema.makeFilter(isFeedItemId)),
 })
@@ -422,7 +425,8 @@ function boundProvenance(v: GrantFields) {
         )
     if (v.provenance?.type === "feed")
         return (
-            v.action === "send" &&
+            (v.action === "send" || isGameStore(v.provenance.provider)) &&
+            isGameStore(v.provenance.provider) === isGameRegion(v.provenance.accountId) &&
             equalUnknown(v.source, v.provenance) &&
             equalUnknown(v.consumer, v.provenance) &&
             v.sourceId === feedSourceId(v.provenance.provider, v.provenance.accountId, v.provenance.itemId) &&

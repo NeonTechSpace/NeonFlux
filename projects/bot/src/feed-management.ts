@@ -1,5 +1,6 @@
 import {
     FEED_LIMIT,
+    isGameStore,
     feedPendingHandle,
     feedProviderNames,
     type FeedOperation,
@@ -101,16 +102,20 @@ export function feedDetail(row: FeedSubscription, view: FeedKey, prefix: string)
             ? "This NeonFlux used its X reads for this month, so this account waits for the next month"
             : undefined
     return {
-        title: status.name ?? status.handle ?? `${service} account`,
+        title: isGameStore(row.provider)
+            ? service + " · " + typed(row)
+            : (status.name ?? status.handle ?? `${service} account`),
         description: `Posts in ${format.channelMention(row.channelId)}: ${!row.enabled ? `Off. ${twitchProblemText(row.problem ?? "channel", row.channelId)}` : xOff(row, view) ? "Off" : "On"}`,
         fields: [
             ["Last check", when(status.lastReadAt)],
-            ["Latest post", when(status.lastItemAt)],
+            ...(status.activeFullGames !== undefined
+                ? [["Full games to keep", String(status.activeFullGames)] as const]
+                : [["Latest post", when(status.lastItemAt)] as const]),
             ["Last sent here", when(status.lastPostAt)],
             ...(trouble ? [["Problem", trouble] as const] : []),
         ],
         note: row.enabled
-            ? `Send a test post with ${code(`${prefix}feed test ${typed(row)}`)} or stop with ${code(`${prefix}feed remove ${typed(row)}`)}`
+            ? `Send a test post with ${code(`${prefix}feed test ${row.provider} ${typed(row)}`)} or stop with ${code(`${prefix}feed remove ${row.provider} ${typed(row)}`)}`
             : `Then turn it back on with ${code(`${prefix}feed add ${row.provider} ${typed(row)} #channel`)}`,
     }
 }
@@ -166,6 +171,10 @@ export function handleFeedCommand(
             )
         if (command.type === "add") {
             const channel = authority.channel
+            if (isGameStore(command.provider) && channel?.type === ChannelType.Forum) {
+                yield* reply("Choose a text or announcement channel for free games")
+                return
+            }
             if (!twitchAlertChannel(channel)) {
                 yield* reply("Choose a text, announcement or forum channel of this server for the posts")
                 return
@@ -188,6 +197,12 @@ export function handleFeedCommand(
                 accountId: command.accountId,
                 channelId: command.channelId,
             })
+            if (isGameStore(command.provider)) {
+                yield* reply(
+                    `Current and new ${feedProviderNames[command.provider]} offers for ${command.accountId.slice(-2).toUpperCase()} go to ${format.channelMention(command.channelId)}. The first check can take a few minutes`,
+                )
+                return
+            }
             yield* reply(
                 `NeonFlux posts new ${feedProviderNames[command.provider]} posts of ${feedName(subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}. Nothing published before now is posted, and the first check can take a few minutes`,
             )

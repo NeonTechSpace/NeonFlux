@@ -66,6 +66,8 @@ The idle counts below are checked by a [bot test](../projects/bot/tests/cost.tes
 | Worker request for due work | 1                                                                                                                                                    |
 | Busiest dispatch            | At most 28,800 passes of one call each, plus extra pages and one signal read for each change of the work signal                                      |
 
+[Free games](BACKEND.md#free-games) shares the feed poller. At the normal 15-minute interval each active store and region adds up to 96 checks per day across all servers. Epic uses one HTTP request per check. Steam uses one for discovery and one batched storefront request when there are candidates
+
 [Bluesky and X feeds](BACKEND.md#bluesky-and-x-feeds) add no call while a deployment follows no account. While it follows any, computed from the code and not read from a bill:
 
 | Feed polling per day                       | Count                                              |

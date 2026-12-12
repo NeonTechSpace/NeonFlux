@@ -42,6 +42,7 @@ const sections = [
     "youtube",
     "twitch",
     "feeds",
+    "freegames",
     "counters",
     "boards",
     "reminders",

@@ -618,6 +618,12 @@ The `twitch` worker, configuration family, publisher consumer and `twitchContext
 
 [Twitch's subscription limits](https://dev.twitch.tv/docs/eventsub/manage-subscriptions/#subscription-limits) charge a `stream.online` subscription one unit when the broadcaster has not authorized the application, and zero when authorization qualifies. The returned `max_total_cost` is the application's limit, not a per-server allowance. Webhook secrets must contain 10 to 100 ASCII characters, callbacks require HTTPS on port 443, and there can be at most three subscriptions with the same type and condition. The [Get Users](https://dev.twitch.tv/docs/api/reference/#get-users) and [Get Streams](https://dev.twitch.tv/docs/api/reference/#get-streams) endpoints accept app tokens and up to 100 user filters. App tokens read public user and stream fields, not email, which needs a user token and `user:read:email`. Stream notifications contain neither title nor game, and stream thumbnails may show a frame from the last five minutes
 
+## Free games
+
+[Store readers](../projects/backend/convex/feedGames.ts) share the feed poller across servers by store and region. Epic supplies promotions directly. FreeSteamGames.now supplies candidate IDs, with price, license and expiry verified by Steam for the selected country. The US discovery catalog can miss regional offers. A failed read backs off and surfaces immediately in Recovery
+
+A source caches the active IDs and full-game count. Adding a follow includes current, selected offers. A delivery binds one server, store, region and offer to its original channel. Changed deadlines, withdrawals and scheduled expiry update the same confirmed message while the follow remains active there. Uncertain sends require reconciliation. Game items and deliveries normally expire seven and thirty days after the promotion ends, respectively. A restore can announce current offers again if delivery records are absent
+
 ## Bluesky and X feeds
 
 Feeds poll, since neither service offers NeonFlux a push. One shared system serves both: `feed.ts` owns management and the bot's work, `feedPolling.ts` the poll chain, `feedDomain.ts` the shared rules and rendering and `feedStore.ts` state. Each service has one connection file, [feedBluesky.ts](../projects/backend/convex/feedBluesky.ts) and [feedX.ts](../projects/backend/convex/feedX.ts), with the same `resolve` and `read`. A read answers `items`, `empty`, `unreadable` or `shape-change`

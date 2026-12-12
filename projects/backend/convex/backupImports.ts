@@ -141,7 +141,7 @@ async function backupConfigurationCapacity(
         helpdeskAnswer: [HELPDESK_ANSWER_LIMIT, "saved answers"],
         youtube: [YOUTUBE_LIMIT, "followed YouTube channels"],
         twitch: [TWITCH_LIMIT, "followed Twitch channels"],
-        feeds: [FEED_LIMIT, "followed Bluesky and X accounts"],
+        feeds: [FEED_LIMIT, "social feeds and game stores"],
         counter: [COUNTER_LIMIT, "counters"],
         board: [BOARD_LIMIT, "boards"],
     }

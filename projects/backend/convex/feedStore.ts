@@ -1,7 +1,15 @@
+import { cutText } from "@neonflux/contracts/common"
+import { ringWork } from "./workSignal.ts"
 import type { Doc, Id } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
-import { feedPendingHandle, type FeedProvider, type FeedSubscription, type FeedView } from "@neonflux/contracts/feeds"
+import {
+    isGameStore,
+    feedPendingHandle,
+    type FeedProvider,
+    type FeedSubscription,
+    type FeedView,
+} from "@neonflux/contracts/feeds"
 import { fail } from "./validation.ts"
 import { defconHoldsAutomation } from "./schedulesStore.ts"
 import {
@@ -63,7 +71,10 @@ export async function publicFeedSubscription(ctx: Read, row: Doc<"feedSubscripti
         enabled: row.enabled,
         ...(row.problem ? { problem: row.problem } : {}),
         createdAt: row.createdAt,
+        ...(row.gameOptions ? { gameOptions: row.gameOptions } : {}),
         status: {
+            ...(isGameStore(row.provider) ? { handle: row.accountId.slice(-2).toUpperCase() } : {}),
+            ...(source?.activeFullGames !== undefined ? { activeFullGames: source.activeFullGames } : {}),
             ...(source?.handle ? { handle: source.handle } : {}),
             ...(source?.name ? { name: source.name } : {}),
             ...(source?.stopped ? { stopped: true } : {}),
@@ -183,6 +194,10 @@ export async function syncFeedPublishing(
     const delivery = await feedDelivery(ctx, attempt.serverId, consumer.provider, consumer.accountId, consumer.itemId)
     if (!delivery || delivery.attemptId !== attempt._id) return
     const now = Date.now()
+    if (outcome === "failed" && attempt.dispatchedAt === undefined && attempt.action === "edit") {
+        await ctx.db.patch(delivery._id, { state: "queued", nextCheckAt: now + FEED_RETRY_MS })
+        return
+    }
     if (outcome === "failed" && attempt.dispatchedAt === undefined) {
         await releaseFeedPost(ctx, attempt)
         await ctx.db.patch(delivery._id, {
@@ -196,7 +211,14 @@ export async function syncFeedPublishing(
     await ctx.db.patch(delivery._id, { state: outcome })
     const subscription =
         outcome === "sent" ? await feedSubscription(ctx, attempt.serverId, consumer.provider, consumer.accountId) : null
-    if (subscription) await ctx.db.patch(subscription._id, { lastPostAt: now })
+    if (subscription) {
+        await ctx.db.patch(subscription._id, { lastPostAt: now })
+        // A deadline can pass between the last check and Fluxer confirming the send.
+        if (isGameStore(consumer.provider)) {
+            const item = await feedItem(ctx, consumer.provider, consumer.accountId, consumer.itemId)
+            if (item && (await queueGameOffer(ctx, subscription, item, now))) await ringWork(ctx)
+        }
+    }
 }
 // The publisher's claim: The post's follow must still be on, with the same destination, at DEFCON 3.
 // Otherwise the unclaimed attempt closes without a send
@@ -210,7 +232,9 @@ export async function feedPublishingFence(ctx: MutationCtx, attempt: Doc<"publis
     if (
         !subscription?.enabled ||
         subscription.channelId !== attempt.channelId ||
-        subscription.createdAt > delivery.publishedAt ||
+        (isGameStore(consumer.provider)
+            ? !(await currentGameCard(ctx, subscription, delivery, now))
+            : subscription.createdAt > delivery.publishedAt) ||
         now >= attempt.dispatchExpiresAt ||
         !(await feedAutomation(ctx, attempt.serverId))
     ) {
@@ -253,4 +277,84 @@ export async function cleanupFeeds(ctx: MutationCtx, now: number) {
         await ctx.db.delete(row._id)
     }
     return { more: items.length === FEED_BATCH || deliveries.length === FEED_BATCH }
+}
+
+export function selectedGame(follow: Doc<"feedSubscriptions">, item: Doc<"feedItems">) {
+    return (
+        item.game?.kind === "keep" ||
+        (item.game?.kind === "trial" && follow.gameOptions?.trials === true) ||
+        (item.game?.kind === "dlc" && follow.gameOptions?.dlc === true)
+    )
+}
+
+// Initial delivery, changed deadline and expiry all share one durable server/offer identity.
+// Edits stay on the original channel and never replace a missing or uncertain post.
+export async function queueGameOffer(
+    ctx: MutationCtx,
+    follow: Doc<"feedSubscriptions">,
+    item: Doc<"feedItems">,
+    now: number,
+) {
+    if (!item.game || !follow.enabled) return false
+    const { provider, accountId, itemId } = item
+    const previous = await feedDelivery(ctx, follow.serverId, provider, accountId, itemId)
+    const gameExpired = item.game.end <= now
+    const expiresAt = Math.max(now, item.game.end) + FEED_DELIVERY_RETENTION_MS
+    if (previous) {
+        if (previous.state === "skipped" && !previous.postNo && !gameExpired && selectedGame(follow, item)) {
+            await ctx.db.patch(previous._id, {
+                state: "queued",
+                gameChannelId: follow.channelId,
+                nextCheckAt: now,
+                expiresAt,
+            })
+            return true
+        }
+        if (
+            previous.state !== "sent" ||
+            previous.gameChannelId !== follow.channelId ||
+            (previous.gameEnd === item.game.end && previous.gameExpired === gameExpired)
+        )
+            return false
+        await ctx.db.patch(previous._id, { state: "queued", nextCheckAt: now, expiresAt })
+    } else {
+        if (gameExpired || !selectedGame(follow, item)) return false
+        await ctx.db.insert("feedDeliveries", {
+            serverId: follow.serverId,
+            provider,
+            accountId,
+            itemId,
+            title: cutText(item.text, 100),
+            publishedAt: item.publishedAt,
+            gameChannelId: follow.channelId,
+            state: "queued",
+            nextCheckAt: now,
+            createdAt: now,
+            expiresAt,
+        })
+    }
+    return true
+}
+
+export async function currentGameCard(
+    ctx: MutationCtx,
+    follow: Doc<"feedSubscriptions">,
+    delivery: Doc<"feedDeliveries">,
+    now: number,
+) {
+    const item = await feedItem(ctx, delivery.provider, delivery.accountId, delivery.itemId)
+    if (
+        !item?.game ||
+        delivery.gameChannelId !== follow.channelId ||
+        delivery.gameEnd !== item.game.end ||
+        delivery.gameExpired !== item.game.end <= now
+    )
+        return false
+    if (delivery.gameExpired) return true
+    const source = await feedSource(ctx, delivery.provider, delivery.accountId)
+    return (
+        selectedGame(follow, item) &&
+        source?.activeGameIds?.includes(item.itemId) === true &&
+        (source.lastReadAt ?? 0) > now - 30 * 60000
+    )
 }

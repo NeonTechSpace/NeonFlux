@@ -39,6 +39,7 @@
                         "features/voice",
                         "features/looking-for-group",
                         "features/stream-alerts",
+                        "features/free-games",
                         "features/feeds"
                     ]
                 },

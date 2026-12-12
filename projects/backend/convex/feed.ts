@@ -3,6 +3,8 @@ import type { MutationCtx } from "./_generated/server.js"
 import type { PublishingFeedConsumer } from "@neonflux/contracts/publishing-base"
 import {
     FEED_WORK_BATCH,
+    isGameStore,
+    isGameRegion,
     feedPendingHandle,
     feedProviderNames,
     feedSourceId,
@@ -27,6 +29,7 @@ import {
     feedDeliveryContext,
     feedProfileUrl,
     renderFeedPost,
+    renderGameCard,
 } from "./feedDomain.ts"
 import {
     feedAutomation,
@@ -38,17 +41,23 @@ import {
     feedSubscriptions,
     feedView,
     followFeedSource,
+    queueGameOffer,
+    selectedGame,
     publicFeedSubscription,
     unfollowFeedSource,
 } from "./feedStore.ts"
+import { ringWork } from "./workSignal.ts"
 import { xConfig } from "./feedX.ts"
 
 /** A queued post needs its follow on, and that follow from before the post: Removing and following again while publishing is off must not bring old posts back */
 const feedPostStillWanted = (
     follow: { enabled: boolean; createdAt: number },
-    delivery: { publishedAt: number },
+    delivery: { publishedAt: number; provider: string },
     now: number,
-) => follow.enabled && follow.createdAt <= delivery.publishedAt && now - delivery.publishedAt < FEED_WINDOW_MS
+) =>
+    follow.enabled &&
+    (isGameStore(delivery.provider) ||
+        (follow.createdAt <= delivery.publishedAt && now - delivery.publishedAt < FEED_WINDOW_MS))
 
 // Chat changes. The bot vouches for a server manager's fresh native authority, like sticky messages
 export const manage = serviceMutation({
@@ -84,7 +93,7 @@ export const manage = serviceMutation({
     },
 })
 
-// Chat and dashboard share these rules. Adding an account posts nothing it published before: Only later posts go out
+// Chat and dashboard share these rules. Social accounts start with future posts. Stores include current offers
 export async function applyFeedManagement(
     ctx: MutationCtx,
     identity: ConfigurationIdentity,
@@ -98,6 +107,7 @@ export async function applyFeedManagement(
         accountId = known?.accountId ?? op.accountId,
         row = await feedSubscription(ctx, serverId, provider, accountId),
         now = Date.now()
+    if (isGameStore(provider) !== isGameRegion(op.accountId)) fail(400, "Store alerts require a supported region")
     if (op.type === "remove") {
         if (!row) fail(404, "This server does not follow that account")
         const subscription = await publicFeedSubscription(ctx, row)
@@ -105,12 +115,16 @@ export async function applyFeedManagement(
         await unfollowFeedSource(ctx, provider, accountId)
         return { type: "removed", subscription }
     }
+    if (op.gameOptions && provider !== "steam") fail(400, "Only Steam supports trial and DLC filters")
+    if (isGameStore(provider) && !row && (await feedSubscriptions(ctx, serverId)).some((x) => x.provider === provider))
+        fail(409, "Remove the current store region before changing it")
     if (provider === "x" && !xConfig()) fail(503, "X feeds are not configured")
     if (row)
         await ctx.db.patch(row._id, {
             channelId: op.channelId,
             enabled: true,
             problem: undefined,
+            ...(op.gameOptions ? { gameOptions: op.gameOptions } : {}),
             updatedAt: now,
             updatedBy: identity.actorId,
         })
@@ -121,6 +135,7 @@ export async function applyFeedManagement(
             serverId,
             provider,
             accountId,
+            ...(op.gameOptions ? { gameOptions: op.gameOptions } : {}),
             channelId: op.channelId,
             enabled: true,
             createdAt: now,
@@ -129,9 +144,21 @@ export async function applyFeedManagement(
         })
     }
     await followFeedSource(ctx, provider, accountId, now)
+    const follow = (await feedSubscription(ctx, serverId, provider, accountId))!
+    if (isGameStore(provider)) {
+        const source = await feedSource(ctx, provider, accountId)
+        if (source?.lastReadAt && !source.failures && source.lastReadAt > now - 30 * 60000) {
+            let queued = false
+            for (const id of source.activeGameIds ?? []) {
+                const item = await feedItem(ctx, provider, accountId, id)
+                if (item && (await queueGameOffer(ctx, follow, item, now))) queued = true
+            }
+            if (queued) await ringWork(ctx)
+        }
+    }
     return {
         type: "added",
-        subscription: await publicFeedSubscription(ctx, (await feedSubscription(ctx, serverId, provider, accountId))!),
+        subscription: await publicFeedSubscription(ctx, follow),
     }
 }
 
@@ -145,12 +172,29 @@ export const query = serviceQuery({
         const row = await feedSubscription(ctx, serverId, sample.provider, sample.accountId)
         if (!row) fail(404, "This server does not follow that account")
         // A test uses only the latest post NeonFlux already holds, or a placeholder, and reads nothing from the service
-        const account = await feedSource(ctx, row.provider, row.accountId),
-            latest = await ctx.db
-                .query("feedItems")
-                .withIndex("by_account", (q) => q.eq("provider", row.provider).eq("accountId", row.accountId))
-                .order("desc")
-                .first()
+        const account = await feedSource(ctx, row.provider, row.accountId)
+        if (isGameStore(row.provider)) {
+            const now = Date.now()
+            let chosen
+            if (!account?.failures && (account?.lastReadAt ?? 0) > now - 30 * 60000) {
+                for (const id of account?.activeGameIds ?? []) {
+                    const offer = await feedItem(ctx, row.provider, row.accountId, id)
+                    if (offer?.game && offer.game.end > now && selectedGame(row, offer)) {
+                        chosen = offer
+                        break
+                    }
+                }
+            }
+            return {
+                ...view,
+                sample: { channelId: row.channelId, ...renderGameCard(row.provider, row.accountId, chosen, now, true) },
+            }
+        }
+        const latest = await ctx.db
+            .query("feedItems")
+            .withIndex("by_account", (q) => q.eq("provider", row.provider).eq("accountId", row.accountId))
+            .order("desc")
+            .first()
         return {
             ...view,
             sample: {
@@ -202,7 +246,9 @@ export const work = serviceMutation({
             if (!row?.enabled || row.channelId !== op.channelId) return { type: "progress", recorded: false }
             await ctx.db.patch(row._id, { enabled: false, problem: op.reason, updatedAt: now })
             const account = await feedSource(ctx, row.provider, row.accountId),
-                name = account?.handle ?? feedPendingHandle(row.accountId)
+                name = isGameStore(row.provider)
+                    ? row.accountId.slice(-2)
+                    : (account?.handle ?? feedPendingHandle(row.accountId))
             return { type: "progress", recorded: true, ...(name ? { name } : {}) }
         }
         const row = await feedDelivery(ctx, serverId, op.provider, op.accountId, op.itemId)
@@ -222,13 +268,39 @@ export const work = serviceMutation({
             return { type: "skipped" }
         }
         if (context.channelId !== subscription.channelId) fail(409, "Feed post destination changed")
-        const account = await feedSource(ctx, row.provider, row.accountId),
-            post = renderFeedPost(
-                row.provider,
-                feedAuthorName(account, feedProviderNames[row.provider]),
-                feedProfileUrl(row.provider, row.accountId, account?.handle),
-                item,
-            )
+        const account = await feedSource(ctx, row.provider, row.accountId)
+        const game = item.game
+        const existing =
+            game && row.postNo
+                ? await ctx.db
+                      .query("publishingPosts")
+                      .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", row.postNo!))
+                      .unique()
+                : undefined
+        if (
+            isGameStore(row.provider) &&
+            (!game ||
+                row.gameChannelId !== subscription.channelId ||
+                (row.postNo && !existing) ||
+                (game.end <= now
+                    ? !existing
+                    : !selectedGame(subscription, item) || !account?.activeGameIds?.includes(item.itemId)))
+        ) {
+            await ctx.db.patch(row._id, { state: "skipped" })
+            return { type: "skipped" }
+        }
+        if (game && game.end > now && (account?.lastReadAt ?? 0) <= now - 30 * 60000) {
+            await ctx.db.patch(row._id, { nextCheckAt: now + 15 * 60000 })
+            return { type: "skipped" }
+        }
+        const post = isGameStore(row.provider)
+            ? renderGameCard(row.provider, row.accountId, item, now)
+            : renderFeedPost(
+                  row.provider,
+                  feedAuthorName(account, feedProviderNames[row.provider]),
+                  feedProfileUrl(row.provider, row.accountId, account?.handle),
+                  item,
+              )
         const consumer: PublishingFeedConsumer = {
             type: "feed",
             provider: row.provider,
@@ -245,11 +317,12 @@ export const work = serviceMutation({
             provenance: consumer,
             consumer,
             content: post.content,
-            // In a forum the post becomes the first message of its own forum post
-            forumPostName: post.forumPostName,
+            ...(existing ? { existing } : {}),
+            ...(!game ? { forumPostName: post.forumPostName } : {}),
         })
         await ctx.db.patch(row._id, {
             state: "reserved",
+            ...(game ? { gameEnd: game.end, gameExpired: game.end <= now } : {}),
             postNo: reserved.post.postNo,
             attemptId: ctx.db.normalizeId("publishingAttempts", reserved.grant.attemptId)!,
         })

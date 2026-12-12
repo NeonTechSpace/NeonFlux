@@ -303,6 +303,7 @@ export const SECTION_ART: Record<Exclude<SectionId, "overview">, SectionArtSpec>
     schedules: { src: "/art/b-13-events-bell.webp", motion: "swing" },
     youtube: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
     twitch: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
+    freegames: { src: "/art/b-46-levels-trophy.webp", motion: "lift" },
     feeds: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
     tickets: { src: "/art/b-39-support-lifebuoy.webp", motion: "spin" },
     helpdesk: { src: "/art/b-18-api-book.webp", motion: "lift" },

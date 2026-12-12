@@ -23,6 +23,7 @@ const modules = new Map(
     ]).reverse(),
 )
 const aliases = {
+    freegames: "feed",
     general: "generalSettings",
     custom: "responses",
     auto: "responses",
@@ -39,6 +40,7 @@ const aliases = {
     export: "serverExport",
 }
 const guides = {
+    freegames: "free-games",
     general: "first-steps",
     presets: "first-steps",
     structure: "structure-editor",
@@ -78,8 +80,14 @@ export function lookup(id) {
     const [bot, backend, contracts] = group
     const view = modules.get(id) ?? (["reaction", "autorole", "verification"].includes(id) ? "role-settings" : id)
     const family =
-        { custom: "responses", auto: "responses", reaction: "roles", autorole: "roles", verification: "roles" }[id] ??
-        id
+        {
+            freegames: "feeds",
+            custom: "responses",
+            auto: "responses",
+            reaction: "roles",
+            autorole: "roles",
+            verification: "roles",
+        }[id] ?? id
     const guide = describeMcpFamily(family)
     const matches = (dir, names) =>
         readdirSync(resolve(workspace, dir))

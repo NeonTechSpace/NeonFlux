@@ -79,7 +79,7 @@ const FAMILY_LABELS: Record<BackupConfigFamily, string> = {
     counter: "Counter channel",
     boards: "Boards",
     board: "Board",
-    feeds: "Bluesky and X feeds",
+    feeds: "Social feeds and free games",
 }
 
 const RELOAD_FAMILY_LABELS: Partial<Record<string, string>> = {

@@ -53,6 +53,7 @@ Start with [First steps](./features/first-steps.md) for permissions, the command
 - [Voice](./features/voice.md): Temporary voice rooms from generators with room controls
 - [Looking for group](./features/looking-for-group.md): Activity cards that open a private voice room once full
 - [Stream alerts](./features/stream-alerts.md): Push webhook alerts for YouTube uploads and Twitch streams
+- [Free games](./features/free-games.md): Current and new PC giveaways from Epic Games Store and Steam
 - [Bluesky and X feeds](./features/feeds.md): Channel posts from followed Bluesky and optional X accounts
 
 ## Server tools

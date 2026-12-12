@@ -1,4 +1,4 @@
-import { FEED_WORK_BATCH, type FeedDelivery } from "@neonflux/contracts/feeds"
+import { isGameStore, FEED_WORK_BATCH, type FeedDelivery } from "@neonflux/contracts/feeds"
 import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Data, Effect } from "effect"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
@@ -34,17 +34,23 @@ export function processFeedDelivery(
     return Effect.gen(function* () {
         const { provider, accountId, itemId, channelId } = delivery,
             destination = yield* readTwitchDestination(client, serverId, channelId)
-        if ("problem" in destination) {
+        if ("problem" in destination || (isGameStore(provider) && destination.forum)) {
             const result = yield* store.work({
                 serverId,
-                operation: { type: "blocked", provider, accountId, channelId, reason: destination.problem },
+                operation: {
+                    type: "blocked",
+                    provider,
+                    accountId,
+                    channelId,
+                    reason: "problem" in destination ? destination.problem : "channel",
+                },
             })
             if (result.type === "progress" && result.recorded)
                 yield* postServerNote(
                     client,
                     serverId,
                     withPrefix(
-                        `Feed posts of ${result.name ?? "a followed account"} are off. ${twitchProblemText(destination.problem, channelId)}, then turn them back on with \`!feed add ${provider} ${result.name ?? "<handle>"} #channel\``,
+                        `Feed posts of ${result.name ?? "a followed account"} are off. ${twitchProblemText("problem" in destination ? destination.problem : "channel", channelId)}, then turn them back on with \`!feed add ${provider} ${result.name ?? "<handle>"} #channel\``,
                         replyPrefix(serverId, serverId),
                     ),
                 ).pipe(
@@ -72,7 +78,7 @@ export function processFeedDelivery(
             grant.actorId !== grant.botId ||
             grant.botId !== destination.context.botId ||
             grant.channelId !== channelId ||
-            grant.action !== "send"
+            (grant.action !== "send" && !isGameStore(provider))
         )
             return yield* Effect.fail(new FeedHandlingError({ stage: "grant" }))
         yield* performPublishingGrant(publishing, serverId, grant.botId, client, grant, () =>

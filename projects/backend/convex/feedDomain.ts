@@ -1,5 +1,11 @@
 import { cutText } from "@neonflux/contracts/common"
-import { FeedDeliveryContext, FeedOperation, feedProviderNames, type FeedProvider } from "@neonflux/contracts/feeds"
+import {
+    isGameStore,
+    FeedDeliveryContext,
+    FeedOperation,
+    feedProviderNames,
+    type FeedProvider,
+} from "@neonflux/contracts/feeds"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { neutralMentions } from "@neonflux/contracts/member-content"
 import type { FeedItem } from "./feedRead.ts"
@@ -37,7 +43,7 @@ export function feedSourceLimit(env: Record<string, string | undefined> = proces
 /** How long a source waits between reads. The wait widens with the sources so a whole round fits the ticks that read them */
 export const feedInterval = (provider: FeedProvider, sources: number) =>
     Math.max(
-        provider === "x" ? xPollMs() : BLUESKY_POLL_MS,
+        isGameStore(provider) ? 15 * 60000 : provider === "x" ? xPollMs() : BLUESKY_POLL_MS,
         Math.ceil(Math.max(sources, 1) / FEED_TICK_BATCH) * FEED_TICK_GAP_MS,
     )
 export const feedFailureWait = (interval: number, failures: number) =>
@@ -73,7 +79,12 @@ export function feedExcerpt(text: string, max = EXCERPT_LENGTH) {
     const space = head.search(/\s\S*$/)
     return `${(space > max * SENTENCE_FLOOR ? head.slice(0, space) : cutText(clean, max - 1)).trimEnd()}…`
 }
-export const feedColor: Record<FeedProvider, number> = { bluesky: 0x1185fe, x: 0x000000 }
+export const feedColor: Record<FeedProvider, number> = {
+    bluesky: 0x1185fe,
+    x: 0x000000,
+    steam: 0x249ee4,
+    epic: 0x9675ff,
+}
 /** How a source appears: Its display name and handle, or whichever is known */
 export const feedAuthorName = (source: { name?: string; handle?: string } | null | undefined, fallback: string) => {
     const handle = source?.handle ? `@${source.handle}` : undefined
@@ -114,3 +125,59 @@ export const feedProfileUrl = (provider: FeedProvider, accountId: string, handle
     provider === "bluesky"
         ? `https://bsky.app/profile/${accountId.startsWith("pending:") ? (handle ?? "") : accountId}`
         : `https://x.com/${handle ?? "i"}`
+
+export function renderGameCard(
+    provider: "steam" | "epic",
+    accountId: string,
+    item: Pick<FeedItem, "text" | "image" | "game" | "url"> | undefined,
+    now: number,
+    test = false,
+) {
+    const store = feedProviderNames[provider],
+        region = accountId.slice(-2).toUpperCase()
+    const game = item?.game,
+        expired = !!game && game.end <= now
+    const name = game?.kind === "trial" ? "Free weekend" : game?.kind === "dlc" ? "Free DLC" : "Free to keep"
+    const until = game ? Math.floor(game.end / 1000) : 0
+    const label = game?.kind === "trial" ? "Play until" : "Claim by"
+    const title = neutralMentions(item?.text ?? "Game alerts are ready")
+    const details =
+        game?.kind === "trial"
+            ? "Temporary access only"
+            : game?.kind === "dlc"
+              ? "Requires the base game"
+              : "Keep it in your library after claiming"
+    const description = expired
+        ? "This promotion has ended"
+        : game
+          ? [
+                game.price && game.kind !== "trial" ? "~~" + game.price + "~~ → **Free**" : undefined,
+                details,
+                label + " <t:" + until + ":f> · <t:" + until + ":R>",
+                "[Open " + store + "](" + item!.url + ")",
+            ]
+                .filter(Boolean)
+                .join("\n")
+          : "Verified offers will appear here when available"
+    return {
+        forumPostName: clip(name + " · " + title, 100),
+        content: publishingContent(
+            {
+                content: test ? "Test alert from NeonFlux" : "",
+                embed: {
+                    title,
+                    ...(item && !expired ? { url: item.url } : {}),
+                    color: expired ? 0x777777 : feedColor[provider],
+                    author: { name: (expired ? "Expired" : name) + " · " + store },
+                    description,
+                    ...(item?.image && !expired ? { image: { url: item.image } } : {}),
+                    footer: {
+                        text:
+                            store + " · " + region + (provider === "steam" ? " · Discovery by FreeSteamGames.now" : ""),
+                    },
+                },
+            },
+            true,
+        ),
+    }
+}

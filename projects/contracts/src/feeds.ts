@@ -1,8 +1,15 @@
 import { Schema } from "effect"
 import { Id, List, Millis, origin } from "./common.ts"
 import { ModerationActor } from "./shared.ts"
-import { isFeedAccountId, PublishingContent, PublishingFeedConsumer, PublishingGrant } from "./publishing-base.ts"
-export { feedSourceId, isFeedAccountId, isFeedItemId } from "./publishing-base.ts"
+import {
+    isGameRegion,
+    isGameStore,
+    isFeedAccountId,
+    PublishingContent,
+    PublishingFeedConsumer,
+    PublishingGrant,
+} from "./publishing-base.ts"
+export { feedSourceId, isFeedAccountId, isFeedItemId, isGameStore, isGameRegion } from "./publishing-base.ts"
 
 // Bluesky and X feeds, see docs/BOT.md#bluesky-and-x-feeds
 
@@ -11,9 +18,16 @@ export const FEED_LIMIT = 10,
     FEED_WORK_BATCH = 10
 export const FeedProvider = PublishingFeedConsumer.fields.provider
 export type FeedProvider = typeof FeedProvider.Type
-export const FEED_PROVIDERS = ["bluesky", "x"] as const satisfies readonly FeedProvider[]
-export const feedProviderNames: Record<FeedProvider, string> = { bluesky: "Bluesky", x: "X" }
+export const FEED_PROVIDERS = ["bluesky", "x", "epic", "steam"] as const satisfies readonly FeedProvider[]
+export const feedProviderNames: Record<FeedProvider, string> = {
+    bluesky: "Bluesky",
+    x: "X",
+    epic: "Epic Games Store",
+    steam: "Steam",
+}
 export const FEED_ACCOUNT_HINTS: Record<FeedProvider, string> = {
+    epic: "Use DE or US for the Epic Games Store region",
+    steam: "Use DE or US for the Steam region",
     bluesky: "Enter a Bluesky handle or a bsky.app/profile/<handle> link",
     x: "Enter an X username or an x.com/<username> link",
 }
@@ -56,6 +70,7 @@ export function feedAccountKey(provider: FeedProvider, value: string): string | 
         .trim()
         .replace(/^<(.+)>$/, "$1")
         .replace(/^@/, "")
+    if (isGameStore(provider)) return /^(de|us)$/i.test(typed) ? "games:" + typed.toLowerCase() : undefined
     const looksLinked = /^https?:\/\//i.test(typed) || typed.includes("/")
     const named = looksLinked ? linkedAccount(provider, typed) : typed
     if (!named) return undefined
@@ -75,11 +90,14 @@ export function feedAccountKey(provider: FeedProvider, value: string): string | 
 export const FeedProblem = Schema.Literals(["channel", "permission"])
 export type FeedProblem = typeof FeedProblem.Type
 /** The source's state as every server following it sees it. error is why posts may be missed, and stopped means NeonFlux stopped trying */
+export const GameOptions = Schema.Struct({ trials: Schema.Boolean, dlc: Schema.Boolean })
+export type GameOptions = typeof GameOptions.Type
 export const FeedStatus = Schema.Struct({
     handle: optional(stored(253)),
     name: optional(stored(256)),
     stopped: optional(Schema.Boolean),
     error: optional(stored(300)),
+    activeFullGames: optional(Schema.Int),
     lastReadAt: optional(Millis),
     lastItemAt: optional(Millis),
     lastPostAt: optional(Millis),
@@ -94,6 +112,7 @@ export const FeedSubscription = Schema.Struct({
     problem: optional(FeedProblem),
     createdAt: Millis,
     status: FeedStatus,
+    gameOptions: optional(GameOptions),
 })
 export type FeedSubscription = typeof FeedSubscription.Type
 /** xConfigured is whether this deployment holds an X key, and xPaused that it spent its monthly X reads. Subscriptions are sorted by provider and account */
@@ -104,10 +123,19 @@ export const FeedView = Schema.Struct({
 })
 export type FeedView = typeof FeedView.Type
 /** Add follows an account or, for one already followed, changes its destination and turns it back on */
+export function validFeedSource(row: { provider: FeedProvider; accountId: string; gameOptions?: GameOptions }) {
+    return isGameStore(row.provider) === isGameRegion(row.accountId) && (!row.gameOptions || row.provider === "steam")
+}
 export const FeedOperation = Schema.Union([
-    Schema.Struct({ type: Schema.Literal("add"), provider: FeedProvider, accountId: FeedAccountKey, channelId: Id }),
+    Schema.Struct({
+        type: Schema.Literal("add"),
+        provider: FeedProvider,
+        accountId: FeedAccountKey,
+        channelId: Id,
+        gameOptions: optional(GameOptions),
+    }),
     Schema.Struct({ type: Schema.Literal("remove"), provider: FeedProvider, accountId: FeedAccountKey }),
-])
+]).check(Schema.makeFilter(validFeedSource))
 export type FeedOperation = typeof FeedOperation.Type
 /** Chat changes carry the server manager's fresh native authority, like sticky messages */
 export const FeedManageRequest = Schema.Struct({

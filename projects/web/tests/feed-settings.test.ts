@@ -48,7 +48,7 @@ const view = (fields: Partial<FeedView> = {}): FeedView => ({
     subscriptions: [],
     ...fields,
 })
-function setup(data: FeedView) {
+function setup(data: FeedView, gameAlerts = false) {
     const calls: Array<DashboardConfigurationOperationMap["feeds"]> = []
     const props = {
         remote: { family: "feeds", serverId: "2", configRevision: 4, jobs: [], data },
@@ -59,7 +59,7 @@ function setup(data: FeedView) {
             return { queued: true, conflict: false, revision, jobId: "job1" }
         },
     } as unknown as ConfigSectionProps<"feeds">
-    return { ui: render(createElement(FeedSettings, props)), calls }
+    return { ui: render(createElement(FeedSettings, { ...props, gameAlerts })), calls }
 }
 const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
 async function submit(form: ReturnType<typeof within>) {
@@ -174,4 +174,25 @@ test("A server at the limit is told so and cannot add another", () => {
     const { ui } = setup(view({ subscriptions: rows }))
     assert.match(ui.container.textContent!, /maximum of 10 accounts/)
     assert.equal(ui.queryByRole("region", { name: "Follow an account", hidden: true }) === null, true)
+})
+test("Free games keeps social feeds separate and starts Steam with only the requested extras", async () => {
+    const { ui, calls } = setup(view({ subscriptions: [running] }), true)
+    const form = section(ui, "Steam")
+    assert.equal(ui.queryByText(HANDLE), null)
+    const picker = form.getByRole("combobox", { name: "Alert channel", hidden: true })
+    fireEvent.change(picker, { target: { value: "posts" } })
+    assert.equal(form.queryByRole("option", { name: /posts/, hidden: true }), null)
+    fireEvent.change(picker, { target: { value: "news" } })
+    fireEvent.keyDown(picker, { key: "Enter" })
+    fireEvent.click(form.getByLabelText(/Free weekends/))
+    await submit(form)
+    assert.deepEqual(calls, [
+        {
+            type: "add",
+            provider: "steam",
+            accountId: "games:de",
+            channelId: "124",
+            gameOptions: { trials: true, dlc: false },
+        },
+    ])
 })

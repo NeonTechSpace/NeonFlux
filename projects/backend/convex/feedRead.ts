@@ -6,6 +6,7 @@ import { readBody } from "./youtubeDomain.ts"
 export type FeedItem = {
     id: string
     publishedAt: number
+    game?: { kind: "keep" | "trial" | "dlc"; end: number; price?: string }
     posted: boolean
     text: string
     url: string
@@ -29,7 +30,12 @@ export type FeedResolved =
 /** One provider's connection. resolve takes an account key, which is pending:<handle> or a stable account ID */
 export interface FeedConnection {
     resolve(input: string): Promise<FeedResolved>
-    read(source: { accountId: string; handle?: string; newestSeenId?: string }): Promise<FeedRead>
+    read(source: {
+        accountId: string
+        handle?: string
+        newestSeenId?: string
+        activeGameIds?: string[]
+    }): Promise<FeedRead>
 }
 
 /** Ample for a page of posts with their embeds, which is about 170 KiB for 30 real Bluesky posts */

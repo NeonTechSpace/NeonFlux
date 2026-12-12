@@ -12,7 +12,7 @@ import { metadataRouteValidator, metadataEventRouteValidator } from "./metadataL
 import { eventsCalendar, eventsTemplate } from "./eventsValidators.ts"
 import { scheduleCalendar, scheduleSource } from "./schedulesValidators.ts"
 import { counterKind } from "./countersValidators.ts"
-import { feedProvider } from "./feedValidators.ts"
+import { feedProvider, gameOptions } from "./feedValidators.ts"
 import { memberAccessFields } from "./rolePickerValidators.ts"
 import { temporaryRoleDefault } from "./temporaryRolesValidators.ts"
 import { onboardingStep } from "./onboardingValidators.ts"
@@ -215,7 +215,12 @@ export const backupConfigValues = {
     profile: v.object({ enabled: v.boolean(), cooldownSeconds: nullNumber }),
     youtube: v.object({ youtubeChannelId: v.string(), channelId: v.string() }),
     twitch: v.object({ twitchChannelId: v.string(), channelId: v.string() }),
-    feeds: v.object({ provider: feedProvider, accountId: v.string(), channelId: v.string() }),
+    feeds: v.object({
+        gameOptions: v.optional(gameOptions),
+        provider: feedProvider,
+        accountId: v.string(),
+        channelId: v.string(),
+    }),
     counters: enabled,
     counter: v.object({
         channelId: v.string(),

@@ -93,6 +93,8 @@ const test = scopedTest({
             requests.push(url)
             if (url.includes("app.bsky.actor.getProfile")) return typeof profile === "function" ? profile() : profile
             if (url.includes("app.bsky.feed.getAuthorFeed")) return feed()
+            if (url.includes("freeGamesPromotions") || url.includes("freesteamgames.now")) return feed()
+            if (url.includes("IStoreBrowseService")) return timeline()
             if (url.includes("/tweets")) return timeline()
             if (url.startsWith("https://api.x.com/2/users/")) return user()
             throw new Error(`Unexpected request ${url}`)
@@ -1008,4 +1010,183 @@ test("A blocked follow omits name rather than returning a display name with spac
         operation: { type: "blocked", provider: "bluesky", accountId: DID, channelId: "50", reason: "channel" },
     })
     assert.deepEqual(result, { type: "progress", recorded: true })
+})
+
+const region = "games:de"
+function epicGame(end: number) {
+    return {
+        title: "Sample game",
+        status: "ACTIVE",
+        id: "game",
+        productSlug: "sample-game",
+        categories: [{ path: "games" }, { path: "freegames" }],
+        price: { totalPrice: { originalPrice: 1299, discountPrice: 0, fmtPrice: { originalPrice: "12,99 €" } } },
+        promotions: {
+            promotionalOffers: [
+                {
+                    promotionalOffers: [
+                        {
+                            discountSetting: { discountPercentage: 0 },
+                            startDate: new Date(start - 48 * HOUR).toISOString(),
+                            endDate: new Date(end).toISOString(),
+                        },
+                    ],
+                },
+            ],
+        },
+    }
+}
+const epicCatalog = (end: number) =>
+    Response.json({
+        data: {
+            Catalog: {
+                searchStore: {
+                    elements: [
+                        epicGame(end),
+                        epicGame(end),
+                        { ...epicGame(end), productSlug: "still-paid", price: { totalPrice: { discountPrice: 100 } } },
+                        { ...epicGame(end), productSlug: "../invalid" },
+                        epicGame(start - 1),
+                    ],
+                },
+            },
+        },
+    })
+const epicFollow = { provider: "epic", accountId: region }
+async function reserveGame(f: ReturnType<typeof fixture>) {
+    const context = { originServerId: "10", observedAt: clock, channelId: "50", botId: "99", botAuthorized: true }
+    const [row] = await f.rows()
+    const { grant } = await f.call("/feed/work", {
+        serverId: "10",
+        operation: { type: "reserve", ...epicFollow, itemId: row!.itemId, context },
+    })
+    const binding = {
+        serverId: "10",
+        postNo: grant.postNo,
+        attemptId: grant.attemptId,
+        generation: grant.generation,
+        sourceId: grant.sourceId,
+        claimToken: "c".repeat(32),
+    }
+    return { grant, binding, context }
+}
+async function publishGame(f: ReturnType<typeof fixture>) {
+    const { grant, binding, context } = await reserveGame(f)
+    const claim = await f.call("/publishing/dispatch", { ...binding, feedContext: context })
+    assert.equal(claim.claimed, true)
+    await f.call("/publishing/outcome", { ...binding, outcome: "sent", messageId: "71" })
+    return grant
+}
+test("Epic announces an ongoing giveaway once, then edits that same message for extensions and expiry", async () => {
+    const f = fixture()
+    let end = start + HOUR
+    feed = () => epicCatalog(end)
+    await f.add(epicFollow)
+    await f.settle()
+    assert.equal((await f.rows()).length, 1)
+    assert.match(requests[0]!, /country=DE/)
+    const first = await publishGame(f)
+    assert.equal(first.action, "send")
+    assert.match(JSON.stringify(first.content), /sample-game/)
+    await f.advance(15 * MINUTE)
+    assert.deepEqual(
+        (await f.rows()).map((row) => row.state),
+        ["sent"],
+    )
+    end += HOUR
+    await f.advance(15 * MINUTE)
+    const changed = await publishGame(f)
+    assert.equal(changed.action, "edit")
+    assert.equal(changed.messageId, "71")
+    assert.equal(changed.postNo, first.postNo)
+    await f.advance(30 * MINUTE)
+    assert.equal((await f.rows())[0]?.state, "sent")
+    await f.advance(HOUR)
+    const closed = await publishGame(f)
+    assert.equal(closed.messageId, "71")
+    assert.equal(closed.action, "edit")
+    assert.doesNotMatch(JSON.stringify(closed.content), /https:/)
+    assert.equal((await f.rows()).length, 1)
+})
+test("A game that expires during reservation cannot be announced", async () => {
+    const f = fixture()
+    feed = () => epicCatalog(start + 500)
+    await f.add(epicFollow)
+    await f.settle()
+    const { binding, context } = await reserveGame(f)
+    await f.advance(501)
+    const result = await f.call("/publishing/dispatch", { ...binding, feedContext: { ...context, observedAt: clock } })
+    assert.equal(result.claimed, false)
+})
+test("A second server gets current Epic games from the shared check without a network request", async () => {
+    const f = fixture()
+    setTestEnv({ NEONFLUX_SERVER_ID: undefined, NEONFLUX_SERVER_MODE: "multi" })
+    for (const serverId of ["10", "11"])
+        await f.t.run((ctx) => ctx.db.insert("serverInstallations", { serverId, status: "active", joinedAt: start }))
+    feed = () => epicCatalog(start + HOUR)
+    await f.add(epicFollow)
+    await f.settle()
+    await f.add(epicFollow, 200, "11")
+    assert.deepEqual((await f.rows()).map((row) => row.serverId).sort(), ["10", "11"])
+    assert.equal(requests.length, 1)
+})
+test("Only Steam verifies regional licenses, and DLC and temporary access each require an opt-in", async () => {
+    const f = fixture()
+    const steam = { provider: "steam", accountId: region }
+    const offer = (id: number) => ({ store: "steam", claimUrl: "https://store.steampowered.com/app/" + id + "/" })
+    const game = {
+        visible: true,
+        success: 1,
+        item_type: 0,
+        type: 0,
+        name: "Sample",
+        best_purchase_option: {
+            is_free_to_keep: true,
+            final_price_in_cents: "0",
+            packageid: 3,
+            free_to_keep_ends: (start + HOUR) / 1000,
+        },
+    }
+    feed = () =>
+        Response.json({
+            updatedAt: new Date(clock).toISOString(),
+            offers: [offer(1), offer(2), offer(3), { store: "steam", claimUrl: "https://example.test/app/5/" }],
+            trials: [offer(4)],
+        })
+    timeline = () =>
+        Response.json({
+            response: {
+                store_items: [
+                    { ...game, appid: 1 },
+                    { ...game, appid: 2, type: 4 },
+                    {
+                        ...game,
+                        appid: 3,
+                        best_purchase_option: { ...game.best_purchase_option, final_price_in_cents: "500" },
+                    },
+                    {
+                        ...game,
+                        appid: 4,
+                        best_purchase_option: null,
+                        free_weekend: { start_time: start / 1000, end_time: (start + HOUR) / 1000 },
+                    },
+                    { ...game, appid: 5 },
+                ],
+            },
+        })
+    await f.add(steam)
+    await f.settle()
+    assert.match(decodeURIComponent(requests[1]!), /"country_code":"DE"/)
+    assert.deepEqual(
+        (await f.rows()).map((row) => row.itemId),
+        ["s1p3"],
+    )
+    await f.add({ ...steam, gameOptions: { dlc: true, trials: false } })
+    assert.deepEqual((await f.rows()).map((row) => row.itemId).sort(), ["s1p3", "s2p3"])
+    await f.add({ ...steam, gameOptions: { dlc: true, trials: true } })
+    assert.equal((await f.rows()).length, 3)
+    feed = () => Response.json({ updatedAt: new Date(clock).toISOString(), offers: [], trials: [] })
+    await f.advance(15 * MINUTE)
+    assert.match(decodeURIComponent(requests.at(-1)!), /"appid":1/)
+    assert.equal((await f.rows()).length, 3)
 })

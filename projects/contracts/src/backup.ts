@@ -25,7 +25,7 @@ import {
     SchedulesContentSource,
 } from "./publishing-base.ts"
 import { MemberAccessLists } from "./shared.ts"
-import { feedAccountToken, FeedAccountKey, FeedProvider } from "./feeds.ts"
+import { validFeedSource, feedAccountToken, FeedAccountKey, FeedProvider, GameOptions } from "./feeds.ts"
 import { AlertSettings } from "./alerts.ts"
 import { AntiNukeSettings } from "./anti-nuke.ts"
 import { LockdownSettings } from "./lockdown.ts"
@@ -405,12 +405,13 @@ const values = {
         bots: Schema.Boolean,
         ignoredChannelIds: Ids(BOARD_IGNORE_LIMIT).check(Schema.isUnique()),
     }),
-    /** A followed feed account. A restore follows it again and its first read records the newest post, so nothing old is posted */
+    /** Restored follows include active game offers and future social posts */
     feeds: Schema.Struct({
         provider: FeedProvider,
         accountId: FeedAccountKey,
+        gameOptions: Schema.optionalKey(GameOptions),
         channelId: Id,
-    }),
+    }).check(Schema.makeFilter(validFeedSource)),
 }
 export type BackupConfigValues = { readonly [K in keyof typeof values]: (typeof values)[K]["Type"] }
 /** The configuration families, in the order a restore plan lists them */

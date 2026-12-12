@@ -548,3 +548,19 @@ test("A post for a forum becomes its own forum post through the publisher, claim
         }),
     )
 })
+
+test("Store commands accept supported regions and disambiguate stores in the same region", () => {
+    for (const provider of ["steam", "epic"]) {
+        assert.deepEqual(parseFeedCommand(["add", provider, "DE", "<#5001>"]), {
+            type: "add",
+            provider,
+            accountId: "games:de",
+            channelId: "5001",
+        })
+        assert.deepEqual(parseFeedCommand(["remove", provider, "DE"]), {
+            type: "remove",
+            target: { provider, name: "DE" },
+        })
+        assert.ok("error" in parseFeedCommand(["add", provider, "https://unknown.test", "<#5001>"]))
+    }
+})

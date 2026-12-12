@@ -8314,8 +8314,8 @@ article.mapping-row,
     opacity: 1;
     min-width: 0;
     transition:
-        grid-template-rows 240ms cubic-bezier(0.32, 0.72, 0, 1),
-        opacity 200ms var(--ease-out);
+        grid-template-rows 220ms var(--ease),
+        opacity 160ms var(--ease-out);
 }
 .disclosure-collapse-inner {
     display: block;
@@ -8338,15 +8338,17 @@ details {
     margin: 16px 0;
 }
 details::details-content {
+    /* Keep child margins inside the animated height until content-visibility hides the panel */
+    display: flow-root;
     block-size: 0;
     opacity: 0;
     transform: translateY(-4px);
     overflow: clip;
     transition:
-        block-size 280ms var(--ease),
-        opacity 220ms var(--ease),
-        transform 260ms var(--ease),
-        content-visibility 280ms allow-discrete;
+        block-size 220ms var(--ease),
+        opacity 160ms var(--ease),
+        transform 220ms var(--ease),
+        content-visibility 220ms allow-discrete;
 }
 details[open]::details-content {
     block-size: auto;
@@ -8428,7 +8430,7 @@ summary:active {
     transition:
         border-color 160ms var(--ease),
         background-color 160ms var(--ease),
-        padding-bottom 280ms var(--ease);
+        padding-bottom 220ms var(--ease);
 }
 .panel details:where(:not(.preset-diff):not(.verification-assistance)) {
     margin: 14px 0;
@@ -8455,8 +8457,8 @@ summary:active {
         border-color 150ms var(--ease),
         border-bottom-color 220ms var(--ease),
         color 150ms var(--ease),
-        margin-bottom 280ms var(--ease),
-        padding-bottom 280ms var(--ease);
+        margin-bottom 220ms var(--ease),
+        padding-bottom 220ms var(--ease);
 }
 @media (hover: hover) {
     .role-section > details:hover,
@@ -11107,6 +11109,12 @@ button.secondary.copy-button.is-failed {
 .mcp-tokens .notice {
     flex-basis: 100%;
     margin: 0;
+}
+.game-alerts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+    align-items: start;
+    gap: 16px;
 }
 .mcp-capabilities-details {
     margin: 14px 0;

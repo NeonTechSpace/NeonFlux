@@ -270,6 +270,12 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         on: "Follow an account with `!feed add bluesky <handle> #channel`",
         setup: "Fix what `!feed status` names, then turn each account back on with `!feed add bluesky <handle> #channel`",
     },
+    freegames: {
+        name: "Free games",
+        permissions: 0n,
+        on: "Choose a store with `!feed add epic DE #free-games` or `!feed add steam DE #free-games`",
+        setup: "Check `!feed status` and restore posting permissions in the selected channel",
+    },
 }
 const featureName = (feature: DashboardOverviewSection | "general") =>
     feature === "general" ? "Replies" : features[feature].name

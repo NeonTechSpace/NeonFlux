@@ -1546,10 +1546,10 @@ test("CommandPalette and SearchPicker preserve native Home/End caret movement wh
     assert.equal(picker.getAllByRole("option")[1]!.getAttribute("aria-selected"), "true")
 })
 
-test("Overview active server shows Needs setup, Active features, and a category-filtered catalog with All (52)", () => {
+test("Overview active server shows Needs setup, Active features, and a category-filtered catalog with All (53)", () => {
     const { ui, live } = harness("single", servers.slice(0, 1))
     const allNavCount = navigation.reduce((sum, [, items]) => sum + items.length, 0)
-    assert.equal(allNavCount, 52)
+    assert.equal(allNavCount, 53)
     assert.deepEqual(live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
     assert.ok(ui.getByText(/1 of 3 tracked features are on/))
     const progress = ui.getByRole("progressbar", { name: "Features on" })
@@ -1570,7 +1570,7 @@ test("Overview active server shows Needs setup, Active features, and a category-
     fireEvent.click(ui.getByRole("button", { name: /Browse all sections/ }))
     const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
     assert.ok(catalog.getByRole("button", { name: `All (${allNavCount})` }))
-    // Default view shows only Basics (7 cards) rather than dumping all 52 at once
+    // Default view shows only Basics (7 cards) rather than dumping all 53 at once
     assert.equal(catalog.getAllByRole("link").length, 7)
     assert.equal(catalog.getByRole("button", { name: "Basics" }).getAttribute("aria-pressed"), "true")
 
@@ -1593,7 +1593,7 @@ test("Overview active server shows Needs setup, Active features, and a category-
     assert.equal(catalog.getAllByRole("link").length, 1)
     assert.ok(catalog.getByText("Tickets"))
 
-    // Clearing search and selecting All categories shows all 52 sections
+    // Clearing search and selecting All categories shows all 53 sections
     fireEvent.change(catalogSearch, { target: { value: "" } })
     fireEvent.click(catalog.getByRole("button", { name: "All categories" }))
     assert.equal(catalog.getAllByRole("link").length, allNavCount)
@@ -1609,12 +1609,12 @@ test("Overview fresh server shows 3 quick-start presets and 4 starter features u
     assert.equal(ui.container.querySelectorAll(".feature-card").length, 4)
     assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
     assert.ok(ui.getByRole("link", { name: "All 6 presets" }))
-    const browseBtn = ui.getByRole("button", { name: "Browse all sections (52)" })
+    const browseBtn = ui.getByRole("button", { name: "Browse all sections (53)" })
     assert.equal(browseBtn.getAttribute("aria-expanded"), "false")
     fireEvent.click(browseBtn)
     assert.equal(browseBtn.getAttribute("aria-expanded"), "true")
     const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
-    assert.ok(catalog.getByRole("button", { name: "All (52)" }))
+    assert.ok(catalog.getByRole("button", { name: "All (53)" }))
     assert.equal(catalog.getAllByRole("link").length, 7)
     fireEvent.click(ui.getByRole("button", { name: "Hide feature catalog" }))
     assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
@@ -1672,7 +1672,7 @@ test("Collapsible sidebar groups default to Basics, persist toggles, mark collap
 
 test("Every navigation section has a plain-English description without em dashes, semicolons, or trailing periods", () => {
     const allIds = navigation.flatMap(([, items]) => items.map(([id]) => id))
-    assert.equal(allIds.length, 52)
+    assert.equal(allIds.length, 53)
     for (const id of allIds) {
         const text = sectionDescriptions[id]
         assert.ok(text && text.length >= 20, `${id} has a clear description`)
@@ -2027,7 +2027,7 @@ test("Overview Clockwork Bench renders NeonFluxMascot, bench telemetry, state-aw
     assert.equal(fresh.ui.container.querySelectorAll(".quick-launch-grid .art-emblem").length, 3)
 })
 
-test("Overview hides starter presets when configured is true even if all 39 features are off", () => {
+test("Overview hides starter presets when configured is true even if all 40 features are off", () => {
     overviewSections = DashboardOverviewSection.literals.map((id) => ({ id, state: "off" }))
     overviewConfigured = true
     const { ui } = harness("single", servers.slice(0, 1))
@@ -2040,7 +2040,7 @@ test("Overview hides starter presets when configured is true even if all 39 feat
     assert.equal(eyebrow?.classList.contains("is-live"), false)
     assert.equal(stage?.querySelector(".bench-metric-value.is-live"), null)
     assert.equal(stage?.querySelector(".bench-rail-on"), null)
-    assert.ok(ui.getByText("0 of 39 tracked features are on. Pick a preset or turn on a feature below"))
+    assert.ok(ui.getByText("0 of 40 tracked features are on. Pick a preset or turn on a feature below"))
     assert.equal(ui.queryByRole("heading", { name: "Start with a preset" }), null)
     assert.equal(ui.queryByRole("heading", { name: "Or turn on one feature" }), null)
     assert.equal(ui.container.querySelectorAll(".starter-card").length, 0)
@@ -2209,7 +2209,7 @@ test("Fresh overview separates drafts from the catalog, links exact presets, and
     const hideBtn = ui.getByRole("button", { name: "Hide feature catalog" })
     fireEvent.click(hideBtn)
     assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
-    assert.ok(ui.getByRole("button", { name: "Browse all sections (52)" }))
+    assert.ok(ui.getByRole("button", { name: "Browse all sections (53)" }))
 
     cleanup()
 

@@ -56,6 +56,7 @@ const configurationSections = {
     youtube: { family: "youtube", title: "YouTube alerts" },
     twitch: { family: "twitch", title: "Twitch alerts" },
     commandrules: { family: "commandrules", title: "Command rules" },
+    freegames: { family: "feeds", title: "Free games" },
     feeds: { family: "feeds", title: "Bluesky and X feeds" },
     counters: { family: "counters", title: "Counter channels" },
     boards: { family: "boards", title: "Boards" },
@@ -85,7 +86,11 @@ interface ConfigurationSectionProps {
 }
 type SectionFamily = (typeof configurationSections)[ConfigurationSectionId]["family"]
 type Form = ComponentType<
-    ConfigSectionProps<SectionFamily> & { kind: "auto" | "custom"; refreshCatalog?: (() => void) | undefined }
+    ConfigSectionProps<SectionFamily> & {
+        kind: "auto" | "custom"
+        gameAlerts?: boolean
+        refreshCatalog?: (() => void) | undefined
+    }
 >
 const form = <C,>(component: C) => component as unknown as Form
 // Each family's form loads with its section the first time it opens, so a section never loads the code of the others. Each form
@@ -649,6 +654,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                         {...common}
                         remote={remote as ConfigSectionProps<SectionFamily>["remote"]}
                         queue={queue(remote.family as SectionFamily)}
+                        gameAlerts={section === "freegames"}
                         kind={section === "auto" ? "auto" : "custom"}
                         refreshCatalog={props.refreshCatalog}
                     />

@@ -731,7 +731,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
         case "board":
             await restoreBoard(ctx, identity("board"), item.value)
             break
-        // Following again starts a new source if none is left, whose first read records the newest post and posts nothing
+        // A social source starts at its newest post. Stores announce active offers on restore
         case "feeds":
             await applyFeedManagement(ctx, identity("feeds"), { type: "add", ...item.value })
             break

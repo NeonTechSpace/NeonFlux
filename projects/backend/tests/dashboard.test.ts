@@ -1568,7 +1568,7 @@ test("The overview reports each feature as on, needing setup or off", async () =
         Object.fromEntries(
             (await t.query(api.dashboardViews.overview, args)).sections.map((section) => [section.id, section.state]),
         )
-    assert.equal(overview.sections.length, 39)
+    assert.equal(overview.sections.length, 40)
     assert.equal(overview.sections.length, DashboardOverviewSection.literals.length)
     assert.deepEqual(
         [
@@ -1576,7 +1576,7 @@ test("The overview reports each feature as on, needing setup or off", async () =
             overview.sections.filter((section) => section.state === "setup").length,
             overview.sections.filter((section) => section.state === "off").length,
         ],
-        [0, 0, 39],
+        [0, 0, 40],
     )
     await t.run(async (ctx) => {
         await ctx.db.insert("responseSettings", { serverId: "10", customEnabled: true, autoEnabled: false })
@@ -2562,7 +2562,7 @@ test("overview reports configured false only on untouched servers and true when 
         true,
     )
 
-    // Each non-toggle configuration artifact marks configured: true even with all 39 feature switches off
+    // Each non-toggle configuration artifact marks configured: true even with all 40 feature switches off
     const offToggleCases: Array<[string, (t: ReturnType<typeof backend>, sessionToken: string) => Promise<void>]> = [
         [
             "saved general prefix",
@@ -2795,7 +2795,7 @@ test("overview reports configured false only on untouched servers and true when 
         assert.equal(
             result.sections.every((section) => section.state === "off"),
             true,
-            `${label} should keep all 39 feature toggles off`,
+            `${label} should keep all 40 feature toggles off`,
         )
         assert.equal(result.configured, true, `${label} should mark server configured`)
     }
