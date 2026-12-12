@@ -10,7 +10,7 @@ packages:
 # and Node subpaths, and TypeScript stays at one version because the Effect typecheck needs a matching @effect/tsgo release
 catalog:
     "@neontechspace/fluxerly": 1009.0.0
-    convex: 1.51.0
+    convex: 1.51.1
     effect: 4.1.5
     typescript: 7.0.2
 
