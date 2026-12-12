@@ -496,7 +496,7 @@ test("site.yml deploys projects/site independently with no cache, filtered insta
   const deploy = wf.jobs?.deploy;
   assert.ok(deploy, "site.yml must define deploy job");
   assert.equal(deploy.environment?.name, "website");
-  assert.equal(deploy.permissions, undefined);
+  assert.deepEqual(deploy.permissions, { contents: "read", actions: "read" });
   const checkout = deploy.steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
@@ -535,6 +535,12 @@ test("site.yml deploys projects/site independently with no cache, filtered insta
     verifyIdx > wranglerIdx && verifyIdx < indexNowIdx,
     "site.yml must verify live readback before IndexNow",
   );
+
+  const snapshot = deploy.steps.find((step) =>
+    step.uses?.startsWith("actions/upload-artifact@"),
+  );
+  assert.equal(snapshot?.if, "steps.indexnow.outcome == 'success'");
+  assert.equal(snapshot?.with?.name, "indexnow-pages");
 
   const wranglerRaw = readFileSync(
     new URL("../../projects/site/wrangler.jsonc", import.meta.url),

@@ -17,6 +17,9 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     name: Build and deploy static site
+    permissions:
+      contents: read
+      actions: read # Read the previous deployment’s IndexNow artifact
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -76,11 +79,41 @@ jobs:
           check_url "https://neonflux.neontechspace.com/"
           check_url "https://neonflux.neontechspace.com/docs/"
           echo "status=verified" >> "$GITHUB_OUTPUT"
+      - name: Find the last successful IndexNow snapshot
+        id: baseline
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/indexnow"
+          mkdir -p "$dir"
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/site.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=100" --jq '[.workflow_runs[].id]')
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=indexnow-pages&per_page=100" |
+            jq -r --argjson runs "$runs" '[.artifacts[] | select(.expired == false) | .workflow_run.id | select(. as $id | $runs | index($id))] | max // empty')
+          if [ -n "$previous" ]; then
+            gh run download "$previous" --name indexnow-pages --dir "$dir"
+            mv "$dir/indexnow.json" "$dir/previous.json"
+          else
+            echo '{}' > "$dir/previous.json"
+          fi
       - name: Notify IndexNow
         id: indexnow
+        if: steps.baseline.outcome == 'success'
+        env:
+          INDEXNOW_STATE_DIR: ${{ runner.temp }}/indexnow
         continue-on-error: true
         working-directory: projects
         run: pnpm --filter @neonflux/site run indexnow
+      - name: Retain the acknowledged IndexNow snapshot
+        if: steps.indexnow.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: indexnow-pages
+          path: ${{ runner.temp }}/indexnow/indexnow.json
+          if-no-files-found: error
+          overwrite: true
       - name: Summarize static site deploy
         if: always()
         env:

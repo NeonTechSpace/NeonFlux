@@ -1,6 +1,6 @@
 ---
 import BrandMark from "../../components/BrandMark.astro"
-import { dashboardUrl } from "../../dashboard-url.js"
+import { dashboardUrl, dashboardLabel, dashboardAction } from "../../dashboard-url.js"
 import {
     FE,
     FEATURE_ART,
@@ -142,7 +142,7 @@ const liveStyle = (motion) => {
                 </div>
                 <p class="manager-path">
                     Existing managers can use the dashboard address supplied by their bot operator.
-                    <a href={dashboardUrl}>Open this installation’s dashboard</a>
+                    <a href={dashboardUrl}>{dashboardAction}</a>
                 </p>
             </div>
         </div>
@@ -197,7 +197,7 @@ const liveStyle = (motion) => {
         <div class="foot-meta">
             <strong class="foot-brand"
                 ><BrandMark size={20} /><span>NeonFlux, open source under Apache 2.0</span></strong
-            ><a href={dashboardUrl}>Dashboard</a
+            ><a href={dashboardUrl}>{dashboardLabel}</a
             ><a href="/docs/">Docs</a
             ><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a
             ><a href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a

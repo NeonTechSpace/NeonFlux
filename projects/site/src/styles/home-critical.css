@@ -877,13 +877,12 @@ html[data-still] .top .tog i::after {
     margin-top: 10px;
 }
 .h-say .tag {
+    font-family: var(--body);
+    line-height: 1.35;
     color: var(--link);
     font-size: calc(16px * var(--fs));
     font-weight: 500;
     letter-spacing: -0.005em;
-}
-.na .h-say .tag {
-    display: none;
 }
 .h-claim {
     font: 510 clamp(calc(26px * var(--fs)), min(2.7cqw, 6cqh), 38px)/1.14 var(--display);

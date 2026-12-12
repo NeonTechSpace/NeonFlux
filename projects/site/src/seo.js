@@ -15,20 +15,16 @@ const absolute = (path) => new URL(path, siteUrl).href
 
 export const organization = {
     "@type": "Organization",
-    "@id": `${siteUrl}/#organization`,
+    "@id": "https://github.com/NeonTechSpace#organization",
     name: "NeonTechSpace",
-    url: `${siteUrl}/`,
+    url: "https://github.com/NeonTechSpace",
     logo: {
         "@type": "ImageObject",
-        url: absolute("/icon-512.png"),
-        width: 512,
-        height: 512,
+        url: "https://avatars.githubusercontent.com/u/270910665?v=4",
+        width: 460,
+        height: 460,
     },
-    sameAs: [
-        "https://github.com/NeonTechSpace",
-        "https://www.npmjs.com/org/neontechspace",
-        "https://fluxerly.neontechspace.com/",
-    ],
+    sameAs: ["https://www.npmjs.com/org/neontechspace"],
 }
 
 const website = {

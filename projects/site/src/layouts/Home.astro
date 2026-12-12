@@ -1,7 +1,7 @@
 ---
 import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
-import { dashboardUrl } from "../dashboard-url.js"
+import { dashboardUrl, dashboardLabel, dashboardAction } from "../dashboard-url.js"
 import {
     FE,
     FEATURE_ART,
@@ -142,7 +142,7 @@ const liveStyle = (motion) => {
                 </div>
                 <a class="opt keep" href="/docs/">Docs</a
                 ><a class="opt" href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a
-                ><a class="opt desk nav-cta" href={dashboardUrl}>Manager dashboard</a
+                ><a class="opt desk nav-cta" href={dashboardUrl}>{dashboardAction}</a
                 ><button class="tog" id="tog" role="switch" aria-checked="true" aria-label="Animations">
                     <i></i><span>Animations</span>
                 </button>
@@ -201,7 +201,7 @@ const liveStyle = (motion) => {
                     ><i class="mark" style="top: calc(var(--pin-step) * 3)"></i>
                     <div class="stick" id="stick">
                         <canvas id="gl" aria-hidden="true"></canvas>
-                        <h1 class="h-word" id="hword">NeonFlux</h1>
+                        <p class="h-word" id="hword" aria-hidden="true">NeonFlux</p>
                         <div class="anchor" id="anchor">
                             <img
                                 class="hero-poster"
@@ -215,7 +215,7 @@ const liveStyle = (motion) => {
                         </div>
                         <div id="hits"></div>
                         <div class="h-say">
-                            <p class="tag">Free, open Fluxer bot</p>
+                            <h1 class="tag" id="hero-heading">NeonFlux · Free, open Fluxer bot</h1>
                             <div class="stk h-claim" id="claim"><p class="on">{homeHero.claim}</p></div>
                             <div class="stk h-sub" id="sub"><p class="on">{homeHero.sub}</p></div>
                             <div class="acts" id="hacts">
@@ -947,7 +947,7 @@ pnpm run start</code></pre>
                         <h2 class="rv">If a bot is truly good, it can <span class="g">prove it</span></h2>
                         <div class="acts rv">
                             <a class="main" href="/docs/self-hosting/overview/#install">Run your own</a>
-                            <a class="alt" href={dashboardUrl}>Manager dashboard</a>
+                            <a class="alt" href={dashboardUrl}>{dashboardAction}</a>
                         </div>
                     </div>
                     <footer class="foot pad">
@@ -966,7 +966,7 @@ pnpm run start</code></pre>
                         <div class="foot-meta">
                             <strong class="foot-brand"
                                 ><BrandMark size={20} /><span>NeonFlux, open source under Apache 2.0</span></strong
-                            ><a href={dashboardUrl}>Dashboard</a
+                            ><a href={dashboardUrl}>{dashboardLabel}</a
                             ><a href="/docs/">Docs</a
                             ><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a
                             ><a href="https://github.com/NeonTechSpace/NeonFlux">GitHub</a

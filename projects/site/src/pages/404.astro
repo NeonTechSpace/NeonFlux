@@ -3,7 +3,7 @@
 // look. The words say plainly what happened and where to go. Search engines skip the page
 import BrandMark from "../components/BrandMark.astro"
 import Seo from "../components/Seo.astro"
-import { dashboardUrl } from "../dashboard-url.js"
+import { dashboardUrl, dashboardLabel, dashboardAction } from "../dashboard-url.js"
 import "../styles/docs.css"
 import "../styles/lost.css"
 
@@ -43,7 +43,7 @@ const sides = ["front", "right", "back", "left"]
                     <i></i><span>Animations</span>
                 </button>
                 <a class="out" href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a>
-                <a class="out bar-cta" href={dashboardUrl}>Dashboard</a>
+                <a class="out bar-cta" href={dashboardUrl}>{dashboardLabel}</a>
             </div>
         </header>
         <main class="lost" id="main" tabindex="-1">
@@ -53,7 +53,7 @@ const sides = ["front", "right", "back", "left"]
                 <nav class="lost-ways" aria-label="Where to go next">
                     <a class="way-main" href="/">Go to the homepage</a>
                     <a class="way-alt" href="/docs/">Read the docs</a>
-                    <a class="way-alt way-dash" href={dashboardUrl}>Open dashboard</a>
+                    <a class="way-alt way-dash" href={dashboardUrl}>{dashboardAction}</a>
                 </nav>
             </div>
             <div class="scene">

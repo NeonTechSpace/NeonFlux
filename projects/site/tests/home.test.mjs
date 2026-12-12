@@ -16,9 +16,20 @@ const cssAssets = assetFiles
 const page = readFileSync(join(dist, "index.html"), "utf8")
 const built = [page, ...assets].join("\n")
 
-test("Every dashboard button opens the dashboard's own address", () => {
-    const expectedDashboard = process.env.PUBLIC_DASHBOARD_URL?.trim() || "https://dashboard.neonflux.neontechspace.com"
+test("Dashboard links use the configured address or the public setup guide", () => {
+    const expectedDashboard = process.env.PUBLIC_DASHBOARD_URL?.trim() || "/docs/self-hosting/dashboard/"
     assert.ok(page.includes(`href="${expectedDashboard}"`))
+    const target = new URL(expectedDashboard, "https://neonflux.neontechspace.com").href
+    for (const file of ["llms.txt", "llms-full.txt"]) assert.ok(readFileSync(join(dist, file), "utf8").includes(target))
+    if (!process.env.PUBLIC_DASHBOARD_URL?.trim()) {
+        assert.ok(existsSync(join(dist, expectedDashboard, "index.html")))
+        for (const file of readdirSync(dist, { recursive: true }).filter((name) => name.endsWith(".html"))) {
+            assert.ok(
+                !readFileSync(join(dist, file), "utf8").includes("https://dashboard.neonflux.neontechspace.com"),
+                file,
+            )
+        }
+    }
     const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(page)?.[0]
     assert.ok(footer, "Homepage footer is missing")
     assert.ok(footer.includes(`href="${expectedDashboard}"`), "Homepage footer is missing the dashboard link")

@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path"
 import BrandMark from "../components/BrandMark.astro"
 import InstallPlan from "../components/InstallPlan.astro"
 import Seo from "../components/Seo.astro"
-import { dashboardUrl } from "../dashboard-url.js"
+import { dashboardUrl, dashboardLabel } from "../dashboard-url.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
 import { FE, featurePath } from "../features.js"
 import { nonDefaultDocsPrefixes } from "../search-files.mjs"
@@ -245,7 +245,7 @@ const speculation = {
                     <i></i><span>Animations</span>
                 </button>
                 <a class="out" href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a>
-                <a class="out bar-cta" href={dashboardUrl}>Dashboard</a>
+                <a class="out bar-cta" href={dashboardUrl}>{dashboardLabel}</a>
             </div>
             <i class="read-progress" aria-hidden="true"></i>
         </header>
@@ -347,7 +347,7 @@ const speculation = {
                 </div>
                 <div class="side-links">
                     <a href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a>
-                    <a href={dashboardUrl}>Dashboard</a>
+                    <a href={dashboardUrl}>{dashboardLabel}</a>
                 </div>
             </aside>
             <main id="content" data-pagefind-body data-pagefind-filter={`version:${target.folder}`}>

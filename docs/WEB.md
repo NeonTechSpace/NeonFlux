@@ -27,7 +27,7 @@ The [site package](../projects/site/) holds the homepage, feature pages and publ
 
 From `projects/`, run `pnpm run dev:site` to work on it and `pnpm --filter @neonflux/site run check` to build and test it. `pnpm --filter @neonflux/site run build` writes the files to `projects/site/dist/`
 
-The site's buttons open `https://dashboard.neonflux.neontechspace.com`. To open another dashboard, copy [the site environment example](../projects/site/.env.example) to `projects/site/.env` and set `PUBLIC_DASHBOARD_URL` before building
+The public site links to the [dashboard setup guide](../projects/site/content/docs/nightly/self-hosting/dashboard.md). To link to a running control panel, copy [the site environment example](../projects/site/.env.example) to `projects/site/.env` and set `PUBLIC_DASHBOARD_URL` before building
 
 ## Dashboard
 

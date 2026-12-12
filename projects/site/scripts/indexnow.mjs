@@ -1,3 +1,4 @@
+import { changedPages } from "./indexnow-state.mjs"
 import { execFileSync } from "node:child_process"
 import { appendFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -227,7 +228,9 @@ export async function submitIndexNow(options = {}, io = {}) {
     } else {
         const sitemapXml = await read(join(distDir, "sitemap.xml"), "utf8")
         const sitemapUrls = parseSitemapUrls(sitemapXml, origin)
-        if (options.changedSince) {
+        if (options.stateDir) {
+            urls = await changedPages(sitemapUrls, origin, distDir, options.stateDir)
+        } else if (options.changedSince) {
             const changedFiles = await readChanged(options.changedSince)
             urls = changedUrlsFromFiles(changedFiles, sitemapUrls, origin, options.defaultDocsFolder)
         } else {
@@ -290,12 +293,12 @@ export async function submitIndexNow(options = {}, io = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
         const args = parseIndexNowArgs(process.argv.slice(2))
-        const result = await submitIndexNow(args)
+        const result = await submitIndexNow({ ...args, stateDir: process.env.INDEXNOW_STATE_DIR })
         if (result.skipped) {
             if (process.env.GITHUB_OUTPUT) {
                 await appendFile(process.env.GITHUB_OUTPUT, "status=skipped\nurl_count=0\n")
             }
-            console.log(`IndexNow skipped: No sitemap URLs changed since ${args.changedSince}`)
+            console.log("IndexNow skipped: No changed pages")
         } else if (result.dryRun) {
             if (process.env.GITHUB_OUTPUT) {
                 await appendFile(process.env.GITHUB_OUTPUT, `status=dry-run\nurl_count=${result.urlCount}\n`)

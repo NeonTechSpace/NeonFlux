@@ -1,5 +1,5 @@
 import { posix } from "node:path"
-import { dashboardUrl } from "./dashboard-url.js"
+import { dashboardLabel, dashboardUrl } from "./dashboard-url.js"
 import { buildNav, docsTargets, pageHref } from "./docs/versions.js"
 import { FE, featureDocs, featurePath, homeDescription } from "./features.js"
 import { siteName, siteUrl } from "./seo.js"
@@ -51,7 +51,7 @@ export function buildLlmsTxt(entries, metas) {
         `- [Homepage](${absolute("/")}): Overview and interactive examples of NeonFlux`,
         `- [Documentation](${absolute(target.base)}): Setup, commands and self-hosting guides`,
         "- [Source code](https://github.com/NeonTechSpace/NeonFlux): Repository on GitHub",
-        `- [Dashboard](${dashboardUrl}): Web dashboard for server settings, role picking and member profiles`,
+        `- [${dashboardLabel}](${absolute(dashboardUrl)}): Web dashboard for server settings, role picking and member profiles`,
         "",
         "## Features",
         "",
@@ -96,7 +96,7 @@ export function buildLlmsFullTxt(entries, metas) {
         "",
         `Source code: https://github.com/NeonTechSpace/NeonFlux`,
         `License: Apache 2.0`,
-        `Dashboard: ${dashboardUrl}`,
+        `${dashboardLabel}: ${absolute(dashboardUrl)}`,
         `Summary index: ${absolute("/llms.txt")}`,
         "",
         "## Features",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, globSync, readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { test } from "node:test"
 import {
@@ -431,17 +432,15 @@ test("Structured data has zero dangling @id refs across every listed page and ma
     assert.ok(app, "Homepage misses multi-typed SoftwareApplication / SoftwareSourceCode node")
     assert.equal(app.offers?.price, "0")
     const org = homeNodes.find((node) => node["@type"] === "Organization")
+    assert.equal(org?.["@id"], "https://github.com/NeonTechSpace#organization")
+    assert.equal(org?.url, "https://github.com/NeonTechSpace")
+    assert.deepEqual(org?.sameAs, ["https://www.npmjs.com/org/neontechspace"])
     assert.deepEqual(org?.logo, {
         "@type": "ImageObject",
-        url: `${site}/icon-512.png`,
-        width: 512,
-        height: 512,
+        url: "https://avatars.githubusercontent.com/u/270910665?v=4",
+        width: 460,
+        height: 460,
     })
-    assert.ok(Array.isArray(org?.sameAs))
-    assert.ok(org.sameAs.includes("https://fluxerly.neontechspace.com/"))
-    assert.ok(org.sameAs.includes("https://github.com/NeonTechSpace"))
-    assert.ok(org.sameAs.includes("https://www.npmjs.com/org/neontechspace"))
-    assert.equal(org.sameAs.includes(org.url), false, "Organization.sameAs must not duplicate Organization.url")
     assert.equal(
         homeNodes.some((node) => node["@type"] === "FAQPage"),
         false,
@@ -779,4 +778,59 @@ test("Every sitemap page has substantial unique main content, zero crawler leaks
         )
     }
     assert.ok(nonSitemapCount > 0, "Expected non-sitemap HTML files in dist/ to verify noindex, nofollow coverage")
+})
+
+test("Deployment notifications compare actual content, skip unchanged builds and retry unacknowledged changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "indexnow-state-"))
+    const origin = "https://example.test"
+    const opts = { origin, distDir: dir, stateDir: dir }
+    const root = origin + "/"
+    const docs = origin + "/docs/"
+    const page = (text, asset) =>
+        '<html><head><title>Guide</title><script src="' +
+        asset +
+        '"></script></head><body><main>' +
+        text +
+        "</main></body></html>"
+    const initial = join(dir, "previous.json")
+    const accept = () => writeFileSync(initial, readFileSync(join(dir, "indexnow.json")))
+    const posted = []
+    const send = async () =>
+        submitIndexNow(opts, {
+            fetch: async (_url, init) => {
+                posted.push(JSON.parse(init.body).urlList)
+                return new Response("", { status: 200 })
+            },
+        })
+    try {
+        mkdirSync(join(dir, "docs"))
+        writeFileSync(join(dir, indexNowKey + ".txt"), indexNowKey)
+        writeFileSync(initial, "{}")
+        const sitemap = join(dir, "sitemap.xml")
+        const entry = (url) => "<url><loc>" + url + "</loc><lastmod>2020-01-01</lastmod></url>"
+        writeFileSync(sitemap, "<urlset>" + entry(root) + entry(docs) + "</urlset>")
+        writeFileSync(join(dir, "index.html"), page("Home", "old.js"))
+        writeFileSync(join(dir, "docs/index.html"), page("Guide", "old.js"))
+        await send()
+        assert.deepEqual(posted.shift(), [root, docs])
+        accept()
+        writeFileSync(join(dir, "index.html"), page("Home", "new.js"))
+        assert.equal((await send()).skipped, true)
+        assert.equal(posted.length, 0)
+        writeFileSync(join(dir, "docs/index.html"), page("New content", "new.js"))
+        await assert.rejects(submitIndexNow(opts, { fetch: async () => new Response("", { status: 503 }) }), /503/)
+        await send()
+        assert.deepEqual(posted.shift(), [docs])
+        accept()
+        writeFileSync(sitemap, "<urlset>" + entry(root) + "</urlset>")
+        await send()
+        assert.deepEqual(posted.shift(), [docs])
+        accept()
+        assert.equal((await send()).skipped, true)
+        writeFileSync(initial, JSON.stringify({ "https://other.example/": "unknown" }))
+        await assert.rejects(send(), /Unexpected URL/)
+        assert.equal(posted.length, 0)
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
+    }
 })
