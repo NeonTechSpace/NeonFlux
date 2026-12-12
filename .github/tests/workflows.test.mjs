@@ -179,7 +179,7 @@ test("ci.yml aggregator waits for every job and jobs use filtered installs with 
     web: "pnpm install --frozen-lockfile --filter @neonflux/web... --filter @neonflux/bot...",
     bot: "pnpm install --frozen-lockfile --filter . --filter @neonflux/bot...",
     backend:
-      "pnpm install --frozen-lockfile --filter . --filter @neonflux/backend... --filter @neonflux/bot...",
+      "pnpm install --frozen-lockfile --filter . --filter @neonflux/backend... --filter @neonflux/bot... --filter @neonflux/web",
   };
   for (const [jobId, installCmd] of Object.entries(expectedFilters)) {
     const steps = ci.jobs[jobId].steps;
