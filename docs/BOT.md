@@ -81,6 +81,13 @@ pnpm --filter @neonflux/bot run simulate
 
 [simulate-bot.ts](../projects/bot/scripts/simulate-bot.ts) binds the simulator's default server (`Fixture Guild`) with lightweight in-memory stores for general settings (starting in plain-text reply style), AFK and setup checks so `!ping`, `!help`, `!setup`, `!health`, `!recovery`, `!prefix`, `!replies`, `!nickname` and `!afk` work out of the box. Switch personas with `:persona member`, reset state with `:reset` or export a recorded session as a runnable `node:test` file with `:export <file>`
 
+For a scripted check, put one command per line in `bot/session.txt` and run the following from `projects/`. Strict mode fails on unexpected bot errors. The JSON report separates attempted sends from delivered replies, and the exported test replays the commands since the last reset
+
+```sh
+pnpm --filter @neonflux/bot run simulate --script session.txt --strict --json --export session.test.ts
+node --test bot/session.test.ts
+```
+
 A warning about failed background work names its cause in log annotations. `cause.error` is the failure's error class, or `unknown` for a class NeonFlux does not list, and `cause.defect` says whether it was a bug rather than an expected failure. `cause.code`, `cause.stage`, `cause.operation`, `cause.route`, `cause.reason` and `cause.outcome` follow only when the value is one of the fixed names NeonFlux, its backend, the Fluxer SDK or Effect define for that field, and `cause.status` only as an HTTP status. Any other value, such as the sentence of a backend refusal or a raw path, is left out, so the annotations never hold message text, names, request or response bodies or secrets. A Fluxer SDK error carries no `cause.operation`
 
 ### Shared behavior

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -12,7 +12,11 @@ const cli = fileURLToPath(new URL("../node_modules/@neontechspace/fluxerly/dist/
 // Strips bot credentials and backend settings so the test proves the simulator needs none of them
 const offlineEnv = Object.fromEntries(
     Object.entries(process.env).filter(
-        ([name]) => name !== "FLUXER_BOT_TOKEN" && name !== "CONVEX_URL" && !name.startsWith("NEONFLUX_"),
+        ([name]) =>
+            name !== "NODE_TEST_CONTEXT" &&
+            name !== "FLUXER_BOT_TOKEN" &&
+            name !== "CONVEX_URL" &&
+            !name.startsWith("NEONFLUX_"),
     ),
 )
 
@@ -31,69 +35,69 @@ test("fluxerly simulate runs simulate-bot offline from a script, resets cleanly 
     const tempDir = mkdtempSync(join(tmpdir(), "neonflux-simulate-"))
     const scriptFile = join(tempDir, "session.txt")
     const exportFile = join(tempDir, "session.test.ts")
+    // Run the exported file outside the checkout with the same dependencies as the bot
     try {
-        writeFileSync(
-            scriptFile,
-            [
-                "!ping",
-                "!help basics",
-                "!setup tickets",
-                "!health",
-                "!recovery",
-                "!afk Lunch",
-                "I am back",
-                "!prefix ?",
-                "?ping",
-                ":persona member",
-                "?prefix !",
-                ":persona owner",
-                ":reset",
-                "!ping",
-                "!prefix",
-                ":quit",
-                "",
-            ].join("\n"),
-            "utf8",
-        )
+        symlinkSync(join(botDir, "node_modules"), join(tempDir, "node_modules"), "junction")
+        const session: [string, RegExp?][] = [
+            ["!ping", /^Pong!$/],
+            ["!help basics", /!ping/],
+            ["!setup tickets", /!ticket module on/],
+            ["!health", /Connection.*OK.*Permissions.*OK/s],
+            ["!recovery", /Recovery inbox/],
+            ["!afk Lunch", /now AFK/],
+            ["I am back", /AFK status has been cleared/],
+            ["!prefix ?", /Prefix changed to \?/],
+            ["?ping", /^Pong!$/],
+            [":persona member"],
+            ["?prefix !", /Manage community/],
+            ["?ping", /^Pong!$/],
+            [":persona owner"],
+            [":reset"],
+            ["!ping", /^Pong!$/],
+            ["!prefix", /Current prefix: !/],
+            [":quit"],
+        ]
+        writeFileSync(scriptFile, session.map(([command]) => command).join("\n") + "\n")
 
-        const result = spawnSync(
-            process.execPath,
-            [cli, "simulate", "scripts/simulate-bot.ts", "--script", scriptFile, "--export", exportFile],
-            {
+        const run = (args: string[]) => {
+            const result = spawnSync(process.execPath, args, {
                 cwd: botDir,
                 env: offlineEnv,
                 encoding: "utf8",
                 timeout: 20_000,
-            },
+            })
+            assert.ifError(result.error)
+            assert.equal(result.status, 0, result.stderr || result.stdout)
+            return result.stdout
+        }
+        const report: {
+            ok: boolean
+            mode: string
+            steps: { delivered: { content: string }[] }[]
+        } = JSON.parse(
+            run([
+                cli,
+                "simulate",
+                "scripts/simulate-bot.ts",
+                "--strict",
+                "--json",
+                "--script",
+                scriptFile,
+                "--export",
+                exportFile,
+            ]),
         )
+        assert.equal(report.ok, true)
+        assert.equal(report.mode, "effect")
+        assert.equal(report.steps.length, session.length)
+        for (const [index, [command, expected]] of session.entries()) {
+            const { delivered } = report.steps[index]!
+            assert.equal(delivered.length, expected ? 1 : 0, command)
+            if (expected) assert.match(delivered[0]!.content, expected, command)
+        }
 
-        assert.ifError(result.error)
-        assert.equal(result.status, 0, result.stderr || result.stdout)
-        assert.match(result.stdout, /effect mode, persona: owner, guild: Fixture Guild/)
-        assert.match(result.stdout, /bot \[\d+\]: Pong!/)
-        assert.match(result.stdout, /\*\*Basics commands\*\*/)
-        assert.match(result.stdout, /\*\*Tickets\*\*/)
-        assert.match(result.stdout, /\*\*Health check\*\*/)
-        assert.match(result.stdout, /\*\*Connection:\*\* OK/)
-        assert.match(result.stdout, /\*\*Permissions:\*\* OK/)
-        assert.match(result.stdout, /\*\*Recovery inbox\*\*/)
-        assert.match(result.stdout, /You are now AFK\. Send a message to clear your status/)
-        assert.match(result.stdout, /Welcome back! Your AFK status has been cleared/)
-        assert.match(result.stdout, /Prefix changed to \?/)
-        assert.match(result.stdout, /Only the server owner or members with Manage community can change the prefix/)
-        assert.match(result.stdout, /Reset world, bot state and recorded session steps/)
-        assert.match(result.stdout, /Current prefix: !/)
-        assert.doesNotMatch(result.stdout, /\[failure\]/)
-
-        const exported = readFileSync(exportFile, "utf8")
-        assert.match(exported, /import \{ createTestBot \} from "@neontechspace\/fluxerly\/effect\/testing"/)
-        assert.match(exported, /import \{ bot \} from ".*simulate-bot\.ts"/)
-        assert.match(exported, /world: true/)
-        assert.match(exported, /testBot\.say\("!ping", \{ persona: "owner" \}\)/)
-        assert.match(exported, /\["Pong!"\]/)
-        assert.match(exported, /testBot\.say\("!prefix", \{ persona: "owner" \}\)/)
-        assert.match(exported, /\["Current prefix: !"\]/)
-        assert.match(exported, /assert\.deepEqual\(testBot\.failures\(\), \[\]\)/)
+        const replay = run(["--test", "--test-reporter=tap", exportFile])
+        assert.match(replay, /^# pass 1$/m)
     } finally {
         rmSync(tempDir, { recursive: true, force: true })
     }
