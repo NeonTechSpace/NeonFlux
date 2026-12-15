@@ -14,6 +14,7 @@ const homeSourceFiles = [
     "projects/site/src/features.js",
     "projects/site/src/seo.js",
     "projects/site/src/scripts/home.js",
+    "projects/site/src/scripts/hero-context.js",
     "projects/site/src/scripts/fluxerly-mascot.js",
     "projects/site/src/styles/home.css",
     "projects/site/src/styles/home-critical.css",
@@ -232,7 +233,7 @@ export function extractEarlyHintLinks(html) {
         if (!href) continue
         if (
             rel === "stylesheet" &&
-            readHtmlAttr(attrs, "media").toLowerCase() !== "print" &&
+            ["", "all"].includes(readHtmlAttr(attrs, "media").toLowerCase()) &&
             /^\/_astro\/[^/]+\.css$/.test(href)
         ) {
             add(styles, `<${href}>; rel=preload; as=style`)

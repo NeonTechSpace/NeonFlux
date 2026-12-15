@@ -7211,12 +7211,25 @@ html[data-still] .fx-stage::before,
     }
 }
 
-/* Deferred offscreen rendering only for far-bottom sections with content-box intrinsic heights */
-#run,
-#faq,
-#end,
-.foot {
-    content-visibility: auto;
+/* Keep the whole document readable without scrolling when it spans a single tall viewport */
+@media (max-aspect-ratio: 20/51), (scripting: none) {
+    .rv {
+        opacity: 1;
+    }
+}
+@media (aspect-ratio > 20/51) and (scripting: enabled) {
+    #run,
+    #faq,
+    #end,
+    .foot {
+        content-visibility: auto;
+    }
+}
+/* Reserve space for the initial stacked example until the interactive demo mounts */
+@media (max-aspect-ratio: 20/51) and (max-width: 900px) and (scripting: enabled) {
+    #try .stage:empty {
+        min-height: 1000px;
+    }
 }
 #run {
     contain-intrinsic-block-size: auto 554px;

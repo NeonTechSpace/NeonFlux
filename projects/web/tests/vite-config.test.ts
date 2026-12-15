@@ -91,6 +91,14 @@ test("Cloudflare worker config disables workers.dev and preview URLs, and dashbo
     assert.equal(wrangler.keep_vars, true)
 
     const { readFileSync } = await import("node:fs")
+    // Crawlers need access to the page response to see its noindex directive.
+    const robots = readFileSync(new URL("../public/robots.txt", import.meta.url), "utf8")
+    assert.match(robots, /^User-agent:\s*\*\s*$/im)
+    assert.deepEqual(
+        [...robots.matchAll(/^Disallow:\s*(\S+)/gim)].map((match) => match[1]),
+        ["/cdn-cgi/"],
+    )
+    assert.doesNotMatch(robots, /^Sitemap:/im)
     const staticHeaders = readFileSync(new URL("../public/_headers", import.meta.url), "utf8")
     assert.match(staticHeaders, /^\/\*\r?\n(?:[ \t]+[^\r\n]*\r?\n)*?[ \t]+X-Robots-Tag: noindex, nofollow$/m)
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
+import { runInNewContext } from "node:vm"
 import { BOX, FE, PROOF_CARDS, featurePath } from "../src/features.js"
 
 // These read the build, so run them after `pnpm run build`
@@ -108,6 +109,62 @@ test("Homepage renders h1 first, keeps it visible before WebGL, visibly links al
     for (const card of PROOF_CARDS) {
         assert.ok(proof.includes(`<h3>${card.title}</h3>`), `Homepage #pf misses SSR card ${card.title}`)
     }
+})
+
+test("A tall page bounds the scroll track and lays out its unscrolled sections at full opacity", () => {
+    const tall = /@media [^{]*\(aspect-ratio\s*<=\s*\d+\s*\/\s*\d+\)[^{]*\{([^@]+)/g
+    const rules = (css) => Array.from(css.matchAll(tall), (match) => match[1]).join("\n")
+    const critical = rules(page)
+    assert.match(critical, /\.page \.pin\{[^}]*--pin-width:min\([^)]*px\)/)
+    assert.match(critical, /\.page \.stick\{[^}]*height:var\(--pin-height\)/)
+    const sections = rules(cssAssets)
+    assert.match(sections, /\.rv\{[^}]*opacity:1\b/)
+    assert.match(sections, /#try \.stage:empty\{[^}]*min-height:[1-9]/)
+    assert.match(cssAssets, /@media [^{]*scripting:none[^{]*\{\.rv\{[^}]*opacity:1\b/)
+})
+
+test("Tall viewports choose the Still layout before first paint when WebGL is unavailable", () => {
+    const boot = /<canvas id="gl"[^>]*><\/canvas>\s*<script>([\s\S]*?)<\/script>/.exec(page)?.[1]
+    assert.ok(boot)
+    const media = /<link id="rest-css"[^>]*media="([^"]+)"/.exec(page)?.[1]
+    assert.ok(media)
+    const grid = /<div [^>]*id="cg"[^>]*>([\s\S]*?)<\/div>/.exec(page)?.[1]
+    for (const feature of FE) assert.ok(grid?.includes(`href="${featurePath(feature)}"`))
+
+    function initialLayout(width, height, webgl, still = false) {
+        const flags = new Set(still ? ["data-still"] : [])
+        const canvas = {
+            dataset: {},
+            getContext(type, options) {
+                assert.equal(type, "webgl2")
+                assert.ok(options.alpha && options.preserveDrawingBuffer)
+                flags.add("requested")
+                return webgl ? {} : null
+            },
+        }
+        runInNewContext(boot, {
+            document: {
+                documentElement: {
+                    hasAttribute: (name) => flags.has(name),
+                    setAttribute: (name) => flags.add(name),
+                    classList: { add: (name) => flags.add(name) },
+                },
+                getElementById: (id) => (id === "gl" ? canvas : null),
+            },
+            matchMedia(query) {
+                assert.ok(media.includes(query))
+                const [, x, y] = /max-aspect-ratio:\s*(\d+)\s*\/\s*(\d+)/.exec(query)
+                return { matches: width / height <= Number(x) / Number(y) }
+            },
+        })
+        if ("noGl" in canvas.dataset) flags.add("unavailable")
+        return [...flags].sort()
+    }
+
+    assert.deepEqual(initialLayout(412, 915, false), [])
+    assert.deepEqual(initialLayout(412, 10000, true, true), ["data-still"])
+    assert.deepEqual(initialLayout(412, 10000, true), ["requested"])
+    assert.deepEqual(initialLayout(412, 10000, false), ["data-still", "requested", "still", "unavailable"])
 })
 
 test("All 13 feature pages render enriched SSR content, unique descriptions, below-overview demo mounts, Prev/Next and full footers", () => {

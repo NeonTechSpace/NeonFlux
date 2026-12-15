@@ -14,10 +14,13 @@ import {
     homeHero,
 } from "../features.js"
 import { nonDefaultDocsPrefixes } from "../search-files.mjs"
+import { heroContextOptions } from "../scripts/hero-context.js"
 import criticalCss from "../styles/home-critical.css?inline"
 import restCssUrl from "../styles/home.css?url"
 
 const { title, description, graph, feature = false } = Astro.props
+// Above the 255vw hero height cap, the first screen already includes later sections
+const tallViewport = "(max-aspect-ratio: 20/51)"
 
 const nonDefaultPrefixes = nonDefaultDocsPrefixes().map((prefix) => `${prefix}*`)
 // The page under the pointer prefetches ahead, excluding nofollow links and non-default docs versions
@@ -54,7 +57,7 @@ const liveStyle = (motion) => {
         {!feature && <link rel="preload" href="/art/hero-cube.webp" as="image" type="image/webp" fetchpriority="high" />}
         <script src="../scripts/home.js"></script>
         <style is:inline set:html={criticalCss} />
-        <link id="rest-css" rel="stylesheet" href={restCssUrl} media={feature ? "all" : "print"} />
+        <link id="rest-css" rel="stylesheet" href={restCssUrl} media={feature ? "all" : `print, ${tallViewport}`} />
         {!feature && <noscript><link rel="stylesheet" href={restCssUrl} /></noscript>}
         <script is:inline>
             // Read before the first paint, with the same remembered choice as docs and the 404 page
@@ -70,7 +73,7 @@ const liveStyle = (motion) => {
                 root.toggleAttribute("data-still", still)
                 root.classList.toggle("still", still)
                 const rc = document.getElementById("rest-css")
-                if (rc && rc.media === "print") {
+                if (rc && rc.media !== "all") {
                     const on = () => {
                         rc.media = "all"
                     }
@@ -180,7 +183,15 @@ const liveStyle = (motion) => {
                             >
                         </div>
                     </div>
-                    <div class="cg" id="cg"></div>
+                    <div class="cg" id="cg">
+                        {FE.map((f) => (
+                            <a class="cp" href={featurePath(f)}>
+                                <img src={FEATURE_ART[f.k]} alt="" width={FEATURE_ART_SIZE[f.k][0]}
+                                    height={FEATURE_ART_SIZE[f.k][1]} loading="lazy" decoding="async" />
+                                <span>{f.n}</span>
+                            </a>
+                        ))}
+                    </div>
                 </section>
                 <section class="calmna pad">
                     <img
@@ -201,6 +212,19 @@ const liveStyle = (motion) => {
                     ><i class="mark" style="top: calc(var(--pin-step) * 3)"></i>
                     <div class="stick" id="stick">
                         <canvas id="gl" aria-hidden="true"></canvas>
+                        <script define:vars={{ tallViewport, heroContextOptions }}>
+                            // Select the existing Still fallback before a tall page paints the full scroll track.
+                            // The renderer reuses this canvas and context. Normal screens keep deferred startup.
+                            const root = document.documentElement
+                            if (!root.hasAttribute("data-still") && matchMedia(tallViewport).matches) {
+                                const canvas = document.getElementById("gl")
+                                if (!canvas.getContext("webgl2", heroContextOptions)) {
+                                    canvas.dataset.noGl = ""
+                                    root.classList.add("still")
+                                    root.setAttribute("data-still", "")
+                                }
+                            }
+                        </script>
                         <p class="h-word" id="hword" aria-hidden="true">NeonFlux</p>
                         <div class="anchor" id="anchor">
                             <img

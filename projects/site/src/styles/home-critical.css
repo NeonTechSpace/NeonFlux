@@ -707,14 +707,16 @@ html[data-still] .top .tog i::after {
 .stick > * {
     --wf: clamp(46px, min(9.2cqw, 16.5cqh), calc(144px * var(--fs)));
 }
-/* Cap tall portrait headless viewports (such as Googlebot Smartphone) without changing real phones */
-@media (max-width: 640px) {
+/* Bound the canvas and its three scroll steps even on wide, full-page viewports */
+@media (max-width: 640px), (max-aspect-ratio: 20/51) {
     .page .pin {
-        --pin-step: min(78svh, 198vw);
-        height: calc(var(--pin-step) * 3 + min(100svh, 255vw));
+        --pin-width: min(100vw, 640px);
+        --pin-step: min(78svh, 1.98 * var(--pin-width));
+        --pin-height: min(100svh, 2.55 * var(--pin-width));
+        height: calc(var(--pin-step) * 3 + var(--pin-height));
     }
     .page .stick {
-        height: min(100svh, 255vw);
+        height: var(--pin-height);
     }
 }
 .anchor {

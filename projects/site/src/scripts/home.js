@@ -1,4 +1,5 @@
 import { dashboardUrl, dashboardLabel, dashboardAction } from "../dashboard-url.js"
+import { heroContextOptions } from "./hero-context.js"
 import {
     BOX_META as BOX,
     FE_META as FE,
@@ -639,12 +640,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             syncHitsUnboxing,
         })
         const HERO = renderer.heroShader(FLUX_BASE)
-        const gl = canvas.getContext("webgl2", {
-            antialias: false,
-            alpha: true,
-            premultipliedAlpha: true,
-            preserveDrawingBuffer: true,
-        })
+        const gl = canvas.getContext("webgl2", heroContextOptions)
         if (!gl) {
             noGL()
             return
@@ -1249,14 +1245,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         items[(to + items.length) % items.length].focus()
     })
 
-    function ensureCalmGrid() {
-        const cg = $("cg")
-        if (!cg || cg.children.length) return
-        cg.innerHTML = FE.map(
-            (f) =>
-                `<a class="cp" href="${featurePath(f)}"><img src="${art(f.k)}" alt="" ${artSize(f.k)} loading="lazy" decoding="async"><span>${f.n}</span></a>`,
-        ).join("")
-    }
     if (hasHome && !$("pf").children.length) {
         $("pf").innerHTML = PROOF_CARDS.map(
             (card, i) =>
@@ -2112,7 +2100,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         root.toggleAttribute("data-still", !motion)
         root.classList.toggle("still", !motion)
         nf.classList.toggle("still", !motion)
-        if (!motion && hasHome) ensureCalmGrid()
         syncHeroHeading()
         syncFluxerlyMascot()
         belowCtrl?.syncMotion()
@@ -2764,7 +2751,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                   addEventListener("load", finish, { once: true })
               })
 
-    if (!window.WebGL2RenderingContext) {
+    if (!window.WebGL2RenderingContext || canvas?.hasAttribute("data-no-gl")) {
         noGL()
     } else {
         applyMotion(true)
