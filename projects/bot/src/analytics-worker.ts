@@ -8,10 +8,11 @@ import {
 } from "@neonflux/contracts/analytics"
 import { isThreadChannel, type Client } from "@neontechspace/fluxerly/effect"
 import { randomUUID } from "node:crypto"
-import { Clock, Duration, Effect, Queue, Semaphore, type Types } from "effect"
+import { Clock, Deferred, Duration, Effect, Semaphore, type Types } from "effect"
 import { AnalyticsStoreError, type AnalyticsStore } from "./analytics-store.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { warnFailure } from "./contained.ts"
+import { startSignalledWorker } from "./signalled-worker.ts"
 
 /** Counts wait in memory for one window after the first new count, or until they fill one request, then leave in requests of at most 500 buckets */
 export const analyticsWindowMs = 300000
@@ -41,9 +42,7 @@ type Batch = { readonly createdAt: number; readonly request: AnalyticsRecordRequ
 
 export function startAnalyticsWorker(store: AnalyticsStore, serverId: string, client?: Client) {
     return Effect.gen(function* () {
-        const signal = yield* Queue.make<void>({ capacity: 1, strategy: "dropping" }),
-            full = yield* Queue.make<void>({ capacity: 1, strategy: "dropping" })
-        const wake = Queue.offer(signal, undefined).pipe(Effect.asVoid)
+        let fullWake: Deferred.Deferred<void> | undefined
         const hours = new Map<string, Types.Mutable<AnalyticsHourBucket>>(),
             days = new Map<number, Types.Mutable<AnalyticsDayBucket>>()
         // Each worker run is one session. Batches keep their sequence when resent, so the backend applies each once
@@ -60,13 +59,15 @@ export function startAnalyticsWorker(store: AnalyticsStore, serverId: string, cl
             if (enabled) return now
             if (!recheck && (checkedAt === undefined || now - checkedAt >= analyticsRecheckMs)) {
                 recheck = true
-                yield* wake
+                yield* worker.wake
             }
             return undefined
         })
         const added = Effect.suspend(() =>
-            hours.size + days.size >= MAX_BUCKETS ? Queue.offer(full, undefined) : Effect.void,
-        ).pipe(Effect.andThen(wake))
+            hours.size + days.size >= MAX_BUCKETS && fullWake
+                ? Deferred.succeed(fullWake, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+        ).pipe(Effect.andThen(Effect.suspend(() => worker.wake)))
         const addHour = (bucket: AnalyticsHourBucket) => {
             const key = `${bucket.channelId}:${bucket.hour}`,
                 row = hours.get(key)
@@ -116,7 +117,6 @@ export function startAnalyticsWorker(store: AnalyticsStore, serverId: string, cl
         // Moves the pending counts into numbered batches
         const cut = (resolve: boolean) =>
             Effect.gen(function* () {
-                yield* Queue.clear(full)
                 if (outbox.length >= outboxLimit || (!hours.size && !days.size)) return
                 const parents = yield* resolveParents(resolve)
                 const merged = new Map<string, AnalyticsHourBucket>()
@@ -197,9 +197,8 @@ export function startAnalyticsWorker(store: AnalyticsStore, serverId: string, cl
                 Effect.asVoid,
             ),
         )
-        yield* Effect.gen(function* () {
-            for (;;) {
-                yield* Queue.take(signal)
+        const worker: { readonly wake: Effect.Effect<void> } = yield* startSignalledWorker(
+            Effect.gen(function* () {
                 // Activity while counting is off rereads the setting at once, before any batching wait, so turning analytics on loses at most one recheck interval
                 if (recheck) {
                     const current = yield* store
@@ -208,15 +207,28 @@ export function startAnalyticsWorker(store: AnalyticsStore, serverId: string, cl
                     checkedAt = yield* Clock.currentTimeMillis
                     recheck = false
                     if (current) enabled = current.enabled
-                    if (!hours.size && !days.size && !outbox.length) continue
+                    if (!hours.size && !days.size && !outbox.length) return
                 }
                 // A window ends early once the pending counts fill one request, but never while an unsaved batch waits for the backend
                 const window = Effect.sleep(Duration.millis(analyticsWindowMs))
-                yield* outbox.length ? window : Effect.race(window, Queue.take(full))
+                if (outbox.length) {
+                    yield* window
+                } else if (hours.size + days.size < MAX_BUCKETS) {
+                    const ready = yield* Deferred.make<void>()
+                    fullWake = ready
+                    yield* Effect.race(window, Deferred.await(ready)).pipe(
+                        Effect.ensuring(
+                            Effect.sync(() => {
+                                if (fullWake === ready) fullWake = undefined
+                            }),
+                        ),
+                    )
+                }
                 yield* flush(true)
-                if (outbox.length) yield* wake
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
+                if (outbox.length) yield* worker.wake
+            }),
+            Effect.void,
+        )
         const setEnabled = (value: boolean) =>
             Clock.currentTimeMillis.pipe(
                 Effect.map((now) => {

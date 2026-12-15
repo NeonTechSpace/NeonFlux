@@ -67,12 +67,7 @@ import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
 import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationRevision } from "./configurationRevision.ts"
-import {
-    MAX_ACTIVE_DASHBOARD_JOBS,
-    activeDashboardJobCount,
-    configurationScopes,
-    hasOverlappingActiveDashboardJob,
-} from "./configurationScope.ts"
+import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
 import { configurationOperation } from "./configurationDomain.ts"
 import { publicConfigurationJob } from "./dashboardConfiguration.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
@@ -780,10 +775,9 @@ export const queueConfig = mutation({
         if (retained.length >= MCP_MAX_RETAINED_JOBS)
             fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
         const scopeKeys = configurationScopes(family, operation)
-        if (await hasOverlappingActiveDashboardJob(ctx, token.serverId, family, scopeKeys, now))
-            fail(409, "A configuration change is already pending for this setting")
-        if ((await activeDashboardJobCount(ctx, token.serverId, family, now)) >= MAX_ACTIVE_DASHBOARD_JOBS)
-            fail(429, "Too many pending configuration changes")
+        const jobStatus = await activeDashboardJobStatus(ctx, token.serverId, family, scopeKeys, now)
+        if (jobStatus.overlapping) fail(409, "A configuration change is already pending for this setting")
+        if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
         const expiresAt = Math.min(now + MCP_JOB_EXPIRY_MS, token.expiresAt)
         const id = await ctx.db.insert("dashboardConfigurationJobs", {
             serverId: token.serverId,
@@ -1007,7 +1001,7 @@ async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">
         cleanupAt,
     })
     await ctx.scheduler.runAt(expiresAt, internal.dashboardMcp.expireReadJob, { id })
-    await ctx.scheduler.runAt(cleanupAt, internal.dashboardMcp.cleanupReadJob, { id })
+    // cleanupMcpTokens sweeps dashboardMcpReadJobs.by_cleanup during retention, avoiding a second scheduled mutation per read
     await ringWork(ctx)
     return { jobId: id }
 }

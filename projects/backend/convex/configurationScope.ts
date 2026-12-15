@@ -225,13 +225,15 @@ export function scopesOverlap(a: readonly string[], b: readonly string[]): boole
 export const MAX_ACTIVE_DASHBOARD_JOBS = 20
 const ACTIVE_JOB_SCAN_LIMIT = 25
 
-/** Counts active in-flight dashboard jobs in one family up to ACTIVE_JOB_SCAN_LIMIT */
-export async function activeDashboardJobCount(
+/** Checks both overlap and active job count in one read for a dashboard enqueue mutation */
+export async function activeDashboardJobStatus(
     ctx: QueryCtx | MutationCtx,
     serverId: string,
     family: DashboardConfigurationFamily | "roles" | "metadata",
+    scopeKeys: readonly string[],
     now = Date.now(),
-): Promise<number> {
+    options?: { allowConfiguredRoleWithdrawal?: boolean },
+): Promise<{ overlapping: boolean; activeCount: number }> {
     if (family === "roles") {
         const [queued, configured] = await Promise.all([
             ctx.db
@@ -243,22 +245,65 @@ export async function activeDashboardJobCount(
                 .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "configured"))
                 .take(ACTIVE_JOB_SCAN_LIMIT),
         ])
-        return (
-            queued.filter((row) => row.expiresAt > now).length + configured.filter((row) => row.expiresAt > now).length
-        )
+        let activeCount = 0
+        let overlapping = false
+        for (const row of queued) {
+            if (row.expiresAt <= now) continue
+            activeCount++
+            if (!overlapping && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) overlapping = true
+        }
+        for (const row of configured) {
+            if (row.expiresAt <= now) continue
+            activeCount++
+            if (!overlapping && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) {
+                if (options?.allowConfiguredRoleWithdrawal) {
+                    const type =
+                        row.operation && typeof row.operation === "object" && "type" in row.operation
+                            ? String((row.operation as { type?: unknown }).type)
+                            : ""
+                    if (type === "panel-retire" || type === "panel-delete" || type === "autorole-retire") continue
+                }
+                overlapping = true
+            }
+        }
+        return { overlapping, activeCount }
     }
     if (family === "metadata") {
         const rows = await ctx.db
             .query("dashboardMetadataJobs")
             .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
             .take(ACTIVE_JOB_SCAN_LIMIT)
-        return rows.filter((row) => row.expiresAt > now).length
+        let activeCount = 0
+        let overlapping = false
+        for (const row of rows) {
+            if (row.expiresAt <= now) continue
+            activeCount++
+            if (!overlapping && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) overlapping = true
+        }
+        return { overlapping, activeCount }
     }
     const rows = await ctx.db
         .query("dashboardConfigurationJobs")
         .withIndex("by_family_work", (q) => q.eq("serverId", serverId).eq("family", family).eq("state", "queued"))
         .take(ACTIVE_JOB_SCAN_LIMIT)
-    return rows.filter((row) => Math.max(row.expiresAt, row.leaseExpiresAt ?? 0) > now).length
+    let activeCount = 0
+    let overlapping = false
+    for (const row of rows) {
+        if (Math.max(row.expiresAt, row.leaseExpiresAt ?? 0) <= now) continue
+        activeCount++
+        if (!overlapping && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) overlapping = true
+    }
+    return { overlapping, activeCount }
+}
+
+/** Counts active in-flight dashboard jobs in one family up to ACTIVE_JOB_SCAN_LIMIT */
+export async function activeDashboardJobCount(
+    ctx: QueryCtx | MutationCtx,
+    serverId: string,
+    family: DashboardConfigurationFamily | "roles" | "metadata",
+    now = Date.now(),
+): Promise<number> {
+    return (await activeDashboardJobStatus(ctx, serverId, family, [], now)).activeCount
 }
 
 /** Checks whether any active queued/configured dashboard job in the given family overlaps the incoming scope keys */
@@ -270,43 +315,5 @@ export async function hasOverlappingActiveDashboardJob(
     now = Date.now(),
     options?: { allowConfiguredRoleWithdrawal?: boolean },
 ): Promise<boolean> {
-    if (family === "roles") {
-        for (const state of ["queued", "configured"] as const) {
-            const rows = await ctx.db
-                .query("dashboardRoleJobs")
-                .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", state))
-                .take(ACTIVE_JOB_SCAN_LIMIT)
-            if (
-                rows.some((row) => {
-                    if (row.expiresAt <= now || !scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) return false
-                    if (state === "configured" && options?.allowConfiguredRoleWithdrawal) {
-                        const type =
-                            row.operation && typeof row.operation === "object" && "type" in row.operation
-                                ? String((row.operation as { type?: unknown }).type)
-                                : ""
-                        if (type === "panel-retire" || type === "panel-delete" || type === "autorole-retire")
-                            return false
-                    }
-                    return true
-                })
-            )
-                return true
-        }
-        return false
-    }
-    if (family === "metadata") {
-        const rows = await ctx.db
-            .query("dashboardMetadataJobs")
-            .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "queued"))
-            .take(ACTIVE_JOB_SCAN_LIMIT)
-        return rows.some((row) => row.expiresAt > now && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys))
-    }
-    const rows = await ctx.db
-        .query("dashboardConfigurationJobs")
-        .withIndex("by_family_work", (q) => q.eq("serverId", serverId).eq("family", family).eq("state", "queued"))
-        .take(ACTIVE_JOB_SCAN_LIMIT)
-    return rows.some(
-        (row) =>
-            Math.max(row.expiresAt, row.leaseExpiresAt ?? 0) > now && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys),
-    )
+    return (await activeDashboardJobStatus(ctx, serverId, family, scopeKeys, now, options)).overlapping
 }

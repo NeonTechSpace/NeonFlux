@@ -6,7 +6,7 @@ import {
     type McpChannelFilterMode,
     type McpTokenScope,
     type McpTokenSummary,
-} from "@neonflux/contracts/mcp"
+} from "@neonflux/contracts/mcp-constants"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import { dashboardApi } from "./dashboard-api"

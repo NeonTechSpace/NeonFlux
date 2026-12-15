@@ -27,17 +27,19 @@ export async function forgetSuggestion(
         .query("suggestionVotes")
         .withIndex("by_suggestion_user", (q) => q.eq("serverId", row.serverId).eq("suggestionNo", row.suggestionNo))
         .take(SUGGESTIONS_BATCH + 1)
-    for (const vote of votes.slice(0, SUGGESTIONS_BATCH)) {
+    const batchVotes = votes.slice(0, SUGGESTIONS_BATCH)
+    for (const vote of batchVotes) {
         await ctx.db.delete(vote._id)
-        await suggestionCount(ctx, row.serverId, "voters", -1)
         removed++
     }
-    if (removed)
+    if (removed) {
+        await suggestionCount(ctx, row.serverId, "voters", -removed)
         await ctx.db.patch(row._id, {
             voters: row.voters - removed,
-            up: row.up - votes.slice(0, removed).filter((v) => v.choice === "up").length,
-            down: row.down - votes.slice(0, removed).filter((v) => v.choice === "down").length,
+            up: row.up - batchVotes.filter((v) => v.choice === "up").length,
+            down: row.down - batchVotes.filter((v) => v.choice === "down").length,
         })
+    }
     if (votes.length > SUGGESTIONS_BATCH || removed === SUGGESTIONS_BATCH) return { complete: false, removed }
     const posts = await ctx.db
         .query("publishingPosts")
@@ -70,15 +72,21 @@ export async function cleanupSuggestions(ctx: MutationCtx, now: number) {
         .query("suggestionReceipts")
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
         .take(SUGGESTIONS_BATCH)
+    const receiptDeltas = new Map<string, { staff: number; member: number }>()
     for (const receipt of receipts) {
         await ctx.db.delete(receipt._id)
-        await suggestionCount(
-            ctx,
-            receipt.serverId,
-            receipt.category === "staff" ? "staffReceipts" : "memberReceipts",
-            -1,
-        )
+        let entry = receiptDeltas.get(receipt.serverId)
+        if (!entry) {
+            entry = { staff: 0, member: 0 }
+            receiptDeltas.set(receipt.serverId, entry)
+        }
+        if (receipt.category === "staff") entry.staff++
+        else entry.member++
         removed++
+    }
+    for (const [serverId, delta] of receiptDeltas) {
+        if (delta.staff) await suggestionCount(ctx, serverId, "staffReceipts", -delta.staff)
+        if (delta.member) await suggestionCount(ctx, serverId, "memberReceipts", -delta.member)
     }
     continuation ||= receipts.length === SUGGESTIONS_BATCH
     const rows = await ctx.db

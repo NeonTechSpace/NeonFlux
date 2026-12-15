@@ -63,12 +63,61 @@ import {
 type Read = QueryCtx | MutationCtx
 type Work = Partial<Record<PresetFamily, Array<Record<string, unknown>>>>
 
+function createPresetCache(ctx: Read, serverId: string) {
+    const cache = new Map<string, Promise<unknown>>()
+    const once = <A>(key: string, load: () => Promise<A>) => {
+        let pending = cache.get(key)
+        if (!pending) {
+            pending = load()
+            cache.set(key, pending)
+        }
+        return pending as Promise<A>
+    }
+    return {
+        moderation: () => once("moderation", () => readSettings(ctx, serverId)),
+        automodRules: () =>
+            once("automodRules", async () => {
+                const rows = await ctx.db
+                    .query("automodRules")
+                    .withIndex("by_server_name", (q) => q.eq("serverId", serverId))
+                    .take(101)
+                return new Map(rows.map((row) => [row.name, row]))
+            }),
+        lockdown: () => once("lockdown", () => readLockdownSettings(ctx, serverId)),
+        tickets: () => once("tickets", () => readTicketSettings(ctx, serverId)),
+        ticketCategory: (name: string) =>
+            once(`ticketCategory:${name}`, () =>
+                ctx.db
+                    .query("ticketCategories")
+                    .withIndex("by_name", (q) => q.eq("serverId", serverId).eq("config.name", name))
+                    .unique(),
+            ),
+        helpdesk: () => once("helpdesk", () => readHelpDesk(ctx, serverId)),
+        leveling: () => once("leveling", () => readLeveling(ctx, serverId)),
+        events: () => once("events", () => eventSettings(ctx, serverId)),
+        profile: () => once("profile", () => readProfileSettings(ctx, serverId)),
+        giveaways: () => once("giveaways", () => readGiveawaySettings(ctx, serverId)),
+        reminders: () => once("reminders", () => readReminderSettings(ctx, serverId)),
+        publishing: () =>
+            once("publishing", () =>
+                ctx.db
+                    .query("publishingSettings")
+                    .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                    .unique(),
+            ),
+        analytics: () => once("analytics", () => readAnalyticsSettings(ctx, serverId)),
+    }
+}
+type PresetCache = ReturnType<typeof createPresetCache>
+
 /** What applying a preset changes now, from the current values, and the family operations that make those changes */
 async function presetWork(
     ctx: Read,
     serverId: string,
     preset: PresetDefinition,
+    cached?: PresetCache,
 ): Promise<{ plan: PresetPlan; work: Work }> {
+    const read = cached ?? createPresetCache(ctx, serverId)
     const changes: PresetChange[] = [],
         work: Work = {}
     const change = (family: PresetFamily, setting: string, from: unknown, to: unknown) =>
@@ -87,7 +136,7 @@ async function presetWork(
         return Object.keys(patch).length ? patch : undefined
     }
     if (preset.moderation) {
-        const raw = config(await readSettings(ctx, serverId))
+        const raw = config(await read.moderation())
         const normalized: Record<string, unknown> = {
             ...raw,
             ...warningLimit(raw),
@@ -97,48 +146,50 @@ async function presetWork(
         const patch = differing("moderation", normalized, preset.moderation)
         if (patch) operation("moderation", { type: "settings", patch })
     }
-    for (const spec of preset.rules ?? []) {
-        const row = await ctx.db
-            .query("automodRules")
-            .withIndex("by_server_name", (q) => q.eq("serverId", serverId).eq("name", spec.name))
-            .unique()
-        const desired = {
-            enabled: true,
-            action: spec.action,
-            ...(spec.action === "timeout" ? { durationSeconds: spec.durationSeconds } : {}),
-            ...(spec.type !== "deceptive-links" && spec.type !== "attachments" ? { threshold: spec.threshold } : {}),
-            ...(spec.type !== "deceptive-links" && spec.type !== "attachments" && spec.type !== "mentions"
-                ? { windowSeconds: spec.windowSeconds }
-                : {}),
+    if (preset.rules?.length) {
+        const rulesByName = await read.automodRules()
+        for (const spec of preset.rules) {
+            const row = rulesByName.get(spec.name) ?? null
+            const desired = {
+                enabled: true,
+                action: spec.action,
+                ...(spec.action === "timeout" ? { durationSeconds: spec.durationSeconds } : {}),
+                ...(spec.type !== "deceptive-links" && spec.type !== "attachments"
+                    ? { threshold: spec.threshold }
+                    : {}),
+                ...(spec.type !== "deceptive-links" && spec.type !== "attachments" && spec.type !== "mentions"
+                    ? { windowSeconds: spec.windowSeconds }
+                    : {}),
+            }
+            if (!row) {
+                operation("moderation", {
+                    type: "rule-create",
+                    rule: {
+                        ...spec,
+                        enabled: true,
+                        priority: 0,
+                        patterns: [],
+                        domainMode: "block",
+                        channelIds: [],
+                        exemptChannelIds: [],
+                        exemptRoleIds: [],
+                    },
+                })
+                change("moderation", `rule ${spec.name}`, "none", ruleText(spec))
+                continue
+            }
+            // A rule of another type under the same name is the manager's own and stays as it is
+            if (row.rule.type !== spec.type) continue
+            const patch = Object.fromEntries(
+                Object.entries(desired).filter(([key, value]) => row.rule[key as keyof typeof row.rule] !== value),
+            )
+            if (!Object.keys(patch).length) continue
+            operation("moderation", { type: "rule-update", name: spec.name, patch })
+            change("moderation", `rule ${spec.name}`, ruleText(row.rule), ruleText({ ...row.rule, ...desired }))
         }
-        if (!row) {
-            operation("moderation", {
-                type: "rule-create",
-                rule: {
-                    ...spec,
-                    enabled: true,
-                    priority: 0,
-                    patterns: [],
-                    domainMode: "block",
-                    channelIds: [],
-                    exemptChannelIds: [],
-                    exemptRoleIds: [],
-                },
-            })
-            change("moderation", `rule ${spec.name}`, "none", ruleText(spec))
-            continue
-        }
-        // A rule of another type under the same name is the manager's own and stays as it is
-        if (row.rule.type !== spec.type) continue
-        const patch = Object.fromEntries(
-            Object.entries(desired).filter(([key, value]) => row.rule[key as keyof typeof row.rule] !== value),
-        )
-        if (!Object.keys(patch).length) continue
-        operation("moderation", { type: "rule-update", name: spec.name, patch })
-        change("moderation", `rule ${spec.name}`, ruleText(row.rule), ruleText({ ...row.rule, ...desired }))
     }
     if (preset.lockdown) {
-        const current = publicLockdownSettings(await readLockdownSettings(ctx, serverId))
+        const current = publicLockdownSettings(await read.lockdown())
         const { endLiveStages, ...toggleFields } = preset.lockdown
         const togglePatch = differing("lockdown", current, toggleFields)
         if (togglePatch) operation("lockdown", { type: "toggles", ...togglePatch })
@@ -148,15 +199,12 @@ async function presetWork(
         }
     }
     if (preset.tickets) {
-        const row = await readTicketSettings(ctx, serverId)
+        const row = await read.tickets()
         const { starterCategory, ...ticketSettings } = preset.tickets
         const patch = differing("tickets", row?.config ?? defaultTickets(), ticketSettings)
         if (patch) operation("tickets", { type: "settings", ...patch })
         if (starterCategory) {
-            const existing = await ctx.db
-                .query("ticketCategories")
-                .withIndex("by_name", (q) => q.eq("serverId", serverId).eq("config.name", starterCategory.name))
-                .unique()
+            const existing = await read.ticketCategory(starterCategory.name)
             if (!existing) {
                 operation("tickets", {
                     type: "category-create",
@@ -184,12 +232,12 @@ async function presetWork(
         }
     }
     if (preset.helpdesk) {
-        const current = publicHelpDesk(await readHelpDesk(ctx, serverId))
+        const current = publicHelpDesk(await read.helpdesk())
         const patch = differing("helpdesk", current, preset.helpdesk)
         if (patch) operation("helpdesk", { type: "settings", ...patch })
     }
     if (preset.leveling) {
-        const current = (await readLeveling(ctx, serverId))?.config ?? defaultLevelingSettings()
+        const current = (await read.leveling())?.config ?? defaultLevelingSettings()
         const { levelUp, ...scalars } = preset.leveling
         const normalized: Record<string, unknown> = {
             ...current,
@@ -204,7 +252,7 @@ async function presetWork(
             operation("leveling", { type: "settings", expectedRevision: current.revision, patch })
     }
     if (preset.events) {
-        const row = await eventSettings(ctx, serverId)
+        const row = await read.events()
         let rev = row?.revision ?? 1
         const currentEnabled = row?.enabled ?? false
         const currentThreads = row?.threads ?? false
@@ -218,30 +266,27 @@ async function presetWork(
         }
     }
     if (preset.profile) {
-        const current = await readProfileSettings(ctx, serverId)
+        const current = await read.profile()
         const patch = differing("profile", current, preset.profile)
         if (patch) operation("profile", { type: "settings", ...patch })
     }
     if (preset.giveaways) {
-        const current = await readGiveawaySettings(ctx, serverId)
+        const current = await read.giveaways()
         const patch = differing("giveaways", current, preset.giveaways)
         if (patch) operation("giveaways", { type: "settings", patch })
     }
     if (preset.reminders) {
-        const current = await readReminderSettings(ctx, serverId)
+        const current = await read.reminders()
         const patch = differing("reminders", current, preset.reminders)
         if (patch) operation("reminders", { type: "settings", patch })
     }
     if (preset.publishing) {
-        const row = await ctx.db
-            .query("publishingSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique()
+        const row = await read.publishing()
         const patch = differing("publishing", { enabled: row?.enabled ?? false }, preset.publishing)
         if (patch) operation("publishing", { type: "settings", patch })
     }
     if (preset.analytics) {
-        const row = await readAnalyticsSettings(ctx, serverId)
+        const row = await read.analytics()
         const patch = differing("analytics", { enabled: row?.enabled ?? false }, preset.analytics)
         if (patch) operation("analytics", { type: "settings", ...patch })
     }
@@ -257,9 +302,9 @@ async function presetWork(
     }
 }
 export async function presetPlans(ctx: Read, serverId: string) {
-    const plans: PresetPlan[] = []
-    for (const preset of PRESETS) plans.push((await presetWork(ctx, serverId, preset)).plan)
-    return plans
+    const cache = createPresetCache(ctx, serverId)
+    const results = await Promise.all(PRESETS.map((preset) => presetWork(ctx, serverId, preset, cache)))
+    return results.map((result) => result.plan)
 }
 
 /**

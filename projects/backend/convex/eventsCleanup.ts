@@ -12,11 +12,13 @@ export async function cleanupEvents(ctx: MutationCtx, now: number) {
         .query("eventReceipts")
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
         .take(EVENTS_BATCH)
+    const receiptCounts = new Map<string, number>()
     for (const row of receipts) {
         await ctx.db.delete(row._id)
-        await eventCount(ctx, row.serverId, "receipts", -1)
+        receiptCounts.set(row.serverId, (receiptCounts.get(row.serverId) ?? 0) + 1)
         removed++
     }
+    for (const [serverId, count] of receiptCounts) await eventCount(ctx, serverId, "receipts", -count)
     const started = await ctx.db
         .query("eventOccurrences")
         .withIndex("by_state_start", (q) => q.eq("state", "open").lte("date.startsAt", now))
@@ -78,10 +80,10 @@ export async function cleanupEvents(ctx: MutationCtx, now: number) {
             .take(EVENTS_BATCH - participationRemoved)
         for (const row of rows) {
             await ctx.db.delete(row._id)
-            await eventCount(ctx, row.serverId, "rsvps", -1)
             removed++
             participationRemoved++
         }
+        if (rows.length) await eventCount(ctx, occurrence.serverId, "rsvps", -rows.length)
         const pending = await ctx.db
             .query("eventRsvps")
             .withIndex("by_occurrence", (q) =>

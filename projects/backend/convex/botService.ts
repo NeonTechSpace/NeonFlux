@@ -19,7 +19,7 @@ import { configuredWebsiteUrl, requireOrigin, scopeDenied } from "./serverScope.
 import { requireServiceKey } from "./serviceKey.ts"
 import { guardedMutation, guardedQuery } from "./serviceGuard.ts"
 import { joinInstallation, leaveInstallation, listInstallations } from "./installations.ts"
-import { dueWork, rowDueAt, WORK_TABLES } from "./workDispatch.ts"
+import { dueWork, patchDueAt, rowDueAt, WORK_TABLES } from "./workDispatch.ts"
 import { readWorkSignal } from "./workSignal.ts"
 import { recordUsage } from "./usage.ts"
 import {
@@ -202,12 +202,22 @@ function observed(ctx: MutationCtx, now: number) {
                 return async (...args: unknown[]) => {
                     await (target[property] as (...values: unknown[]) => Promise<void>)(...args)
                     if (immediate()) return
-                    const [table, id] =
+                    const [table, id, payload] =
                         args.length === 3
-                            ? [args[0] as TableNames, args[1] as string]
-                            : [tableOf(args[0] as string), args[0] as string]
-                    if (table && WORK_TABLES.has(table))
-                        note(table, (await target.get(id as never)) as Record<string, unknown> | null)
+                            ? [args[0] as TableNames, args[1] as string, args[2] as Record<string, unknown>]
+                            : [tableOf(args[0] as string), args[0] as string, args[1] as Record<string, unknown>]
+                    if (!table || !WORK_TABLES.has(table)) return
+                    if (property === "replace") {
+                        note(table, payload)
+                        return
+                    }
+                    const verdict = patchDueAt(table, payload, now)
+                    if (verdict === "unchanged" || verdict === undefined) return
+                    if (typeof verdict === "number") {
+                        dueAt = Math.min(dueAt ?? verdict, verdict)
+                        return
+                    }
+                    note(table, (await target.get(id as never)) as Record<string, unknown> | null)
                 }
             const value: unknown = Reflect.get(target, property)
             return typeof value === "function" ? value.bind(target) : value

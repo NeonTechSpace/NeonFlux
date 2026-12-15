@@ -21,7 +21,7 @@ import {
 import { configuredServerScope, configuredWebsiteUrl } from "./serverScope.ts"
 import { isServed } from "./serviceGuard.ts"
 import type { Doc } from "./_generated/dataModel.js"
-import { memberFeatures, privateDataRole, rolePickerEnabled } from "./memberAccess.ts"
+import { memberFeatureEnabled, memberFeatures, privateDataRole } from "./memberAccess.ts"
 import { writeGeneral } from "./generalSettings.ts"
 import { clearSessionPresence } from "./dashboardPresence.ts"
 import { fail, failedWith, isId } from "./validation.ts"
@@ -365,17 +365,16 @@ type Server = { id: string; name: string; icon: string | null }
 type MemberServer = Server & { features: DashboardMemberFeature[] }
 // Servers the user manages that NeonFlux currently serves. Removed servers disappear from the dashboard
 async function installedServers(ctx: Pick<QueryCtx, "db">, servers: Server[]) {
-    const installed: Server[] = []
-    for (const server of servers) if (await isServed(ctx, server.id)) installed.push(server)
-    return installed
+    const flags = await Promise.all(servers.map((server) => isServed(ctx, server.id)))
+    return servers.filter((_, index) => flags[index])
 }
 // Servers the user joined without managing them, where NeonFlux is installed and offers a member feature
 async function memberFeatureServers(ctx: Pick<QueryCtx, "db">, servers: Server[]) {
+    const installed = await installedServers(ctx, servers)
+    const features = await Promise.all(installed.map((server) => memberFeatures(ctx, server.id)))
     const offered: MemberServer[] = []
-    for (const server of await installedServers(ctx, servers)) {
-        const features = await memberFeatures(ctx, server.id)
-        if (features.length) offered.push({ ...server, features })
-    }
+    for (let i = 0; i < installed.length; i++)
+        if (features[i]!.length) offered.push({ ...installed[i]!, features: features[i]! })
     return offered
 }
 // Member requests accept a managed or member server of the session, rechecking the installation and the member feature on every request
@@ -386,11 +385,10 @@ export async function memberSession(
     feature: Exclude<DashboardMemberFeature, "private"> = "rolepicker",
 ) {
     const found = await dashboardSession(ctx, token)
-    const offered =
-        feature === "rolepicker"
-            ? await rolePickerEnabled(ctx, serverId)
-            : (await memberFeatures(ctx, serverId)).includes(feature)
-    if (!sessionServer(found, serverId) || !(await isServed(ctx, serverId)) || !offered)
+    const [served, offered] = sessionServer(found, serverId)
+        ? await Promise.all([isServed(ctx, serverId), memberFeatureEnabled(ctx, serverId, feature)])
+        : [false, false]
+    if (!served || !offered)
         fail(
             403,
             feature === "rolepicker"

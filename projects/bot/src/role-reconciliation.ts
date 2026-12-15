@@ -1,10 +1,11 @@
 import type { RolesReactionJob, RolesReactionJobsResult } from "@neonflux/contracts/roles"
 import type { Client } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Effect, Exit, Queue } from "effect"
+import { Cause, Clock, Effect, Exit } from "effect"
 import { randomUUID } from "node:crypto"
 import { handleRoleReaction, RoleHandlingError } from "./roles.ts"
 import { RolesStoreError, type RolesStore } from "./roles-store.ts"
 import { warnFailure } from "./contained.ts"
+import { startKeyedWorker } from "./signalled-worker.ts"
 
 export function processRoleReactionJob(store: RolesStore, serverId: string, client: Client, jobId: string) {
     return Effect.gen(function* () {
@@ -60,37 +61,13 @@ export function processRoleReactionJob(store: RolesStore, serverId: string, clie
 
 export function startRoleReactionWorker(store: RolesStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
-        const queue = yield* Queue.make<string>({ capacity: 51, strategy: "dropping" })
-        const pending = new Set<string>()
+        const scope = yield* Effect.scope
         const leaseWakes = new Map<string, string>()
-        const notify = (job: RolesReactionJob) =>
+        const worker: {
+            readonly offer: (key: string) => Effect.Effect<boolean>
+            readonly has: (key: string) => boolean
+        } = yield* startKeyedWorker(51, (jobId: string) =>
             Effect.gen(function* () {
-                if (!["queued", "running", "blocked"].includes(job.status) || pending.has(job.jobId)) return
-                pending.add(job.jobId)
-                if (!(yield* Queue.offer(queue, job.jobId))) pending.delete(job.jobId)
-            })
-        // Jobs left from before a restart resume once this read succeeds. A failed read leaves the worker running, so
-        // new jobs are still checked
-        const resume = store.reactionJobs({ serverId, operation: { type: "list" } }).pipe(
-            Effect.flatMap((initial) =>
-                initial.type === "jobs"
-                    ? Effect.forEach(initial.jobs, notify, { discard: true })
-                    : Effect.fail(new RoleHandlingError({ stage: "claim" })),
-            ),
-            Effect.catchCause((cause) =>
-                Cause.hasInterrupts(cause)
-                    ? Effect.failCause(cause)
-                    : warnFailure(
-                          "Role reaction jobs could not be read at startup. They resume after a restart",
-                          cause,
-                      ),
-            ),
-        )
-        const worker = Effect.gen(function* () {
-            yield* resume
-            for (;;) {
-                const jobId = yield* Queue.take(queue)
-                pending.delete(jobId)
                 const stopped = yield* processRoleReactionJob(store, serverId, client, jobId).pipe(
                     Effect.catchCause((cause) =>
                         Cause.hasInterrupts(cause)
@@ -116,13 +93,34 @@ export function startRoleReactionWorker(store: RolesStore, serverId: string, cli
                     leaseWakes.set(jobId, lease!)
                     yield* Effect.sleep(`${wait} millis`).pipe(
                         Effect.andThen(notify(stopped)),
-                        Effect.forkScoped({ startImmediately: true }),
+                        Effect.forkIn(scope, { startImmediately: true }),
                     )
                 } else if (!stopped || ["complete", "cancelled", "blocked"].includes(stopped.status))
                     leaseWakes.delete(jobId)
-            }
-        })
-        yield* worker.pipe(Effect.forkScoped({ startImmediately: true }))
+            }),
+        )
+        const notify = (job: RolesReactionJob): Effect.Effect<void> =>
+            Effect.suspend(() => {
+                if (!["queued", "running", "blocked"].includes(job.status)) return Effect.void
+                return worker.offer(job.jobId).pipe(Effect.asVoid)
+            })
+        // Jobs left from before a restart resume once this read succeeds. A failed read leaves the worker ready for new jobs
+        const resume = store.reactionJobs({ serverId, operation: { type: "list" } }).pipe(
+            Effect.flatMap((initial) =>
+                initial.type === "jobs"
+                    ? Effect.forEach(initial.jobs, notify, { discard: true })
+                    : Effect.fail(new RoleHandlingError({ stage: "claim" })),
+            ),
+            Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause)
+                    ? Effect.failCause(cause)
+                    : warnFailure(
+                          "Role reaction jobs could not be read at startup. They resume after a restart",
+                          cause,
+                      ),
+            ),
+        )
+        yield* resume.pipe(Effect.forkIn(scope, { startImmediately: true }))
         return {
             notify,
             /**

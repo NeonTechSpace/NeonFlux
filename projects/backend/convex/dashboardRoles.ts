@@ -22,12 +22,7 @@ import {
 import { liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateRolesMerge, validExpectedBase } from "./configurationMerge.ts"
-import {
-    MAX_ACTIVE_DASHBOARD_JOBS,
-    activeDashboardJobCount,
-    configurationScopes,
-    hasOverlappingActiveDashboardJob,
-} from "./configurationScope.ts"
+import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
 import { validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
 import { applyRoleManagement, changeRoles } from "./roles.ts"
@@ -228,10 +223,9 @@ async function queueRoleJob(
     if (publication?.edit && op.type !== "panel-update") fail(400, "Invalid panel message")
     const now = Date.now(),
         scopeKeys = configurationScopes("roles", op)
-    if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "roles", scopeKeys, now))
-        fail(409, "A role configuration change is still pending")
-    if ((await activeDashboardJobCount(ctx, input.serverId, "roles", now)) >= MAX_ACTIVE_DASHBOARD_JOBS)
-        fail(429, "Too many pending configuration changes")
+    const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, "roles", scopeKeys, now)
+    if (jobStatus.overlapping) fail(409, "A role configuration change is still pending")
+    if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
     const ttlMs = publication || isWithdrawalOperation(op) ? ROLE_PUBLICATION_EXPIRY_MS : ROLE_JOB_EXPIRY_MS,
         expiresAt = Math.min(now + ttlMs, grant.expiresAt)
     const id = await ctx.db.insert("dashboardRoleJobs", {

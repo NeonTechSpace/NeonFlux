@@ -70,7 +70,7 @@ async function configReferences(
     for (const roleId of roleIds) {
         const existing = old.find((x) => x.roleId === roleId)
         if (existing) {
-            if (postNo !== undefined) await ctx.db.patch(existing._id, { postNo })
+            if (postNo !== undefined && existing.postNo !== postNo) await ctx.db.patch(existing._id, { postNo })
             continue
         }
         await ctx.db.insert("roleReferences", {

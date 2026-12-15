@@ -80,14 +80,18 @@ const AUDIT_LIST_ROWS = 1000
  * change anywhere in a list of any length reaches its Details. A create names the number it is about to take
  */
 export type AuditFocus = {
+    rules?: string[]
     watchlist?: string[]
+    definitions?: Array<readonly [string, string]>
     drafts?: Array<readonly [string, string]>
     posts?: number[]
+    policies?: string[]
     events?: number[]
     schedules?: number[]
     suggestions?: number[]
     ticketCategories?: string[]
     giveaways?: number[]
+    grants?: boolean
 }
 // The rows of the given keys that exist, read one by one through the list's own index
 async function keyed<K, T>(keys: readonly K[], read: (key: K) => Promise<T | null>): Promise<T[]> {
@@ -134,15 +138,29 @@ export async function configurationData(
     let data: DashboardConfigurationDataMap[DashboardConfigurationFamily]
     switch (family) {
         case "responses": {
-            const row = await ctx.db
+            const [row, rows] = await Promise.all([
+                ctx.db
                     .query("responseSettings")
                     .withIndex("by_server", (q) => q.eq("serverId", serverId))
                     .unique(),
-                // A server keeps at most MAX_DEFINITIONS, so one unpaged list gives each kind's section all of its own
-                rows = await ctx.db
-                    .query("responseDefinitions")
-                    .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId))
-                    .take(MAX_DEFINITIONS)
+                focus.definitions
+                    ? keyed(focus.definitions, ([kind, name]) =>
+                          ctx.db
+                              .query("responseDefinitions")
+                              .withIndex("by_server_kind_name", (q) =>
+                                  q
+                                      .eq("serverId", serverId)
+                                      .eq("kind", kind as "custom")
+                                      .eq("name", name),
+                              )
+                              .unique(),
+                      )
+                    : // A server keeps at most MAX_DEFINITIONS, so one unpaged list gives each kind's section all of its own
+                      ctx.db
+                          .query("responseDefinitions")
+                          .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId))
+                          .take(MAX_DEFINITIONS),
+            ])
             data = {
                 settings: { customEnabled: row?.customEnabled ?? false, autoEnabled: row?.autoEnabled ?? false },
                 definitions: rows.map(definition),
@@ -150,47 +168,51 @@ export async function configurationData(
             break
         }
         case "moderation": {
-            const row = await readSettings(ctx, serverId)
-            data = {
-                settings: config(row),
-                privateDataRoleId: row?.privateDataRoleId ?? null,
-                rules: page(
-                    "rules",
-                    await ctx.db
-                        .query("automodRules")
-                        .withIndex("by_server_name", (q) =>
-                            key("rules") === undefined
-                                ? q.eq("serverId", serverId)
-                                : q.eq("serverId", serverId).gt("name", key("rules") as string),
-                        )
-                        .take(size + 1),
-                    (row) => row.name,
-                ).map(publicRule),
-                watchlist: (focus.watchlist
-                    ? await keyed(focus.watchlist, (userId) =>
+            const [row, ruleRows, watchlistRows] = await Promise.all([
+                readSettings(ctx, serverId),
+                focus.rules
+                    ? keyed(focus.rules, (name) =>
+                          ctx.db
+                              .query("automodRules")
+                              .withIndex("by_server_name", (q) => q.eq("serverId", serverId).eq("name", name))
+                              .unique(),
+                      )
+                    : ctx.db
+                          .query("automodRules")
+                          .withIndex("by_server_name", (q) =>
+                              key("rules") === undefined
+                                  ? q.eq("serverId", serverId)
+                                  : q.eq("serverId", serverId).gt("name", key("rules") as string),
+                          )
+                          .take(size + 1),
+                focus.watchlist
+                    ? keyed(focus.watchlist, (userId) =>
                           ctx.db
                               .query("securityWatchlist")
                               .withIndex("by_server_user", (q) => q.eq("serverId", serverId).eq("userId", userId))
                               .unique(),
                       )
-                    : page(
-                          "watchlist",
-                          await ctx.db
-                              .query("securityWatchlist")
-                              .withIndex("by_server_user", (q) =>
-                                  key("watchlist") === undefined
-                                      ? q.eq("serverId", serverId)
-                                      : q.eq("serverId", serverId).gt("userId", key("watchlist") as string),
-                              )
-                              .take(size + 1),
-                          (row) => row.userId,
-                      )
-                ).map(({ userId, reason, createdAt, expiresAt }) => ({
-                    userId,
-                    reason,
-                    createdAt,
-                    ...(expiresAt !== undefined ? { expiresAt } : {}),
-                })),
+                    : ctx.db
+                          .query("securityWatchlist")
+                          .withIndex("by_server_user", (q) =>
+                              key("watchlist") === undefined
+                                  ? q.eq("serverId", serverId)
+                                  : q.eq("serverId", serverId).gt("userId", key("watchlist") as string),
+                          )
+                          .take(size + 1),
+            ])
+            data = {
+                settings: config(row),
+                privateDataRoleId: row?.privateDataRoleId ?? null,
+                rules: (focus.rules ? ruleRows : page("rules", ruleRows, (r) => r.name)).map(publicRule),
+                watchlist: (focus.watchlist ? watchlistRows : page("watchlist", watchlistRows, (r) => r.userId)).map(
+                    ({ userId, reason, createdAt, expiresAt }) => ({
+                        userId,
+                        reason,
+                        createdAt,
+                        ...(expiresAt !== undefined ? { expiresAt } : {}),
+                    }),
+                ),
             }
             break
         }
@@ -374,23 +396,33 @@ export async function configurationData(
             }
             break
         }
-        case "cleanup":
+        case "cleanup": {
+            const [row, policyRows] = await Promise.all([
+                cleanupSettings(ctx, serverId),
+                focus.policies
+                    ? keyed(focus.policies, (channelId) =>
+                          ctx.db
+                              .query("cleanupPolicies")
+                              .withIndex("by_channel", (q) => q.eq("serverId", serverId).eq("channelId", channelId))
+                              .unique(),
+                      )
+                    : ctx.db
+                          .query("cleanupPolicies")
+                          .withIndex("by_channel", (q) =>
+                              key("policies") === undefined
+                                  ? q.eq("serverId", serverId)
+                                  : q.eq("serverId", serverId).gt("channelId", key("policies") as string),
+                          )
+                          .take(size + 1),
+            ])
             data = {
-                settings: publicCleanupSettings(await cleanupSettings(ctx, serverId)),
-                policies: page(
-                    "policies",
-                    await ctx.db
-                        .query("cleanupPolicies")
-                        .withIndex("by_channel", (q) =>
-                            key("policies") === undefined
-                                ? q.eq("serverId", serverId)
-                                : q.eq("serverId", serverId).gt("channelId", key("policies") as string),
-                        )
-                        .take(size + 1),
-                    (row) => row.channelId,
-                ).map(publicCleanupPolicy),
+                settings: publicCleanupSettings(row),
+                policies: (focus.policies ? policyRows : page("policies", policyRows, (r) => r.channelId)).map(
+                    publicCleanupPolicy,
+                ),
             }
             break
+        }
         case "events": {
             const row = await eventSettings(ctx, serverId),
                 now = Date.now()
@@ -540,12 +572,17 @@ export async function configurationData(
             }
             break
         case "temproles": {
-            const grants = await ctx.db
-                .query("temporaryRoleGrants")
-                .withIndex("by_server_end", (q) => q.eq("serverId", serverId))
-                .take(101)
+            const [settingsRow, grants] = await Promise.all([
+                readTemporaryRoleSettings(ctx, serverId),
+                focus.grants === false
+                    ? Promise.resolve([])
+                    : ctx.db
+                          .query("temporaryRoleGrants")
+                          .withIndex("by_server_end", (q) => q.eq("serverId", serverId))
+                          .take(101),
+            ])
             data = {
-                settings: await readTemporaryRoleSettings(ctx, serverId),
+                settings: settingsRow,
                 grants: grants.slice(0, 100).map(publicTemporaryGrant),
                 more: grants.length > 100,
             }

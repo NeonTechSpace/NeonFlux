@@ -168,10 +168,15 @@ export async function reserveAction(
                 fail(409, "Prior timeout still active")
             const newer = await ctx.db
                 .query("securityRecoveries")
-                .withIndex("by_server_target", (q) => q.eq("serverId", serverId).eq("targetId", input.targetId!))
-                .take(1001)
-            if (newer.some((r) => r.type === "timeout" && r.generation > recovery!.generation))
-                fail(409, "Recovery superseded")
+                .withIndex("by_server_target_type", (q) =>
+                    q
+                        .eq("serverId", serverId)
+                        .eq("targetId", input.targetId!)
+                        .eq("type", "timeout")
+                        .gt("generation", recovery!.generation),
+                )
+                .first()
+            if (newer) fail(409, "Recovery superseded")
         } else {
             if (
                 recovery.type !== "lock" ||
@@ -199,9 +204,11 @@ export async function reserveAction(
         if (!context.currentOverwrite) fail(400, "Channel snapshot required")
         const existing = await ctx.db
             .query("securityRecoveries")
-            .withIndex("by_server_channel", (q) => q.eq("serverId", serverId).eq("channelId", input.channelId!))
-            .take(1001)
-        if (existing.some((r) => r.type === "lock")) fail(409, "Channel recovery already active")
+            .withIndex("by_server_channel", (q) =>
+                q.eq("serverId", serverId).eq("channelId", input.channelId!).eq("type", "lock"),
+            )
+            .first()
+        if (existing) fail(409, "Channel recovery already active")
         // A lock taken now would remember the lockdown's denial as the channel's own and keep it after both end
         if (await lockdownHolds(ctx, serverId, input.channelId!))
             fail(

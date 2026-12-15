@@ -1,11 +1,12 @@
 import type { Client } from "@neontechspace/fluxerly/effect"
 import type { MilestonesDeliveryCursor } from "@neonflux/contracts/milestones"
-import { Cause, Effect, Queue } from "effect"
+import { Cause, Effect, Fiber } from "effect"
 import type { MilestonesStore } from "./milestone-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { processMilestoneDelivery, milestoneDeliveryBinding, MilestonesHandlingError } from "./milestones.ts"
 import { observeMilestoneDeparture } from "./milestone-events.ts"
 import { warnFailure } from "./contained.ts"
+import { startSignalledWorker } from "./signalled-worker.ts"
 
 const milestonesPassBudget = 20
 export function processMilestonesPass(
@@ -45,29 +46,41 @@ export function startMilestonesWorker(
     client: Client,
 ) {
     return Effect.gen(function* () {
-        const queue = yield* Queue.make<void>({ capacity: 1, strategy: "dropping" })
+        const scope = yield* Effect.scope
         // A member event only observes that member. Its backend answer reports any delivery it makes due to the work dispatcher, which wakes the delivery pass
         let passDue = false
-        const wake = () => Queue.offer(queue, undefined).pipe(Effect.asVoid)
-        const notify = () =>
-            Effect.suspend(() => {
-                passDue = true
-                return wake()
-            })
         let cursor: MilestonesDeliveryCursor | undefined
         const members = new Set<string>()
-        const notifyMember = (userId: string) =>
-            Effect.gen(function* () {
-                if (!members.has(userId) && members.size >= 1000) {
-                    yield* Effect.logWarning("Membership hint capacity reached")
-                    return
+        let retryFiber: Fiber.Fiber<void, never> | undefined
+        let retryClosed = false
+        yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+                retryClosed = true
+            }),
+        )
+        const ensureRetryTimer: Effect.Effect<void> = Effect.suspend(() => {
+            if (retryClosed || retryFiber || members.size === 0) return Effect.void
+            const loop: Effect.Effect<void> = Effect.gen(function* () {
+                while (!retryClosed && members.size > 0) {
+                    yield* Effect.sleep("60 seconds")
+                    if (retryClosed || members.size === 0) break
+                    yield* worker.wake
                 }
-                members.add(userId)
-                yield* wake()
-            })
-        yield* Effect.gen(function* () {
-            for (;;) {
-                yield* Queue.take(queue)
+            }).pipe(
+                Effect.ensuring(
+                    Effect.sync(() => {
+                        retryFiber = undefined
+                    }),
+                ),
+            )
+            return Effect.forkIn(loop, scope, { startImmediately: true }).pipe(
+                Effect.map((fiber) => {
+                    retryFiber = fiber
+                }),
+            )
+        })
+        const worker: { readonly wake: Effect.Effect<void> } = yield* startSignalledWorker(
+            Effect.gen(function* () {
                 const userId = members.values().next().value
                 let observed = false
                 if (userId !== undefined) {
@@ -89,8 +102,9 @@ export function startMilestonesWorker(
                     )
                 }
                 // The hints left go on at once, but a failed check waits for the minute retry
-                if (observed && members.size) yield* wake()
-                if (!passDue) continue
+                if (observed && members.size) yield* worker.wake
+                if (members.size) yield* ensureRetryTimer
+                if (!passDue) return
                 passDue = false
                 yield* processMilestonesPass(store, publishing, serverId, client, cursor).pipe(
                     Effect.tap((result) =>
@@ -107,16 +121,24 @@ export function startMilestonesWorker(
                               ),
                     ),
                 )
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
-        // Membership hints live only in memory, so unfinished ones are retried each minute. Due enrollments are woken by the
-        // work dispatcher, so an idle server makes no requests
-        yield* Effect.gen(function* () {
-            for (;;) {
-                yield* Effect.sleep("60 seconds")
-                if (members.size) yield* wake()
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
+            }),
+            Effect.void,
+        )
+        const notify = (): Effect.Effect<void> =>
+            Effect.suspend(() => {
+                passDue = true
+                return worker.wake
+            })
+        const notifyMember = (userId: string) =>
+            Effect.gen(function* () {
+                if (!members.has(userId) && members.size >= 1000) {
+                    yield* Effect.logWarning("Membership hint capacity reached")
+                    return
+                }
+                members.add(userId)
+                yield* worker.wake
+                yield* ensureRetryTimer
+            })
         return { notify, notifyMember }
     })
 }

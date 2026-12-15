@@ -6,7 +6,7 @@ import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { useAnimatedMount } from "./neonflux-art"
 
-export const PRESENCE_HEARTBEAT_MS = 25_000
+export const PRESENCE_HEARTBEAT_MS = 45_000
 export const PRESENCE_SWEEP_MS = 15_000
 const PRESENCE_FOCUS_DEBOUNCE_MS = 200
 

@@ -337,10 +337,12 @@ export async function applyResponseManagement(
     const state = await settings(ctx, input.serverId)
     const op = input.operation
     if (op.type === "module") {
-        await ctx.db.patch(
-            state._id,
-            input.kind === "custom" ? { customEnabled: op.enabled } : { autoEnabled: op.enabled },
-        )
+        const current = input.kind === "custom" ? state.customEnabled : state.autoEnabled
+        if (current !== op.enabled)
+            await ctx.db.patch(
+                state._id,
+                input.kind === "custom" ? { customEnabled: op.enabled } : { autoEnabled: op.enabled },
+            )
         return { duplicate: false, type: "module", kind: input.kind, enabled: op.enabled }
     }
     if (op.type === "list") {

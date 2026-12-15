@@ -21,7 +21,6 @@ import { youtubeSource, youtubeSubscriptions } from "./youtubeStore.ts"
 import { twitchSource, twitchSubscriptions } from "./twitchStore.ts"
 import { lockdownChannelsIn, readLockdown } from "./lockdownStore.ts"
 import { readJailSettings } from "./jailStore.ts"
-import { JAIL_RECORD_LIMIT } from "@neonflux/contracts/jail"
 import { RIGHTS_SUSPENDED_COUNT_LIMIT } from "@neonflux/contracts/rights"
 import { feedDelivery, feedSource, feedSubscriptions } from "./feedStore.ts"
 import { isGameStore, feedProviderNames } from "@neonflux/contracts/feeds"
@@ -811,32 +810,50 @@ async function readLockdownEntries(ctx: QueryCtx, serverId: string) {
 // inbox, so it names cases and not members
 async function readJailEntries(ctx: QueryCtx, serverId: string, now: number) {
     const entries: Work[] = []
-    const rows = await ctx.db
-        .query("jailRecords")
-        .withIndex("by_server_user", (q) => q.eq("serverId", serverId))
-        .take(JAIL_RECORD_LIMIT)
-    for (const row of rows) {
+    const [jailUncertain, releaseUncertain, lateActive, settings] = await Promise.all([
+        ctx.db
+            .query("jailRecords")
+            .withIndex("by_server_state", (q) => q.eq("serverId", serverId).eq("state", "jail-uncertain"))
+            .take(RECOVERY_PER_SOURCE),
+        ctx.db
+            .query("jailRecords")
+            .withIndex("by_server_state", (q) => q.eq("serverId", serverId).eq("state", "release-uncertain"))
+            .take(RECOVERY_PER_SOURCE),
+        ctx.db
+            .query("jailRecords")
+            .withIndex("by_server_state", (q) =>
+                q
+                    .eq("serverId", serverId)
+                    .eq("state", "active")
+                    .gt("releaseAt", 0)
+                    .lt("releaseAt", now - JAIL_RELEASE_LATE_MS),
+            )
+            .take(RECOVERY_PER_SOURCE),
+        readJailSettings(ctx, serverId),
+    ])
+    for (const row of [...jailUncertain, ...releaseUncertain]) {
         if (entries.length >= RECOVERY_PER_SOURCE) break
-        if (row.state === "jail-uncertain" || row.state === "release-uncertain")
-            entries.push(
-                work(
-                    "jail",
-                    `NeonFlux could not confirm a ${row.state === "jail-uncertain" ? "jail" : "release"}`,
-                    `!mod recover ${row.state === "jail-uncertain" ? row.caseNo : (row.releaseCaseNo ?? row.caseNo)} reads the member and settles it, and NeonFlux never repeats the change on its own`,
-                    row.createdAt,
-                ),
-            )
-        else if (row.state === "active" && row.releaseAt !== undefined && row.releaseAt < now - JAIL_RELEASE_LATE_MS)
-            entries.push(
-                work(
-                    "jail",
-                    `The jail of case #${row.caseNo} ended, but NeonFlux could not release the member yet`,
-                    "Give NeonFlux Manage roles and move its role above the jail role. It tries again every 10 minutes",
-                    row.releaseAt,
-                ),
-            )
+        entries.push(
+            work(
+                "jail",
+                `NeonFlux could not confirm a ${row.state === "jail-uncertain" ? "jail" : "release"}`,
+                `!mod recover ${row.state === "jail-uncertain" ? row.caseNo : (row.releaseCaseNo ?? row.caseNo)} reads the member and settles it, and NeonFlux never repeats the change on its own`,
+                row.createdAt,
+            ),
+        )
     }
-    const setup = (await readJailSettings(ctx, serverId))?.setup
+    for (const row of lateActive) {
+        if (entries.length >= RECOVERY_PER_SOURCE) break
+        entries.push(
+            work(
+                "jail",
+                `The jail of case #${row.caseNo} ended, but NeonFlux could not release the member yet`,
+                "Give NeonFlux Manage roles and move its role above the jail role. It tries again every 10 minutes",
+                row.releaseAt!,
+            ),
+        )
+    }
+    const setup = settings?.setup
     for (const problem of setup?.problems.slice(0, RECOVERY_PER_SOURCE) ?? [])
         entries.push(
             work(
@@ -954,26 +971,27 @@ export async function readRecoveryInbox(
         next = removals.next !== undefined ? { nextRemovalsBefore: removals.next } : {}
     if (removalsBefore !== undefined) return { serverId, entries: removals.entries, truncated: false, ...next }
     // The first page of stopped role removals is always shown whole, so the next page starts right after what the inbox shows
-    const entries = [
-        ...(await readCurrent(ctx, serverId, now)),
-        ...(await readPublishing(ctx, serverId, now)),
-        ...(await readRoles(ctx, serverId)),
-        ...(await readTemporaryRoles(ctx, serverId, now)),
-        ...(await readTickets(ctx, serverId)),
-        ...(await readCleanup(ctx, serverId, now)),
-        ...(await readGreetings(ctx, serverId, now)),
-        ...(await readBlockedDeliveries(ctx, serverId)),
-        ...(await readYoutube(ctx, serverId)),
-        ...(await readTwitch(ctx, serverId)),
-        ...(await readLockdownEntries(ctx, serverId)),
-        ...(await readAntiNukeEntries(ctx, serverId, now)),
-        ...(await readJailEntries(ctx, serverId, now)),
-        ...(await readRightsEntries(ctx, serverId)),
-        ...(await readFeeds(ctx, serverId)),
-        ...(await readCounterProblems(ctx, serverId)),
-        ...(await readGiveawayProblems(ctx, serverId)),
-        ...(await readBoardProblems(ctx, serverId)),
-    ]
+    const groups = await Promise.all([
+        readCurrent(ctx, serverId, now),
+        readPublishing(ctx, serverId, now),
+        readRoles(ctx, serverId),
+        readTemporaryRoles(ctx, serverId, now),
+        readTickets(ctx, serverId),
+        readCleanup(ctx, serverId, now),
+        readGreetings(ctx, serverId, now),
+        readBlockedDeliveries(ctx, serverId),
+        readYoutube(ctx, serverId),
+        readTwitch(ctx, serverId),
+        readLockdownEntries(ctx, serverId),
+        readAntiNukeEntries(ctx, serverId, now),
+        readJailEntries(ctx, serverId, now),
+        readRightsEntries(ctx, serverId),
+        readFeeds(ctx, serverId),
+        readCounterProblems(ctx, serverId),
+        readGiveawayProblems(ctx, serverId),
+        readBoardProblems(ctx, serverId),
+    ])
+    const entries = groups.flat()
     const at = (entry: RecoveryEntry) =>
         entry.kind === "feature" ? Number.MAX_SAFE_INTEGER : (entry.at ?? Number.MAX_SAFE_INTEGER)
     entries.sort((a, b) => at(b) - at(a))

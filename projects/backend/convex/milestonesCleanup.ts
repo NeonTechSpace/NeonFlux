@@ -6,23 +6,36 @@ import { panelPost } from "./rolesStore.ts"
 
 export async function cleanupMilestones(ctx: MutationCtx, now: number) {
     let removed = 0
+    const receiptDeltas = new Map<string, { staff: number; member: number }>()
+    const addReceiptDelta = (serverId: string, category: string) => {
+        let entry = receiptDeltas.get(serverId)
+        if (!entry) {
+            entry = { staff: 0, member: 0 }
+            receiptDeltas.set(serverId, entry)
+        }
+        if (category === "staff") entry.staff++
+        else entry.member++
+    }
     const receipts = await ctx.db
         .query("milestoneReceipts")
         .withIndex("by_receipt_expiry", (q) => q.gt("receiptExpiresAt", 0).lte("receiptExpiresAt", now))
         .take(MILESTONES_BATCH)
     for (const row of receipts) {
         await ctx.db.patch(row._id, { receiptExpiresAt: undefined })
-        await milestoneCount(ctx, row.serverId, row.category === "staff" ? "staffReceipts" : "memberReceipts", -1)
+        addReceiptDelta(row.serverId, row.category)
     }
     const fences = await ctx.db
         .query("milestoneReceipts")
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
         .take(MILESTONES_BATCH)
     for (const row of fences) {
-        if (row.receiptExpiresAt !== undefined)
-            await milestoneCount(ctx, row.serverId, row.category === "staff" ? "staffReceipts" : "memberReceipts", -1)
+        if (row.receiptExpiresAt !== undefined) addReceiptDelta(row.serverId, row.category)
         await ctx.db.delete(row._id)
         removed++
+    }
+    for (const [serverId, delta] of receiptDeltas) {
+        if (delta.staff) await milestoneCount(ctx, serverId, "staffReceipts", -delta.staff)
+        if (delta.member) await milestoneCount(ctx, serverId, "memberReceipts", -delta.member)
     }
     const consumed = await ctx.db
         .query("milestoneConsumed")
@@ -57,6 +70,7 @@ export async function cleanupMilestones(ctx: MutationCtx, now: number) {
         .query("milestoneDeliveries")
         .withIndex("by_history", (q) => q.gt("historyExpiresAt", 0).lte("historyExpiresAt", now))
         .take(MILESTONES_BATCH)
+    const deliveryCounts = new Map<string, number>()
     for (const row of expired) {
         let attempt = row.attemptId ? await ctx.db.get(row.attemptId) : null
         if (attempt?.outcome === "pending") {
@@ -74,9 +88,10 @@ export async function cleanupMilestones(ctx: MutationCtx, now: number) {
         }
         await releaseConsumerPublication(ctx, row, "milestone")
         await ctx.db.delete(row._id)
-        await milestoneCount(ctx, row.serverId, "deliveries", -1)
+        deliveryCounts.set(row.serverId, (deliveryCounts.get(row.serverId) ?? 0) + 1)
         removed++
     }
+    for (const [serverId, count] of deliveryCounts) await milestoneCount(ctx, serverId, "deliveries", -count)
     return {
         removed,
         more: [receipts, fences, consumed, members, late, expired].some((page) => page.length === MILESTONES_BATCH),

@@ -1,6 +1,6 @@
 import type { EventsMemberCursor } from "@neonflux/contracts/events"
 import { AllowedMentions, type Client } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Effect, Exit, Queue } from "effect"
+import { Cause, Clock, Effect, Exit, Fiber } from "effect"
 import type { EventsStore } from "./event-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { processEventDelivery, processEventPromotion, processEventThread, eventDeliveryBinding } from "./events.ts"
@@ -10,6 +10,7 @@ import { eventNoticeText } from "./event-render.ts"
 import { replyPrefix } from "./general-settings.ts"
 import { serverLabel } from "./server-scope.ts"
 import { warnFailure } from "./contained.ts"
+import { startKeyedWorker, startSignalledWorker } from "./signalled-worker.ts"
 
 export const eventsPassBudget = 20
 function workerEvent(store: EventsStore, serverId: string, source: { eventNo: number; channelId: string }) {
@@ -173,31 +174,41 @@ export function processEventsMemberPass(
 }
 export function startEventsWorker(store: EventsStore, publishing: PublishingStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
-        const queue = yield* Queue.make<string>({ capacity: 100, strategy: "dropping" })
-        const serverQueue = yield* Queue.make<void>({ capacity: 1, strategy: "dropping" })
-        const queued = new Set<string>(),
-            members = new Map<string, { cursor?: EventsMemberCursor }>()
-        const offer = (key: string) =>
-            Effect.gen(function* () {
-                if (queued.has(key)) return
-                queued.add(key)
-                if (!(yield* Queue.offer(queue, key))) queued.delete(key)
-            })
-        const notify = () => Queue.offer(serverQueue, undefined).pipe(Effect.asVoid)
-        let promotionCursor: EventsMemberCursor | undefined
-        const notifyMember = (userId: string) =>
-            Effect.gen(function* () {
-                if (!members.has(userId) && members.size >= 100) {
-                    yield* Effect.logWarning("Event membership discovery hint capacity reached")
-                    return
+        const scope = yield* Effect.scope
+        const members = new Map<string, { cursor?: EventsMemberCursor }>()
+        let retryFiber: Fiber.Fiber<void, never> | undefined
+        let retryClosed = false
+        yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+                retryClosed = true
+            }),
+        )
+        const ensureRetryTimer: Effect.Effect<void> = Effect.suspend(() => {
+            if (retryClosed || retryFiber || members.size === 0) return Effect.void
+            const loop: Effect.Effect<void> = Effect.gen(function* () {
+                while (!retryClosed && members.size > 0) {
+                    yield* Effect.sleep("60 seconds")
+                    if (retryClosed || members.size === 0) break
+                    for (const key of members.keys()) yield* memberWorker.offer(key)
                 }
-                // Replacing the hint keeps a newer notification distinct from an in-flight page.
-                members.set(userId, {})
-                yield* offer(userId)
-            })
-        yield* Effect.gen(function* () {
-            for (;;) {
-                const key = yield* Queue.take(queue)
+            }).pipe(
+                Effect.ensuring(
+                    Effect.sync(() => {
+                        retryFiber = undefined
+                    }),
+                ),
+            )
+            return Effect.forkIn(loop, scope, { startImmediately: true }).pipe(
+                Effect.map((fiber) => {
+                    retryFiber = fiber
+                }),
+            )
+        })
+        const memberWorker: {
+            readonly offer: (key: string) => Effect.Effect<boolean>
+            readonly has: (key: string) => boolean
+        } = yield* startKeyedWorker(100, (key: string) =>
+            Effect.gen(function* () {
                 const hint = members.get(key)
                 yield* processEventsMemberPass(store, serverId, client, key, hint?.cursor).pipe(
                     Effect.tap((result) =>
@@ -216,45 +227,36 @@ export function startEventsWorker(store: EventsStore, publishing: PublishingStor
                                   cause,
                               ),
                     ),
-                    Effect.ensuring(
-                        Effect.sync(() => {
-                            queued.delete(key)
-                        }),
-                    ),
                 )
                 // A notification arriving during this page gets its own bounded discovery pass.
-                if (members.has(key) && members.get(key) !== hint) yield* offer(key)
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
+                if (members.has(key) && members.get(key) !== hint) yield* memberWorker.offer(key)
+                if (members.size > 0) yield* ensureRetryTimer
+            }),
+        )
+        let promotionCursor: EventsMemberCursor | undefined
         // Slow leave cleanup cannot block the independent due and promotion discovery budget.
-        yield* Effect.gen(function* () {
-            for (;;) {
-                yield* Queue.take(serverQueue)
-                yield* processEventsPass(store, publishing, serverId, client, promotionCursor).pipe(
-                    Effect.tap((result) =>
-                        Effect.sync(() => {
-                            promotionCursor = result.promotionCursor
-                        }),
-                    ),
-                    Effect.catchCause((cause) =>
-                        Cause.hasInterrupts(cause)
-                            ? Effect.failCause(cause)
-                            : warnFailure(
-                                  "Event work paused. Retained status and reconciliation remain available",
-                                  cause,
-                              ),
-                    ),
-                )
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
-        // Membership hints live only in memory, so unfinished ones are retried each minute. Due deliveries and promotions
-        // are woken by the work dispatcher, so an idle server makes no requests
-        yield* Effect.gen(function* () {
-            for (;;) {
-                yield* Effect.sleep("60 seconds")
-                for (const key of members.keys()) yield* offer(key)
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
+        const serverWorker = yield* startSignalledWorker(
+            Effect.suspend(() => processEventsPass(store, publishing, serverId, client, promotionCursor)).pipe(
+                Effect.tap((result) =>
+                    Effect.sync(() => {
+                        promotionCursor = result.promotionCursor
+                    }),
+                ),
+            ),
+            Effect.logWarning("Event work paused. Retained status and reconciliation remain available"),
+        )
+        const notify = () => serverWorker.wake
+        const notifyMember = (userId: string) =>
+            Effect.gen(function* () {
+                if (!members.has(userId) && members.size >= 100) {
+                    yield* Effect.logWarning("Event membership discovery hint capacity reached")
+                    return
+                }
+                // Replacing the hint keeps a newer notification distinct from an in-flight page.
+                members.set(userId, {})
+                yield* memberWorker.offer(userId)
+                yield* ensureRetryTimer
+            })
         return { notify, notifyMember }
     })
 }

@@ -26,18 +26,37 @@ function isTrustedForwardedHttps(request: Request, trustProxy: TrustProxyMode): 
     return false
 }
 
+let securityRuntimePromise:
+    Promise<readonly [typeof import("./server/auth-runtime"), typeof import("./server/security-headers")]> | undefined
+
+function loadSecurityRuntime() {
+    securityRuntimePromise ??= Promise.all([import("./server/auth-runtime"), import("./server/security-headers")])
+    return securityRuntimePromise
+}
+
 const securityHeadersMiddleware = createMiddleware({ type: "request" }).server(async ({ request, next }) => {
-    const [{ securityHeaderContext }, { applySecurityHeaders, createCspNonce, injectScriptNonce }] = await Promise.all([
-        import("./server/auth-runtime"),
-        import("./server/security-headers"),
-    ])
     const result = await next()
-    const { convexUrl, websiteUrl, trustProxy } = securityHeaderContext()
-    const https = (websiteUrl ?? request.url).startsWith("https:") || isTrustedForwardedHttps(request, trustProxy)
     let candidate = result.response
-    let scriptNonce: string | undefined
     const contentType = candidate.headers.get("content-type") ?? ""
     const isHtml = contentType.toLowerCase().includes("text/html")
+    if (
+        !isHtml &&
+        candidate.headers.has("Content-Security-Policy") &&
+        candidate.headers.has("X-Frame-Options") &&
+        candidate.headers.has("Referrer-Policy") &&
+        candidate.headers.has("X-Content-Type-Options") &&
+        candidate.headers.has("Permissions-Policy") &&
+        candidate.headers.has("X-Robots-Tag") &&
+        candidate.headers.has("Strict-Transport-Security") &&
+        candidate.headers.has("Cache-Control")
+    ) {
+        return result
+    }
+    const [{ securityHeaderContext }, { applySecurityHeaders, createCspNonce, injectScriptNonce }] =
+        await loadSecurityRuntime()
+    const { convexUrl, websiteUrl, trustProxy } = securityHeaderContext()
+    const https = (websiteUrl ?? request.url).startsWith("https:") || isTrustedForwardedHttps(request, trustProxy)
+    let scriptNonce: string | undefined
     if (isHtml && !candidate.headers.has("Content-Security-Policy")) {
         scriptNonce = createCspNonce()
         const html = injectScriptNonce(await candidate.text(), scriptNonce)

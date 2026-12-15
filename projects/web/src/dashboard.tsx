@@ -13,7 +13,7 @@ import {
 } from "react"
 import type { CSSProperties, ComponentType, ReactNode, RefObject } from "react"
 import type { DashboardMemberFeature } from "@neonflux/backend/dashboard-contracts"
-import { MotionToggle, useCardTilt } from "./ambient-lava"
+import { MotionToggle, useCardTilt } from "./motion-preference"
 import { BrandMark } from "./brand-mark"
 import {
     CatalogRefreshProvider,

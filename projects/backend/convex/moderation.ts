@@ -528,19 +528,22 @@ export const query = serviceQuery({
                 ...(rows.length > 10 ? { nextAfter: selected.at(-1)!._creationTime } : {}),
             }
         }
-        const rows =
+        const row =
             op.type === "recovery-target"
                 ? await ctx.db
                       .query("securityRecoveries")
-                      .withIndex("by_server_target", (q) => q.eq("serverId", serverId).eq("targetId", op.targetId))
-                      .take(1001)
+                      .withIndex("by_server_target_type", (q) =>
+                          q.eq("serverId", serverId).eq("targetId", op.targetId).eq("type", "timeout"),
+                      )
+                      .order("desc")
+                      .first()
                 : await ctx.db
                       .query("securityRecoveries")
-                      .withIndex("by_server_channel", (q) => q.eq("serverId", serverId).eq("channelId", op.channelId))
-                      .take(1001)
-        const row = rows
-            .filter((r) => r.type === (type === "recovery-target" ? "timeout" : "lock"))
-            .sort((a, b) => b.generation - a.generation)[0]
+                      .withIndex("by_server_channel", (q) =>
+                          q.eq("serverId", serverId).eq("channelId", op.channelId).eq("type", "lock"),
+                      )
+                      .order("desc")
+                      .first()
         if (!row)
             fail(
                 404,
@@ -608,13 +611,15 @@ export const outcome = serviceMutation({
                         if (owned && row.targetId) {
                             const older = await ctx.db
                                 .query("securityRecoveries")
-                                .withIndex("by_server_target", (q) =>
-                                    q.eq("serverId", row.serverId).eq("targetId", row.targetId),
+                                .withIndex("by_server_target_type", (q) =>
+                                    q
+                                        .eq("serverId", row.serverId)
+                                        .eq("targetId", row.targetId)
+                                        .eq("type", "timeout")
+                                        .lt("generation", recovery.generation),
                                 )
                                 .take(1001)
-                            for (const old of older)
-                                if (old.type === "timeout" && old.generation < recovery.generation)
-                                    await retireRecovery(ctx, old)
+                            for (const old of older) await retireRecovery(ctx, old)
                         }
                     } else {
                         const banExpiry = input.banExpiresAt
@@ -637,13 +642,18 @@ export const outcome = serviceMutation({
             }
         }
         if (input.outcome === "succeeded" && ["unban", "untimeout"].includes(row.action) && row.targetId) {
+            const recoveryType = row.action === "unban" ? "ban" : "timeout"
             const recoveries = await ctx.db
                 .query("securityRecoveries")
-                .withIndex("by_server_target", (q) => q.eq("serverId", row.serverId).eq("targetId", row.targetId))
+                .withIndex("by_server_target_type", (q) =>
+                    q
+                        .eq("serverId", row.serverId)
+                        .eq("targetId", row.targetId)
+                        .eq("type", recoveryType)
+                        .lt("generation", row.caseNo),
+                )
                 .take(1001)
-            for (const recovery of recoveries)
-                if (recovery.generation < row.caseNo && recovery.type === (row.action === "unban" ? "ban" : "timeout"))
-                    await retireRecovery(ctx, recovery)
+            for (const recovery of recoveries) await retireRecovery(ctx, recovery)
         }
         const destination = await resolveModerationLogChannel(ctx, row.serverId)
         if (destination?.mode === "bus") {

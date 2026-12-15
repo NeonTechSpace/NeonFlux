@@ -178,21 +178,43 @@ export const evaluate = serviceMutation({
         // per window kind within this event so earlier rules never exhaust or duplicate reads for later rules
         const MAX_SHARED_WINDOW_SCAN = 256
         const MAX_INDEXED_CHANNELS = 8
+        const maxWindowMs = (types: readonly AutomodRule["type"][]) => {
+            let maxSeconds = 0
+            for (const rule of rules)
+                if (rule.enabled && types.includes(rule.type) && rule.windowSeconds > maxSeconds)
+                    maxSeconds = rule.windowSeconds
+            return maxSeconds * 1000
+        }
+        const sharedMinSince = {
+            message: now - maxWindowMs(["spam", "repeat", "channel-burst"]),
+            mention: now - maxWindowMs(["mention-rate"]),
+            link: now - maxWindowMs(["link-rate"]),
+        } as const
+        const raidMinSince = now - maxWindowMs(["raid-wave"])
         const sharedWindowCache = new Map<string, Promise<Doc<"automodWindows">[]>>()
         const readSharedWindows = (kind: "message" | "mention" | "link", sameContent: boolean) => {
             const cacheKey = `${kind}:${sameContent ? "hash" : "all"}`
             let pending = sharedWindowCache.get(cacheKey)
             if (!pending) {
+                const minSince = sharedMinSince[kind]
                 const query = sameContent
                     ? ctx.db
                           .query("automodWindows")
                           .withIndex("by_server_user_hash_time", (q) =>
-                              q.eq("serverId", serverId).eq("userId", userId).eq("contentHash", hash),
+                              q
+                                  .eq("serverId", serverId)
+                                  .eq("userId", userId)
+                                  .eq("contentHash", hash)
+                                  .gte("timestamp", minSince),
                           )
                     : ctx.db
                           .query("automodWindows")
                           .withIndex("by_server_user_kind_time", (q) =>
-                              q.eq("serverId", serverId).eq("userId", userId).eq("kind", kind),
+                              q
+                                  .eq("serverId", serverId)
+                                  .eq("userId", userId)
+                                  .eq("kind", kind)
+                                  .gte("timestamp", minSince),
                           )
                 pending = query.order("desc").take(MAX_SHARED_WINDOW_SCAN)
                 sharedWindowCache.set(cacheKey, pending)
@@ -285,7 +307,9 @@ export const evaluate = serviceMutation({
             if (!pending) {
                 pending = ctx.db
                     .query("automodWindows")
-                    .withIndex("by_server_hash_time", (q) => q.eq("serverId", serverId).eq("contentHash", targetHash))
+                    .withIndex("by_server_hash_time", (q) =>
+                        q.eq("serverId", serverId).eq("contentHash", targetHash).gte("timestamp", raidMinSince),
+                    )
                     .order("desc")
                     .take(MAX_SHARED_WINDOW_SCAN)
                 raidWindowCache.set(targetHash, pending)

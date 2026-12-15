@@ -43,13 +43,18 @@ export async function readAccess(ctx: Read, serverId: string, feature: string): 
           }
         : emptyAccess()
 }
+const sameIds = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((value, index) => value === b[index])
+
 export async function writeAccess(ctx: MutationCtx, serverId: string, feature: string, lists: MemberAccessLists) {
     const row = await ctx.db
         .query("memberAccessLists")
         .withIndex("by_feature", (q) => q.eq("serverId", serverId).eq("feature", feature))
         .unique()
-    if (row) await ctx.db.patch(row._id, lists)
-    else await ctx.db.insert("memberAccessLists", { serverId, feature, ...lists })
+    if (row) {
+        if (memberAccessKeys.every((key) => sameIds(row[key], lists[key]))) return
+        await ctx.db.patch(row._id, lists)
+    } else await ctx.db.insert("memberAccessLists", { serverId, feature, ...lists })
 }
 // A block always wins. An empty allow list admits every member who is not blocked
 export function accessAllowed(lists: MemberAccessLists, member: { userId: string; roleIds: readonly string[] }) {
@@ -131,18 +136,38 @@ export async function privateDataRole(ctx: Read, serverId: string) {
         )?.privateDataRoleId ?? null
     )
 }
+const voiceFeatureEnabled = async (ctx: Read, serverId: string) =>
+    (await ctx.db
+        .query("voiceGenerators")
+        .withIndex("by_channel", (q) => q.eq("serverId", serverId))
+        .first()) !== null
+
+/** Checks one member feature without subscribing to unrelated settings tables */
+export async function memberFeatureEnabled(
+    ctx: Read,
+    serverId: string,
+    feature: Exclude<DashboardMemberFeature, "private">,
+): Promise<boolean> {
+    if (feature === "rolepicker") return rolePickerEnabled(ctx, serverId)
+    if (feature === "showcase") return switchedOn(ctx, "showcaseSettings", serverId)
+    if (feature === "profile") return switchedOn(ctx, "profileSettings", serverId)
+    return voiceFeatureEnabled(ctx, serverId)
+}
+
 // The member features a server offers on the website
 export async function memberFeatures(ctx: Read, serverId: string): Promise<DashboardMemberFeature[]> {
+    const [rolepicker, showcase, profile, voice, privateRole] = await Promise.all([
+        rolePickerEnabled(ctx, serverId),
+        switchedOn(ctx, "showcaseSettings", serverId),
+        switchedOn(ctx, "profileSettings", serverId),
+        voiceFeatureEnabled(ctx, serverId),
+        privateDataRole(ctx, serverId),
+    ])
     return [
-        ...((await rolePickerEnabled(ctx, serverId)) ? ["rolepicker" as const] : []),
-        ...((await switchedOn(ctx, "showcaseSettings", serverId)) ? ["showcase" as const] : []),
-        ...((await switchedOn(ctx, "profileSettings", serverId)) ? ["profile" as const] : []),
-        ...((await ctx.db
-            .query("voiceGenerators")
-            .withIndex("by_channel", (q) => q.eq("serverId", serverId))
-            .first())
-            ? ["voice" as const]
-            : []),
-        ...((await privateDataRole(ctx, serverId)) !== null ? ["private" as const] : []),
+        ...(rolepicker ? ["rolepicker" as const] : []),
+        ...(showcase ? ["showcase" as const] : []),
+        ...(profile ? ["profile" as const] : []),
+        ...(voice ? ["voice" as const] : []),
+        ...(privateRole !== null ? ["private" as const] : []),
     ]
 }

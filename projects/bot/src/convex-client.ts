@@ -1,23 +1,48 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { ConvexClient, ConvexHttpClient } from "convex/browser"
-import { makeFunctionReference } from "convex/server"
+import { makeFunctionReference, type FunctionReference } from "convex/server"
 import type { BackendClient } from "./config.ts"
 
-// The production backend client. Requests use Convex's HTTP client, one per request so each carries its own abort signal.
-// Mutations skip that client's queue, so concurrent requests run in parallel. A WebSocket client
-// would run every mutation of this process one after another. Only the work signal subscription uses the WebSocket client
+const requestSignal = new AsyncLocalStorage<AbortSignal>()
+const queryRefs = new Map<string, FunctionReference<"query">>()
+const mutationRefs = new Map<string, FunctionReference<"mutation">>()
+
+function queryRef(name: string): FunctionReference<"query"> {
+    let ref = queryRefs.get(name)
+    if (!ref) {
+        ref = makeFunctionReference<"query">(name)
+        queryRefs.set(name, ref)
+    }
+    return ref
+}
+
+function mutationRef(name: string): FunctionReference<"mutation"> {
+    let ref = mutationRefs.get(name)
+    if (!ref) {
+        ref = makeFunctionReference<"mutation">(name)
+        mutationRefs.set(name, ref)
+    }
+    return ref
+}
+
+// The production backend client. One reusable HTTP client carries each call's own abort signal through AsyncLocalStorage
+// without reallocating ConvexHttpClient per request. Mutations skip the client's queue so concurrent requests run in
+// parallel. Only the work signal subscription uses the WebSocket client
 export function convexBackendClient(url: string): BackendClient {
-    const http = (signal: AbortSignal) =>
-        new ConvexHttpClient(url, {
-            logger: false,
-            fetch: (input, init) => fetch(input, { ...init, signal, redirect: "error" }),
-        })
+    const http = new ConvexHttpClient(url, {
+        logger: false,
+        fetch: (input, init) => {
+            const signal = requestSignal.getStore()
+            return fetch(input, { ...init, ...(signal ? { signal } : {}), redirect: "error" })
+        },
+    })
     return {
-        query: (name, args, signal) => http(signal).query(makeFunctionReference<"query">(name), args),
+        query: (name, args, signal) => requestSignal.run(signal, () => http.query(queryRef(name), args)),
         mutation: (name, args, signal) =>
-            http(signal).mutation(makeFunctionReference<"mutation">(name), args, { skipQueue: true }),
+            requestSignal.run(signal, () => http.mutation(mutationRef(name), args, { skipQueue: true })),
         subscribe: (name, args, onValue, onError, onConnectionChange) => {
             const client = new ConvexClient(url, { logger: false, unsavedChangesWarning: false })
-            const stop = client.onUpdate(makeFunctionReference<"query">(name), args, onValue, onError)
+            const stop = client.onUpdate(queryRef(name), args, onValue, onError)
             let lastConnected: boolean | undefined
             const report = (connected: boolean) => {
                 if (connected !== lastConnected) {

@@ -262,11 +262,12 @@ async function forgetEvent(ctx: MutationCtx, event: Doc<"events">) {
                     .eq("occurrenceNo", occurrence.occurrenceNo),
             )
             .take(remaining + 1)
-        for (const row of rows.slice(0, remaining)) {
+        const batch = rows.slice(0, remaining)
+        for (const row of batch) {
             await ctx.db.delete(row._id)
-            await eventCount(ctx, event.serverId, "rsvps", -1)
             removed++
         }
+        if (batch.length) await eventCount(ctx, event.serverId, "rsvps", -batch.length)
         if (rows.length > remaining) return { complete: false, removed }
         if (removed >= 20) return { complete: false, removed }
         await ctx.db.delete(occurrence._id)

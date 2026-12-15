@@ -197,7 +197,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 lastPass = now
                 pending = false
                 resume = false
-                dueAt = undefined
+                if (cursor === null) dueAt = undefined
                 let work: ServiceWork | undefined,
                     failure: unknown,
                     pages = 0,
@@ -219,6 +219,10 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                         ),
                     )
                     if (!work) break
+                    if (work.nextDueIn !== null) {
+                        const pageEnd = yield* Clock.currentTimeMillis
+                        dueAt = Math.min(dueAt ?? Infinity, pageEnd + work.nextDueIn)
+                    }
                     cursor = work.cursor
                     held = null
                     for (const kind of workKinds)
@@ -240,8 +244,6 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     continue
                 }
                 failures = 0
-                const end = yield* Clock.currentTimeMillis
-                if (work.nextDueIn !== null) dueAt = Math.min(dueAt ?? Infinity, end + work.nextDueIn)
                 // Pages left after a pass that found work continue soon. Pages of rows no worker acts on wait for the next trigger
                 // A signal during the pass set pending, so the next pass still reads fresh
                 if (cursor !== null && woke) {

@@ -61,19 +61,30 @@ export function readWebSettings(
     }
 }
 
+const RUNTIME_ENV_KEYS = [
+    "CONVEX_URL",
+    "FLUXER_CLIENT_SECRET",
+    "WEB_SESSION_SECRET",
+    "TURNSTILE_SITE_KEY",
+    "TRUST_PROXY",
+    "NEONFLUX_WEBSITE_URL",
+] as const
+
 /** Reads string environment variables from Node process.env and Cloudflare Workers request env bindings */
 export function runtimeEnv(): Readonly<Record<string, string | undefined>> {
     const combined: Record<string, string | undefined> = {}
-    if (typeof process !== "undefined" && process.env) {
-        for (const [key, value] of Object.entries(process.env)) {
-            if (typeof value === "string") combined[key] = value
+    const procEnv = typeof process !== "undefined" ? process.env : undefined
+    const cfRaw = (globalThis as { __env__?: unknown }).__env__
+    const cfEnv = cfRaw && typeof cfRaw === "object" ? (cfRaw as Record<string, unknown>) : undefined
+    for (let index = 0; index < RUNTIME_ENV_KEYS.length; index++) {
+        const key = RUNTIME_ENV_KEYS[index]!
+        const cfVal = cfEnv ? cfEnv[key] : undefined
+        if (typeof cfVal === "string") {
+            combined[key] = cfVal
+            continue
         }
-    }
-    const cfEnv = (globalThis as { __env__?: unknown }).__env__
-    if (cfEnv && typeof cfEnv === "object") {
-        for (const [key, value] of Object.entries(cfEnv as Record<string, unknown>)) {
-            if (typeof value === "string") combined[key] = value
-        }
+        const procVal = procEnv ? procEnv[key] : undefined
+        if (typeof procVal === "string") combined[key] = procVal
     }
     return combined
 }

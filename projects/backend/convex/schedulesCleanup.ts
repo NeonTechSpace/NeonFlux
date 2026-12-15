@@ -10,11 +10,13 @@ export async function cleanupSchedules(ctx: MutationCtx, now: number) {
         .query("scheduleReceipts")
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
         .take(SCHEDULES_BATCH)
+    const receiptCounts = new Map<string, number>()
     for (const row of receipts) {
         await ctx.db.delete(row._id)
-        await scheduleCount(ctx, row.serverId, "receipts", -1)
+        receiptCounts.set(row.serverId, (receiptCounts.get(row.serverId) ?? 0) + 1)
         removed++
     }
+    for (const [serverId, count] of receiptCounts) await scheduleCount(ctx, serverId, "receipts", -count)
     // Two days late is past any local due day. Visits close the rest sooner
     const late = await ctx.db
         .query("scheduleDeliveries")

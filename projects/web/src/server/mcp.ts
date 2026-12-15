@@ -5,7 +5,7 @@ import {
     MCP_MAX_MESSAGE_LIMIT,
     MCP_TOKEN_PREFIX,
     MCP_READ_JOB_EXPIRY_MS,
-} from "@neonflux/contracts/mcp"
+} from "@neonflux/contracts/mcp-constants"
 import type {
     DashboardConfigurationJob,
     DashboardMessageJob,
@@ -58,7 +58,9 @@ const MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION = -32022
 const MAX_BODY_BYTES = 128 * 1024
 const MAX_WAIT_MS = 8000
 const DEFAULT_WAIT_MS = 5000
-const POLL_INTERVAL_MS = 500
+const POLL_BACKOFF_MS = [250, 400, 700, 1000, 1500] as const
+const pollDelayMs = (attempt: number, remainingMs: number) =>
+    Math.min(POLL_BACKOFF_MS[Math.min(attempt, POLL_BACKOFF_MS.length - 1)]!, Math.max(50, remainingMs))
 const TOKEN_FORMAT = new RegExp(`^${MCP_TOKEN_PREFIX}[a-f0-9]{64}$`)
 const MCP_SPECIAL_FAMILIES = ["general", "roles", "messages", "logs", "analytics", "structure", "recovery"] as const
 const MCP_READABLE_SPECIAL_FAMILIES = ["general", "roles", "messages", "logs", "analytics", "recovery"] as const
@@ -1020,8 +1022,9 @@ async function invokeTool(
             let structure: DashboardStructure | null = null
             if ((trigger.status === "queued" || trigger.status === "already_queued") && waitMs > 0) {
                 const deadline = now() + waitMs
+                let attempt = 0
                 while (now() < deadline) {
-                    await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                    await sleep(pollDelayMs(attempt++, deadline - now()))
                     structure = await backend.readStructure(bearerToken)
                     if (structure && (structure.state === "done" || structure.state === "failed")) break
                 }
@@ -1042,8 +1045,9 @@ async function invokeTool(
             if (!queued.queued || waitMs === 0) return queued
             const deadline = now() + waitMs
             let structure: DashboardStructure | null = null
+            let attempt = 0
             while (now() < deadline) {
-                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                await sleep(pollDelayMs(attempt++, deadline - now()))
                 structure = await backend.readStructure(bearerToken)
                 const settled =
                     structure !== null &&
@@ -1110,8 +1114,9 @@ async function invokeTool(
             if (!queued.queued || !queued.jobId || waitMs === 0) return queued
             const deadline = now() + waitMs
             let latest: DashboardConfigurationJob | null = null
+            let attempt = 0
             while (now() < deadline) {
-                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                await sleep(pollDelayMs(attempt++, deadline - now()))
                 latest = await backend.readJob(bearerToken, queued.jobId)
                 if (latest && latest.state !== "queued") break
             }
@@ -1156,8 +1161,9 @@ async function invokeTool(
             if (!queued.queued || !queued.jobId || waitMs === 0) return queued
             const deadline = now() + waitMs
             let latest: DashboardRoleJob | null = null
+            let attempt = 0
             while (now() < deadline) {
-                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                await sleep(pollDelayMs(attempt++, deadline - now()))
                 latest = await backend.readRoleJob(bearerToken, queued.jobId)
                 if (latest && latest.state !== "queued" && latest.state !== "configured") break
             }
@@ -1182,8 +1188,9 @@ async function invokeTool(
             if (!queued.queued || !queued.jobId || waitMs === 0) return queued
             const deadline = now() + waitMs
             let latest: DashboardMetadataJob | null = null
+            let attempt = 0
             while (now() < deadline) {
-                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                await sleep(pollDelayMs(attempt++, deadline - now()))
                 latest = await backend.readLogsJob(bearerToken, queued.jobId)
                 if (latest && latest.state !== "queued") break
             }
@@ -1204,8 +1211,9 @@ async function invokeTool(
             if (waitMs === 0) return { queued: true, jobId: queued.jobId }
             const deadline = now() + waitMs
             let latest: DashboardMessageJob | null = null
+            let attempt = 0
             while (now() < deadline) {
-                await sleep(Math.min(POLL_INTERVAL_MS, Math.max(50, deadline - now())))
+                await sleep(pollDelayMs(attempt++, deadline - now()))
                 latest = await backend.readMessageJob(bearerToken, queued.jobId)
                 if (latest && latest.state !== "queued" && latest.state !== "reserved") break
             }

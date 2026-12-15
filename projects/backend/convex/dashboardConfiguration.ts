@@ -38,12 +38,7 @@ import { changeConfiguration } from "./configurationChange.ts"
 import { configurationOperation, configurationCritical } from "./configurationDomain.ts"
 import { evaluateConfigurationMerge, isDirectCommitEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
-import {
-    MAX_ACTIVE_DASHBOARD_JOBS,
-    activeDashboardJobCount,
-    configurationScopes,
-    hasOverlappingActiveDashboardJob,
-} from "./configurationScope.ts"
+import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
 import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationNativeTarget, configurationNativeOperation } from "./configurationNative.ts"
@@ -236,10 +231,9 @@ export const enqueue = internalMutation({
             scopeKeys = configurationScopes(family, resolvedOperation)
         if (retained.length >= 200)
             fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
-        if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, family, scopeKeys, createdAt))
-            fail(409, "A configuration change is still pending")
-        if ((await activeDashboardJobCount(ctx, input.serverId, family, createdAt)) >= MAX_ACTIVE_DASHBOARD_JOBS)
-            fail(429, "Too many pending configuration changes")
+        const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, family, scopeKeys, createdAt)
+        if (jobStatus.overlapping) fail(409, "A configuration change is still pending")
+        if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
         // Pure-DB operations from a live OAuth verifiedManager commit directly in Convex without bot mediation
         if (await isDirectCommitEligible(ctx, input.serverId, family, resolvedOperation)) {
             await refuseUnderDefcon(ctx, input.serverId, family, resolvedOperation)

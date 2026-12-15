@@ -41,31 +41,58 @@ async function auditFocus(
     const op = (operation ?? {}) as Record<string, unknown>
     const text = (value: unknown) => (typeof value === "string" ? value.trim().toLowerCase() : undefined)
     switch (family) {
-        case "moderation":
-            return (op.type === "watchlist-add" || op.type === "watchlist-remove") && typeof op.userId === "string"
-                ? { watchlist: [op.userId] }
-                : {}
+        case "responses": {
+            const inner =
+                op.operation && typeof op.operation === "object" ? (op.operation as Record<string, unknown>) : op
+            if (inner.type === "module" || inner.type === "settings") return { definitions: [] }
+            const kind = text(op.kind)
+            const defName = text(inner.name) ?? text((inner.definition as Record<string, unknown> | undefined)?.name)
+            return kind && defName && inner.toName === undefined ? { definitions: [[kind, defName]] } : {}
+        }
+        case "moderation": {
+            if (op.type === "settings" || op.type === "private-role") return { rules: [], watchlist: [] }
+            if ((op.type === "watchlist-add" || op.type === "watchlist-remove") && typeof op.userId === "string")
+                return { rules: [], watchlist: [op.userId] }
+            if (op.type === "rule-create") {
+                const ruleName = text((op.rule as Record<string, unknown> | undefined)?.name)
+                return ruleName ? { rules: [ruleName], watchlist: [] } : { watchlist: [] }
+            }
+            if (op.type === "rule-update" || op.type === "rule-delete" || op.type === "rule-toggle") {
+                const ruleName = text(op.name)
+                return ruleName ? { rules: [ruleName], watchlist: [] } : { watchlist: [] }
+            }
+            if (op.type === "preset") return { watchlist: [] }
+            return {}
+        }
         case "publishing": {
+            if (op.type === "settings") return { drafts: [], posts: [] }
             const named = [
                 [text(op.kind), text(op.name)],
-                [text(op.toKind), text(op.toName)],
+                [text(op.toKind) ?? text(op.kind), text(op.toName)],
             ].filter((pair): pair is [string, string] => pair[0] !== undefined && pair[1] !== undefined)
             const posts = typeof op.postNo === "number" ? [op.postNo] : undefined
             return {
-                ...(named.length ? { drafts: named } : {}),
+                ...(named.length || posts ? { drafts: named } : {}),
                 ...(posts ? { posts } : {}),
             }
+        }
+        case "cleanup": {
+            if (op.type === "module" || op.type === "exclude" || op.type === "exclusions") return { policies: [] }
+            return typeof op.channelId === "string" ? { policies: [op.channelId] } : {}
         }
         case "suggestions":
             return typeof op.suggestionNo === "number" ? { suggestions: [op.suggestionNo] } : {}
         case "events":
             if (typeof op.eventNo === "number") return { events: [op.eventNo] }
-            return op.type === "create" ? { events: [(await eventSettings(ctx, serverId))?.nextEventNo ?? 1] } : {}
+            if (op.type === "create") return { events: [(await eventSettings(ctx, serverId))?.nextEventNo ?? 1] }
+            return op.type === "settings" || op.type === "threads" || op.type === "preset" ? { events: [] } : {}
         case "schedules":
             if (typeof op.scheduleNo === "number") return { schedules: [op.scheduleNo] }
-            return op.type === "create"
-                ? { schedules: [(await scheduleSettings(ctx, serverId))?.nextScheduleNo ?? 1] }
-                : {}
+            if (op.type === "create")
+                return { schedules: [(await scheduleSettings(ctx, serverId))?.nextScheduleNo ?? 1] }
+            return op.type === "settings" ? { schedules: [] } : {}
+        case "temproles":
+            return op.type === "settings" || op.type === "role" ? { grants: false } : {}
         case "giveaways":
             if (typeof op.giveawayNo === "number") return { giveaways: [op.giveawayNo] }
             return {
@@ -114,6 +141,7 @@ export async function changeConfiguration<T>(
             // A focused list holds only the named entries, so one without them is left out rather than read as an emptied list
             for (const list of Object.keys(focus))
                 if (Array.isArray(data[list]) && !data[list].length) delete data[list]
+            if (focus.grants === false) delete data.more
             return data
         },
         async () => {

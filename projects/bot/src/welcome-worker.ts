@@ -1,8 +1,9 @@
 import type { Client } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Effect, Exit, Fiber, Queue } from "effect"
+import { Cause, Clock, Effect, Exit, Fiber } from "effect"
 import type { GreetingsStore } from "./welcome-store.ts"
 import { greetingsBinding, processGreetingsCandidate } from "./welcome.ts"
 import { warnFailure } from "./contained.ts"
+import { startKeyedWorker } from "./signalled-worker.ts"
 
 export const greetingsCandidateBudget = 20
 /** Pages of waiting rows one pass reads at most, so pages without due candidates cannot extend a pass */
@@ -81,23 +82,16 @@ export function processGreetingsPass(store: GreetingsStore, serverId: string, cl
 
 export function startGreetingsWorker(store: GreetingsStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
-        const queue = yield* Queue.make<string>({ capacity: 1001, strategy: "dropping" })
-        const pending = new Set<string>()
+        const scope = yield* Effect.scope
         let timer: Fiber.Fiber<void, never> | undefined
         let scheduledAt: number | undefined
         let discoveryCursor: string | undefined
         let discoveryScanAt: number | undefined
-        const notify = (userId?: string) =>
+        const worker: {
+            readonly offer: (key: string) => Effect.Effect<boolean>
+            readonly has: (key: string) => boolean
+        } = yield* startKeyedWorker(1001, (key: string) =>
             Effect.gen(function* () {
-                const key = userId ?? "server"
-                if (pending.has(key)) return
-                pending.add(key)
-                if (!(yield* Queue.offer(queue, key))) pending.delete(key)
-            })
-        const worker = Effect.gen(function* () {
-            for (;;) {
-                const key = yield* Queue.take(queue)
-                pending.delete(key)
                 const result = yield* Effect.gen(function* () {
                     if (
                         discoveryScanAt !== undefined &&
@@ -173,12 +167,12 @@ export function startGreetingsWorker(store: GreetingsStore, serverId: string, cl
                             }),
                         ),
                         Effect.andThen(notify()),
-                        Effect.forkScoped({ startImmediately: true }),
+                        Effect.forkIn(scope, { startImmediately: true }),
                     )
                 }
-            }
-        })
-        yield* worker.pipe(Effect.forkScoped({ startImmediately: true }))
+            }),
+        )
+        const notify = (userId?: string): Effect.Effect<void> => worker.offer(userId ?? "server").pipe(Effect.asVoid)
         yield* notify()
         return { notify }
     })

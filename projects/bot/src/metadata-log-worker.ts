@@ -4,7 +4,7 @@ import {
     type MetadataLogsRecord,
 } from "@neonflux/contracts/metadata-logs"
 import type { Client } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Effect } from "effect"
+import { Cause, Clock, Effect, Fiber } from "effect"
 import type { MetadataLogsStore } from "./metadata-log-store.ts"
 import { metadataLogBinding } from "./metadata-log-store.ts"
 import {
@@ -175,17 +175,69 @@ export function startMetadataLogsWorker(
             const c = client.diagnostics().counters
             return c.reconnects + c.eventsDropped.overflow + c.eventsDropped.malformed + c.eventsDropped.collector
         }
-        let observed = discontinuities()
-        // Gateway gaps are counted in memory and reported at most once a minute. Due deliveries are woken by the work
-        // dispatcher, so an idle server makes no requests
-        yield* Effect.gen(function* () {
-            for (;;) {
-                yield* Effect.sleep("60 seconds")
-                const current = discontinuities()
-                if (current > observed) yield* report("gateway-discontinuity", Math.min(10000, current - observed))
-                observed = current
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
+        yield* registerDiscontinuityWatcher(client, discontinuities, report)
         return { notify: () => wake }
+    })
+}
+
+interface DiscontinuityWatcher {
+    observed: number
+    listeners: Set<(delta: number) => Effect.Effect<void>>
+    fiber: Fiber.Fiber<void, never> | undefined
+}
+
+const discontinuityWatchers = new WeakMap<Client, DiscontinuityWatcher>()
+
+// One 60-second watcher per Fluxerly client notifies every registered server only when client-wide gateway gaps increase,
+// avoiding N per-server polling fibers in multi-server deployments
+function registerDiscontinuityWatcher(
+    client: Client,
+    read: () => number,
+    report: (kind: "gateway-discontinuity", count?: number) => Effect.Effect<void>,
+) {
+    return Effect.gen(function* () {
+        let watcher = discontinuityWatchers.get(client)
+        if (!watcher) {
+            watcher = { observed: read(), listeners: new Set(), fiber: undefined }
+            discontinuityWatchers.set(client, watcher)
+        }
+        const listener = (delta: number) => report("gateway-discontinuity", delta)
+        watcher.listeners.add(listener)
+        if (!watcher.fiber) {
+            const currentWatcher = watcher
+            const loop: Effect.Effect<void> = Effect.gen(function* () {
+                while (currentWatcher.listeners.size > 0) {
+                    yield* Effect.sleep("60 seconds")
+                    if (currentWatcher.listeners.size === 0) break
+                    const current = read()
+                    if (current > currentWatcher.observed) {
+                        const delta = Math.min(10000, current - currentWatcher.observed)
+                        currentWatcher.observed = current
+                        for (const notify of [...currentWatcher.listeners]) yield* notify(delta)
+                    } else {
+                        currentWatcher.observed = current
+                    }
+                }
+            }).pipe(
+                Effect.ensuring(
+                    Effect.sync(() => {
+                        currentWatcher.fiber = undefined
+                    }),
+                ),
+            )
+            watcher.fiber = yield* Effect.forkDetach(loop, { startImmediately: true })
+        }
+        yield* Effect.addFinalizer(() =>
+            Effect.suspend(() => {
+                watcher.listeners.delete(listener)
+                if (watcher.listeners.size === 0 && watcher.fiber) {
+                    const running = watcher.fiber
+                    watcher.fiber = undefined
+                    discontinuityWatchers.delete(client)
+                    return Fiber.interrupt(running)
+                }
+                return Effect.void
+            }),
+        )
     })
 }

@@ -248,6 +248,7 @@ export default defineSchema({
         expiresAt: v.number(),
     })
         .index("by_server", ["serverId"])
+        .index("by_server_kind_created", ["serverId", "kind", "createdAt"])
         .index("by_server_created", ["serverId", "createdAt"])
         .index("by_server_feature", ["serverId", "feature"])
         .index("by_server_feature_created", ["serverId", "feature", "createdAt"])
@@ -456,8 +457,6 @@ export default defineSchema({
         .index("by_live_state", ["state", "expiresAt"])
         .index("by_live_work", ["serverId", "state", "expiresAt"])
         .index("by_member", ["serverId", "userId"])
-        .index("by_work", ["serverId", "state", "createdAt"])
-        .index("by_state", ["state", "createdAt"])
         .index("by_cleanup", ["cleanupAt"]),
     dashboardMessageJobs: defineTable({
         serverId: v.string(),
@@ -715,7 +714,6 @@ export default defineSchema({
     })
         .index("by_live_work", ["serverId", "state", "expiresAt"])
         .index("by_member", ["serverId", "userId"])
-        .index("by_work", ["serverId", "state", "createdAt"])
         .index("by_state", ["state", "createdAt"]),
     backupPlans: defineTable({
         serverId: v.string(),
@@ -1125,6 +1123,7 @@ export default defineSchema({
         nextCheckAt: v.optional(v.number()),
     })
         .index("by_server_user", ["serverId", "userId"])
+        .index("by_server_state", ["serverId", "state", "releaseAt"])
         .index("by_server_due", ["serverId", "timed", "nextCheckAt"])
         .index("by_global_due", ["timed", "nextCheckAt"])
         .index("by_member_data", ["userId", "serverId"]),
@@ -1572,6 +1571,7 @@ export default defineSchema({
     })
         .index("by_user_kind", ["serverId", "userId", "kind"])
         .index("by_discovery", ["serverId", "nextCheckAt"])
+        .index("by_server_kind_due", ["serverId", "kind", "nextCheckAt"])
         .index("by_member_epoch", ["serverId", "userId", "joinedAt"])
         .index("by_global_discovery", ["nextCheckAt"])
         .index("by_member_data", ["userId", "serverId"]),
@@ -2112,9 +2112,7 @@ export default defineSchema({
         createdAt: v.number(),
         // The ticket's one transcript that each close and capture append to
         automatic: v.optional(v.literal(true)),
-    })
-        .index("by_number", ["serverId", "ticketNo", "transcriptNo"])
-        .index("by_source", ["serverId", "sourceId"]),
+    }).index("by_number", ["serverId", "ticketNo", "transcriptNo"]),
     // One 1,500-character page of a transcript body, so lists and page reads never read whole bodies
     ticketTranscriptPages: defineTable({
         serverId: v.string(),
@@ -2138,9 +2136,7 @@ export default defineSchema({
         channelId: v.string(),
         messageId: v.string(),
         createdAt: v.number(),
-    })
-        .index("by_category", ["serverId", "categoryName"])
-        .index("by_message", ["serverId", "messageId"]),
+    }).index("by_category", ["serverId", "categoryName"]),
     ticketReceipts: defineTable({
         serverId: v.string(),
         messageId: v.string(),
@@ -2219,7 +2215,6 @@ export default defineSchema({
         .index("by_ready", ["serverId", "state", "nextCheckAt"])
         .index("by_member_state", ["serverId", "userId", "state", "nextCheckAt"])
         .index("by_member_epoch_state", ["serverId", "userId", "joinedAt", "state", "nextCheckAt"])
-        .index("by_server", ["serverId"])
         .index("by_route_unclaimed", ["serverId", "route", "active", "claimedAt", "routeRevision"])
         .index("by_active_expiry", ["active", "claimedAt", "pendingExpiresAt"])
         .index("by_reserved", ["state", "grant.dispatchExpiresAt"])
@@ -2786,7 +2781,6 @@ export default defineSchema({
         lastPostAt: v.optional(v.number()),
     })
         .index("by_server", ["serverId", "provider", "accountId"])
-        .index("by_enabled", ["serverId", "enabled"])
         .index("by_provider_enabled", ["serverId", "provider", "enabled"])
         .index("by_source", ["provider", "accountId", "serverId"])
         .index("by_source_enabled", ["provider", "accountId", "enabled", "serverId"]),
@@ -3071,7 +3065,8 @@ export default defineSchema({
     })
         .index("by_server", ["serverId"])
         .index("by_server_target", ["serverId", "targetId"])
-        .index("by_server_channel", ["serverId", "channelId"])
+        .index("by_server_target_type", ["serverId", "targetId", "type", "generation"])
+        .index("by_server_channel", ["serverId", "channelId", "type", "generation"])
         .index("by_status_deadline", ["status", "knownDeadline"]),
     securityWatchlist: defineTable({
         serverId: v.string(),

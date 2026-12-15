@@ -63,6 +63,7 @@ import { CounterOperation } from "./counters.ts"
 import { BoardOperation } from "./boards.ts"
 import { FeedOperation } from "./feeds.ts"
 import { ReminderSettingsPatch } from "./reminders.ts"
+import { DASHBOARD_CONFIGURATION_FAMILIES } from "./dashboard-families.ts"
 import { GiveawayOperation } from "./giveaways.ts"
 
 // Website jobs the bot carries out with fresh native evidence: configuration changes, messages, role panels and logging settings,
@@ -89,45 +90,7 @@ function pick<M extends ReadonlyArray<Operation>, const T extends string>(
 const readyJobs = <S extends Schema.Codec<{ readonly id: string }>>(job: S) =>
     List(job, 4).check(Schema.makeFilter((jobs) => new Set(jobs.map((row) => row.id)).size === jobs.length))
 
-export const DashboardConfigurationFamily = Schema.Literals([
-    "responses",
-    "moderation",
-    "publishing",
-    "greetings",
-    "tickets",
-    "leveling",
-    "milestones",
-    "suggestions",
-    "cleanup",
-    "events",
-    "schedules",
-    "nickname",
-    "voice",
-    "rolepicker",
-    "temproles",
-    "sticky",
-    "sidebar",
-    "memberlist",
-    "alerts",
-    "helpdesk",
-    "onboarding",
-    "presets",
-    "lfg",
-    "showcase",
-    "profile",
-    "youtube",
-    "twitch",
-    "lockdown",
-    "antinuke",
-    "jail",
-    "rights",
-    "counters",
-    "feeds",
-    "boards",
-    "reminders",
-    "giveaways",
-    "commandrules",
-])
+export const DashboardConfigurationFamily = Schema.Literals(DASHBOARD_CONFIGURATION_FAMILIES)
 export type DashboardConfigurationFamily = typeof DashboardConfigurationFamily.Type
 /** A calendar as the website asks for it. The bot resolves its dates when it carries out the job */
 export const DashboardEventCalendar = Schema.Struct({

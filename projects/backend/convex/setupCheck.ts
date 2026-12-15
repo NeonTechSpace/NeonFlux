@@ -53,10 +53,6 @@ export const SETUP_CHECK_INTERVAL_MS = 10000
 const state = (enabled: boolean, ready = true): DashboardOverviewState => (!enabled ? "off" : ready ? "on" : "setup")
 export async function readSetupSections(ctx: QueryCtx, serverId: string): Promise<DashboardOverview["sections"]> {
     const exists = (row: unknown) => row !== null
-    const responses = await ctx.db
-        .query("responseSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
     // Disabled modules depend only on their switch. Once enabled, the indexed range keeps readiness live
     const configured = async (enabled: boolean | undefined, first: () => Promise<unknown>) =>
         enabled ? state(true, exists(await first())) : "off"
@@ -65,101 +61,6 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             .query("responseDefinitions")
             .withIndex("by_enabled", (q) => q.eq("serverId", serverId).eq("kind", kind).eq("enabled", true))
             .first()
-    const moderation = moderationConfig(await readModeration(ctx, serverId))
-    const cleanup = await ctx.db
-        .query("cleanupSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const logs = await ctx.db
-        .query("metadataLogSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const roles = (await readRolesSettings(ctx, serverId))?.config ?? defaultRolesSettings()
-    // A rules panel with a role or a published message holds back role grants, events and birthdays even while verification is off,
-    // so it counts as needing setup until members can accept it
-    const rules = await ctx.db
-        .query("rolePanels")
-        .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
-        .unique()
-    const rulesGate = Boolean(rules && (rules.published || rules.mappings.length)),
-        rulesOpen = Boolean(
-            roles.verificationEnabled &&
-            rules?.enabled &&
-            !rules.withdrawing &&
-            rules.published?.revision === rules.revision &&
-            (!roles.advancedVerificationEnabled || turnstileBackendReady()),
-        )
-    const picker = await readRolePicker(ctx, serverId),
-        onboarding = await readOnboarding(ctx, serverId)
-    // Temporary roles have no switch. They are on while a grant or a role default exists
-    const temporary =
-        exists(
-            await ctx.db
-                .query("temporaryRoleGrants")
-                .withIndex("by_server_end", (q) => q.eq("serverId", serverId))
-                .first(),
-        ) || (await readTemporaryRoleSettings(ctx, serverId)).roles.length > 0
-    const publishing = await ctx.db
-        .query("publishingSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const greetings =
-        (
-            await ctx.db
-                .query("greetingSettings")
-                .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                .unique()
-        )?.config ?? defaultGreetings()
-    const schedules = await ctx.db
-        .query("scheduleSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const tickets =
-        (
-            await ctx.db
-                .query("ticketSettings")
-                .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                .unique()
-        )?.config ?? defaultTickets()
-    const leveling =
-        (
-            await ctx.db
-                .query("levelingSettings")
-                .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                .unique()
-        )?.config ?? defaultLevelingSettings()
-    const milestones = await ctx.db
-        .query("milestoneSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const milestoneRoutes = milestones?.enabled
-        ? await ctx.db
-              .query("milestoneRoutes")
-              .withIndex("by_kind", (q) => q.eq("serverId", serverId))
-              .take(2)
-        : []
-    const suggestions = await ctx.db
-        .query("suggestionSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const events = await ctx.db
-        .query("eventSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const analytics = await ctx.db
-        .query("analyticsSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const alerts = publicAlerts(await readAlerts(ctx, serverId))
-    const helpDesk = await ctx.db
-        .query("helpDeskSettings")
-        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-        .unique()
-    const lfg = await readLfgSettings(ctx, serverId)
-    const showcases = await readShowcaseSettings(ctx, serverId),
-        profiles = await readProfileSettings(ctx, serverId),
-        boards = await readBoardSettings(ctx, serverId),
-        counters = await readCounterSettings(ctx, serverId)
     // An enabled subscription sorts first. A disabled one still distinguishes a broken destination from no subscription
     const subscription = async (table: "youtubeSubscriptions" | "twitchSubscriptions") => {
         const first = await ctx.db
@@ -171,21 +72,244 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
     }
     // One indexed row per provider, regardless of how many social accounts a server follows.
     const feedState = async (providers: ("bluesky" | "x" | "epic" | "steam")[]) => {
-        let configured = false
-        for (const provider of providers) {
-            const row = await ctx.db
-                .query("feedSubscriptions")
-                .withIndex("by_provider_enabled", (q) => q.eq("serverId", serverId).eq("provider", provider))
-                .order("desc")
-                .first()
-            if (row?.enabled) return state(true, true)
-            if (row) configured = true
-        }
-        return state(configured, false)
+        const rows = await Promise.all(
+            providers.map((provider) =>
+                ctx.db
+                    .query("feedSubscriptions")
+                    .withIndex("by_provider_enabled", (q) => q.eq("serverId", serverId).eq("provider", provider))
+                    .order("desc")
+                    .first(),
+            ),
+        )
+        if (rows.some((row) => row?.enabled)) return state(true, true)
+        return state(rows.some(Boolean), false)
     }
-    const lockdown = await readLockdown(ctx, serverId)
-    const jail = publicJailSettings(await readJailSettings(ctx, serverId)),
-        rights = publicRights(await readRights(ctx, serverId))
+    const [
+        responses,
+        moderationRow,
+        cleanup,
+        logs,
+        rolesRow,
+        rules,
+        picker,
+        onboarding,
+        tempGrant,
+        tempSettings,
+        publishing,
+        greetingsRow,
+        schedules,
+        ticketsRow,
+        levelingRow,
+        milestones,
+        suggestions,
+        events,
+        analytics,
+        alertsRow,
+        helpDesk,
+        lfg,
+        showcases,
+        profiles,
+        boards,
+        counters,
+        lockdown,
+        jailRow,
+        rightsRow,
+        voiceRow,
+        stickyRow,
+        sidebarRow,
+        antiNukeRow,
+        reminders,
+        giveaways,
+        youtubeState,
+        twitchState,
+        feedsState,
+        freeGamesState,
+    ] = await Promise.all([
+        ctx.db
+            .query("responseSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        readModeration(ctx, serverId),
+        ctx.db
+            .query("cleanupSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("metadataLogSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        readRolesSettings(ctx, serverId),
+        ctx.db
+            .query("rolePanels")
+            .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
+            .unique(),
+        readRolePicker(ctx, serverId),
+        readOnboarding(ctx, serverId),
+        ctx.db
+            .query("temporaryRoleGrants")
+            .withIndex("by_server_end", (q) => q.eq("serverId", serverId))
+            .first(),
+        readTemporaryRoleSettings(ctx, serverId),
+        ctx.db
+            .query("publishingSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("greetingSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("scheduleSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("ticketSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("levelingSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("milestoneSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("suggestionSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("eventSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        ctx.db
+            .query("analyticsSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        readAlerts(ctx, serverId),
+        ctx.db
+            .query("helpDeskSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        readLfgSettings(ctx, serverId),
+        readShowcaseSettings(ctx, serverId),
+        readProfileSettings(ctx, serverId),
+        readBoardSettings(ctx, serverId),
+        readCounterSettings(ctx, serverId),
+        readLockdown(ctx, serverId),
+        readJailSettings(ctx, serverId),
+        readRights(ctx, serverId),
+        ctx.db
+            .query("voiceGenerators")
+            .withIndex("by_channel", (q) => q.eq("serverId", serverId))
+            .first(),
+        ctx.db
+            .query("stickyMessages")
+            .withIndex("by_channel", (q) => q.eq("serverId", serverId))
+            .first(),
+        ctx.db
+            .query("sidebarLinks")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .first(),
+        readAntiNuke(ctx, serverId),
+        readReminderSettings(ctx, serverId),
+        readGiveawaySettings(ctx, serverId),
+        subscription("youtubeSubscriptions"),
+        subscription("twitchSubscriptions"),
+        feedState(["bluesky", "x"]),
+        feedState(["epic", "steam"]),
+    ])
+    const moderation = moderationConfig(moderationRow)
+    const roles = rolesRow?.config ?? defaultRolesSettings()
+    // A rules panel with a role or a published message holds back role grants, events and birthdays even while verification is off,
+    // so it counts as needing setup until members can accept it
+    const rulesGate = Boolean(rules && (rules.published || rules.mappings.length)),
+        rulesOpen = Boolean(
+            roles.verificationEnabled &&
+            rules?.enabled &&
+            !rules.withdrawing &&
+            rules.published?.revision === rules.revision &&
+            (!roles.advancedVerificationEnabled || turnstileBackendReady()),
+        )
+    // Temporary roles have no switch. They are on while a grant or a role default exists
+    const temporary = exists(tempGrant) || tempSettings.roles.length > 0
+    const greetings = greetingsRow?.config ?? defaultGreetings()
+    const tickets = ticketsRow?.config ?? defaultTickets()
+    const leveling = levelingRow?.config ?? defaultLevelingSettings()
+    const alerts = publicAlerts(alertsRow)
+    const jail = publicJailSettings(jailRow),
+        rights = publicRights(rightsRow)
+    const [
+        customState,
+        autoState,
+        cleanupState,
+        reactionState,
+        schedulesState,
+        ticketsState,
+        milestoneRoutes,
+        boardsState,
+        countersState,
+    ] = await Promise.all([
+        configured(responses?.customEnabled, () => definition("custom")),
+        configured(responses?.autoEnabled, () => definition("auto")),
+        configured(cleanup?.enabled, () =>
+            ctx.db
+                .query("cleanupPolicies")
+                .withIndex("by_due", (q) => q.eq("serverId", serverId).eq("enabled", true))
+                .first(),
+        ),
+        configured(roles.panelsEnabled, () =>
+            ctx.db
+                .query("rolePanels")
+                .withIndex("by_published", (q) =>
+                    q
+                        .eq("serverId", serverId)
+                        .eq("kind", "reaction")
+                        .eq("enabled", true)
+                        .eq("withdrawing", false)
+                        .gte("published.revision", 0),
+                )
+                .filter((q) =>
+                    q.and(
+                        q.eq(q.field("published.revision"), q.field("revision")),
+                        q.neq(q.field("published.mappings"), []),
+                    ),
+                )
+                .first(),
+        ),
+        configured(schedules?.enabled, () =>
+            ctx.db
+                .query("schedules")
+                .withIndex("by_active", (q) =>
+                    q.eq("serverId", serverId).eq("enabled", true).eq("cancelled", false).lt("released", true),
+                )
+                .first(),
+        ),
+        configured(tickets.enabled, () =>
+            ctx.db
+                .query("ticketCategories")
+                .withIndex("by_enabled", (q) => q.eq("serverId", serverId).eq("config.enabled", true))
+                .first(),
+        ),
+        milestones?.enabled
+            ? ctx.db
+                  .query("milestoneRoutes")
+                  .withIndex("by_kind", (q) => q.eq("serverId", serverId))
+                  .take(2)
+            : Promise.resolve([]),
+        configured(boards?.enabled, () =>
+            ctx.db
+                .query("boards")
+                .withIndex("by_problem", (q) => q.eq("serverId", serverId).eq("problem", undefined))
+                .first(),
+        ),
+        configured(counters?.enabled, () =>
+            ctx.db
+                .query("counters")
+                .withIndex("by_enabled", (q) => q.eq("serverId", serverId).eq("enabled", true))
+                .first(),
+        ),
+    ])
     const routed = (routes: Array<{ enabled: boolean; channelId?: string }>) =>
         routes.some((route) => route.enabled && route.channelId)
     const normalizedLogs = logs ? publicMetadataSettings(logs) : null
@@ -204,21 +328,13 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             routed(normalizedLogs.eventRoutes.filter((route) => route.eventType === "mod-case"))),
     )
     return [
-        { id: "custom", state: await configured(responses?.customEnabled, () => definition("custom")) },
-        { id: "auto", state: await configured(responses?.autoEnabled, () => definition("auto")) },
+        { id: "custom", state: customState },
+        { id: "auto", state: autoState },
         {
             id: "moderation",
             state: state(moderation.manualModerationEnabled || moderation.automodEnabled || moderation.securityEnabled),
         },
-        {
-            id: "cleanup",
-            state: await configured(cleanup?.enabled, () =>
-                ctx.db
-                    .query("cleanupPolicies")
-                    .withIndex("by_due", (q) => q.eq("serverId", serverId).eq("enabled", true))
-                    .first(),
-            ),
-        },
+        { id: "cleanup", state: cleanupState },
         {
             id: "logs",
             state: state(
@@ -226,28 +342,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
                 Boolean(normalizedLogs && (routed(normalizedLogs.routes) || routed(normalizedLogs.eventRoutes))),
             ),
         },
-        {
-            id: "reaction",
-            state: await configured(roles.panelsEnabled, () =>
-                ctx.db
-                    .query("rolePanels")
-                    .withIndex("by_published", (q) =>
-                        q
-                            .eq("serverId", serverId)
-                            .eq("kind", "reaction")
-                            .eq("enabled", true)
-                            .eq("withdrawing", false)
-                            .gte("published.revision", 0),
-                    )
-                    .filter((q) =>
-                        q.and(
-                            q.eq(q.field("published.revision"), q.field("revision")),
-                            q.neq(q.field("published.mappings"), []),
-                        ),
-                    )
-                    .first(),
-            ),
-        },
+        { id: "reaction", state: reactionState },
         {
             id: "autorole",
             state: state(roles.autoroleEnabled, roles.autoroleIds.length > 0 || (roles.reservations ?? []).length > 0),
@@ -271,26 +366,8 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         },
         { id: "publishing", state: state(publishing?.enabled ?? false) },
         { id: "greetings", state: state(Object.values(greetings.routes).some((route) => route.enabled)) },
-        {
-            id: "schedules",
-            state: await configured(schedules?.enabled, () =>
-                ctx.db
-                    .query("schedules")
-                    .withIndex("by_active", (q) =>
-                        q.eq("serverId", serverId).eq("enabled", true).eq("cancelled", false).lt("released", true),
-                    )
-                    .first(),
-            ),
-        },
-        {
-            id: "tickets",
-            state: await configured(tickets.enabled, () =>
-                ctx.db
-                    .query("ticketCategories")
-                    .withIndex("by_enabled", (q) => q.eq("serverId", serverId).eq("config.enabled", true))
-                    .first(),
-            ),
-        },
+        { id: "schedules", state: schedulesState },
+        { id: "tickets", state: ticketsState },
         { id: "leveling", state: state(leveling.enabled) },
         {
             id: "milestones",
@@ -301,40 +378,10 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         },
         { id: "suggestions", state: state(suggestions?.enabled ?? false, Boolean(suggestions?.channelId)) },
         { id: "events", state: state(events?.enabled ?? false) },
-        {
-            id: "voice",
-            state: state(
-                exists(
-                    await ctx.db
-                        .query("voiceGenerators")
-                        .withIndex("by_channel", (q) => q.eq("serverId", serverId))
-                        .first(),
-                ),
-            ),
-        },
+        { id: "voice", state: state(exists(voiceRow)) },
         { id: "analytics", state: state(analytics?.enabled ?? false) },
-        {
-            id: "sticky",
-            state: state(
-                exists(
-                    await ctx.db
-                        .query("stickyMessages")
-                        .withIndex("by_channel", (q) => q.eq("serverId", serverId))
-                        .first(),
-                ),
-            ),
-        },
-        {
-            id: "sidebar",
-            state: state(
-                exists(
-                    await ctx.db
-                        .query("sidebarLinks")
-                        .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                        .first(),
-                ),
-            ),
-        },
+        { id: "sticky", state: state(exists(stickyRow)) },
+        { id: "sidebar", state: state(exists(sidebarRow)) },
         // Alerts reach staff through metadata logs, so they need the module on and the security category or one of its events routed
         {
             id: "alerts",
@@ -355,7 +402,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         { id: "showcase", state: state(showcases.enabled, showcases.channelId !== null) },
         { id: "profile", state: state(profiles.enabled) },
         // YouTube alerts are on while a server follows a channel, and need setup when NeonFlux turned every followed channel off
-        { id: "youtube", state: await subscription("youtubeSubscriptions") },
+        { id: "youtube", state: youtubeState },
         // A lockdown is on from its start until every channel it holds was restored
         {
             id: "lockdown",
@@ -365,7 +412,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         {
             id: "antinuke",
             state: state(
-                (await readAntiNuke(ctx, serverId))?.enabled ?? false,
+                antiNukeRow?.enabled ?? false,
                 moderation.logChannelId !== null || moderationRouted || securityRouted,
             ),
         },
@@ -373,33 +420,17 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         { id: "jail", state: state(jail.enabled, !!jail.roleId && !!jail.channelId) },
         { id: "rights", state: state(rights.enabled, rights.grants.length > 0) },
         // Twitch alerts are on while a server follows a channel, and need setup when NeonFlux turned every followed channel off
-        { id: "twitch", state: await subscription("twitchSubscriptions") },
+        { id: "twitch", state: twitchState },
         // Feeds are on while a server follows an account, and need setup when NeonFlux turned every followed account off
-        { id: "feeds", state: await feedState(["bluesky", "x"]) },
-        { id: "freegames", state: await feedState(["epic", "steam"]) },
+        { id: "feeds", state: feedsState },
+        { id: "freegames", state: freeGamesState },
         // Boards are on when enabled with at least one working board, and need setup when enabled with none
-        {
-            id: "boards",
-            state: await configured(boards?.enabled, () =>
-                ctx.db
-                    .query("boards")
-                    .withIndex("by_problem", (q) => q.eq("serverId", serverId).eq("problem", undefined))
-                    .first(),
-            ),
-        },
+        { id: "boards", state: boardsState },
         // Reminders and giveaways need no setup, so they are on while their switches are
-        { id: "reminders", state: state((await readReminderSettings(ctx, serverId)).enabled) },
-        { id: "giveaways", state: state((await readGiveawaySettings(ctx, serverId)).enabled) },
+        { id: "reminders", state: state(reminders.enabled) },
+        { id: "giveaways", state: state(giveaways.enabled) },
         // Counters are on when enabled with at least one active counter, and need setup when enabled with none
-        {
-            id: "counters",
-            state: await configured(counters?.enabled, () =>
-                ctx.db
-                    .query("counters")
-                    .withIndex("by_enabled", (q) => q.eq("serverId", serverId).eq("enabled", true))
-                    .first(),
-            ),
-        },
+        { id: "counters", state: countersState },
     ]
 }
 
@@ -446,8 +477,7 @@ export async function readServerConfigured(
     if (
         (await ctx.db
             .query("auditLogEntries")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .filter((q) => q.eq(q.field("kind"), "setting"))
+            .withIndex("by_server_kind_created", (q) => q.eq("serverId", serverId).eq("kind", "setting"))
             .first()) !== null
     )
         return true

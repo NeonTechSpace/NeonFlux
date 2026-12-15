@@ -5,7 +5,7 @@ import { dashboardSession } from "./dashboard.ts"
 import type { RetentionPass } from "./retentionStore.ts"
 import { fail } from "./validation.ts"
 
-export const PRESENCE_TTL_MS = 60_000
+export const PRESENCE_TTL_MS = 120_000
 export const MAX_TABS_PER_SESSION = 5
 export const PRESENCE_LIST_LIMIT = 20
 const PRESENCE_CLEANUP_BATCH = 256

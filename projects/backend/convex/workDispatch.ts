@@ -19,6 +19,16 @@ export const WORK_ROWS_PER_SOURCE = 100
 // so a source of large rows continues on the next page instead of failing the whole dispatch
 const WORK_READ_BYTES = 12 * 1048576
 const MAX_DOCUMENT_BYTES = 1048576
+const SMALL_DOCUMENT_BYTES = 65536
+const LARGE_WORK_TABLES: ReadonlySet<TableNames> = new Set<TableNames>([
+    "backupPreviewJobs",
+    "dashboardCatalogJobs",
+    "dashboardConfigurationJobs",
+    "dashboardMessageJobs",
+    "dashboardStructureJobs",
+    "eventDeliveries",
+    "scheduleDeliveries",
+])
 // Where a source the budget left unread starts on the next page: before every row, as no position at all would
 const BEGIN: Position = [-1, -1]
 const encoder = new TextEncoder()
@@ -481,6 +491,32 @@ const WORK_SOURCES: readonly Source[] = [
 
 /** The tables the dispatcher reads, so bot mutations can report the due work their writes create */
 export const WORK_TABLES: ReadonlySet<TableNames> = new Set(WORK_SOURCES.map((source) => source.table))
+const WORK_SOURCES_BY_TABLE = new Map<TableNames, Source[]>()
+const WORK_FIELDS_BY_TABLE = new Map<TableNames, ReadonlySet<string>>()
+for (const item of WORK_SOURCES) {
+    let list = WORK_SOURCES_BY_TABLE.get(item.table)
+    if (!list) {
+        list = []
+        WORK_SOURCES_BY_TABLE.set(item.table, list)
+    }
+    list.push(item)
+}
+for (const [table, list] of WORK_SOURCES_BY_TABLE) {
+    const fields = new Set<string>()
+    for (const item of list) {
+        for (const [field] of item.prefix) fields.add(field)
+        if (!item.undated && item.order) fields.add(item.order)
+    }
+    if (table === "dashboardConfigurationJobs") {
+        fields.add("state")
+        fields.add("family")
+        fields.add("claimedAt")
+        fields.add("leaseExpiresAt")
+        fields.add("expiresAt")
+    }
+    WORK_FIELDS_BY_TABLE.set(table, fields)
+}
+
 // When a row as written makes its worker due, by the same prefix and order its sources read. A source without a due order
 // lists its rows at once. Gates and work checks are left to the dispatch, so a reported time can only be early
 export function rowDueAt(table: TableNames, row: Record<string, unknown>, now: number): number | undefined {
@@ -492,14 +528,56 @@ export function rowDueAt(table: TableNames, row: Record<string, unknown>, now: n
                 ? row.leaseExpiresAt
                 : undefined
     }
+    const sources = WORK_SOURCES_BY_TABLE.get(table)
+    if (!sources) return undefined
     let earliest: number | undefined
-    for (const source of WORK_SOURCES) {
-        if (source.table !== table || !source.prefix.every(([field, value]) => row[field] === value)) continue
+    for (const source of sources) {
+        if (!source.prefix.every(([field, value]) => row[field] === value)) continue
         const at = !source.undated && source.order ? row[source.order] : now
         if (typeof at !== "number" || (source.min !== undefined && at < source.min)) continue
         earliest = Math.min(earliest ?? at, at)
     }
     return earliest
+}
+
+/**
+ * Evaluates a partial patch against a work table without reading the stored row when possible.
+ * Returns "unchanged" if the patch touches no work-scheduling field, "inspect" if the stored row must be read,
+ * or the exact due timestamp (or undefined) when the patch determines it directly
+ */
+export function patchDueAt(
+    table: TableNames,
+    patch: Record<string, unknown>,
+    now: number,
+): "unchanged" | "inspect" | number | undefined {
+    const fields = WORK_FIELDS_BY_TABLE.get(table)
+    if (!fields) return "unchanged"
+    let touched = false
+    for (const key of Object.keys(patch)) {
+        if (fields.has(key)) {
+            touched = true
+            break
+        }
+    }
+    if (!touched) return "unchanged"
+    // If every scheduling field for this table is present in the patch, compute dueAt directly with zero db.get
+    let complete = true
+    for (const field of fields) {
+        if (!(field in patch)) {
+            complete = false
+            break
+        }
+    }
+    if (complete) return rowDueAt(table, patch, now)
+    // If a patch explicitly clears every source's required prefix, the row cannot be due
+    const sources = WORK_SOURCES_BY_TABLE.get(table)
+    if (
+        table !== "dashboardConfigurationJobs" &&
+        sources &&
+        sources.every((source) => source.prefix.some(([field, value]) => field in patch && patch[field] !== value))
+    )
+        return undefined
+    return "inspect"
 }
 
 type Range = {
@@ -598,8 +676,9 @@ export async function dueWork(
         let last = start,
             read = 0,
             cut = false
+        const maxDocBytes = LARGE_WORK_TABLES.has(source.table) ? MAX_DOCUMENT_BYTES : SMALL_DOCUMENT_BYTES
         while (read < WORK_ROWS_PER_SOURCE) {
-            const chunk = Math.min(WORK_ROWS_PER_SOURCE - read, Math.floor(budget / MAX_DOCUMENT_BYTES))
+            const chunk = Math.min(WORK_ROWS_PER_SOURCE - read, Math.floor(budget / maxDocBytes))
             // A full kind or a spent budget leaves the rest of this source for the next call
             if (found.length >= WORK_SERVERS_PER_KIND || chunk === 0) {
                 cut = true
@@ -639,23 +718,30 @@ export async function dueWork(
                 kept && (kept[0] > position[0] || (kept[0] === position[0] && kept[1] > position[1])) ? kept : position
         }
     }
-    // The earliest row that becomes due later, one indexed row per timed source, so the bot can sleep until then
-    // A restart or an earlier wake can discard the notice from a claim. Recover the next lease from the queue itself
-    const leased = await ctx.db
-        .query("dashboardConfigurationJobs")
-        .withIndex("by_lease", (q) => q.eq("state", "queued").gt("leaseExpiresAt", now))
-        .first()
-    let nextDueAt = leased?.leaseExpiresAt
-    for (const source of WORK_SOURCES) {
-        const field = source.order
-        if (source.undated || !field) continue
-        const row = await (ctx.db.query(source.table) as unknown as Rows)
-            .withIndex(source.index, (q) =>
-                source.prefix.reduce((range, [name, value]) => range.eq(name, value), q).gt(field, now),
-            )
-            .first()
-        const at = row?.[field]
-        if (typeof at === "number") nextDueAt = Math.min(nextDueAt ?? at, at)
+    // The earliest row that becomes due later, one indexed row per timed source, so the bot can sleep until then.
+    // Continuation pages (cursor !== null) skip these 27 reads because page 1 already established nextDueIn
+    let nextDueAt: number | undefined
+    if (cursor === null) {
+        const timedSources = WORK_SOURCES.filter((source) => !source.undated && source.order !== undefined)
+        const [leased, ...timedRows] = await Promise.all([
+            ctx.db
+                .query("dashboardConfigurationJobs")
+                .withIndex("by_lease", (q) => q.eq("state", "queued").gt("leaseExpiresAt", now))
+                .first(),
+            ...timedSources.map((source) => {
+                const field = source.order!
+                return (ctx.db.query(source.table) as unknown as Rows)
+                    .withIndex(source.index, (q) =>
+                        source.prefix.reduce((range, [name, value]) => range.eq(name, value), q).gt(field, now),
+                    )
+                    .first()
+            }),
+        ])
+        nextDueAt = leased?.leaseExpiresAt
+        for (let i = 0; i < timedSources.length; i++) {
+            const at = timedRows[i]?.[timedSources[i]!.order!]
+            if (typeof at === "number") nextDueAt = Math.min(nextDueAt ?? at, at)
+        }
     }
     const dashboard = Object.fromEntries(Object.entries(passes).map(([serverId, found]) => [serverId, [...found]]))
     return {

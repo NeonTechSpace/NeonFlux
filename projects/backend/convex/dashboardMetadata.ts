@@ -16,12 +16,7 @@ import { dashboardSession, liveGrant, renewedDashboardSession, verifiedManager }
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateMetadataMerge, isDirectCommitMetadataEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
-import {
-    MAX_ACTIVE_DASHBOARD_JOBS,
-    activeDashboardJobCount,
-    configurationScopes,
-    hasOverlappingActiveDashboardJob,
-} from "./configurationScope.ts"
+import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
 import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import {
     applyMetadataConfiguration,
@@ -125,10 +120,9 @@ export async function queueMetadataJobForMcp(
         fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
     const createdAt = Date.now(),
         scopeKeys = configurationScopes("metadata", operation)
-    if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "metadata", scopeKeys, createdAt))
-        fail(409, "A logging configuration change is still pending")
-    if ((await activeDashboardJobCount(ctx, input.serverId, "metadata", createdAt)) >= MAX_ACTIVE_DASHBOARD_JOBS)
-        fail(429, "Too many pending configuration changes")
+    const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, "metadata", scopeKeys, createdAt)
+    if (jobStatus.overlapping) fail(409, "A logging configuration change is still pending")
+    if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
     const expiresAt = Math.min(createdAt + METADATA_JOB_EXPIRY_MS, input.tokenExpiresAt)
     const id = await ctx.db.insert("dashboardMetadataJobs", {
         serverId: input.serverId,
@@ -222,10 +216,9 @@ export const enqueue = internalMutation({
             fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
         const createdAt = Date.now(),
             scopeKeys = configurationScopes("metadata", resolvedOperation)
-        if (await hasOverlappingActiveDashboardJob(ctx, input.serverId, "metadata", scopeKeys, createdAt))
-            fail(409, "A logging configuration change is still pending")
-        if ((await activeDashboardJobCount(ctx, input.serverId, "metadata", createdAt)) >= MAX_ACTIVE_DASHBOARD_JOBS)
-            fail(429, "Too many pending configuration changes")
+        const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, "metadata", scopeKeys, createdAt)
+        if (jobStatus.overlapping) fail(409, "A logging configuration change is still pending")
+        if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
         if (isDirectCommitMetadataEligible(resolvedOperation)) {
             const moderation = await ctx.db
                 .query("moderationSettings")

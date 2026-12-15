@@ -8,6 +8,7 @@ import { memberFacts, readNativeMember } from "./member-evidence.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { contained, warnFailure } from "./contained.ts"
 import { remember } from "./optional-work.ts"
+import { startSignalledWorker } from "./signalled-worker.ts"
 
 export class LevelingHandlingError extends Data.TaggedError("LevelingHandlingError")<{
     readonly stage: "membership" | "work" | "response"
@@ -93,6 +94,7 @@ export function startLevelCreditWorker(
     rewardNotify: Effect.Effect<void> = Effect.void,
 ) {
     return Effect.gen(function* () {
+        const scope = yield* Effect.scope
         const queue = yield* createLevelQueue<LevelingCandidate>()
         // When each member earns again, from the backend's last answer, so a message inside the wait costs no backend call. The wait
         // only repeats the backend's own cooldown, so a skipped message could not have earned, and a leveling change clears it
@@ -116,61 +118,70 @@ export function startLevelCreditWorker(
                 if (levelingForgets.get(serverId) === forget) levelingForgets.delete(serverId)
             }),
         )
-        const worker = Effect.gen(function* () {
-            for (;;) {
-                const candidate = yield* queue.take,
-                    asked = generation
-                yield* processLevelCandidate(store, serverId, client, candidate).pipe(
-                    Effect.tap((result) =>
-                        Effect.sync(() => {
-                            // The wait applies to messages the backend's cooldown would refuse. !level, !preset, a website change
-                            // and !mydata delete clear it, so a reset or a deleted profile made through them never delays a credit
-                            if (result?.nextAt !== undefined && asked === generation)
-                                remember(earnsAt, candidate.userId, result.nextAt)
-                        }),
-                    ),
-                    Effect.tap((result) =>
-                        result && !result.awarded && result.reason === "disabled" && asked === generation
-                            ? Clock.currentTimeMillis.pipe(
-                                  Effect.map((now) => {
-                                      offUntil = now + LEVELING_OFF_RECHECK_MS
-                                  }),
-                              )
-                            : Effect.void,
-                    ),
-                    Effect.tap((result) =>
-                        result?.awarded && result.levelUp
-                            ? Effect.forkScoped(
-                                  contained(
-                                      client.messages.send(
-                                          result.levelUp.channelId ?? candidate.channelId,
-                                          {
-                                              content: `${format.userMention(candidate.userId)} reached level ${result.levelUp.level}`,
-                                              allowedMentions: {
-                                                  users: [],
-                                                  roles: [],
-                                                  everyone: false,
-                                                  repliedUser: false,
+        const worker = yield* startSignalledWorker(
+            Effect.gen(function* () {
+                for (;;) {
+                    const candidate = queue.poll()
+                    if (!candidate) return
+                    const asked = generation
+                    yield* processLevelCandidate(store, serverId, client, candidate).pipe(
+                        Effect.tap((result) =>
+                            Effect.sync(() => {
+                                // The wait applies to messages the backend's cooldown would refuse. !level, !preset, a website change
+                                // and !mydata delete clear it, so a reset or a deleted profile made through them never delays a credit
+                                if (result?.nextAt !== undefined && asked === generation)
+                                    remember(earnsAt, candidate.userId, result.nextAt)
+                            }),
+                        ),
+                        Effect.tap((result) =>
+                            result && !result.awarded && result.reason === "disabled" && asked === generation
+                                ? Clock.currentTimeMillis.pipe(
+                                      Effect.map((now) => {
+                                          offUntil = now + LEVELING_OFF_RECHECK_MS
+                                      }),
+                                  )
+                                : Effect.void,
+                        ),
+                        Effect.tap((result) =>
+                            result?.awarded && result.levelUp
+                                ? Effect.forkIn(
+                                      contained(
+                                          client.messages.send(
+                                              result.levelUp.channelId ?? candidate.channelId,
+                                              {
+                                                  content: `${format.userMention(candidate.userId)} reached level ${result.levelUp.level}`,
+                                                  allowedMentions: {
+                                                      users: [],
+                                                      roles: [],
+                                                      everyone: false,
+                                                      repliedUser: false,
+                                                  },
                                               },
-                                          },
-                                          { timeoutMs: 5000 },
+                                              { timeoutMs: 5000 },
+                                          ),
+                                          "A level-up message could not be sent",
                                       ),
-                                      "A level-up message could not be sent",
+                                      scope,
+                                  )
+                                : Effect.void,
+                        ),
+                        Effect.flatMap((result) =>
+                            result?.awarded && result.rewardQueued ? rewardNotify : Effect.void,
+                        ),
+                        Effect.ensuring(queue.release(candidate)),
+                        Effect.catchCause((cause) =>
+                            Cause.hasInterrupts(cause)
+                                ? Effect.failCause(cause)
+                                : warnFailure(
+                                      "Message XP candidate dropped after an unverified credit operation",
+                                      cause,
                                   ),
-                              )
-                            : Effect.void,
-                    ),
-                    Effect.flatMap((result) => (result?.awarded && result.rewardQueued ? rewardNotify : Effect.void)),
-                    Effect.ensuring(queue.release(candidate)),
-                    Effect.catchCause((cause) =>
-                        Cause.hasInterrupts(cause)
-                            ? Effect.failCause(cause)
-                            : warnFailure("Message XP candidate dropped after an unverified credit operation", cause),
-                    ),
-                )
-            }
-        })
-        yield* worker.pipe(Effect.forkScoped({ startImmediately: true }))
+                        ),
+                    )
+                }
+            }),
+            Effect.void,
+        )
         return {
             offer: (candidate: LevelingCandidate) =>
                 Clock.currentTimeMillis.pipe(
@@ -179,7 +190,9 @@ export function startLevelCreditWorker(
                         if (until !== undefined && candidate.createdAt < until && now < until)
                             return Effect.succeed(false)
                         earnsAt.delete(candidate.userId)
-                        return queue.offer(candidate)
+                        return queue
+                            .offer(candidate)
+                            .pipe(Effect.tap((accepted) => (accepted ? worker.wake : Effect.void)))
                     }),
                 ),
             pending: queue.size,

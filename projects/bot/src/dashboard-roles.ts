@@ -7,7 +7,7 @@ import {
 } from "@neonflux/contracts/dashboard"
 import type { ServiceDashboardWork } from "@neonflux/contracts/service"
 import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Data, Effect, Queue, Schema, Struct } from "effect"
+import { Cause, Clock, Data, Effect, Schema, Struct } from "effect"
 import type { BotConfig } from "./config.ts"
 import { createBackendRequest, refusedReason } from "./backend-http.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
@@ -23,6 +23,7 @@ import { performPublishingGrant } from "./publishing.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { isDeepStrictEqual } from "node:util"
 import { processDashboardMessagesPass } from "./dashboard-messages.ts"
+import { startSignalledWorker } from "./signalled-worker.ts"
 import { processDashboardMetadataPass } from "./dashboard-metadata.ts"
 import { processDashboardConfigurationPass, readDashboardHumanIdentity } from "./dashboard-configuration.ts"
 import { dashboardPage } from "./signalled-worker.ts"
@@ -348,11 +349,6 @@ export function startDashboardRolesWorker(
     return Effect.gen(function* () {
         // The passes the wakes since the last run asked for. A wake that names none runs every pass
         let pending: Set<ServiceDashboardWork> | "all" = new Set()
-        const queue = yield* Queue.make<void>({ capacity: 1, strategy: "dropping" })
-        const notify = (passes?: readonly ServiceDashboardWork[]) =>
-            Effect.sync(() => {
-                pending = !passes || pending === "all" ? "all" : new Set([...pending, ...passes])
-            }).pipe(Effect.andThen(Queue.offer(queue, undefined)), Effect.asVoid)
         const passes: ReadonlyArray<readonly [ServiceDashboardWork, DashboardPass | undefined, string]> = [
             ["roles", processDashboardRolesPass(config, client, publish, syncPanel), "Dashboard roles paused"],
             ["metadata", processDashboardMetadataPass(config, client), "Dashboard logging settings paused"],
@@ -378,10 +374,9 @@ export function startDashboardRolesWorker(
             ["mcp", mcpReads, "MCP channel reads paused"],
             ["catalog", catalogReads, "Dashboard catalog reads paused"],
         ]
-        yield* Effect.gen(function* () {
-            const pages = new Map<ServiceDashboardWork, { last: string; rounds: number }>()
-            for (;;) {
-                yield* Queue.take(queue)
+        const pages = new Map<ServiceDashboardWork, { last: string; rounds: number }>()
+        const worker: { readonly wake: Effect.Effect<void> } = yield* startSignalledWorker(
+            Effect.gen(function* () {
                 const run = pending
                 pending = new Set()
                 // Give each requested pass one page before continuing any of them. Wakes during a round merge with its continuations
@@ -406,8 +401,13 @@ export function startDashboardRolesWorker(
                     }
                 }
                 if (more.length) yield* notify(more)
-            }
-        }).pipe(Effect.forkScoped({ startImmediately: true }))
+            }),
+            Effect.void,
+        )
+        const notify = (passes?: readonly ServiceDashboardWork[]): Effect.Effect<void> =>
+            Effect.sync(() => {
+                pending = !passes || pending === "all" ? "all" : new Set([...pending, ...passes])
+            }).pipe(Effect.andThen(worker.wake))
         // The work dispatcher wakes this worker when the backend holds dashboard jobs for this server, naming the passes with work
         return { notify }
     })

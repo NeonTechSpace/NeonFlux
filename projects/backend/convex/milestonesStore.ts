@@ -432,10 +432,9 @@ export async function rearmMilestones(
 ) {
     const waiting = await ctx.db
         .query("milestoneEnrollments")
-        .withIndex("by_discovery", (q) => q.eq("serverId", serverId).gt("nextCheckAt", now))
+        .withIndex("by_server_kind_due", (q) => q.eq("serverId", serverId).eq("kind", kind).gt("nextCheckAt", now))
         .take(2000)
-    for (const enrollment of waiting)
-        if (enrollment.kind === kind) await ctx.db.patch(enrollment._id, { nextCheckAt: now })
+    for (const enrollment of waiting) await ctx.db.patch(enrollment._id, { nextCheckAt: now })
 }
 /**
  * Holds a due post that DEFCON or an off switch refuses until DEFCON 3 wakes it or its late window ends, so the bot reads nothing

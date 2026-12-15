@@ -220,8 +220,10 @@ type Rows = {
 const rows = (ctx: MutationCtx, table: TableNames, index: string, field: string, value: unknown) =>
     (ctx.db.query(table) as unknown as Rows).withIndex(index, (q) => q.eq(field, value))
 
-// Deletes one bounded batch of a removed server's rows and returns true once none is left. Every run deletes at least one row
-async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
+const PURGE_ENTRIES = Object.entries(PURGE_INDEXES) as [ServerTable, string][]
+
+// Deletes one bounded batch of a removed server's rows starting at tableIndex and returns the next tableIndex, or null once none is left
+async function purgeBatch(ctx: MutationCtx, serverId: string, now: number, startIndex = 0): Promise<number | null> {
     let deleted = 0,
         bytes = 0
     const spent = () => deleted >= PURGE_ROWS_PER_RUN || bytes >= PURGE_BYTES_PER_RUN
@@ -246,8 +248,9 @@ async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
         TableNames,
         { parent: ServerTable; index: string; field: string },
     ][]
-    for (const [table, index] of Object.entries(PURGE_INDEXES) as [ServerTable, string][]) {
-        if (spent()) return false
+    for (let indexPos = Math.max(0, startIndex); indexPos < PURGE_ENTRIES.length; indexPos++) {
+        const [table, index] = PURGE_ENTRIES[indexPos]!
+        if (spent()) return indexPos
         const parents = await take(rows(ctx, table, index, "serverId", serverId), PURGE_ROWS_PER_TABLE)
         const twitchIds = table === "twitchSubscriptions" ? new Set<string>() : null,
             youtubeIds = table === "youtubeSubscriptions" ? new Set<string>() : null,
@@ -256,7 +259,7 @@ async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
         for (const row of parents.page) {
             // A rejoin stops the next batch. Never leave an enabled matcher pointing to a purged reply
             if (table === "responseDefinitions" && typeof row.matcherId === "string") {
-                if (deleted + 2 > PURGE_ROWS_PER_RUN) return false
+                if (deleted + 2 > PURGE_ROWS_PER_RUN) return indexPos
                 await remove({ _id: row.matcherId })
             }
             // Children are found only through their parent, so the parent stays until they are gone
@@ -267,7 +270,7 @@ async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
                         Math.max(1, PURGE_ROWS_PER_RUN - deleted),
                     )
                     for (const item of found.page) await remove(item)
-                    if (found.more) return false
+                    if (found.more) return indexPos
                 }
             if (twitchIds && typeof row.twitchChannelId === "string") twitchIds.add(row.twitchChannelId)
             if (youtubeIds && typeof row.youtubeChannelId === "string") youtubeIds.add(row.youtubeChannelId)
@@ -283,9 +286,9 @@ async function purgeBatch(ctx: MutationCtx, serverId: string, now: number) {
         if (youtubeIds) for (const id of youtubeIds) await unfollowYoutubeSource(ctx, id, now)
         if (feedKeys)
             for (const { provider, accountId } of feedKeys.values()) await unfollowFeedSource(ctx, provider, accountId)
-        if (parents.more) return false
+        if (parents.more) return indexPos
     }
-    return true
+    return null
 }
 
 function multiMode() {
@@ -300,8 +303,8 @@ function multiMode() {
 // bounded batch and schedules the next, and the installation row goes last. A server that joins again stops its purge and
 // keeps the rows not yet deleted. Single mode never purges
 export const purge = internalMutation({
-    args: { serverId: v.optional(v.string()) },
-    handler: async (ctx, { serverId }) => {
+    args: { serverId: v.optional(v.string()), tableIndex: v.optional(v.number()) },
+    handler: async (ctx, { serverId, tableIndex }) => {
         if (!multiMode()) return
         const now = Date.now(),
             cutoff = now - PURGE_AFTER_MS
@@ -320,12 +323,16 @@ export const purge = internalMutation({
         if (!row || row.status !== "removed" || row.removedAt === undefined || row.removedAt > cutoff) return
         // Only one purge runs at a time. Its continuations hold the lease, and a stopped purge is resumed once the lease ends
         if (serverId === undefined && (row.purgeLeaseUntil ?? 0) > now) return
-        if (await purgeBatch(ctx, row.serverId, now)) {
+        const nextIndex = await purgeBatch(ctx, row.serverId, now, tableIndex ?? 0)
+        if (nextIndex === null) {
             await ctx.db.delete(row._id)
             await ctx.scheduler.runAfter(0, internal.installationsPurge.purge, {})
         } else {
             await ctx.db.patch(row._id, { purgeLeaseUntil: now + PURGE_LEASE_MS })
-            await ctx.scheduler.runAfter(0, internal.installationsPurge.purge, { serverId: row.serverId })
+            await ctx.scheduler.runAfter(0, internal.installationsPurge.purge, {
+                serverId: row.serverId,
+                tableIndex: nextIndex,
+            })
         }
     },
 })

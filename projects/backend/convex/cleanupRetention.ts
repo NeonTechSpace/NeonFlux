@@ -23,10 +23,12 @@ export async function cleanupCleanupMetadata(ctx: MutationCtx, now: number) {
         .query("cleanupReceipts")
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
         .take(20)
+    const receiptCounts = new Map<string, number>()
     for (const row of receipts) {
         await ctx.db.delete(row._id)
-        await cleanupCount(ctx, row.serverId, "receipts", -1)
+        receiptCounts.set(row.serverId, (receiptCounts.get(row.serverId) ?? 0) + 1)
     }
+    for (const [serverId, count] of receiptCounts) await cleanupCount(ctx, serverId, "receipts", -count)
     const sweeps = await ctx.db
         .query("cleanupSweeps")
         .withIndex("by_expiry", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))

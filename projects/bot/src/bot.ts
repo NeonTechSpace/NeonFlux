@@ -807,7 +807,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                 )
             }
         },
-        gateway: { ignoredEvents: "auto" as const },
+        gateway: { ignoredEvents: "auto" as const, compress: "zstd-stream" as const },
         setup: (client: Client) =>
             Effect.gen(function* () {
                 connected = client

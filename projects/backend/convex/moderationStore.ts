@@ -175,15 +175,15 @@ export async function memberRecoveries(ctx: ReadCtx, serverId: string, userId: s
         .query("securityRecoveries")
         .withIndex("by_server_target", (q) => q.eq("serverId", serverId).eq("targetId", userId))
         .take(11)
-    const cases: (Doc<"moderationCases"> | null)[] = []
-    for (const row of rows)
-        if (!recoveryElapsed(row, now))
-            cases.push(
-                await ctx.db
-                    .query("moderationCases")
-                    .withIndex("by_server_case", (q) => q.eq("serverId", serverId).eq("caseNo", row.caseNo))
-                    .unique(),
-            )
+    const active = rows.filter((row) => !recoveryElapsed(row, now))
+    const cases = await Promise.all(
+        active.map((row) =>
+            ctx.db
+                .query("moderationCases")
+                .withIndex("by_server_case", (q) => q.eq("serverId", serverId).eq("caseNo", row.caseNo))
+                .unique(),
+        ),
+    )
     return { count: rows.length, cases }
 }
 export function paged<T>(rows: T[], page: number) {
