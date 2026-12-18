@@ -31,6 +31,11 @@ RUN NITRO_PRESET=node-server pnpm --filter @neonflux/web exec vite build
 
 FROM node:26.15.0-slim AS runtime
 
+# The Node image can predate security updates for its Debian packages
+RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends upgrade \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 ENV NODE_ENV=production

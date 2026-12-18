@@ -326,6 +326,7 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
     );
     assert.equal(buildSteps.length, 1, `${jobId} must build exactly one image`);
     assert.equal(buildSteps[0].with?.push, false);
+    assert.equal(buildSteps[0].with?.["no-cache-filters"], "runtime");
     assert.equal(buildSteps[0].with?.["cache-from"], `type=gha,scope=${scope}`);
     assert.equal(
       buildSteps[0].with?.["cache-to"],
@@ -394,6 +395,7 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
         `${jobId} must build and push exactly one architecture digest`,
       );
       assert.equal(buildSteps[0].with?.platforms, platform);
+      assert.equal(buildSteps[0].with?.["no-cache-filters"], "runtime");
       assert.equal(buildSteps[0].with?.push, undefined);
       assert.equal(
         buildSteps[0].with?.outputs,

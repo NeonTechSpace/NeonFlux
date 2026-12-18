@@ -75,6 +75,7 @@ jobs:
         with:
           context: projects
           file: projects/bot/Dockerfile
+          no-cache-filters: runtime
           platforms: linux/amd64
           load: true
           push: false
@@ -127,6 +128,7 @@ jobs:
         with:
           context: projects
           file: projects/web/Dockerfile
+          no-cache-filters: runtime
           platforms: linux/amd64
           load: true
           push: false
@@ -481,6 +483,7 @@ jobs:
         with:
           context: projects
           file: projects/bot/Dockerfile
+          no-cache-filters: runtime
           platforms: linux/amd64
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/neontechspace/neonflux-bot,push-by-digest=true,name-canonical=true,push=true
@@ -529,6 +532,7 @@ jobs:
         with:
           context: projects
           file: projects/bot/Dockerfile
+          no-cache-filters: runtime
           platforms: linux/arm64
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/neontechspace/neonflux-bot,push-by-digest=true,name-canonical=true,push=true
@@ -691,6 +695,7 @@ jobs:
         with:
           context: projects
           file: projects/web/Dockerfile
+          no-cache-filters: runtime
           platforms: linux/amd64
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/neontechspace/neonflux-dashboard,push-by-digest=true,name-canonical=true,push=true
@@ -739,6 +744,7 @@ jobs:
         with:
           context: projects
           file: projects/web/Dockerfile
+          no-cache-filters: runtime
           platforms: linux/arm64
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/neontechspace/neonflux-dashboard,push-by-digest=true,name-canonical=true,push=true
