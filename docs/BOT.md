@@ -2171,8 +2171,8 @@ Commands sent in a server apply to that server. In a one-to-one DM in multi mode
 !ticket --server 123 help
 ```
 
-Missing or repeated selectors and selectors for servers the bot does not serve are rejected before any private data is
-read. The selection applies to one message only. DM replies name their server, by its name when the bot has it and
+The bot ignores group DMs and sends no reply if it cannot identify the channel. It rejects missing, repeated or unknown
+server selectors before reading private server data. The selection applies to one message only. DM replies name their server, by its name when the bot has it and
 otherwise by ID: Plain text starts with it and an embed shows it in its footer. Follow-up commands the bot writes into a
 DM include `--server`, and so does the help command a syntax hint names. Replies in a server leave it out, since
 commands typed there select that server, and a reply that sends the member to a DM says to add `--server` with the server's ID

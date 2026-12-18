@@ -533,6 +533,7 @@ test(
                     const direct = bot.fixtures.message({
                         content: `!ping --server ${serverA}`,
                         channel_id: "1200000000000000001",
+                        channel_type: 1,
                     })
                     const { guild_id: _, ...dm } = direct
                     yield* bot.emit("MESSAGE_CREATE", dm)
@@ -1405,9 +1406,9 @@ test(
                         reads++
                         return { status: 403, body: { message: "Synthetic refusal" } }
                     })
-                    const dm = (channelType?: number) => {
+                    const dm = (channelType?: number, content = `!ping --server ${serverA}`) => {
                         const { guild_id: _, ...direct } = bot.fixtures.message({
-                            content: `!ping --server ${serverA}`,
+                            content,
                             channel_id: "1200000000000000001",
                             ...(channelType === undefined ? {} : { channel_type: channelType }),
                         })
@@ -1424,9 +1425,21 @@ test(
                     assert.equal(sent.requests().length, 1)
                     // A group DM is ignored without a read
                     yield* bot.emit("MESSAGE_CREATE", dm(3))
+                    // Even a selector error must wait for a confirmed one-to-one channel
+                    yield* bot.emit("MESSAGE_CREATE", dm(3, "!backup --server"))
+                    yield* bot.emit("MESSAGE_CREATE", dm(3, `!backup --server ${serverB}`))
                     yield* bot.idle({ timeoutMs: 30000 })
                     assert.equal(reads, 1)
                     assert.equal(sent.requests().length, 1)
+                    yield* bot.emit("MESSAGE_CREATE", dm(undefined, "!backup --server"))
+                    yield* bot.idle({ timeoutMs: 30000 })
+                    assert.equal(reads, 2)
+                    assert.equal(sent.requests().length, 1)
+                    yield* bot.emit("MESSAGE_CREATE", dm(1, "!backup --server"))
+                    yield* bot.idle({ timeoutMs: 30000 })
+                    assert.equal(reads, 2)
+                    assert.equal(sent.requests().length, 2)
+                    assert.match((sent.requests()[1]!.body as { content: string }).content, /--server/)
                     assert.equal(bot.failures().length, 0)
                 }),
             ).pipe(Effect.provide(TestClock.layer())),

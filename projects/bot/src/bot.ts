@@ -544,7 +544,6 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                     )
                     if (!posted.webhookId && (name === "messageCreate" || posted.author.isBot)) return
                 }
-                let selected: ReturnType<typeof selectServerCommand>
                 if (name === "messageCreate") {
                     const messageContext = context as BotEventContext<"messageCreate">
                     if (
@@ -561,19 +560,6 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                         return
                     }
                     revisions.created(messageContext.message)
-                    // Selector validation precedes private reads and feature admission, except for !mydata which never takes --server
-                    if (
-                        guildId === undefined &&
-                        multi &&
-                        !isMemberDataCommand(messageContext.message.content) &&
-                        /^\s*!\S+\s+--server(?:\s|$)/.test(messageContext.message.content)
-                    ) {
-                        selected = selectServerCommand(messageContext.message.content, scope, served, guildId)
-                        if (selected && "error" in selected) {
-                            yield* messageContext.reply({ content: selected.error })
-                            return
-                        }
-                    }
                 }
                 // A message event reports its channel's type. A DM (1) needs no channel read and a group DM (3) is
                 // ignored. Cached guild channels avoid a REST read; uncached channels and DMs without a type read the channel
@@ -621,6 +607,8 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                 // A member's own data spans every server, so !mydata in a DM selects none
                 if (name === "messageCreate" && guildId === undefined && isMemberDataCommand(payload.content ?? ""))
                     return yield* handleMemberDataCommand(memberData, context as BotEventContext<"messageCreate">)
+                // Only validate selectors after resolving the channel, so even errors stay out of group DMs
+                let selected: ReturnType<typeof selectServerCommand>
                 let intakeNo: number | undefined
                 if (name === "messageCreate") {
                     const messageContext = context as BotEventContext<"messageCreate">
