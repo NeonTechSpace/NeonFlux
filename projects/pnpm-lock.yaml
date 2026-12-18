@@ -184,8 +184,8 @@ settings:
 catalogs:
   default:
     '@neontechspace/fluxerly':
-      specifier: 1011.0.0
-      version: 1011.0.0
+      specifier: 1012.0.0-nightly.20261218.172
+      version: 1012.0.0-nightly.20261218.172
     convex:
       specifier: 1.51.1
       version: 1.51.1
@@ -195,6 +195,10 @@ catalogs:
     typescript:
       specifier: 7.0.2
       version: 7.0.2
+
+overrides:
+  convex@1.51.1>ws: 8.23.2
+  css-what@7.0.0: 8.1.0
 
 patchedDependencies:
   convex-test@0.0.60: 923bf3ba8f3d425df99fca753f96032d9e8f92aa9af7137ff1acb4a70f28ae31
@@ -226,7 +230,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1011.0.0(effect@4.1.5)
+        version: 1012.0.0-nightly.20261218.172(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.51.1(react@19.3.1)
@@ -251,7 +255,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1011.0.0(effect@4.1.5)
+        version: 1012.0.0-nightly.20261218.172(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.51.1(react@19.3.1)
@@ -270,7 +274,7 @@ importers:
     dependencies:
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1011.0.0(effect@4.1.5)
+        version: 1012.0.0-nightly.20261218.172(effect@4.1.5)
       effect:
         specifier: 'catalog:'
         version: 4.1.5
@@ -302,7 +306,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1011.0.0(effect@4.1.5)
+        version: 1012.0.0-nightly.20261218.172(effect@4.1.5)
       '@tanstack/react-query':
         specifier: 5.108.6
         version: 5.108.6(@types/react@19.3.3)(react@19.3.1)
@@ -1171,8 +1175,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
-  '@neontechspace/fluxerly@1011.0.0':
-    resolution: {integrity: sha512-Qpze+wcLroeDuQV3mCU/F1PlA8Z8SXvy3M3dkuQ6M2cgpC4nnTVxPjRHxY0sLI7OvhWzt+9eDG6LORNwW1qAWQ==}
+  '@neontechspace/fluxerly@1012.0.0-nightly.20261218.172':
+    resolution: {integrity: sha512-r6UPGbNkBYPOWVgOpEHdtHz59r+733yEd9OZMP8gx3HYANXZ1G+f34Mx6NWGyELCsGfXFrc0HNhNoHdbOlVh4Q==}
     engines: {node: '>=26.13.0'}
     hasBin: true
     peerDependencies:
@@ -2169,9 +2173,9 @@ packages:
     resolution: {integrity: sha512-X7sjQzceUhu1u7Y/ylrRZFU2FS6LRiFVp6rKLPg23y3x3c3DOKAwuXGDp+PAGjh6CSnCjYeAul8pcT8bAl+lSA==}
     engines: {node: ^10 || ^12.20.0 || ^14.13.0 || >=15.0.0}
 
-  css-what@7.0.0:
-    resolution: {integrity: sha512-wD5oz5xibMOPHzy13CyGmogB3phdvcDaB5t0W/Nr5Z2O/agcB8YwOz6e2Lsp10pNDzBoDO9nVa3RGs/2BttpHQ==}
-    engines: {node: '>= 6'}
+  css-what@8.1.0:
+    resolution: {integrity: sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ==}
+    engines: {node: '>=20.19.0'}
 
   csso@5.0.5:
     resolution: {integrity: sha512-0LrrStPOdJj+SPCCrGhzryycLjwcgUSHBtxNA8aIDxf0GLsRh1cKYhB00Gd1lDOS4yGH69+SNn13+TWbVHETFQ==}
@@ -3070,24 +3074,24 @@ packages:
   scheduler@0.28.0:
     resolution: {integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==}
 
-  semver@6.3.1:
-    resolution: {integrity: sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==}
+  semver@6.3.2:
+    resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
     hasBin: true
 
-  semver@7.8.5:
-    resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
-  seroval-plugins@1.6.8:
-    resolution: {integrity: sha512-N7mWAMydj89EnYTHtRpS3LBrAz3J9O6oVrqpuXuvlAHfAUG8WEKqtbAd7SBiJNY5NfCAFhSdyAh7wI4Shjqy4g==}
-    engines: {node: '>=10'}
+  seroval-plugins@1.9.1:
+    resolution: {integrity: sha512-tu5L02e0+ebhJpw7ODw10mUvGiRiAJxswfW8qqNEyCA+FjXGOutG48e3sp/kkMY9Fs9xrBVs+JI94SNstRTpDw==}
+    engines: {node: '>=20'}
     peerDependencies:
-      seroval: ^1.0
+      seroval: ^1.8.0
 
-  seroval@1.6.8:
-    resolution: {integrity: sha512-HlSgSAkTk4EqHcje1ptJjfZi1YDv5KbhVJ/d3P7T/nAXua2VmDu+AKDX5VTdFfZf48nDkWB2TKYt0DrCSa+3wg==}
-    engines: {node: '>=10'}
+  seroval@1.9.4:
+    resolution: {integrity: sha512-BJkJTbVUlkbQhP5E2ItIL5Ud5wb3wpJTBC0u1SjD/Ga64rhd1pE5M3vUsf8MjNG+neFgJod0zYobrW815qOw4w==}
+    engines: {node: '>=20'}
 
   sharp@0.35.5:
     resolution: {integrity: sha512-Ywn4OnzGukp7CDMrp08RQ50YKmuwG47brZgIVPTvBaaAfQlRlygrRqSrxdCiL9M+LlzLBiJ68IR1QqvzHyjC7g==}
@@ -3468,18 +3472,6 @@ packages:
     resolution: {integrity: sha512-KwOAJrpf+GTgBvcBQJcP38sMF0DsQKdwtG+TxM2pW44P6E5k0hDbWrDmyuJDIF0Uef0aQq0ZoJs+5oI+k8ddhg==}
     engines: {node: ^22.14.0 || >=24.0.0}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
   ws@8.23.2:
     resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
@@ -3675,7 +3667,7 @@ snapshots:
       debug: 4.4.3
       gensync: 1.0.0-beta.2
       json5: 2.2.3
-      semver: 6.3.1
+      semver: 6.3.2
     transitivePeerDependencies:
       - supports-color
 
@@ -3693,7 +3685,7 @@ snapshots:
       '@babel/helper-validator-option': 7.29.7
       browserslist: 4.29.3
       lru-cache: 5.1.1
-      semver: 6.3.1
+      semver: 6.3.2
 
   '@babel/helper-globals@7.29.7': {}
 
@@ -4198,7 +4190,7 @@ snapshots:
       '@tybys/wasm-util': 0.10.4
     optional: true
 
-  '@neontechspace/fluxerly@1011.0.0(effect@4.1.5)':
+  '@neontechspace/fluxerly@1012.0.0-nightly.20261218.172(effect@4.1.5)':
     dependencies:
       effect: 4.1.5
       neverthrow: 8.2.0
@@ -4589,8 +4581,8 @@ snapshots:
     dependencies:
       '@tanstack/history': 1.162.5
       cookie-es: 3.1.1
-      seroval: 1.6.8
-      seroval-plugins: 1.6.8(seroval@1.6.8)
+      seroval: 1.9.4
+      seroval-plugins: 1.9.1(seroval@1.9.4)
 
   '@tanstack/router-generator@1.169.1':
     dependencies:
@@ -4647,7 +4639,7 @@ snapshots:
       '@tanstack/router-core': 1.172.0
       '@tanstack/start-fn-stubs': 1.162.0
       '@tanstack/start-storage-context': 1.167.42
-      seroval: 1.6.8
+      seroval: 1.9.4
 
   '@tanstack/start-fn-stubs@1.162.0': {}
 
@@ -4666,7 +4658,7 @@ snapshots:
       lightningcss: 1.33.0
       pathe: 2.0.3
       picomatch: 4.0.7
-      seroval: 1.6.8
+      seroval: 1.9.4
       source-map: 0.7.6
       srvx: 1.0.8
       tinyglobby: 0.2.17
@@ -4697,7 +4689,7 @@ snapshots:
       '@tanstack/start-storage-context': 1.167.42
       cookie-es: 3.1.1
       fetchdts: 0.2.0
-      seroval: 1.6.8
+      seroval: 1.9.4
 
   '@tanstack/start-storage-context@1.167.42':
     dependencies:
@@ -5047,7 +5039,7 @@ snapshots:
     dependencies:
       esbuild: 0.27.0
       prettier: 3.10.2
-      ws: 8.21.0
+      ws: 8.23.2
     optionalDependencies:
       react: 19.3.1
     transitivePeerDependencies:
@@ -5071,7 +5063,7 @@ snapshots:
   css-select@6.0.0:
     dependencies:
       boolbase: 1.0.0
-      css-what: 7.0.0
+      css-what: 8.1.0
       domhandler: 5.0.3
       domutils: 3.2.2
       nth-check: 2.1.1
@@ -5086,7 +5078,7 @@ snapshots:
       mdn-data: 2.27.1
       source-map-js: 1.3.0
 
-  css-what@7.0.0: {}
+  css-what@8.1.0: {}
 
   csso@5.0.5:
     dependencies:
@@ -6448,22 +6440,22 @@ snapshots:
 
   scheduler@0.28.0: {}
 
-  semver@6.3.1: {}
+  semver@6.3.2: {}
 
-  semver@7.8.5:
+  semver@7.8.6:
     optional: true
 
-  seroval-plugins@1.6.8(seroval@1.6.8):
+  seroval-plugins@1.9.1(seroval@1.9.4):
     dependencies:
-      seroval: 1.6.8
+      seroval: 1.9.4
 
-  seroval@1.6.8: {}
+  seroval@1.9.4: {}
 
   sharp@0.35.5(@types/node@26.6.11):
     dependencies:
       '@img/colour': 1.1.0
       detect-libc: 2.1.2
-      semver: 7.8.5
+      semver: 7.8.6
     optionalDependencies:
       '@img/sharp-darwin-arm64': 0.35.5
       '@img/sharp-darwin-x64': 0.35.5
@@ -6544,7 +6536,7 @@ snapshots:
       commander: 11.1.0
       css-select: 6.0.0
       css-tree: 3.2.1
-      css-what: 7.0.0
+      css-what: 8.1.0
       csso: 5.0.5
       picocolors: 1.1.1
       sax: 1.6.1
@@ -6780,8 +6772,6 @@ snapshots:
       webidl-conversions: 8.0.1
     transitivePeerDependencies:
       - '@noble/hashes'
-
-  ws@8.21.0: {}
 
   ws@8.23.2: {}
 
