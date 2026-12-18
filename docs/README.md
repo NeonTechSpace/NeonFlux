@@ -37,7 +37,7 @@
 - [Contributing](CONTRIBUTING.md): Contribution policy, model disclosure rules, checks, documentation style and feature registration
 - [Contribution administration](CONTRIBUTIONS.md): Maintainer guide for permissions, vouches and moderation workflows
 - [Security policy](SECURITY.md): How to report a vulnerability privately
-- [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js): The selected bot SDK
+- [Fluxerly.js](https://github.com/NeonTechSpace/Fluxerly.js) powers the bot. Its guide shows how to [check channel permissions](https://fluxerly.neontechspace.com/docs/guilds-and-permissions/#check-permissions-using-available-data) before changing settings
 
 ## Community
 
