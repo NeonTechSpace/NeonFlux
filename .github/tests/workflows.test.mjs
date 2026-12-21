@@ -152,6 +152,8 @@ test("ci.yml aggregator waits for every job and jobs use filtered installs with 
     .sort();
   const aggregator = ci.jobs.ci;
   assert.ok(aggregator, "ci.yml must define aggregator job ci");
+  // The main branch ruleset waits for this exact GitHub Actions check on every PR
+  assert.equal(aggregator.name, "All CI checks");
   assert.equal(aggregator.if, "always()");
   assert.deepEqual([...aggregator.needs].sort(), otherJobs);
   assert.ok(
