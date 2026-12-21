@@ -73,6 +73,8 @@ test("fluxerly simulate runs simulate-bot offline from a script, resets cleanly 
         const report: {
             ok: boolean
             mode: string
+            permissions: { enforced: boolean }
+            summary: { capabilityViolations: number }
             steps: { delivered: { content: string }[] }[]
         } = JSON.parse(
             run([
@@ -89,6 +91,8 @@ test("fluxerly simulate runs simulate-bot offline from a script, resets cleanly 
         )
         assert.equal(report.ok, true)
         assert.equal(report.mode, "effect")
+        assert.equal(report.permissions.enforced, true)
+        assert.equal(report.summary.capabilityViolations, 0)
         assert.equal(report.steps.length, session.length)
         for (const [index, [command, expected]] of session.entries()) {
             const { delivered } = report.steps[index]!

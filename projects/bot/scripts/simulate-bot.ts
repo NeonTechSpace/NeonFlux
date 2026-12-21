@@ -5,13 +5,13 @@
 import type { AfkStatus } from "@neonflux/contracts/afk"
 import type { GeneralNickname } from "@neonflux/contracts/general"
 import { DashboardOverviewSection } from "@neonflux/contracts/setup"
-import type { BotOptions } from "@neontechspace/fluxerly/effect"
+import { permissionBits, type BotOptions } from "@neontechspace/fluxerly/effect"
 import { createFixtures } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
 import type { AfkStore } from "../src/afk-store.ts"
 import { createBotOptions } from "../src/bot.ts"
 import { forgetPrefix, type GeneralSettingsStore, type ReplyStyle } from "../src/general-settings.ts"
-import type { SetupStore } from "../src/setup-check.ts"
+import { neonfluxCapabilities, type SetupStore } from "../src/setup-check.ts"
 
 const fixtures = createFixtures()
 const serverId = fixtures.ids.guild
@@ -106,6 +106,14 @@ function resetState() {
 }
 
 const options = createBotOptions({ token, serverId }, { afk, general, setup })
+
+// Exercise the same baseline as !health without granting the simulator optional staff powers
+const botPermissions = permissionBits.from(neonfluxCapabilities.basePermissions)
+export const simulateWorld = {
+    botPermissions,
+    enforcePermissions: true,
+    enforceCapabilities: { permissions: botPermissions },
+}
 
 export const bot: BotOptions<unknown> = {
     ...options,

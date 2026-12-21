@@ -206,7 +206,7 @@ function readServerRoles(client: Client, serverId: string, job: McpReadReadyJob)
                 position: clampInt(role.position, 0, 10000),
                 color: clampInt(role.color, 0, 0xffffff),
                 hoist: role.hoist === true,
-                managed: "managed" in role && (role as { managed?: unknown }).managed === true,
+                managed: role.managed,
                 mentionable: role.mentionable === true,
             }))
         return {

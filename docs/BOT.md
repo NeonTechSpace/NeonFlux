@@ -81,7 +81,7 @@ pnpm --filter @neonflux/bot run simulate
 
 [simulate-bot.ts](../projects/bot/scripts/simulate-bot.ts) binds the simulator's default server (`Fixture Guild`) with lightweight in-memory stores for general settings (starting in plain-text reply style), AFK and setup checks so `!ping`, `!help`, `!setup`, `!health`, `!recovery`, `!prefix`, `!replies`, `!nickname` and `!afk` work out of the box. Switch personas with `:persona member`, reset state with `:reset` or export a recorded session as a runnable `node:test` file with `:export <file>`
 
-For a scripted check, put one command per line in `bot/session.txt` and run the following from `projects/`. Strict mode fails on unexpected bot errors. The JSON report separates attempted sends from delivered replies, and the exported test replays the commands since the last reset
+For a scripted check, put one command per line in `bot/session.txt` and run the following from `projects/`. The simulator enforces the base permissions checked by `!health`. Strict mode fails on undeclared writes or unexpected bot errors. The JSON report separates attempted sends from delivered replies, and the exported test replays the commands since the last reset
 
 ```sh
 pnpm --filter @neonflux/bot run simulate --script session.txt --strict --json --export session.test.ts

@@ -34,6 +34,7 @@ function fakeClient(options: {
             position: 0,
             permissions: 0n,
             hoist: false,
+            managed: false,
             mentionable: false,
         },
     ]
@@ -446,6 +447,7 @@ test("processDashboardMcpPass lists server roles sorted by position descending w
                 position: 0,
                 permissions: 0n,
                 hoist: false,
+                managed: false,
                 mentionable: false,
             },
             {
@@ -456,6 +458,7 @@ test("processDashboardMcpPass lists server roles sorted by position descending w
                 position: 5,
                 permissions: 0n,
                 hoist: false,
+                managed: true,
                 mentionable: true,
             },
             {
@@ -466,6 +469,7 @@ test("processDashboardMcpPass lists server roles sorted by position descending w
                 position: 5,
                 permissions: 0n,
                 hoist: true,
+                managed: false,
                 mentionable: false,
             },
             {
@@ -476,6 +480,7 @@ test("processDashboardMcpPass lists server roles sorted by position descending w
                 position: 10,
                 permissions: Permissions.Administrator,
                 hoist: true,
+                managed: false,
                 mentionable: false,
             },
         ],
@@ -513,7 +518,7 @@ test("processDashboardMcpPass lists server roles sorted by position descending w
                 position: 5,
                 color: 0x22c55e,
                 hoist: false,
-                managed: false,
+                managed: true,
                 mentionable: true,
             },
             {
