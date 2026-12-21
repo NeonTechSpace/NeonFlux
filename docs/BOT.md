@@ -683,7 +683,7 @@ Enabling never catches up on missed dates. A delivery that comes due while the b
 
 ## Role panels, reaction verification, autorole and reservations
 
-Reaction panels, rules verification, autorole and the role picker each start disabled. The owner or an Administrator configures them. The bot needs Manage roles and a role above every role it assigns. It only assigns roles with ordinary permissions, never everyone, privileged roles or staff roles, and it does not create roles
+Reaction panels, rules verification, autorole and the role picker each start disabled. The owner or an Administrator configures them. The bot needs Manage roles and a role above every role it assigns. It only assigns roles with ordinary permissions, never everyone, roles managed by Fluxer, privileged roles or staff roles, and it does not create roles
 
 The bot adds and removes roles one at a time and keeps unrelated roles. A panel maps up to 20 emojis, since each member reaction makes NeonFlux read every mapped emoji's reactions, and Fluxer allows 30 such reads per channel every 10 seconds and 30 different reactions on a message. It removes a role only if it added it during the member's current stay and no other panel, verification or autorole still needs it
 

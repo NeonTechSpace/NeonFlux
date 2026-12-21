@@ -226,7 +226,7 @@ export function executeAction<E>(
                 )
                     return yield* Effect.fail(new ActionExecutionError({ stage: "snapshot" }))
                 const role = authority.roles.find((item) => item.id === grant.jailRoleId)
-                if (!role || !outranks(authority, role))
+                if (!role || role.managed || !outranks(authority, role))
                     return yield* Effect.fail(new ActionExecutionError({ stage: "snapshot" }))
                 operation = client.members.setRoles(target!, [grant.jailRoleId], options)
                 break

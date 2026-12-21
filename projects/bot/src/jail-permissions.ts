@@ -35,6 +35,7 @@ const overwriteOf = (channel: GuildChannel, id: string): PermissionOverwrite | u
 /** Whether a role may be the jail role: One NeonFlux outranks and that gives nothing itself */
 export function jailRoleProblem(role: GuildRole | undefined, canManage: boolean) {
     if (!role) return "NeonFlux cannot see that role in this server. Check it and try again"
+    if (role.managed) return "Fluxer manages that role. Choose a jail role that can be assigned manually"
     if (!canManage) return "NeonFlux must rank above the jail role. Move NeonFlux's role above it, then try again"
     if (unsafeRole(role)) return "The jail role must carry no permissions of its own. Choose or create another"
     return undefined

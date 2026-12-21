@@ -259,6 +259,7 @@ export const reasons: ReadonlySet<string> = new Set([
         "grant",
         "identity",
         "limit",
+        "managed",
         "manifest",
         "metadata",
         "missing",

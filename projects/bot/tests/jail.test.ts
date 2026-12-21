@@ -9,7 +9,7 @@ import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { jailCritical, jailedRefusal, parseJailCommand } from "../src/jail-command.ts"
 import { jailCard } from "../src/jail-management.ts"
-import { JAIL_CHANNEL_ALLOWED, JAIL_DENIED } from "../src/jail-permissions.ts"
+import { JAIL_CHANNEL_ALLOWED, JAIL_DENIED, jailRoleProblem } from "../src/jail-permissions.ts"
 import type { JailStore } from "../src/jail-store.ts"
 import { ModerationStoreError, type ModerationStore } from "../src/moderation-store.ts"
 import { parseSafetyCommand } from "../src/moderation-command.ts"
@@ -548,6 +548,33 @@ test("A new channel costs nothing while jail is off and nobody is jailed", async
                 assert.equal(jail.calls.length, calls)
             }),
         { jail: off },
+    )
+})
+
+test("A managed jail role fails setup and the final check before changing a member", async () => {
+    await start(
+        ({ bot, p, setRoles }) =>
+            Effect.gen(function* () {
+                const index = p.roles.findIndex((role) => role.id === JAIL_ROLE)
+                assert.notEqual(index, -1)
+                p.roles[index] = { ...p.roles[index]!, managed: true }
+                const roles = yield* bot.client.roles.fetchAll(bot.fixtures.ids.guild)
+                const jailRole = roles.find((role) => role.id === JAIL_ROLE)
+                assert.ok(jailRole?.managed)
+                assert.ok(jailRoleProblem(jailRole, true))
+                yield* emit(bot, `!mod jail ${p.targetId}`)
+                assert.deepEqual(sentRoles(setRoles), [])
+            }),
+        {
+            manage: (input) =>
+                Effect.succeed(
+                    caseGrant(input, {
+                        jailRoleId: JAIL_ROLE,
+                        expectedRoleIds: (input.operation as { context: { targetRoleIds: string[] } }).context
+                            .targetRoleIds,
+                    }),
+                ),
+        },
     )
 })
 

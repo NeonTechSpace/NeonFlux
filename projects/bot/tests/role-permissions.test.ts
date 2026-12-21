@@ -85,8 +85,8 @@ test("configuration enforces actor role rank while owner role assignment checks 
     )
 })
 
-test("everyone, privileged bits, unknown bits and inaccessible role rank are rejected through native wire snapshots", async () => {
-    for (const invalid of ["everyone", "privileged", "unknown", "rank"] as const)
+test("everyone, managed roles, privileged bits, unknown bits and inaccessible rank are rejected through native wire snapshots", async () => {
+    for (const invalid of ["everyone", "managed", "privileged", "unknown", "rank"] as const)
         await Effect.runPromise(
             Effect.scoped(
                 Effect.gen(function* () {
@@ -95,6 +95,7 @@ test("everyone, privileged bits, unknown bits and inaccessible role rank are rej
                     const role = f.role({
                         id: selected.id,
                         position: invalid === "rank" ? 21 : 5,
+                        managed: invalid === "managed",
                         permissions: (invalid === "privileged"
                             ? Permissions.ManageRoles
                             : invalid === "unknown"
@@ -113,7 +114,10 @@ test("everyone, privileged bits, unknown bits and inaccessible role rank are rej
                     assert(Exit.isFailure(result), invalid)
                     assert(
                         result.cause.reasons.some(
-                            (reason) => reason._tag === "Fail" && reason.error instanceof RolePermissionError,
+                            (reason) =>
+                                reason._tag === "Fail" &&
+                                reason.error instanceof RolePermissionError &&
+                                (invalid !== "managed" || reason.error.reason === "managed"),
                         ),
                     )
                 }),

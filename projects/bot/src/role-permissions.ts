@@ -8,7 +8,7 @@ export class RolePermissionError extends Data.TaggedError("RolePermissionError")
     readonly stage: "member" | "epoch" | "role" | "hierarchy" | "permissions" | "reaction"
     /** For stage role, the first requested role that cannot be used and why */
     readonly roleId?: string
-    readonly reason?: "everyone" | "missing" | "bot-rank" | "actor-rank" | "privileged"
+    readonly reason?: "everyone" | "missing" | "managed" | "bot-rank" | "actor-rank" | "privileged"
 }> {}
 
 /** The reply for a role a command cannot use, naming what to change */
@@ -21,6 +21,8 @@ export function rolePermissionFix(error: RolePermissionError) {
             return "The everyone role cannot be assigned. Choose another role"
         case "missing":
             return "That role is not in this server. Choose a role from this server"
+        case "managed":
+            return `Fluxer manages ${role}. Choose a role that can be assigned manually`
         case "bot-rank":
             return fixSentence({ roles: [error.roleId] })
         case "actor-rank":
@@ -80,9 +82,11 @@ export function readRoleAuthority(
                     permissions: role.permissions.toString(),
                     botCanManage:
                         botAuthorized &&
+                        !role.managed &&
                         role.id !== serverId &&
                         hierarchy.canManageRole({ guild, actor: bot, role, roles }),
-                    actorCanManage: role.id !== serverId && hierarchy.canManageRole({ guild, actor, role, roles }),
+                    actorCanManage:
+                        !role.managed && role.id !== serverId && hierarchy.canManageRole({ guild, actor, role, roles }),
                 }))
                 const eligibleRoleIds = roleSnapshots
                     .filter(
@@ -96,6 +100,8 @@ export function readRoleAuthority(
                     throw new RolePermissionError({ stage: "permissions" })
                 const refused = options.roleIds?.find((id) => !eligibleRoleIds.includes(id))
                 if (refused !== undefined) {
+                    if (roles.find((role) => role.id === refused)?.managed)
+                        throw new RolePermissionError({ stage: "role", roleId: refused, reason: "managed" })
                     const snapshot = roleSnapshots.find((role) => role.roleId === refused)
                     throw new RolePermissionError({
                         stage: "role",
