@@ -1660,7 +1660,8 @@ NeonFlux can keep up to 5 channels per server named with a live count, such as `
 These commands need the server owner, Administrator or Manage community, and the dashboard's Counter channels section has the same settings. Adding to a channel that has a counter replaces it. A name holds `{count}` and at most 100 characters, and the count shows plainly, with no separators
 
 - `members` reads the member count Fluxer reports over the gateway, one request per check
-- `role` reads the total from Fluxer's member search, one request per counted role per check, which shares Fluxer's 40 member requests per server every 10 seconds with other member reads. While Fluxer builds its member index, the check renames nothing
+- `role` counts all members with the role. With Manage roles, one request covers two or more distinct roles per check. Fluxer can return counts up to 30 seconds old. A missing count leaves the name alone, while a count of zero updates it
+- A single role, a server without Manage roles or an unavailable role counts route uses one member search per distinct role. These searches share Fluxer's 40 member requests per server every 10 seconds with other member reads. While Fluxer builds its member index, a search leaves the name alone
 - Fluxer exposes no boost count, and online counts are left out because the bot asks Fluxer not to send presence
 
 NeonFlux checks each server's counters every 10 minutes, and once right after a change, and renames a channel only when the name would change. Fluxer's measured limit on renames is a bucket of 20 with a 0.5 second refill, with no per-channel limit in 14 renames over 24 seconds. Fluxer's edge also answers a plain `429` with `retry-after: 5` on any route while it is busy, and repeated requests during that escalate to a block of about 600 seconds. So the interval is chosen for the channel's noise and the audit log's volume rather than for that limit. Each server's checks start at its own offset, so servers do not rename at once. Counters load once when a server starts and after a change, the timer runs only while a counter is on and a check makes no backend call, so a server without counters costs nothing
@@ -1669,7 +1670,7 @@ A rename Fluxer refuses because NeonFlux lacks the permission, or because the ch
 
 Counters keep renaming while DEFCON holds other automation, since a rename posts nothing
 
-The gateway member count, a role count from the member search, a rename by the running bot and its audit entry have been proven live against Fluxer. A refused rename, an unknown outcome and a count Fluxer refuses have been run only against the SDK's test transport
+The gateway member count, a role count from the member search, a rename by the running bot and its audit entry have been proven live against Fluxer. The shared role count request, a refused rename, an unknown outcome and a count Fluxer refuses have been run only against the SDK's test transport in NeonFlux
 
 ## Personal reminders
 

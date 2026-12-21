@@ -245,6 +245,74 @@ test("Fluxer's own normal form of a name does not cause a rename each check", ()
         }),
     ))
 
+test("five role counters share a single lookup, preserve an unknown count and refresh on the next check", () =>
+    run(
+        Effect.gen(function* () {
+            const counters = Array.from({ length: 5 }, (_, i) =>
+                counter(String(5001 + i), { kind: "role", roleId: String(71 + i), template: "Team: {count}" }),
+            )
+            const { bot, serverId } = yield* started({ enabled: true, counters })
+            const counts: Record<string, number> = { "71": 0, "72": 2, "73": 3, "74": 4 }
+            const batch = bot.rest.respond("GET /guilds/:id/roles/member-counts", () => ({ body: { ...counts } }))
+            const searches = bot.rest.respond("POST /guilds/:id/members-search", { status: 403 })
+            const renames = counters.map(({ channelId }) => {
+                bot.rest.respond(`GET /channels/${channelId}`, { body: channelOf(bot, channelId, "Old") })
+                return bot.rest.respond(`PATCH /channels/${channelId}`, (request) => ({
+                    body: channelOf(bot, channelId, (request.body as { name: string }).name),
+                }))
+            })
+            yield* bot.ready()
+            yield* settle(bot)
+            yield* toNextCheck(bot, serverId, true)
+            assert.equal(batch.requests().length, 1)
+            assert.deepEqual(
+                renames.map((route) => route.requests()[0]?.body),
+                [{ name: "Team: 0" }, { name: "Team: 2" }, { name: "Team: 3" }, { name: "Team: 4" }, undefined],
+            )
+            // A malformed batch must neither rename channels nor trigger a burst of member searches
+            counts["75"] = -1
+            yield* toNextCheck(bot, serverId, false)
+            assert.deepEqual(
+                renames.map((route) => route.requests().length),
+                [1, 1, 1, 1, 0],
+            )
+            counts["75"] = 5
+            yield* toNextCheck(bot, serverId, false)
+            assert.equal(batch.requests().length, 3)
+            assert.deepEqual(renames[4]?.requests()[0]?.body, { name: "Team: 5" })
+            assert.equal(searches.requests().length, 0)
+        }),
+    ))
+
+test("role counters keep working through member search when the bot lacks Manage roles", () =>
+    run(
+        Effect.gen(function* () {
+            const { bot, serverId } = yield* started({
+                enabled: true,
+                counters: [
+                    counter("5001", { kind: "role", roleId: "71" }),
+                    counter("5002", { kind: "role", roleId: "72" }),
+                ],
+            })
+            const batch = bot.rest.respond("GET /guilds/:id/roles/member-counts", {
+                status: 403,
+                body: { code: "MISSING_PERMISSIONS", message: "Synthetic" },
+            })
+            const searches = bot.rest.respond("POST /guilds/:id/members-search", {
+                body: { guild_id: serverId, members: [], page_result_count: 0, total_result_count: 7, indexing: false },
+            })
+            const channels = ["5001", "5002"].map((id) =>
+                bot.rest.respond(`GET /channels/${id}`, { body: channelOf(bot, id, "Members: 7") }),
+            )
+            yield* bot.ready()
+            yield* settle(bot)
+            yield* toNextCheck(bot, serverId, true)
+            assert.equal(batch.requests().length, 1)
+            assert.equal(searches.requests().length, 2)
+            assert(channels.every((channel) => channel.requests().length === 1))
+        }),
+    ))
+
 test("a role counter reads Fluxer's member search once per role, and an index still building renames nothing", () =>
     run(
         Effect.gen(function* () {

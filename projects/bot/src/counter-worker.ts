@@ -42,6 +42,33 @@ const countProblemOf = (failure: unknown): CounterCountProblem | undefined =>
           ? "permission"
           : undefined
 type CountRead = { readonly count?: number; readonly problem?: CounterCountProblem }
+
+// Several channels can count the same role. A single role needs only a member search,
+// which also works for bots without Manage roles. Never turn a missing count into zero
+function roleCounts(client: Client, serverId: string, counters: readonly Counter[]) {
+    return Effect.gen(function* () {
+        const counts = new Map<string, CountRead>()
+        const ids = new Set(counters.flatMap((row) => (row.enabled && row.roleId ? [row.roleId] : [])))
+        if (ids.size < 2) return counts
+        const totals = yield* client.roles.fetchMemberCounts(serverId, { timeoutMs: 5000 }).pipe(
+            // Permission and route failures can use member search. A transient failure
+            // should keep the old names without sending a burst of additional requests
+            Effect.catch((failure) =>
+                Effect.succeed<Readonly<Record<string, number>> | undefined>(
+                    countProblemOf(failure) || errors.isNotFound(failure) ? undefined : {},
+                ),
+            ),
+        )
+        if (totals) {
+            for (const id of ids) {
+                const count = totals[id]
+                counts.set(id, count === undefined ? {} : { count })
+            }
+        }
+        return counts
+    })
+}
+
 /**
  * One role's member count from Fluxer's member search. While Fluxer builds its member index the count says nothing, so count is absent.
  * problem names a failure that lasts, and any other failed read is absent too
@@ -208,7 +235,8 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
         contained(
             Effect.gen(function* () {
                 if (!view.enabled) return
-                const counts = new Map<string, CountRead>()
+                const counts = yield* roleCounts(client, serverId, view.counters)
+                if (!view.enabled) return
                 for (const counter of view.counters) if (counter.enabled) yield* check(client, counter, counts)
             }),
             "Counter channels could not be checked",

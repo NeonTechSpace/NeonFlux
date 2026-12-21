@@ -8,7 +8,7 @@ NeonFlux can keep a channel named with a live count, such as `Members: 120`. A c
 ## How it works
 
 - `members` shows the member count Fluxer reports
-- `role` shows how many members hold a role, read from Fluxer's member search
+- `role` shows how many members hold a role. With Manage roles, NeonFlux checks multiple roles together. Those counts can be up to 30 seconds old. A single role or a bot without Manage roles uses member search
 
 NeonFlux checks each server's counters every 10 minutes, and once right after a change, and renames a channel only when the name would change
 
@@ -51,8 +51,8 @@ These need the server owner, Administrator or Manage community. Adding to a chan
 - Up to 5 counters per server
 - A name holds `{count}` and at most 100 characters, and the count shows plainly, with no separators
 - There is no boost counter, since Fluxer exposes no boost count, and no online counter, since NeonFlux asks Fluxer not to send presence
-- While Fluxer builds its member index, a role counter renames nothing
+- A missing count keeps the current name. A confirmed zero shows as zero. Member search skips renames while Fluxer builds its index
 - A count or channel that cannot be read skips that check
 - A role counter that loses access later stays on with its name, and `!counter list`, the dashboard and `!recovery` say why
 - Tested against Fluxer: The member count, a role count, a real rename and its audit entry
-- Not tested against Fluxer yet: A refused rename and an unknown outcome
+- Not tested against Fluxer yet in NeonFlux: Checking multiple roles together, a refused rename and an unknown outcome
