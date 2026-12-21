@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { api } from "../convex/_generated/api.js"
+import { api, internal } from "../convex/_generated/api.js"
 import {
     CATALOG_FRESH_MS,
     CATALOG_INTERVAL_MS,
@@ -97,12 +97,20 @@ test("Bot-supplied dashboard catalog queues once, reuses fresh snapshots, clears
                     hoist: true,
                     hoistPosition: 1,
                     permissions: manageThreads,
+                    managed: true,
                 },
             ],
         },
     })
     assert.equal(answerResponse.status, 200)
     assert.deepEqual(await answerResponse.json(), { recorded: true })
+
+    const snapshot = await t.query(internal.dashboardCatalog.readSnapshot, {
+        serverId: SERVER_ID,
+        userId: OWNER_ID,
+        maxAgeMs: CATALOG_FRESH_MS,
+    })
+    assert.equal(snapshot?.roles[0]?.managed, true)
 
     // View returns forum/media channels and omits raw role permissions
     const view = await t.query(api.dashboardCatalog.view, { sessionToken: SESSION, serverId: SERVER_ID })
@@ -172,7 +180,7 @@ test("Bot-supplied dashboard catalog queues once, reuses fresh snapshots, clears
     })
 })
 
-test("Templates export and preview prefer a fresh bot catalog with forum channels and ManageThreads permissions", async () => {
+test("Templates use the fresh bot catalog for forums and block managed roles in autorole previews", async () => {
     setTestEnv({
         NEONFLUX_SERVER_MODE: "single",
         NEONFLUX_SERVER_ID: SERVER_ID,
@@ -230,6 +238,16 @@ test("Templates export and preview prefer a fresh bot catalog with forum channel
                         hoistPosition: null,
                         permissions: manageThreads,
                     },
+                    {
+                        id: "201",
+                        name: "Integration",
+                        position: 1,
+                        hoist: false,
+                        hoistPosition: null,
+                        permissions: "0",
+                        managed: true,
+                    },
+                    { id: "202", name: "Member", position: 1, hoist: false, hoistPosition: null, permissions: "0" },
                 ],
             },
         })
@@ -286,6 +304,33 @@ test("Templates export and preview prefer a fresh bot catalog with forum channel
         assert.equal(guildFetchCount, 0)
         assert.equal(preview.canApply, true)
         assert.equal(preview.summary.blocked, 0)
+        const autorolePreview = (target: string) =>
+            t.action(api.templates.preview, {
+                sessionToken: SESSION,
+                serverId: SERVER_ID,
+                template: {
+                    ...exported,
+                    channels: [],
+                    roles: [{ id: "202", name: "Member", isEveryone: false }],
+                    items: [
+                        {
+                            family: "roles",
+                            sourceId: "roles",
+                            value: {
+                                panelsEnabled: false,
+                                verificationEnabled: false,
+                                autoroleEnabled: true,
+                                humansOnly: true,
+                                autoroleIds: ["202"],
+                            },
+                        },
+                    ],
+                },
+                mapping: { roles: { "202": target }, channels: {} },
+            })
+        assert.equal((await autorolePreview("201")).summary.blocked, 1)
+        assert.equal((await autorolePreview("202")).summary.blocked, 0)
+        assert.equal(guildFetchCount, 0)
     } finally {
         globalThis.fetch = originalFetch
     }

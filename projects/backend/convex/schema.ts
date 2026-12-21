@@ -449,6 +449,7 @@ export default defineSchema({
                         hoist: v.boolean(),
                         hoistPosition: v.union(v.number(), v.null()),
                         permissions: v.string(),
+                        managed: v.optional(v.boolean()),
                     }),
                 ),
             }),

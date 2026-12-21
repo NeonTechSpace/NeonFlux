@@ -266,6 +266,8 @@ The section prints the DM command `!export` for the same export. When the bot se
 
 ### Settings templates
 
+When a template assigns a role to members, the preview blocks roles managed by integrations. Map the setting to a role NeonFlux can assign before applying it
+
 The Settings templates section under Insights exports a server's NeonFlux configuration as a portable JSON file (`neonflux-settings-template`, version 1) and imports templates into another server with role and channel ID remapping. Unlike [server export](#server-export) and [backup restore](#backup-restore), a settings template carries configuration only, with zero PII and zero secrets
 
 Export covers any selected subset of the 46 configuration families (up to 1,000 items and 1.5 MiB) together with the names, types and parent categories of referenced roles and channels. Export strips server-specific user, message, bot and webhook IDs before download: Autorole member reservations, cleanup policy owners and excluded authors or messages, channel log route owners, member access user allow and block lists, expected bot and webhook IDs and anti-nuke trusted IDs, recording each stripped field in the file's `stripped` list

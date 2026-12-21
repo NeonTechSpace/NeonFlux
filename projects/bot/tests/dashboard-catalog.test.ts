@@ -33,6 +33,7 @@ test("Bot catalog pass returns forum and media channels, keeps ManageThreads bit
                             id: "50",
                             name: "Manager",
                             position: 2,
+                            managed: true,
                             hoist: true,
                             hoist_position: 1,
                             permissions: String(Permissions.ManageGuild | Permissions.ManageThreads),
@@ -142,6 +143,7 @@ test("Bot catalog pass returns forum and media channels, keeps ManageThreads bit
                         ],
                     )
                     const modRole = ownerAnswer.snapshot.roles.find((role) => role.id === "50")
+                    assert.equal(modRole?.managed, true)
                     assert.equal(modRole?.hoist, true)
                     assert.equal(modRole?.hoistPosition, 1)
                     assert.equal(

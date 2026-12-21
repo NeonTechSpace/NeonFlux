@@ -203,7 +203,7 @@ export const readSnapshot = internalQuery({
                 hoist: role.hoist,
                 hoistPosition: role.hoistPosition,
                 permissions: role.permissions,
-                managed: false,
+                managed: role.managed === true,
             })),
         }
     },

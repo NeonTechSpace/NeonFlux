@@ -62,6 +62,7 @@ export function processDashboardCatalogPass(store: DashboardCatalogStore, server
             id: role.id,
             name: label(role.name, role.id),
             position: Math.max(0, Math.min(10000, Math.trunc(role.position))),
+            ...(role.managed ? { managed: true } : {}),
             hoist: role.hoist,
             hoistPosition:
                 typeof role.hoistPosition === "number" && Number.isSafeInteger(role.hoistPosition)

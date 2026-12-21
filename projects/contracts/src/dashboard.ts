@@ -570,6 +570,7 @@ export const DashboardCatalogRole = Schema.Struct({
     id: Id,
     name: Str(100),
     position: Int(0, 10000),
+    managed: optional(Schema.Boolean),
     hoist: Schema.Boolean,
     hoistPosition: Schema.NullOr(Int(-2147483648, 2147483647)),
     permissions: PermissionBits,
