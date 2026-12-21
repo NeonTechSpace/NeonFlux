@@ -508,13 +508,10 @@ function readSafetyAudit(
             problems.push({ kind: "verification-bypass", features: bypassing })
         if (status.securityLogChannelIds?.length) {
             const ids = [...new Set(status.securityLogChannelIds)]
-            const batch = yield* fetchChannelsBatchEffect(client, serverId, ids, { timeoutMs: 5000 }).pipe(
-                Effect.catch(() => Effect.succeed(undefined)),
-            )
+            const batch = yield* fetchChannelsBatchEffect(client, serverId, ids, { timeoutMs: 5000 })
             const readChannel = (id: string) => {
-                const hit = batch?.channels.get(id)
-                if (hit) return Effect.succeed(hit)
-                if (batch && (batch.missingIds.includes(id) || batch.failed.has(id))) return Effect.succeed(undefined)
+                // Only thread parents outside the original batch need a separate lookup
+                if (ids.includes(id)) return Effect.succeed(batch.channels.get(id))
                 return client.channels
                     .fetch(id, { timeoutMs: 5000 })
                     .pipe(Effect.catch(() => Effect.succeed(undefined)))

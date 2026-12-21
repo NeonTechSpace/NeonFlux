@@ -368,26 +368,23 @@ export function channelViewerRoles(
 }
 
 /**
- * The named channels, read fresh. Several are read from the server's channel list in one request, since one request per channel
- * would take minutes for a list of hundreds. A channel the list does not hold, such as a thread, or every channel when the list
- * cannot be read, is fetched alone. A caller still checks each channel's server
+ * Read fresh channels in input order. Fluxerly already fetches omitted channels such as threads individually.
+ * A failed batch must stop the operation, including when a channel belongs to another server
  */
 export function readChannels(client: Client, serverId: string, ids: readonly string[]) {
     return Effect.gen(function* () {
         if (ids.length === 0) return []
-        const batch = yield* fetchChannelsBatchEffect(client, serverId, ids, { timeoutMs: 5000 }).pipe(
-            Effect.catch(() => Effect.succeed(undefined)),
-        )
+        const batch = yield* fetchChannelsBatchEffect(client, serverId, ids, { timeoutMs: 5000 })
         const channels: GuildChannel[] = []
         for (const id of ids) {
-            const found = batch?.channels.get(id)
+            const found = batch.channels.get(id)
             if (found) {
                 channels.push(found)
                 continue
             }
-            const failure = batch?.failed.get(id)
+            const failure = batch.failed.get(id)
             if (failure !== undefined) return yield* Effect.fail(failure)
-            channels.push(yield* client.channels.fetch(id, { timeoutMs: 5000 }))
+            return yield* Effect.fail(new SafetyPermissionError({ stage: "channel", notFound: true }))
         }
         return channels
     })

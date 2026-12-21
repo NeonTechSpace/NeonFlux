@@ -1641,12 +1641,23 @@ test("a long channel list is checked with one read of the server's channels, and
                 assert.equal(single.requests().length, 0)
                 // A channel the list does not hold is read alone, and one of another server is refused
                 const foreign = bot.fixtures.nextId()
-                bot.rest.respond(`GET /channels/${foreign}`, {
+                const foreignRead = bot.rest.respond(`GET /channels/${foreign}`, {
                     body: f.channel({ id: foreign, guild_id: bot.fixtures.nextId() }),
                 })
                 yield* emit(bot, `!automod update badwords exempt-channels ${[...ids, foreign].join(" ")}`)
                 assert.equal(managed.length, 1)
                 assert.equal(list.requests().length, 2)
+                assert.equal(single.requests().length, 0)
+                assert.equal(foreignRead.requests().length, 1)
+                // A confirmed removal is final for this command, even when the channel was its only target
+                const deleted = bot.fixtures.nextId()
+                const absent = bot.rest.respond(`GET /channels/${deleted}`, {
+                    status: 404,
+                    body: { code: "UNKNOWN_CHANNEL", message: "Unknown Channel" },
+                })
+                yield* emit(bot, `!automod update badwords exempt-channels ${deleted}`)
+                assert.equal(absent.requests().length, 1)
+                assert.equal(managed.length, 1)
                 assert.notEqual(p.replies.requests().length, 0)
                 assert.equal(bot.failures().length, 0)
             }),

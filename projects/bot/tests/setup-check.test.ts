@@ -1181,6 +1181,35 @@ test("Anti-nuke only disregards the bot's own top role when no other member hold
     )
 })
 
+test("a mismatched security log channel stops the check without retrying the whole list", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-setup-token" })
+                platform(bot, { botPermissions: limited })
+                const f = bot.fixtures
+                const listed = f.nextId()
+                const foreign = f.nextId()
+                const status = yield* sectionsStore([{ id: "logs", state: "on" }]).status(f.ids.guild)
+                const list = bot.rest.respond("GET /guilds/:id/channels", {
+                    body: [f.channel({ id: listed })],
+                })
+                const repeated = bot.rest.respond(`GET /channels/${listed}`, { body: f.channel({ id: listed }) })
+                const missing = bot.rest.respond(`GET /channels/${foreign}`, {
+                    body: f.channel({ id: foreign, guild_id: f.nextId() }),
+                })
+                const outcome = yield* Effect.result(
+                    readSetupProblems(bot.client, f.ids.guild, { ...status, securityLogChannelIds: [listed, foreign] }),
+                )
+                assert.equal(list.requests().length, 1)
+                assert.equal(repeated.requests().length, 0)
+                assert.equal(missing.requests().length, 1)
+                assert.equal(outcome._tag, "Failure")
+            }),
+        ),
+    )
+})
+
 test("health safety flags public security log channels and ignores staff-only ones", async () => {
     await Effect.runPromise(
         Effect.scoped(
