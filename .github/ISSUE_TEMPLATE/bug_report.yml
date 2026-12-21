@@ -155,7 +155,7 @@ body:
     id: models-used
     attributes:
       label: Models used
-      description: Required without general vouch status, optional for vouched contributors and maintainers. Write None if no model was used. Otherwise list one main model per line from the [allowed model list](https://github.com/NeonTechSpace/NeonFlux/blob/main/.github/contribution-policy.json), with its exact version and harness. Do not list subagents
+      description: Required without general vouch status, optional for vouched contributors and maintainers. Write None if no model was used. Otherwise list one main model per line from either allowedModels or issueOnlyModels in the [contribution policy](https://github.com/NeonTechSpace/NeonFlux/blob/main/.github/contribution-policy.json), with its exact version and harness. Do not list subagents
       placeholder: "- Model: (model id) | Harness: (harness)"
     validations:
       required: false

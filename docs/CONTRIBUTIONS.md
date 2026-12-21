@@ -72,16 +72,19 @@ item open, reopen it and add the label
 
 ## Allowed models
 
-The `allowedModels` array in [the contribution policy](../.github/contribution-policy.json)
-lists the main models accepted from contributors without general vouch status.
-PRs must declare at least one model from this list and cannot use `None`. Only
-issues and discussions may say no model was used, so the check accepts `None`
-only on issues. Each entry has an `id`, a display `name`, optional `aliases`,
+The [contribution policy](../.github/contribution-policy.json) checks main models for contributors without general vouch status
+
+- `allowedModels` covers PRs and issues. PRs require at least one main model, and every declared model must belong to this list
+- `issueOnlyModels` adds models for issues only. Issues also accept `None` when no model was used
+
+The check stops before making changes if a model ID, name or alias matches both lists
+
+Each entry has an `id`, a display `name`, optional `aliases`,
 and an optional `allowedUntil` date in `YYYY-MM-DD` form. A declared model
 matches the `id`, the `name`, or an alias. Matching ignores case and treats
 spaces, underscores, and hyphens alike
 
-Change the list through a reviewed PR. When replacing a model, set
+Change either list through a reviewed PR. When replacing a model, set
 `allowedUntil` on the old entry instead of removing it at once, so open work
 keeps passing until that date. Remove the entry after the date passes
 

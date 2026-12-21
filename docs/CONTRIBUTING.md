@@ -3,7 +3,7 @@
 ## Key rules first
 
 - **Get permission before opening a PR:** Without general vouch status, a PR needs a maintainer's permission on an open issue first, plus `Issue: #123` in the PR body
-- **PRs must use an allowed model:** Without general vouch status, every PR needs at least one main model from the [allowed model list](../.github/contribution-policy.json) listed under `Models used` (`None` is not allowed). The model does not have to write the code, only check how the change affects the rest of the project and what else needs to change with it
+- **PRs must use an allowed model:** Without general vouch status, every PR needs at least one main model. List every main model under `Models used`. Each must appear under `allowedModels` in the [contribution policy](../.github/contribution-policy.json). A model can check how the change affects the rest of the project without writing the code
 - **Issues and discussions need no model:** Issues and discussions may be written with no model at all. On an issue without general vouch status, write `None` under `Models used` if no model was used
 - **Mark model-written text:** Any text written or aided by a model in a PR, issue, discussion, or comment needs a short note naming the model (maintainers are exempt)
 - **Use the right place and a current Stable release:** Post bugs and doc problems in Issues (current major Stable releases only), feature ideas in Ideas discussions, usage questions in Q&A, and security issues privately under [the security policy](SECURITY.md)
@@ -37,9 +37,10 @@ Model output and model reviews do not prove a change is right on their own
 
 ### Allowed models
 
-Contributors without general vouch status may use only the main models in the [allowed model list](../.github/contribution-policy.json) for PRs and issues. The main model is the model that led the session. Subagents it starts are not restricted
+The [contribution policy](../.github/contribution-policy.json) applies to the main model of each session for contributors without general vouch status. Subagents it starts are unrestricted
 
-PRs without general vouch status must use at least one allowed model. No-model PRs are not accepted. Only issues and discussions may say that no model was used
+- **PRs:** Every main model used to implement or review the change must appear in `allowedModels`. A PR that also lists an issue-only model fails the check
+- **Issues:** Reports may use models from `allowedModels` and `issueOnlyModels`. A model used only to file the issue belongs in the issue disclosure alone
 
 **Why PRs need a model:** This project has many moving parts across the bot, backend, shared contracts, dashboard, and public site that depend on each other. Models are better than humans at seeing how all those parts work together. A model does not have to write the code, as long as an allowed model is used to understand the impact of the change and find anything else that needs to change with it
 
@@ -57,12 +58,12 @@ Without general vouch status, every PR and issue needs a `Models used` section w
 
 Use the exact model version and the harness that ran it. Do not list subagents
 
-- **PRs:** Must list at least one main model from the [allowed model list](../.github/contribution-policy.json). Do not write `None`
+- **PRs:** List every main model used for the change. At least one is required. Do not write `None`
 - **Issues and discussions:** May be submitted without a model. On an issue, write `None` under `Models used` if no model was used
 
 Vouched contributors and maintainers may include the section but do not have to
 
-A PR or issue from a contributor without general vouch status closes automatically when the section is missing, badly formatted, says `None` on a PR, or names a model outside the allowed list. The closing comment explains what failed. Edit the PR or issue to fix the section, and it reopens automatically
+A PR or issue from a contributor without general vouch status closes automatically when the section is missing, badly formatted, says `None` on a PR, or names a model unavailable for that type of submission. The closing comment explains what failed. Edit the PR or issue to fix the section, and it reopens automatically
 
 The check reads only what is declared and cannot tell which model actually ran. An inaccurate declaration breaks this policy
 

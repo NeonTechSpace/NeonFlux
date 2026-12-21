@@ -3,7 +3,7 @@ Contributor guide: docs/CONTRIBUTING.md
 
 Before opening this PR:
 1. Permission is required: General vouch status, or a maintainer grant on a linked open issue (set Issue: #123 below)
-2. Allowed model required without general vouch status: List at least one main model from .github/contribution-policy.json under "Models used" (writing None is not allowed for PRs)
+2. Without general vouch status, list every main model under "Models used". At least one model is required
 3. Model-written text needs one of these notes outside this comment, with the real values:
 
 Text a model wrote on its own:
@@ -97,7 +97,8 @@ Remove this section if there is nothing additional to flag
 
 <!--
 Required without general vouch status, optional for vouched contributors and maintainers
-PRs must use at least one main model from .github/contribution-policy.json
+Check the allowedModels list in .github/contribution-policy.json before implementation or review
+Models in issueOnlyModels may lead issue reports only. Including one alongside an allowed PR model still fails the check
 A model does not have to write the code, only check the impact of the change and what else needs to change with it
 Do not write None here. Saying no model was used is allowed only for issues and discussions
 Use one line per main model with its exact version and harness. Do not list subagents

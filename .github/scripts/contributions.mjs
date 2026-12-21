@@ -111,8 +111,10 @@ function validDate(value) {
 
 const normalizeModel = (value) => value.trim().toLowerCase().replace(/[\s_-]+/g, "-")
 
-function validateModels(models) {
-    if (!Array.isArray(models) || models.length === 0) throw new Error("Allowed model list is malformed")
+const modelNames = (model) => [model.id, model.name, ...(model.aliases ?? [])].map(normalizeModel)
+
+function validateModels(models, { allowEmpty = false } = {}) {
+    if (!Array.isArray(models) || (!allowEmpty && models.length === 0)) throw new Error("Allowed model list is malformed")
     for (const model of models) {
         if (
             (model?.aliases !== undefined && !Array.isArray(model.aliases)) ||
@@ -152,7 +154,12 @@ async function loadPolicy(api) {
     ) {
         throw new Error("Contribution policy is malformed")
     }
-    validateModels(policy.allowedModels)
+    const general = new Set(validateModels(policy.allowedModels).flatMap(modelNames))
+    const { issueOnlyModels = [] } = policy
+    validateModels(issueOnlyModels, { allowEmpty: true })
+    if (issueOnlyModels.flatMap(modelNames).some((name) => general.has(name))) {
+        throw new Error("Allowed model lists overlap")
+    }
     const trustFile = await api.request("GET", `${base}/contents/${trustPath}?ref=${sha}`)
     return { policy, trust: validateTrust(decodeFile(trustFile)), trustFile, sha }
 }
@@ -233,22 +240,20 @@ function hasOverride(item) {
     return Array.isArray(item.labels) && item.labels.some((label) => label?.name === overrideLabel)
 }
 
-function modelProblem(item, policy, trusted, today, { allowNone = true } = {}) {
+function modelProblem(item, policy, trusted, today, kind) {
     if (trusted || hasOverride(item)) return undefined
-    const parsed = parseModels(item.body, { allowNone })
+    const parsed = parseModels(item.body, { allowNone: kind === "issue" })
     if (parsed.error) return parsed.error
-    if (!allowNone && parsed.models.length === 0) return "none not allowed"
-    const accepted = policy.allowedModels
-        .filter((model) => !model.allowedUntil || model.allowedUntil >= today)
-        .flatMap((model) => [model.id, model.name, ...(model.aliases ?? [])].map(normalizeModel))
+    const models = kind === "issue" ? [...policy.allowedModels, ...(policy.issueOnlyModels ?? [])] : policy.allowedModels
+    const accepted = models.filter((model) => !model.allowedUntil || model.allowedUntil >= today).flatMap(modelNames)
     return parsed.models.every((entry) => accepted.includes(normalizeModel(entry.model))) ? undefined : "not allowed"
 }
 
 function modelComment(kind) {
     if (kind === "PR") {
-        return `${modelMarker}\nThis PR needs a valid "Models used" section, because its author does not have general vouch status. The section is missing, malformed, says \`None\`, or names a model that is not in the allowed model list\n\nPRs must use at least one main model from the allowed model list, at minimum to check how the change affects connected parts of the project (a model does not have to write the code). Writing \`None\` is allowed only for issues and discussions. Use one line per main model in the form \`- Model: (model id) | Harness: (harness)\`. Edit the PR to correct the section, and it reopens automatically\n\nSee [disclose models used](https://github.com/${repository}/blob/main/docs/CONTRIBUTING.md#disclose-models-used)`
+        return `${modelMarker}\nThe "Models used" section is missing, invalid or lists a model unavailable for PRs\n\nWithout general vouch status, a PR needs at least one main model. Every main model used for the change must appear under \`allowedModels\` in the [contribution policy](https://github.com/${repository}/blob/main/${policyPath}). Models under \`issueOnlyModels\` are reserved for issues, even when listed alongside a PR model. PRs cannot use \`None\`\n\nUse one line per main model in the form \`- Model: (model id) | Harness: (harness)\`. Edit the PR to correct the section, and it reopens automatically\n\nSee [disclose models used](https://github.com/${repository}/blob/main/docs/CONTRIBUTING.md#disclose-models-used)`
     }
-    return `${modelMarker}\nThis ${kind} needs a valid "Models used" section, because its author does not have general vouch status. The section is missing or malformed, or names a model that is not in the allowed model list\n\nUse one line per main model in the form \`- Model: (model id) | Harness: (harness)\`, or write \`None\` if no model was used. Edit the ${kind} to correct the section, and it reopens automatically\n\nSee [disclose models used](https://github.com/${repository}/blob/main/docs/CONTRIBUTING.md#disclose-models-used)`
+    return `${modelMarker}\nThis ${kind} needs a valid "Models used" section, because its author does not have general vouch status. The section is missing or malformed, or names a model outside both lists in the [contribution policy](https://github.com/${repository}/blob/main/${policyPath})\n\nUse one line per main model in the form \`- Model: (model id) | Harness: (harness)\`, or write \`None\` if no model was used. Edit the ${kind} to correct the section, and it reopens automatically\n\nSee [disclose models used](https://github.com/${repository}/blob/main/docs/CONTRIBUTING.md#disclose-models-used)`
 }
 
 function generallyTrusted(user, policy, trust) {
@@ -353,7 +358,7 @@ async function closeWithComment(api, number, body, path, closure, policy, dryRun
 function prProblem(pr, decision, policy, models, today) {
     if (hasOverride(pr)) return undefined
     if (!decision.allowed) return "permission"
-    return models ? modelProblem(pr, policy, decision.trusted, today, { allowNone: false }) : undefined
+    return models ? modelProblem(pr, policy, decision.trusted, today, "PR") : undefined
 }
 
 // Models are checked only for the PR's own events, so a model list change cannot close existing work
@@ -410,7 +415,7 @@ async function reopenCorrected(api, number, pullRequest, dryRun, log, today) {
         const pr = await api.request("GET", `${base}/pulls/${number}`)
         if (pr.state !== "closed" || pr.merged_at) return false
         if (prProblem(pr, await decide(api, pr, policy, trust), policy, true, today)) return false
-    } else if (modelProblem(issue, policy, generallyTrusted(issue.user, policy, trust), today, { allowNone: true })) {
+    } else if (modelProblem(issue, policy, generallyTrusted(issue.user, policy, trust), today, "issue")) {
         return false
     }
     const kind = pullRequest ? "PR" : "Issue"
@@ -433,14 +438,14 @@ async function checkIssue(api, number, dryRun, log, today) {
     const issue = await api.request("GET", `${base}/issues/${number}`)
     verifyIssue(issue, number)
     if (issue.pull_request || issue.state !== "open") return false
-    if (!modelProblem(issue, policy, generallyTrusted(issue.user, policy, trust), today, { allowNone: true })) return false
+    if (!modelProblem(issue, policy, generallyTrusted(issue.user, policy, trust), today, "issue")) return false
     // Re-evaluate immediately before a closure if the body, labels or trusted revision changed
     const latest = await api.request("GET", `${base}/issues/${number}`)
     verifyIssue(latest, number)
     const current = await loadPolicy(api)
     if (!current.policy.enabled || latest.pull_request || latest.state !== "open") return false
     const trusted = generallyTrusted(latest.user, current.policy, current.trust)
-    const problem = modelProblem(latest, current.policy, trusted, today, { allowNone: true })
+    const problem = modelProblem(latest, current.policy, trusted, today, "issue")
     if (!problem) return false
     log(`Issue #${number}: models used ${problem}`)
     await closeWithComment(

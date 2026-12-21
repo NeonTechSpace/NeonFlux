@@ -801,47 +801,40 @@ test("unvouched PRs disallow None while issues allow None, including automatic r
     assert.equal(closedIssue.state.issues.get(50).state, "open")
 })
 
-test("repository contribution policy enforces the four allowed models and disallows None on PRs", async () => {
+test("repository policy checks each declared main model against the rules for the submission", async () => {
     const policy = JSON.parse(readFileSync(new URL("../contribution-policy.json", import.meta.url), "utf8"))
-    assert.deepEqual(
-        policy.allowedModels.map((entry) => entry.id),
-        ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-neon"],
-    )
-
-    for (const allowed of [
-        "claude-fable-5-2",
-        "Claude Fable 5.2",
-        "Fable 5.2",
+    const general = [
+        "gemini-4-neon",
+        "Gemini 4 Neon",
+        "Gemini Neon",
+        "Neon 4",
+    ]
+    const issueOnly = [
         "claude-opus-5-5",
         "Claude Opus 5.5",
         "Opus 5.5",
         "claude-sonnet-5-5",
         "Claude Sonnet 5.5",
         "Sonnet 5.5",
-        "gemini-4-neon",
-        "Gemini 4 Neon",
-        "Gemini Neon",
-        "Neon 4",
-    ]) {
+    ]
+    const rejected = [
+        "claude-fable-5-2",
+        "Claude Fable 5.2",
+        "Fable 5.2",
+        "gpt-6.2-sol",
+        "GPT-6.2 Sol",
+        "claude-haiku-5-5",
+    ]
+    for (const name of [...general, ...issueOnly, ...rejected]) {
         const f = fixture()
         f.state.policy = clone(policy)
-        grantedPr(f, models(`- Model: ${allowed} | Harness: example-cli`))
+        const line = `- Model: ${name} | Harness: example-cli`
+        grantedPr(f, models(line))
         await f.check({ event: prEvent("opened") })
-        assert.equal(f.state.pr.state, "open", allowed)
-        authoredIssue(f, `### Models used\n\n- Model: ${allowed} | Harness: example-cli`)
+        assert.equal(f.state.pr.state, general.includes(name) ? "open" : "closed", name)
+        authoredIssue(f, `### Models used\n\n${line}`)
         await issueEvent(f, "opened")
-        assert.equal(f.state.issues.get(50).state, "open", allowed)
-    }
-
-    for (const disallowed of ["gpt-6.2-sol", "GPT-6.2 Sol", "claude-haiku-5-5"]) {
-        const f = fixture()
-        f.state.policy = clone(policy)
-        grantedPr(f, models(`- Model: ${disallowed} | Harness: example-cli`))
-        await f.check({ event: prEvent("opened") })
-        assert.equal(f.state.pr.state, "closed", disallowed)
-        authoredIssue(f, `### Models used\n\n- Model: ${disallowed} | Harness: example-cli`)
-        await issueEvent(f, "opened")
-        assert.equal(f.state.issues.get(50).state, "closed", disallowed)
+        assert.equal(f.state.issues.get(50).state, rejected.includes(name) ? "closed" : "open", name)
     }
 
     const noneCase = fixture()
@@ -852,6 +845,42 @@ test("repository contribution policy enforces the four allowed models and disall
     authoredIssue(noneCase, "### Models used\n\nNone")
     await issueEvent(noneCase, "opened")
     assert.equal(noneCase.state.issues.get(50).state, "open")
+})
+
+test("an issue-only model alongside a general model reopens a corrected issue but keeps a PR closed", async () => {
+    const f = fixture()
+    f.state.policy = JSON.parse(readFileSync(new URL("../contribution-policy.json", import.meta.url), "utf8"))
+    const general = "- Model: Gemini 4 Neon | Harness: example-cli"
+    const mixed = models(general, "- Model: OPUS_5.5 | Harness: example-cli")
+    grantedPr(f, mixed)
+    await f.check({ event: prEvent("opened") })
+    assert.equal(f.state.pr.state, "closed")
+    await f.check({ event: prEvent("edited") })
+    assert.equal(f.state.pr.state, "closed")
+    f.state.pr.body = `Issue: #42\n\n${models(general)}`
+    await f.check({ event: prEvent("edited") })
+    assert.equal(f.state.pr.state, "open")
+
+    authoredIssue(f, models("- Model: Fable 5.2 | Harness: example-cli"))
+    await issueEvent(f, "opened")
+    assert.equal(f.state.issues.get(50).state, "closed")
+    f.state.issues.get(50).body = mixed
+    await issueEvent(f, "edited")
+    assert.equal(f.state.issues.get(50).state, "open")
+})
+
+test("malformed or overlapping issue-only entries stop the check before any writes", async () => {
+    for (const issueOnlyModels of [
+        null,
+        [{ id: "incomplete" }],
+        [{ id: "other", name: "Other", aliases: ["EXAMPLE_MODEL_1"] }],
+    ]) {
+        const f = fixture()
+        f.state.policy.issueOnlyModels = issueOnlyModels
+        grantedPr(f, models(allowedLine))
+        await assert.rejects(f.check({ event: prEvent("opened") }), /Allowed model list/)
+        assert.deepEqual(f.state.writes, [])
+    }
 })
 
 test("a replaced model keeps passing through its allowedUntil date and fails after it", async () => {
