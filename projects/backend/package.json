@@ -28,7 +28,7 @@
         "effect": "catalog:"
     },
     "devDependencies": {
-        "@types/node": "26.6.11",
+        "@types/node": "26.6.12",
         "convex-test": "0.0.60",
         "typescript": "catalog:"
     }
