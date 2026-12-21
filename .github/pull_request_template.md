@@ -98,7 +98,8 @@ Remove this section if there is nothing additional to flag
 <!--
 Required without general vouch status, optional for vouched contributors and maintainers
 Check the allowedModels list in .github/contribution-policy.json before implementation or review
-Models in issueOnlyModels may lead issue reports only. Including one alongside an allowed PR model still fails the check
+Models in issueOnlyModels must never write or review code, even as subagents
+Listing one alongside an allowed PR model still fails the check
 A model does not have to write the code, only check the impact of the change and what else needs to change with it
 Do not write None here. Saying no model was used is allowed only for issues and discussions
 Use one line per main model with its exact version and harness. Do not list subagents

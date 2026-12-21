@@ -37,7 +37,9 @@ Model output and model reviews do not prove a change is right on their own
 
 ### Allowed models
 
-The [contribution policy](../.github/contribution-policy.json) applies to the main model of each session for contributors without general vouch status. Subagents it starts are unrestricted
+Models listed under `issueOnlyModels` in the [contribution policy](../.github/contribution-policy.json) may help write issues. They must never write or review code, even as subagents
+
+For contributors without general vouch status, the automated check reads the declared main model of each session
 
 - **PRs:** Every main model used to implement or review the change must appear in `allowedModels`. A PR that also lists an issue-only model fails the check
 - **Issues:** Reports may use models from `allowedModels` and `issueOnlyModels`. A model used only to file the issue belongs in the issue disclosure alone
