@@ -6,7 +6,7 @@ in [Contributing](CONTRIBUTING.md)
 
 ## Access
 
-Issues, PRs and Discussions are open to everyone, and the permission workflow checks each submission. The `enabled` field in
+Anyone can open an issue, PR or discussion. The workflow checks issues and PRs. Maintainers review discussions manually. The `enabled` field in
 [the contribution policy](../.github/contribution-policy.json) turns it on. Setting it to `false` through review pauses it, so it
 reads trusted configuration and exits without changing comments, labels, trust files, or PRs
 
@@ -92,6 +92,12 @@ The model check runs only on a PR or issue's own events, such as opening,
 editing, pushing, reopening, or marking ready, on `/recheck`, and on a manual
 run for one PR. Changing the list re-checks permission on open PRs as before but
 never re-checks their models, so a list change cannot close existing work
+
+## GitHub settings
+
+- Keep PR creation open to everyone. Require one approval, resolved conversations, CodeQL and the `All CI checks` check from GitHub Actions on `main`. Dismiss stale approvals on new commits and allow squash merges only
+- Scope the `Contribution events` Actions policy to `.github/workflows/contributions.yml` alone. Allow `pull_request_target`, `issues`, `issue_comment`, `push` and `workflow_dispatch` for that file. Keep the checkout on the trusted default branch and never run code from the PR
+- If a PR run fails before any job starts, check the run annotations and the [GitHub event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target). A successful manual run checks the script but does not exercise the PR trigger
 
 ## Checks and recovery
 

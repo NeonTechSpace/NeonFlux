@@ -808,8 +808,15 @@ test("repository policy checks each declared main model against the rules for th
         "Gemini 4 Neon",
         "Gemini Neon",
         "Neon 4",
+        "gpt-6.3-astra",
+        "GPT-6.3 Astra",
+        "GPT 6.3 Astra",
+        "Astra 6.3",
     ]
     const issueOnly = [
+        "claude-opus-5-6",
+        "Claude Opus 5.6",
+        "Opus 5.6",
         "claude-opus-5-5",
         "Claude Opus 5.5",
         "Opus 5.5",
@@ -847,27 +854,29 @@ test("repository policy checks each declared main model against the rules for th
     assert.equal(noneCase.state.issues.get(50).state, "open")
 })
 
-test("an issue-only model alongside a general model reopens a corrected issue but keeps a PR closed", async () => {
-    const f = fixture()
-    f.state.policy = JSON.parse(readFileSync(new URL("../contribution-policy.json", import.meta.url), "utf8"))
-    const general = "- Model: Gemini 4 Neon | Harness: example-cli"
-    const mixed = models(general, "- Model: OPUS_5.5 | Harness: example-cli")
-    grantedPr(f, mixed)
-    await f.check({ event: prEvent("opened") })
-    assert.equal(f.state.pr.state, "closed")
-    await f.check({ event: prEvent("edited") })
-    assert.equal(f.state.pr.state, "closed")
-    f.state.pr.body = `Issue: #42\n\n${models(general)}`
-    await f.check({ event: prEvent("edited") })
-    assert.equal(f.state.pr.state, "open")
+for (const issueOnly of ["OPUS_5.6", "OPUS_5.5", "SONNET_5.5"]) {
+    test(`${issueOnly} alongside a general model reopens a corrected issue but keeps a PR closed`, async () => {
+        const f = fixture()
+        f.state.policy = JSON.parse(readFileSync(new URL("../contribution-policy.json", import.meta.url), "utf8"))
+        const general = "- Model: Gemini 4 Neon | Harness: example-cli"
+        const mixed = models(general, `- Model: ${issueOnly} | Harness: example-cli`)
+        grantedPr(f, mixed)
+        await f.check({ event: prEvent("opened") })
+        assert.equal(f.state.pr.state, "closed")
+        await f.check({ event: prEvent("edited") })
+        assert.equal(f.state.pr.state, "closed")
+        f.state.pr.body = `Issue: #42\n\n${models(general)}`
+        await f.check({ event: prEvent("edited") })
+        assert.equal(f.state.pr.state, "open")
 
-    authoredIssue(f, models("- Model: Fable 5.2 | Harness: example-cli"))
-    await issueEvent(f, "opened")
-    assert.equal(f.state.issues.get(50).state, "closed")
-    f.state.issues.get(50).body = mixed
-    await issueEvent(f, "edited")
-    assert.equal(f.state.issues.get(50).state, "open")
-})
+        authoredIssue(f, models("- Model: Fable 5.2 | Harness: example-cli"))
+        await issueEvent(f, "opened")
+        assert.equal(f.state.issues.get(50).state, "closed")
+        f.state.issues.get(50).body = mixed
+        await issueEvent(f, "edited")
+        assert.equal(f.state.issues.get(50).state, "open")
+    })
+}
 
 test("malformed or overlapping issue-only entries stop the check before any writes", async () => {
     for (const issueOnlyModels of [

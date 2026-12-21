@@ -253,6 +253,13 @@ test("contributions.yml enforces trusted default-branch callback invariants", ()
   assert.equal(wf.concurrency?.["cancel-in-progress"], false);
   assert.equal(wf.concurrency?.queue, "max");
   assert.equal(wf.on?.workflow_dispatch?.inputs?.dry_run?.default, true);
+  for (const action of ["opened", "edited", "reopened", "synchronize", "ready_for_review"]) {
+    assert.ok(wf.on.pull_request_target.types.includes(action), `Missing PR permission check on ${action}`);
+  }
+  assert.ok(wf.on.issue_comment.types.includes("created"));
+  for (const action of ["opened", "edited", "closed", "reopened"]) {
+    assert.ok(wf.on.issues.types.includes(action), `Missing issue permission check on ${action}`);
+  }
 
   const job = wf.jobs?.permissions;
   assert.ok(job, "contributions.yml must define permissions job");
@@ -271,6 +278,10 @@ test("contributions.yml enforces trusted default-branch callback invariants", ()
   );
   const pnpmSetup = job.steps.find((step) =>
     step.uses?.startsWith("pnpm/setup@"),
+  );
+  assert.deepEqual(
+    job.steps.filter((step) => step.uses).map((step) => step.uses),
+    [checkout.uses, pnpmSetup.uses],
   );
   assert.equal(pnpmSetup?.with?.install, false);
   assert.equal(pnpmSetup?.with?.cache, false);
