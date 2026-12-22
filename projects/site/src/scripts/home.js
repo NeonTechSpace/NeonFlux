@@ -1,5 +1,6 @@
 import { dashboardUrl, dashboardLabel, dashboardAction } from "../dashboard-url.js"
 import { heroContextOptions } from "./hero-context.js"
+import { shouldReturnToHero } from "./hero-scroll.js"
 import {
     BOX_META as BOX,
     FE_META as FE,
@@ -2217,6 +2218,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     let scrollRaf = 0,
         scrolling = false,
+        scrollFromY = 0,
         lastScrollTime = -Infinity,
         lastBelowRestAt = -Infinity,
         nativeUpFromRest = false
@@ -2229,6 +2231,16 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         const y = scrollY
         lastScrollY = y
+        if (inHero() && shouldReturnToHero(scrollFromY, y, heroEndY(), restTop)) {
+            const finishReturn = () => {
+                if (!inHero() || scrollY !== y || !jump(3, -1)) return
+                nativeUpFromRest = false
+                lastBelowRestAt = -Infinity
+            }
+            // Some wheels emit scrollend per notch. Leave a burst free to pass the hero without pulling it back.
+            if (hasNativeScrollEnd) scrollSettleTimer = setTimeout(finishReturn, 100)
+            else finishReturn()
+        }
         scrollP(y)
         if (!motion) p = tp
         if (act !== (NA ? 4 : idx)) setAct(NA ? 4 : idx)
@@ -2240,8 +2252,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             scrolling = false
             startFrame()
         }, 120)
+        clearTimeout(scrollSettleTimer)
         if (!hasNativeScrollEnd) {
-            clearTimeout(scrollSettleTimer)
             scrollSettleTimer = setTimeout(() => {
                 settleHeroAfterScroll()
                 startFrame()
@@ -2278,6 +2290,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         () => {
             const scrollNow = performance.now()
             lastScrollTime = scrollNow
+            if (scrollY !== lastScrollY) scrollFromY = lastScrollY
             if (hasHome && layoutMeasured && scrollY > heroEndY() + 40) lastBelowRestAt = scrollNow
             if (tiltRaf) {
                 cancelAnimationFrame(tiltRaf)

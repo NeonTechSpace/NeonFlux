@@ -6689,9 +6689,6 @@ html[data-still] #board .bwv {
     width: min(100%, 212px);
     aspect-ratio: 584 / 838;
 }
-html:not([data-still]) .fx-conductor {
-    cursor: pointer;
-}
 .fx-art,
 .fx-conductor > [data-fx-bow-body] {
     filter: drop-shadow(0 20px 28px rgb(0 0 0 / 0.52));
@@ -6737,6 +6734,7 @@ html:not([data-still]) .fx-conductor {
         transform: translateY(-1px);
     }
 }
+.fx-conductor:focus-visible,
 .fx-pkg:focus-visible {
     outline: 2px solid #7ee3ff;
     outline-offset: 3px;

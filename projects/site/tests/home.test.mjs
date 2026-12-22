@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { runInNewContext } from "node:vm"
 import { BOX, FE, PROOF_CARDS, featurePath } from "../src/features.js"
+import { shouldReturnToHero } from "../src/scripts/hero-scroll.js"
 
 // These read the build, so run them after `pnpm run build`
 const dist = new URL("../dist/", import.meta.url).pathname
@@ -261,6 +262,18 @@ test("Homepage FAQ keeps viewport scroll stationary across viewports and avoids 
     )
     assert.match(allHomeCss, /#run\{contain-intrinsic-block-size:auto 554px\}/)
     assert.match(allHomeCss, /#fluxerly\{contain-intrinsic-block-size:auto 476px\}/)
+})
+
+test("Only a partial upward return from the week section snaps to the last hero step", () => {
+    const returns = (from, to) => shouldReturnToHero(from, to, 2513.25, 3587.25)
+    assert.ok(returns(3587, 3467))
+    assert.ok(returns(3637, 3039))
+    assert.ok(returns(3400, 3300))
+    assert.ok(!returns(3039, 3400), "Reversing down leaves the hero")
+    assert.ok(!returns(3900, 3610), "Scrolling below the hero stays native")
+    assert.ok(!returns(3700, 3587), "Rounding at the section edge must not trigger a return")
+    assert.ok(!returns(3039, 2514), "A completed snap must not restart")
+    assert.ok(!returns(4000, 1800), "A fast upward fling must not bounce back down")
 })
 
 test("Homepage hero avoids mandatory scroll-snap bounces, offscreen canvas hiding and blank headline flashes", () => {

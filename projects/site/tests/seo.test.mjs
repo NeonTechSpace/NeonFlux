@@ -128,6 +128,7 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
     for (const extraHomeFile of [
         "projects/site/src/seo.js",
         "projects/site/src/scripts/fluxerly-mascot.js",
+        "projects/site/src/scripts/hero-scroll.js",
         "projects/site/src/styles/home-critical.css",
     ]) {
         const updatedDates = new Map(dates)
@@ -385,11 +386,12 @@ test("The homepage links every feature page statically, pre-renders opening hero
     assert.ok(html.includes(`<p class="on">${escapeHtml(homeHero.claim)}</p>`), "Homepage misses SSR hero claim")
     assert.ok(html.includes(`<p class="on">${escapeHtml(homeHero.sub)}</p>`), "Homepage misses SSR hero subtext")
     assert.match(html, /id="fluxerly"/)
-    assert.ok(html.includes('href="https://fluxerly.neontechspace.com/"'))
+    const mascot = /<a\b[^>]*\bdata-fx-conductor\b[^>]*>[^]*?<\/a>/.exec(html)?.[0]
+    assert.ok(mascot?.includes("data-fx-mascot"), "The mascot needs a link even before its animation loads")
+    assert.ok(mascot.includes('href="https://fluxerly.neontechspace.com/"'))
     assert.ok(html.includes('href="https://github.com/NeonTechSpace/Fluxerly.js"'))
     assert.ok(html.includes('href="https://www.npmjs.com/package/@neontechspace/fluxerly"'))
     assert.ok(existsSync(join(dist, "art/fluxerly/mascot.webp")))
-    assert.ok(html.includes("data-fx-conductor"))
     assert.ok(html.includes("data-fx-face"))
 })
 

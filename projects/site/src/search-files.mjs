@@ -15,6 +15,7 @@ const homeSourceFiles = [
     "projects/site/src/seo.js",
     "projects/site/src/scripts/home.js",
     "projects/site/src/scripts/hero-context.js",
+    "projects/site/src/scripts/hero-scroll.js",
     "projects/site/src/scripts/fluxerly-mascot.js",
     "projects/site/src/styles/home.css",
     "projects/site/src/styles/home-critical.css",
