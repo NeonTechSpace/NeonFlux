@@ -10,13 +10,13 @@ packages:
 # and Node subpaths, and TypeScript stays at one version because the Effect typecheck needs a matching @effect/tsgo release
 catalog:
     "@neontechspace/fluxerly": 1013.0.0
-    convex: 1.51.1
+    convex: 1.51.2
     effect: 4.1.5
     typescript: 7.0.2
 
 overrides:
     # Convex pins ws below the fix for unbounded automatic pong responses
-    "convex@1.51.1>ws": 8.23.2
+    "convex>ws@8.23.1": 8.23.2
     # SVGO and css-select still require 7, which has no patched selector parser
     "css-what@7.0.0": 8.1.0
 
