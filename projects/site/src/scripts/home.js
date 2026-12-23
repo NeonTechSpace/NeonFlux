@@ -1,6 +1,6 @@
 import { dashboardUrl, dashboardLabel, dashboardAction } from "../dashboard-url.js"
 import { heroContextOptions } from "./hero-context.js"
-import { shouldReturnToHero } from "./hero-scroll.js"
+import { heroScrollAction } from "./hero-scroll.js"
 import {
     BOX_META as BOX,
     FE_META as FE,
@@ -435,16 +435,11 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     )
     let heroTarget = 0,
         heroTargetUntil = 0,
-        heroTargetArmedAt = 0,
         heroTargetLastY = 0,
-        scrollEndTimer = 0,
-        scrollSettleTimer = 0
+        scrollEndTimer = 0
     function armHeroTarget(target, durationMs) {
         const now = performance.now()
-        clearTimeout(scrollSettleTimer)
-        scrollSettleTimer = 0
         heroTarget = target
-        heroTargetArmedAt = now
         heroTargetUntil = now + durationMs
         heroTargetLastY = scrollY
     }
@@ -2192,7 +2187,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             const targetY = heroTarget > 3 ? restTop : pinTop + heroTarget * step
             const distNow = Math.abs(y - targetY),
                 distPrev = Math.abs(heroTargetLastY - targetY)
-            if (distNow <= 12) {
+            if (distNow <= 2) {
                 heroTargetUntil = 0
             } else if (distNow <= distPrev - 2) {
                 heroTargetLastY = y
@@ -2218,61 +2213,20 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     let scrollRaf = 0,
         scrolling = false,
-        heroReturnY = null,
         lastScrollTime = -Infinity,
-        lastBelowRestAt = -Infinity,
-        nativeUpFromRest = false
-    const hasNativeScrollEnd = "onscrollend" in window
-    const settleHeroAfterScroll = () => {
-        if (!hasHome || !homeOn() || !root.classList.contains("page")) return
-        if (heroTargetUntil > 0) {
-            if (performance.now() - heroTargetArmedAt < 100) return
-            heroTargetUntil = 0
-        }
-        const y = scrollY
-        lastScrollY = y
-        if (inHero() && heroReturnY === y) {
-            heroReturnY = null
-            const finishReturn = () => {
-                if (!inHero() || scrollY !== y || !jump(3, -1)) return
-                nativeUpFromRest = false
-                lastBelowRestAt = -Infinity
-            }
-            // Some wheels emit scrollend per notch. Leave a burst free to pass the hero without pulling it back.
-            if (hasNativeScrollEnd) scrollSettleTimer = setTimeout(finishReturn, 100)
-            else finishReturn()
-        }
-        scrollP(y)
-        if (!motion) p = tp
-        if (act !== (NA ? 4 : idx)) setAct(NA ? 4 : idx)
+        touchStartY = null
+    // Only resume the background animations here. A scroll ending never moves the page.
+    const resumeAfterScroll = () => {
+        scrolling = false
+        clearTimeout(scrollEndTimer)
+        startFrame()
     }
     const markScrolling = () => {
         scrolling = true
         clearTimeout(scrollEndTimer)
-        scrollEndTimer = setTimeout(() => {
-            scrolling = false
-            startFrame()
-        }, 120)
-        clearTimeout(scrollSettleTimer)
-        if (!hasNativeScrollEnd) {
-            scrollSettleTimer = setTimeout(() => {
-                settleHeroAfterScroll()
-                startFrame()
-            }, 450)
-        }
+        scrollEndTimer = setTimeout(resumeAfterScroll, 120)
     }
-    if (hasNativeScrollEnd) {
-        addEventListener(
-            "scrollend",
-            () => {
-                scrolling = false
-                clearTimeout(scrollEndTimer)
-                settleHeroAfterScroll()
-                startFrame()
-            },
-            { passive: true },
-        )
-    }
+    addEventListener("scrollend", resumeAfterScroll, { passive: true })
     const cancelHeroTarget = (e) => {
         if (heroTargetUntil <= 0 || e.target?.closest?.("#ticks, a[href='/']")) return
         heroTargetUntil = 0
@@ -2285,19 +2239,36 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         startFrame()
     }
     addEventListener("pointerdown", cancelHeroTarget, { passive: true })
-    addEventListener("touchstart", cancelHeroTarget, { passive: true })
+    addEventListener(
+        "touchstart",
+        (e) => {
+            cancelHeroTarget(e)
+            touchStartY = e.touches.length === 1 && inHero() && !fmOpen() ? scrollY : null
+        },
+        { passive: true },
+    )
+    addEventListener(
+        "touchcancel",
+        () => {
+            touchStartY = null
+        },
+        { passive: true },
+    )
+    addEventListener(
+        "touchend",
+        () => {
+            const from = touchStartY
+            touchStartY = null
+            if (from !== null && inHero() && scrollY < from && scrollY > heroEndY() + 2 && scrollY < restTop - 2) {
+                jump(3, -1)
+            }
+        },
+        { passive: true },
+    )
     addEventListener(
         "scroll",
         () => {
-            const scrollNow = performance.now()
-            lastScrollTime = scrollNow
-            if (hasHome && layoutMeasured) {
-                const y = scrollY,
-                    endY = heroEndY()
-                if (y > endY + 40) lastBelowRestAt = scrollNow
-                // Capture intent before scrollP clears a nearly reached target. A slow snap must not start another snap.
-                heroReturnY = shouldReturnToHero(lastScrollY, y, endY, restTop, heroTargetUntil > 0) ? y : null
-            }
+            lastScrollTime = performance.now()
             if (tiltRaf) {
                 cancelAnimationFrame(tiltRaf)
                 tiltRaf = 0
@@ -2315,9 +2286,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
                 const y = scrollY
                 lastScrollY = y
                 lastScrollTime = performance.now()
-                if (hasHome && y > heroEndY() + 40) lastBelowRestAt = lastScrollTime
                 if (homeOn() && !NA) homeY = y
-                syncHeroWheel(y)
                 scrollP(y)
                 if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
                     setHeroVisible(isHeroNearViewport(y))
@@ -2355,7 +2324,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         wheelDir = 0,
         wheelGestureLocked = false
     const inHero = () => hasHome && motion && snapState[0] && snapState[1] && root.classList.contains("page"),
-        restY = () => restTop,
         heroEndY = () => pinTop + (pinStep || stickMetrics.height) * 3
     function hideFrom() {
         if (!homeOn()) return 70
@@ -2370,28 +2338,25 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function snapSync() {
         if (root.classList.contains("snap")) root.classList.remove("snap")
     }
+    function jumpToRest() {
+        armHeroTarget(4, motion ? 900 : 120)
+        idx = 3
+        tp = STOP[3]
+        if (!motion) p = tp
+        setAct(NA ? 4 : 3)
+        window.scrollTo({ top: restTop, behavior: motion ? "smooth" : "auto" })
+        startFrame()
+        return true
+    }
+    function boundaryAction(delta) {
+        const target = performance.now() < heroTargetUntil ? heroTarget : null
+        return heroScrollAction(scrollY, delta, heroEndY(), restTop, target)
+    }
     function stepHero(dir) {
-        if (!layoutMeasured) measureLayout()
         const y = scrollY,
-            ry = restY(),
-            endY = heroEndY(),
             step = pinStep || stickMetrics.height,
             now = performance.now()
-        if (!step || y > ry + 2) return false
-        if (y > endY + 2) {
-            if (dir > 0) {
-                if (ry <= y + 2) return false
-                armHeroTarget(4, motion ? 900 : 120)
-                idx = 3
-                tp = STOP[3]
-                if (!motion) p = tp
-                setAct(NA ? 4 : 3)
-                window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
-                startFrame()
-                return true
-            }
-            return jump(3, -1)
-        }
+        if (!step) return false
         const cur = Math.max(0, Math.min(3, Math.round((y - pinTop) / step)))
         let n
         if (now < heroTargetUntil && ((dir > 0 && heroTarget >= cur) || (dir < 0 && heroTarget <= cur))) {
@@ -2412,17 +2377,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             if (y > pinTop + 2) return jump(0, dir)
             return false
         }
-        if (n > 3) {
-            if (ry <= y + 2) return false
-            armHeroTarget(4, motion ? 900 : 120)
-            idx = 3
-            tp = STOP[3]
-            if (!motion) p = tp
-            setAct(NA ? 4 : 3)
-            window.scrollTo({ top: ry, behavior: motion ? "smooth" : "auto" })
-            startFrame()
-            return true
-        }
+        if (n > 3) return jumpToRest()
         return jump(n, dir)
     }
 
@@ -2440,83 +2395,25 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (fmOpen() && e.target.closest?.(".fmp")) return
         if (!inHero() || e.ctrlKey || !e.deltaY) return
         if (!layoutMeasured) measureLayout()
-        const y = scrollY,
-            ry = restY(),
-            endY = heroEndY(),
-            now = performance.now()
-        if (y > endY + 40) lastBelowRestAt = now
-        // Below #rest or in the transition zone (heroEndY, restTop): let native scroll glide smoothly without hijacking
-        if (y > endY + 2) {
-            if (e.deltaY < 0) {
-                nativeUpFromRest = true
-                heroTargetUntil = 0
-                wheelAcc = 0
-                wheelGestureLocked = false
-                wheelDir = -1
-                wlast = now
-                wprev = e.deltaY
-                return
-            }
-            nativeUpFromRest = false
-            if (y >= ry - 2) {
-                if (heroTarget >= 4) heroTargetUntil = 0
-                return
-            }
-            if (heroTarget >= 4 && now < heroTargetUntil) {
-                const gap = now - wlast
-                if (
-                    gap > 160 ||
-                    (wheelGestureLocked && now >= wlock && Math.abs(e.deltaY) > Math.abs(wprev) * 2.2 + 12)
-                ) {
-                    wheelGestureLocked = false
-                }
-                const sameDownGesture = wheelDir === 1 && gap <= 160 && (wheelGestureLocked || now < wlock)
-                if (sameDownGesture) {
-                    e.preventDefault()
-                    wlast = now
-                    wprev = e.deltaY
-                    return
-                }
-                heroTargetUntil = 0
-                return
-            }
-            heroTargetUntil = 0
-            return
-        }
-        // Inside #pin (y <= endY + 2): let continuous upward flings from below #rest glide all the way to top
-        if (e.deltaY < 0) {
-            const continuingUpFling = (nativeUpFromRest && now - wlast <= 160) || now - lastBelowRestAt <= 450
-            if (continuingUpFling) {
-                nativeUpFromRest = true
-                heroTargetUntil = 0
-                wheelAcc = 0
-                wheelGestureLocked = false
-                wheelDir = -1
-                wlast = now
-                wprev = e.deltaY
-                return
-            }
-            nativeUpFromRest = false
-            if (y <= pinTop + 2) return
-        } else {
-            nativeUpFromRest = false
-        }
-        if (heroTarget >= 4 && now < heroTargetUntil && e.deltaY > 0) {
-            const gap = now - wlast
-            if (gap > 160 || (wheelGestureLocked && now >= wlock && Math.abs(e.deltaY) > Math.abs(wprev) * 2.2 + 12)) {
-                wheelGestureLocked = false
-            }
-            const sameDownGesture = wheelDir === 1 && gap <= 160 && (wheelGestureLocked || now < wlock)
-            if (sameDownGesture && y < ry - 2) {
-                e.preventDefault()
-                wlast = now
-                wprev = e.deltaY
-                return
-            }
-            heroTargetUntil = 0
-            return
-        }
+        const delta = e.deltaMode === 1 ? e.deltaY * 36 : e.deltaMode === 2 ? e.deltaY * viewH : e.deltaY
+        const action = boundaryAction(delta)
+        if (action === "native" || (action === "step" && delta < 0 && scrollY <= pinTop + 2)) return
+        // Own both directions until the current crossing lands, including the first
+        // wheel tick before scrollY has moved. Never queue a second scroll.
         e.preventDefault()
+        const now = performance.now()
+        if (action !== "step") {
+            if (action !== "hold") {
+                wheelAcc = 0
+                wheelGestureLocked = true
+                wheelDir = Math.sign(delta)
+                if (action === "hero") jump(3, -1)
+                else jumpToRest()
+            }
+            wlast = now
+            wprev = e.deltaY
+            return
+        }
         const dir = Math.sign(e.deltaY),
             abs = Math.abs(e.deltaY),
             gap = now - wlast,
@@ -2565,8 +2462,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
 
     let heroWheelBound = false
-    function syncHeroWheel(y = lastScrollY) {
-        const want = inHero() && (!layoutMeasured || y <= restTop + 160)
+    function syncHeroWheel() {
+        // A single wheel event can cross several screens. Bind when entering the
+        // animated homepage, before a fling can reach the hero.
+        const want = inHero()
         if (want === heroWheelBound) return
         heroWheelBound = want
         if (want) addEventListener("wheel", onHeroWheel, { passive: false })
@@ -2577,7 +2476,14 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         if (!inHero() || e.target.closest?.("input,textarea,select,[role=application],.fm")) return
         const d = { ArrowDown: 1, PageDown: 1, " ": 1, ArrowUp: -1, PageUp: -1 }[e.key]
         if (!d || (e.key === " " && e.target.closest?.("button,a"))) return
-        if (stepHero(e.shiftKey && e.key === " " ? -1 : d)) e.preventDefault()
+        if (!layoutMeasured) measureLayout()
+        const dir = e.shiftKey && e.key === " " ? -1 : d
+        const action = boundaryAction(dir * (e.key.startsWith("Arrow") ? 40 : viewH))
+        if (action === "native") return
+        e.preventDefault()
+        if (action === "hero") jump(3, -1)
+        else if (action === "rest") jumpToRest()
+        else if (action === "step") stepHero(dir)
     })
     topBar.addEventListener("focusin", (e) => e.currentTarget.classList.remove("hide"))
 
@@ -2592,7 +2498,6 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
             measureLayout()
             sizeBG()
             snapSync()
-            syncHeroWheel(lastScrollY)
             scrollP(lastScrollY)
             if (hasHome && homeOn() && root.classList.contains("page") && restTop > 0) {
                 setHeroVisible(isHeroNearViewport(lastScrollY))

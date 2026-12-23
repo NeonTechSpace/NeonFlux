@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { runInNewContext } from "node:vm"
 import { BOX, FE, PROOF_CARDS, featurePath } from "../src/features.js"
-import { shouldReturnToHero } from "../src/scripts/hero-scroll.js"
+import { heroScrollAction } from "../src/scripts/hero-scroll.js"
 
 // These read the build, so run them after `pnpm run build`
 const dist = new URL("../dist/", import.meta.url).pathname
@@ -264,18 +264,30 @@ test("Homepage FAQ keeps viewport scroll stationary across viewports and avoids 
     assert.match(allHomeCss, /#fluxerly\{contain-intrinsic-block-size:auto 476px\}/)
 })
 
-test("Only a partial upward return from the week section snaps to the last hero step", () => {
-    const returns = (from, to, followingTarget = false) =>
-        shouldReturnToHero(from, to, 2513.25, 3587.25, followingTarget)
-    assert.ok(returns(3587, 3467))
-    assert.ok(returns(3637, 3039))
-    assert.ok(returns(3400, 3300))
-    assert.ok(!returns(3039, 3400), "Reversing down leaves the hero")
-    assert.ok(!returns(3900, 3610), "Scrolling below the hero stays native")
-    assert.ok(!returns(3700, 3587), "Rounding at the section edge must not trigger a return")
-    assert.ok(!returns(3039, 2522, true), "Pausing nine pixels before a smooth snap ends must not restart it")
-    assert.ok(!returns(3039, 2514), "A completed snap must not restart")
-    assert.ok(!returns(4000, 1800), "A fast upward fling must not bounce back down")
+test("The first wheel input that crosses the week boundary goes straight to the last hero step", () => {
+    const action = (y, delta) => heroScrollAction(y, delta, 2513.25, 3587.25, null)
+    assert.equal(action(3637, -120), "hero")
+    assert.equal(action(3587, -1), "hero")
+    assert.equal(action(3039, -120), "hero")
+    assert.equal(action(3039, 120), "rest")
+    assert.equal(action(3587, 120), "native")
+    assert.equal(action(3900, -120), "native")
+    assert.equal(action(4000, -2200), "native", "A fling past the hero must not bounce back")
+    assert.equal(action(2514, -120), "step")
+})
+
+test("Neither direction can interrupt a crossing or queue a second jump before it lands", () => {
+    for (const delta of [-120, 120]) {
+        for (const y of [3637, 3587, 3039, 2522]) {
+            assert.equal(heroScrollAction(y, delta, 2513.25, 3587.25, 3), "hold")
+        }
+        for (const y of [2513, 3039, 3580]) {
+            assert.equal(heroScrollAction(y, delta, 2513.25, 3587.25, 4), "hold")
+        }
+    }
+    assert.equal(heroScrollAction(2513, -120, 2513.25, 3587.25, 3), "step")
+    assert.equal(heroScrollAction(3587, -120, 2513.25, 3587.25, 4), "hero")
+    assert.equal(heroScrollAction(3587, 120, 2513.25, 3587.25, 4), "native")
 })
 
 test("Homepage hero avoids mandatory scroll-snap bounces, offscreen canvas hiding and blank headline flashes", () => {
