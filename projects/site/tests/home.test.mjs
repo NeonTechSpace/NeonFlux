@@ -265,13 +265,15 @@ test("Homepage FAQ keeps viewport scroll stationary across viewports and avoids 
 })
 
 test("Only a partial upward return from the week section snaps to the last hero step", () => {
-    const returns = (from, to) => shouldReturnToHero(from, to, 2513.25, 3587.25)
+    const returns = (from, to, followingTarget = false) =>
+        shouldReturnToHero(from, to, 2513.25, 3587.25, followingTarget)
     assert.ok(returns(3587, 3467))
     assert.ok(returns(3637, 3039))
     assert.ok(returns(3400, 3300))
     assert.ok(!returns(3039, 3400), "Reversing down leaves the hero")
     assert.ok(!returns(3900, 3610), "Scrolling below the hero stays native")
     assert.ok(!returns(3700, 3587), "Rounding at the section edge must not trigger a return")
+    assert.ok(!returns(3039, 2522, true), "Pausing nine pixels before a smooth snap ends must not restart it")
     assert.ok(!returns(3039, 2514), "A completed snap must not restart")
     assert.ok(!returns(4000, 1800), "A fast upward fling must not bounce back down")
 })

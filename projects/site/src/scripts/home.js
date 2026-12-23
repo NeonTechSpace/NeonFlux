@@ -2218,7 +2218,7 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     }
     let scrollRaf = 0,
         scrolling = false,
-        scrollFromY = 0,
+        heroReturnY = null,
         lastScrollTime = -Infinity,
         lastBelowRestAt = -Infinity,
         nativeUpFromRest = false
@@ -2231,7 +2231,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         }
         const y = scrollY
         lastScrollY = y
-        if (inHero() && shouldReturnToHero(scrollFromY, y, heroEndY(), restTop)) {
+        if (inHero() && heroReturnY === y) {
+            heroReturnY = null
             const finishReturn = () => {
                 if (!inHero() || scrollY !== y || !jump(3, -1)) return
                 nativeUpFromRest = false
@@ -2290,8 +2291,13 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         () => {
             const scrollNow = performance.now()
             lastScrollTime = scrollNow
-            if (scrollY !== lastScrollY) scrollFromY = lastScrollY
-            if (hasHome && layoutMeasured && scrollY > heroEndY() + 40) lastBelowRestAt = scrollNow
+            if (hasHome && layoutMeasured) {
+                const y = scrollY,
+                    endY = heroEndY()
+                if (y > endY + 40) lastBelowRestAt = scrollNow
+                // Capture intent before scrollP clears a nearly reached target. A slow snap must not start another snap.
+                heroReturnY = shouldReturnToHero(lastScrollY, y, endY, restTop, heroTargetUntil > 0) ? y : null
+            }
             if (tiltRaf) {
                 cancelAnimationFrame(tiltRaf)
                 tiltRaf = 0
