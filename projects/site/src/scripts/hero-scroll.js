@@ -1,3 +1,9 @@
+// A slow frame can outlast the usual step timeout before smooth scrolling even
+// starts. Keep a crossing active until it arrives, moves away or is cancelled.
+export function heroTargetDeadline(target, from, heroEnd, stepDeadline) {
+    return target === 4 || (target === 3 && from > heroEnd + 2) ? Infinity : stepDeadline
+}
+
 // Decide before the browser moves. Use the same two-pixel tolerance for fractional
 // layout measurements at both ends of a transition.
 export function heroScrollAction(y, delta, heroEnd, restTop, target) {

@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { runInNewContext } from "node:vm"
 import { BOX, FE, PROOF_CARDS, featurePath } from "../src/features.js"
-import { heroScrollAction } from "../src/scripts/hero-scroll.js"
+import { heroScrollAction, heroTargetDeadline } from "../src/scripts/hero-scroll.js"
 
 // These read the build, so run them after `pnpm run build`
 const dist = new URL("../dist/", import.meta.url).pathname
@@ -288,6 +288,18 @@ test("Neither direction can interrupt a crossing or queue a second jump before i
     assert.equal(heroScrollAction(2513, -120, 2513.25, 3587.25, 3), "step")
     assert.equal(heroScrollAction(3587, -120, 2513.25, 3587.25, 4), "hero")
     assert.equal(heroScrollAction(3587, 120, 2513.25, 3587.25, 4), "native")
+})
+
+test("A slow first frame cannot release a crossing while the browser is still moving", () => {
+    const afterDelay = (target, from, y, delta) => {
+        const deadline = heroTargetDeadline(target, from, 2513, 900)
+        return heroScrollAction(y, delta, 2513, 3587, 1150 < deadline ? target : null)
+    }
+    assert.equal(afterDelay(3, 3637, 3612, 120), "hold")
+    assert.equal(afterDelay(3, 3637, 3612, -120), "hold")
+    assert.equal(afterDelay(4, 2513, 3039, -120), "hold")
+    assert.equal(afterDelay(3, 3637, 2513, 120), "step")
+    assert.equal(afterDelay(3, 1675, 3587, 120), "native", "Ordinary steps still expire")
 })
 
 test("Homepage hero avoids mandatory scroll-snap bounces, offscreen canvas hiding and blank headline flashes", () => {

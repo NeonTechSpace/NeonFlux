@@ -1,6 +1,6 @@
 import { dashboardUrl, dashboardLabel, dashboardAction } from "../dashboard-url.js"
 import { heroContextOptions } from "./hero-context.js"
-import { heroScrollAction } from "./hero-scroll.js"
+import { heroScrollAction, heroTargetDeadline } from "./hero-scroll.js"
 import {
     BOX_META as BOX,
     FE_META as FE,
@@ -440,8 +440,8 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
     function armHeroTarget(target, durationMs) {
         const now = performance.now()
         heroTarget = target
-        heroTargetUntil = now + durationMs
         heroTargetLastY = scrollY
+        heroTargetUntil = heroTargetDeadline(target, heroTargetLastY, heroEndY(), now + durationMs)
     }
     function jump(i, dir = 0) {
         if (!layoutMeasured) measureLayout()
@@ -2474,6 +2474,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
 
     addEventListener("keydown", (e) => {
         if (!inHero() || e.target.closest?.("input,textarea,select,[role=application],.fm")) return
+        if (e.key === "Escape" || e.key === "Home" || e.key === "End") {
+            cancelHeroTarget(e)
+            return
+        }
         const d = { ArrowDown: 1, PageDown: 1, " ": 1, ArrowUp: -1, PageUp: -1 }[e.key]
         if (!d || (e.key === " " && e.target.closest?.("button,a"))) return
         if (!layoutMeasured) measureLayout()
@@ -2495,7 +2499,10 @@ void main(){vec2 fc=gl_FragCoord.xy,p=(fc-.5*RS)/min(RS.x,RS.y);o=vec4(sky(p,T,M
         resizeRaf = requestAnimationFrame(() => {
             resizeRaf = 0
             tiltRect = null
+            const previousRestTop = restTop,
+                previousHeroEnd = heroEndY()
             measureLayout()
+            if (previousRestTop !== restTop || previousHeroEnd !== heroEndY()) heroTargetUntil = 0
             sizeBG()
             snapSync()
             scrollP(lastScrollY)
