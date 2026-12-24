@@ -635,7 +635,7 @@ test("a card that cannot be posted cancels the group, and cancelling another mem
                     .sent(bot.fixtures.ids.channel)
                     .at(-1)!
                     .content.startsWith(
-                        "Could not post the group in <#5003>. Grant View channel and Send messages to the NeonFlux role",
+                        "Could not post the group in <#5003>. Grant Send messages to the NeonFlux role",
                     ),
             )
         }),

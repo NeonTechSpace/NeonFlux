@@ -21,7 +21,14 @@ import type { TwitchDeliveryContext } from "@neonflux/contracts/twitch"
 import type { FeedDeliveryContext } from "@neonflux/contracts/feeds"
 import type { BoardDeliveryContext } from "@neonflux/contracts/boards"
 import type { GiveawayDeliveryContext } from "@neonflux/contracts/giveaways"
-import { errors, format, isThreadChannel, type BotEventContext, type Client } from "@neontechspace/fluxerly/effect"
+import {
+    AllowedMentions,
+    errors,
+    format,
+    isThreadChannel,
+    type BotEventContext,
+    type Client,
+} from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit } from "effect"
 import { randomUUID } from "node:crypto"
 import type { BotConfig } from "./config.ts"
@@ -330,7 +337,8 @@ export function performPublishingGrant(
                     })
                   : yield* client.messages.edit(
                         { channelId: grant.channelId, id: grant.messageId! },
-                        inputContent(grant.content),
+                        // Fluxer highlights every mention of an edit that leaves the setting out
+                        { ...inputContent(grant.content), allowedMentions: AllowedMentions.none },
                         { timeoutMs: nativeBudget },
                     )
             nativeCall = false

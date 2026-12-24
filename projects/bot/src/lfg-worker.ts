@@ -1,5 +1,5 @@
 import { LFG_WORK_PAGE, type LfgGroup, type LfgSettings } from "@neonflux/contracts/lfg"
-import { format, type Client, type MessageReference } from "@neontechspace/fluxerly/effect"
+import { AllowedMentions, format, type Client, type MessageReference } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import { replyPrefix } from "./general-settings.ts"
 import type { LfgStore } from "./lfg-store.ts"
@@ -164,7 +164,8 @@ export function updateLfgCard(client: Client, serverId: string, group: LfgGroup,
     return client.messages
         .edit(
             { channelId: group.channelId, id: group.messageId },
-            { content: lfgCard(group, card, replyPrefix(serverId, serverId)) },
+            // Fluxer highlights every mention of an edit that leaves the setting out
+            { content: lfgCard(group, card, replyPrefix(serverId, serverId)), allowedMentions: AllowedMentions.none },
             { timeoutMs: 5000 },
         )
         .pipe(

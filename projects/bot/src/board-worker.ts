@@ -183,7 +183,7 @@ export function createBoardRuntime(
         Effect.gen(function* () {
             const row = reactionRow(message, board)
             if (!row) return 0
-            // Fluxerly 1008.1.0 accepts nullable MessageReactionEmoji directly and normalizes U+FE0F variation selectors natively
+            // The emoji goes out as the message spells it, because Fluxer keeps a reaction with U+FE0F apart from one without
             const page = yield* client.messages.fetchReactionUsers(
                 { channelId: message.channelId, id: message.id },
                 row.emoji,

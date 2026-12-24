@@ -42,7 +42,7 @@ test("the fix sentence names the permissions to grant, the channel they must rea
     })
     assert.equal(
         nativeFix(missingChannelPerms, "31"),
-        "Grant View channel and Manage channels to the NeonFlux role and allow them in <#31>",
+        "Grant Manage channels to the NeonFlux role and allow it in <#31>",
     )
     assert.equal(nativeFix({ details: {} }), undefined)
 })
