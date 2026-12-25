@@ -3,16 +3,20 @@
 // numbers document the current cost, so a change that makes an event more or less expensive updates them on purpose
 import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
+import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Exit, Layer, Logger, Redacted, References } from "effect"
 import { TestClock } from "effect/testing"
 import { defaultAntiNukeSettings } from "@neonflux/contracts/anti-nuke"
 import { defaultJailSettings } from "@neonflux/contracts/jail"
+import { LINK_HOST_DEFAULTS } from "@neonflux/contracts/link-previews"
+import type { Report, ReportSubmitRequest } from "@neonflux/contracts/reports"
 import { defaultRightsSettings } from "@neonflux/contracts/rights"
 import { createBackendRequest } from "../src/backend-http.ts"
 import { createBotOptions, type BotStores } from "../src/bot.ts"
 import { fakeClient, quietSignal } from "./backend-fake.ts"
 import { countOptionalSkip, observeCosts, readCosts, startCostSummary } from "../src/costs.ts"
+import { linkPreviewWaitMs } from "../src/links-worker.ts"
 import { workKinds } from "../src/work-dispatcher.ts"
 import { boundary, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
@@ -20,7 +24,7 @@ import { rolesBoundary } from "./roles-fixture.ts"
 import { nativeRoles, savedPanel } from "./roles-native-fixture.ts"
 import { greetingsBoundary } from "./welcome-fixture.ts"
 import { ticketBoundary } from "./ticket-fixture.ts"
-import { levelsBoundary } from "./level-fixture.ts"
+import { levelProfile, levelsBoundary } from "./level-fixture.ts"
 import { eventsBoundary } from "./event-fixture.ts"
 import { schedulesBoundary } from "./schedule-fixture.ts"
 import { milestonesBoundary } from "./milestone-fixture.ts"
@@ -32,6 +36,9 @@ const now = Date.parse("2026-01-01T00:01:00Z")
 const boardChannel = "1456074443980899998"
 // The posted card of one open suggestion in the ordinary channel
 const suggestionCard = "1456074443980899999"
+const callChannel = "1456074443980899995"
+// Who writes the ordinary messages: A member without permissions, unlike the default fixture user, who owns the server
+const plainMember = "1456074443980899997"
 const noWork = {
     kinds: Object.fromEntries(workKinds.map((kind) => [kind, []])),
     cursor: null,
@@ -40,6 +47,8 @@ const noWork = {
 // The deployment's own requests: scope at startup, usage reports and the work dispatcher. Feature requests go to the counting adapters
 let guardState: "normal" | "paused" = "normal"
 let antiNukeOn = false
+let levelsOn = false
+let autoTriggers: { mode: "exact" | "contains"; text: string }[] = []
 let jailOn = false
 const backend = {
     url: "https://synthetic-cost.invalid",
@@ -87,6 +96,21 @@ function fake<T extends object>(name: string, answers: Record<string, (input: ne
     ) as T
 }
 
+// The staff channel that takes reports
+const reportChannel = "1456074443980899996"
+// Leveling that credits every message, without a wait, so each measured message earns
+const earning: Parameters<typeof levelsBoundary>[0] = {
+    voice: () => Effect.succeed({ enabled: true, awarded: 2, rewardQueued: false, levelUps: [] }),
+    preflight: (input) =>
+        Effect.succeed({ eligible: true, policyRevision: 1, fence: levelProfile(input.candidate.userId).fence }),
+    award: (input) =>
+        Effect.succeed({
+            awarded: true,
+            xpAdded: 15,
+            profile: levelProfile(input.candidate.userId, 15),
+            rewardQueued: false,
+        }),
+}
 // Every feature is configured: Automod, join protection, role panels with advanced verification, leveling, analytics and
 // the background workers. None of them has anything to do for the measured events
 function idleStores(calls: string[]) {
@@ -101,7 +125,7 @@ function idleStores(calls: string[]) {
         roles: roles.store,
         greetings: greetingsBoundary().store,
         tickets: ticketBoundary().store,
-        leveling: levelsBoundary().store,
+        leveling: levelsBoundary(levelsOn ? earning : {}).store,
         events: eventsBoundary().store,
         schedules: schedulesBoundary().store,
         milestones: milestonesBoundary().store,
@@ -109,7 +133,12 @@ function idleStores(calls: string[]) {
         feed: fake("feed", {}),
         afk: fake("afk", { observe: () => ({ cleared: false, statuses: [] }) }),
         responses: fake("responses", {
-            evaluate: () => ({ send: false, autoIdle: true }),
+            evaluate: (input: { triggers?: true }) =>
+                !autoTriggers.length
+                    ? { send: false, autoIdle: true }
+                    : input.triggers
+                      ? { send: false, autoTriggers }
+                      : { send: false },
             manage: () => ({
                 duplicate: false,
                 type: "list",
@@ -266,6 +295,31 @@ function idleStores(calls: string[]) {
             }),
         }),
         presets: fake("presets", {}),
+        // Link previews read their settings at a server's first link of a platform, and every later one costs no backend call
+        links: fake("links", {
+            get: () => ({ settings: { enabled: true, hosts: LINK_HOST_DEFAULTS, ignoredChannelIds: [] } }),
+        }),
+        // The report channel is read once too, at the first report or the first reaction with an emoji of the cards
+        reports: fake("reports", {
+            query: (input: { operation: { type: string } }) =>
+                input.operation.type === "channel"
+                    ? { type: "channel", channelId: reportChannel, waiting: false }
+                    : { type: "card", report: null },
+            submit: (input: ReportSubmitRequest) => ({
+                type: "recorded",
+                report: {
+                    ...input.message,
+                    reportNo: 1,
+                    count: 1,
+                    reporters: [{ reporterId: input.reporter.userId, reason: input.reason, createdAt: now }],
+                    cases: 0,
+                    cardChannelId: reportChannel,
+                    cardId: null,
+                    createdAt: now,
+                } satisfies Report & Record<string, unknown>,
+            }),
+            manage: () => ({ type: "report", report: null }),
+        }),
         // A server's first join asks whether a rejoined member has running temporary roles. One without grants skips the later joins
         temporaryRoles: fake("temporaryRoles", { work: () => ({ type: "grants", grants: [], held: false }) }),
     }
@@ -414,16 +468,17 @@ const linkMessage = (bot: Bot) =>
         id: "1767225600123456789",
         content: "Release notes https://example.invalid/notes",
         timestamp: new Date(now).toISOString(),
-        member: omitIdentity(attachedMember(bot, f.ids.user)),
+        author: bot.fixtures.user({ id: plainMember }),
+        member: omitIdentity(attachedMember(bot, plainMember)),
     })
 const omitIdentity = ({ user: _, ...member }: ReturnType<typeof attachedMember>) => member
 // A message as Fluxer sends it in a server, with the author's member. Pass attached false for one that has none, such as an author who left
-const ordinary = (bot: Bot, content = "Hello everyone", authorId?: string, attached = true) =>
+const ordinary = (bot: Bot, content = "Hello everyone", authorId = plainMember, attached = true) =>
     bot.fixtures.message({
         content,
         timestamp: new Date(now).toISOString(),
-        ...(authorId ? { author: bot.fixtures.user({ id: authorId }) } : {}),
-        ...(attached ? { member: omitIdentity(attachedMember(bot, authorId ?? f.ids.user)) } : {}),
+        author: bot.fixtures.user({ id: authorId }),
+        ...(attached ? { member: omitIdentity(attachedMember(bot, authorId)) } : {}),
     })
 
 // A ⭐ on one message, after an earlier one read the channels into memory
@@ -458,6 +513,24 @@ const boardReaction = (bot: Bot, userId: string, count: number) => {
     }
 }
 
+/** Lets every member of the server read, write and show link previews, which the shared fixture leaves out */
+const openServer = (bot: Bot, native: ReturnType<typeof nativeRoles>) =>
+    bot.rest.respond("GET /guilds/:id/roles", {
+        body: native.roles.map((role) =>
+            role.id === f.ids.guild
+                ? {
+                      ...role,
+                      permissions: String(
+                          Permissions.ViewChannel |
+                              Permissions.SendMessages |
+                              Permissions.ReadMessageHistory |
+                              Permissions.EmbedLinks,
+                      ),
+                  }
+                : role,
+        ),
+    })
+
 const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => ReturnType<typeof measure> }> = {
     // The server's first message reads what evaluation needs: the server, its roles, the bot's member and the channel. The author's
     // member comes with the message and fills the cache. One evaluation answers the gate and judges the message, AFK and responses run side by side, and analytics checks its switch lazily
@@ -481,6 +554,43 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
                 prepare: bot.emit("MESSAGE_CREATE", ordinary(bot)),
                 event: ["MESSAGE_CREATE", ordinary(bot, "Hello again")],
             })),
+    },
+    // Protection never acts on the owner, Administrators or staff, so the bot answers their gate from the last answer at DEFCON 3
+    "an ordinary message of the server's owner in a warm server": {
+        expected: { fluxer: 0, backend: 0, delivered: 1 },
+        run: (t) =>
+            measure(t, (bot) => ({
+                prepare: bot.emit("MESSAGE_CREATE", ordinary(bot, "Hello everyone", f.ids.user)),
+                event: ["MESSAGE_CREATE", ordinary(bot, "Hello again", f.ids.user)],
+            })),
+    },
+    // The first message learned the server's triggers. Text that fires none asks nothing, however many autoresponders there are
+    "an ordinary message in a warm server with autoresponders it does not fire": {
+        expected: { fluxer: 0, backend: 1, delivered: 1 },
+        run: (t) => {
+            autoTriggers = [{ mode: "contains", text: "how do i join" }]
+            t.after(() => {
+                autoTriggers = []
+            })
+            return measure(t, (bot) => ({
+                prepare: bot.emit("MESSAGE_CREATE", ordinary(bot)),
+                event: ["MESSAGE_CREATE", ordinary(bot, "Hello again")],
+            }))
+        },
+    },
+    // The member's last credit left its basis, so the credit is one call beside the moderation evaluation
+    "an ordinary message in a warm server that earns XP": {
+        expected: { fluxer: 0, backend: 2, delivered: 1 },
+        run: (t) => {
+            levelsOn = true
+            t.after(() => {
+                levelsOn = false
+            })
+            return measure(t, (bot) => ({
+                prepare: bot.emit("MESSAGE_CREATE", ordinary(bot)),
+                event: ["MESSAGE_CREATE", ordinary(bot, "Hello again")],
+            }))
+        },
     },
     // When message protection is also off at DEFCON 3 and no autoresponders exist, warm ordinary chat makes zero backend calls
     "an ordinary message in a warm server with protection off and no autoresponders": {
@@ -534,8 +644,8 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
         expected: { fluxer: 4, backend: 3, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => ({
-                prepare: bot.emit("MESSAGE_CREATE", ordinary(bot)),
-                event: ["MESSAGE_CREATE", ordinary(bot, "!custom list")],
+                prepare: bot.emit("MESSAGE_CREATE", ordinary(bot, "Hello everyone", f.ids.user)),
+                event: ["MESSAGE_CREATE", ordinary(bot, "!custom list", f.ids.user)],
             })),
     },
     // The startup usage report answers paused, so AFK, custom responses, leveling and analytics skip the message while moderation runs
@@ -646,10 +756,10 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             })),
     },
     // The first reaction finds no cached copy of the reactor, so the member that comes with the event saves its read. It
-    // also reads the server's ticket panels, open LFG groups and open event cards once, so later reactions on other messages
+    // also reads the server's ticket panels, report channel, open LFG groups and open event cards once, so later reactions on other messages
     // cost nothing for them
     "the first reaction on a role panel": {
-        expected: { fluxer: 9, backend: 13, delivered: 1 },
+        expected: { fluxer: 9, backend: 14, delivered: 1 },
         run: (t) =>
             measure(t, (bot, native, panels) => ({
                 event: reactionAdd(
@@ -664,7 +774,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             })),
     },
     "the first reaction on a role panel, without the reactor's member": {
-        expected: { fluxer: 10, backend: 13, delivered: 1 },
+        expected: { fluxer: 10, backend: 14, delivered: 1 },
         run: (t) => measure(t, (bot, native, panels) => ({ event: reactionAdd(panels.reaction, native.targetId) })),
     },
     // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, analytics
@@ -897,6 +1007,117 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
                 }
             }),
     },
+    // Fluxer got its time to add a preview, so the message is read once more before it is answered. The settings are already known, so
+    // only the moderation evaluation reaches the backend
+    "a link that link previews answer in a warm server": {
+        expected: { fluxer: 2, backend: 1, delivered: 1 },
+        run: (t) =>
+            measure(t, (bot, native) => {
+                openServer(bot, native)
+                const post = (id: string) => {
+                    const message = { ...ordinary(bot, `https://x.com/synthetic/status/${id}`), id }
+                    bot.rest.respond(`GET /channels/${f.ids.channel}/messages/${id}`, { body: message })
+                    return ["MESSAGE_CREATE", message] as const
+                }
+                const wait = TestClock.adjust(`${linkPreviewWaitMs} millis`)
+                return {
+                    prepare: bot
+                        .emit(...post("1767225600123456701"))
+                        .pipe(Effect.andThen(settle(bot)), Effect.andThen(wait)),
+                    event: post("1767225600123456702"),
+                    after: wait,
+                }
+            }),
+    },
+    // Fluxer: The command goes, the message is read, the card with its three reactions is posted and the member gets a DM, which opens
+    // first. Backend: The prefix and the moderation evaluation any command costs, the report channel once per run, the report and its
+    // card's ID
+    "a report in a warm server": {
+        expected: { fluxer: 8, backend: 5, delivered: 1 },
+        run: (t) =>
+            measure(t, (bot, native) => {
+                openServer(bot, native)
+                const reported = { ...ordinary(bot, "Something rude", native.targetId), id: "1767225600123456703" }
+                bot.rest.respond(`GET /channels/${f.ids.channel}/messages/${reported.id}`, { body: reported })
+                bot.rest.respond(`GET /channels/${reportChannel}`, {
+                    body: bot.fixtures.channel({
+                        id: reportChannel,
+                        permission_overwrites: [
+                            { id: f.ids.guild, type: 0, allow: "0", deny: String(Permissions.ViewChannel) },
+                        ],
+                    }),
+                })
+                return {
+                    prepare: bot
+                        .emit("MESSAGE_CREATE", reported)
+                        .pipe(
+                            Effect.andThen(bot.client.channels.getOrFetch(reportChannel)),
+                            Effect.andThen(
+                                bot.client.members.getOrFetch({ guildId: f.ids.guild, userId: native.targetId }),
+                            ),
+                        ),
+                    event: [
+                        "MESSAGE_CREATE",
+                        {
+                            ...ordinary(bot, "!report rude"),
+                            type: 19,
+                            message_reference: {
+                                message_id: reported.id,
+                                channel_id: f.ids.channel,
+                                guild_id: f.ids.guild,
+                            },
+                        },
+                    ],
+                }
+            }),
+    },
+    // Two people talked for five minutes. Voice events cost nothing themselves, and one request credits everyone in every call of the server
+    "five minutes of a call with voice XP": {
+        expected: { fluxer: 0, backend: 1, delivered: 1 },
+        run: (t) => {
+            levelsOn = true
+            t.after(() => {
+                levelsOn = false
+            })
+            return measure(t, (bot, native) => {
+                const joined = (userId: string) =>
+                    [
+                        "VOICE_STATE_UPDATE",
+                        {
+                            guild_id: f.ids.guild,
+                            channel_id: callChannel,
+                            user_id: userId,
+                            connection_id: `synthetic-${userId}`,
+                            mute: false,
+                            deaf: false,
+                            self_mute: false,
+                            self_deaf: false,
+                            is_mobile: false,
+                            suppress: false,
+                        },
+                    ] as const
+                const members = [plainMember, native.targetId]
+                return {
+                    prepare: bot
+                        .emit(
+                            "GUILD_CREATE",
+                            bot.fixtures.guildCreate({
+                                members: members.map((id) =>
+                                    bot.fixtures.member({
+                                        user: bot.fixtures.user({ id }),
+                                        joined_at: new Date(now).toISOString(),
+                                    }),
+                                ),
+                                voice_states: [],
+                            }),
+                        )
+                        .pipe(Effect.andThen(bot.emit(...joined(plainMember)))),
+                    event: joined(native.targetId),
+                    after: TestClock.adjust("5 minutes"),
+                }
+            })
+        },
+    },
 }
 
 test("the summary logs each ten-minute change in totals and stays quiet without activity", async () => {
@@ -1050,6 +1271,86 @@ test("an idle bot makes the documented backend calls in a day, and an idle serve
                 assert.equal(inDay("/service/work-signal"), 0)
                 assert.equal(atStart.get("/service/work-signal"), 1)
                 assert.equal(calls.length - storeCalls, 0, calls.slice(storeCalls).join())
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+// What a server's activity costs beyond the events themselves. Settings and message lists the bot keeps in memory are forgotten when
+// they change, so only their hourly safety reads and the analytics batches repeat while members are active
+test("an active hour rereads the settings and lists the bot remembers once at most", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const calls: string[] = [],
+                    { stores, roles } = idleStores(calls)
+                // Logs are on, and nothing this hour does is routed to a channel
+                const metadata = counted(
+                    "metadata",
+                    fake<NonNullable<BotStores["metadata"]>>("metadata", {
+                        work: () => ({
+                            type: "messages",
+                            logged: false,
+                            webhookPosts: false,
+                            enabled: true,
+                            configRevision: 1,
+                            activeCategories: ["moderation"],
+                            enabledEvents: [],
+                            disabledEvents: [],
+                        }),
+                    }),
+                    calls,
+                )
+                const events = counted(
+                    "events",
+                    fake<NonNullable<BotStores["events"]>>("events", {
+                        work: () => ({ type: "card-index", cards: [] }),
+                    }),
+                    calls,
+                )
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token, serverId: f.ids.guild, backend, websiteUrl: "https://synthetic-cost.invalid" },
+                        { ...stores, metadata, events },
+                    ),
+                )
+                bot.rest.respond("GET /guilds/:id/members/:id", (request) => ({
+                    body: attachedMember(bot, request.path.split("/").at(-1)!),
+                }))
+                const native = nativeRoles(bot)
+                savedPanel(bot, native, roles)
+                yield* bot.ready()
+                yield* settle(bot)
+                const minute = Effect.gen(function* () {
+                    for (const emoji of ["👋", "👍", "✅"])
+                        yield* bot.emit(...reactionAdd(bot.fixtures.nextId(), native.targetId, emoji))
+                    yield* bot.emit("MESSAGE_DELETE", {
+                        id: bot.fixtures.nextId(),
+                        channel_id: f.ids.channel,
+                        guild_id: f.ids.guild,
+                    })
+                    yield* settle(bot)
+                })
+                yield* minute
+                const warm = calls.length
+                for (let index = 0; index < 59; index++) {
+                    yield* TestClock.adjust("1 minute")
+                    yield* minute
+                }
+                assert.deepEqual(calls.slice(warm), [])
+                // Past the hour each is read once more, the role panels with the role policy
+                yield* TestClock.adjust("2 minutes")
+                yield* minute
+                yield* minute
+                assert.deepEqual(calls.slice(warm).toSorted(), [
+                    "events.work",
+                    "metadata.work",
+                    "roles.memberQuery",
+                    "roles.memberQuery",
+                    "suggestions.work",
+                ])
+                assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

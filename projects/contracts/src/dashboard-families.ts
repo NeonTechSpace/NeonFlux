@@ -36,6 +36,7 @@ export const DASHBOARD_CONFIGURATION_FAMILIES = [
     "reminders",
     "giveaways",
     "commandrules",
+    "links",
 ] as const
 
 export type DashboardConfigurationFamily = (typeof DASHBOARD_CONFIGURATION_FAMILIES)[number]

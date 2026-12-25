@@ -369,6 +369,7 @@ export const MetadataLogsDashboardScope = Schema.Literals([
     "counters",
     "boards",
     "commandrules",
+    "links",
 ])
 export const MetadataLogsDashboardSettingScope = Schema.Literals(["general", "responses"])
 export const MetadataLogsOutcome = Schema.Literals(["observed", "accepted", "failed", "disconnected", "reconnected"])

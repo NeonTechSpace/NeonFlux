@@ -224,7 +224,7 @@ async function lookupCookieSession(
         .unique()
 }
 // Server-only cookie session token lookup. Rejects short-lived browser client tokens
-async function storedCookieSession(ctx: QueryCtx | MutationCtx, token: string) {
+export async function storedCookieSession(ctx: QueryCtx | MutationCtx, token: string) {
     const found = await lookupCookieSession(ctx, token)
     if (!found || !usable(found, Date.now())) fail(401, "Sign in again")
     return found
@@ -328,6 +328,20 @@ export async function liveGrant(
         found.servers.some((server) => server.id === job.serverId)
         ? found
         : null
+}
+/**
+ * Keeps the bot's answer on whether an MCP key's creator still manages the server. Reads ask for a new one only once it is old, so a
+ * change or a live read that just checked the creator saves that request. The same answer is written at most once a minute
+ */
+export async function recordCreatorCheck(
+    ctx: MutationCtx,
+    tokenId: Doc<"dashboardMcpTokens">["_id"] | undefined,
+    manages: boolean,
+) {
+    const token = tokenId ? await ctx.db.get(tokenId) : null,
+        now = Date.now()
+    if (token && (token.creatorManages !== manages || now - (token.creatorCheckAt ?? 0) >= 60000))
+        await ctx.db.patch(token._id, { creatorManages: manages, creatorCheckAt: now })
 }
 /** A queued private-action job's interactive session across managed and member servers (never accepts MCP tokens) */
 export async function livePrivateGrant(

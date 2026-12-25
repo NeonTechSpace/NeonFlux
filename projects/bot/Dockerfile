@@ -73,4 +73,6 @@ USER node
 
 STOPSIGNAL SIGTERM
 
-CMD ["node", "dist/main.js"]
+# The bot holds little live data, but V8 lets its heap grow to several times that before it collects. This setting collects sooner,
+# which about halves the memory in use for a little more CPU
+CMD ["node", "--optimize-for-size", "dist/main.js"]

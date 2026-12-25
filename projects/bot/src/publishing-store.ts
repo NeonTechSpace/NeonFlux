@@ -91,18 +91,30 @@ function matchesManage(input: PublishingManageRequest, result: PublishingManageR
     const bound = Object.entries(value).every(([key, value]) =>
         equalUnknown(value, result.post.attempt[key as keyof PublishingAttempt]),
     )
-    return (
+    const sent =
         bound &&
         result.post.outcome === "pending" &&
         value.sourceId === input.messageId &&
         value.actorId === input.actor.userId &&
         (!value.source || (value.source.type === "human" && value.source.createdAt === input.createdAt)) &&
+        value.botId === op.context.botId &&
+        value.channelId === op.context.channelId
+    // The draft of a composed post may have a number after the name asked for, when another draft has that name
+    if (op.type === "compose")
+        return (
+            sent &&
+            value.action === "send" &&
+            value.generation === 1 &&
+            value.draftKind === "draft" &&
+            value.draftName !== undefined &&
+            equalPublishingContent(value.content, op.content)
+        )
+    return (
+        sent &&
         value.action === op.type &&
         value.draftKind === op.kind &&
         value.draftName === op.name &&
         value.draftRevision === op.expectedRevision &&
-        value.botId === op.context.botId &&
-        value.channelId === op.context.channelId &&
         (op.type === "send"
             ? value.channelId === op.channelId && value.generation === 1
             : value.postNo === op.postNo &&
@@ -185,7 +197,7 @@ export function publishingErrorMessage(error: PublishingStoreError) {
     const refused = refusedReason(error)
     if (refused) return refused
     if (error.status === 403)
-        return "You can't do that with publishing right now. Your permissions, the publishing setting or the DEFCON level don't allow it"
+        return "You can't do that with publishing right now. Your permissions or the DEFCON level don't allow it"
     if (error.status === 404) return "That draft, template or post was not found"
     if (error.status === 409)
         return "The draft or post changed while this command ran. Check it, then send the command again"

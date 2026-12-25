@@ -739,7 +739,7 @@ test("Help names what a member can do through a right, from memory", () => {
     const card = helpCard("!", new Set(["everyone"]), undefined, ["ban", "jail"])
     assert.equal(typeof card, "object")
     assert.match(JSON.stringify(card), /Through bot-only rights/)
-    assert.match(JSON.stringify(card), /!mod ban, !mod unban, !mod jail, !mod unjail/)
+    assert.match(JSON.stringify(card), /!ban, !unban, !mod jail, !mod unjail/)
     assert.doesNotMatch(JSON.stringify(helpCard("!", new Set(["everyone"]))), /bot-only/)
     rememberRights("77", { ...defaultRightsSettings(), enabled: true, grants: [{ roleId: "5", rights: ["kick"] }] })
     assert.deepEqual(rightsHeldBy("77", ["5", "6"]), ["kick"])

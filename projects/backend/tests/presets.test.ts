@@ -137,7 +137,6 @@ test("Every preset previews exactly the settings it would change from normalized
         "giveaways | giveaways: off → on",
         "reminders | reminders: off → on",
         "reminders | reminders per member: 25 → 15",
-        "publishing | publishing: off → on",
         "analytics | analytics: off → on",
     ])
     // Leveling is already off on a new server, so support skips leveling
@@ -148,7 +147,6 @@ test("Every preset previews exactly the settings it would change from normalized
         "helpdesk | help desk reply reminder hours: 24 → 12",
         "reminders | reminders: off → on",
         "reminders | reminders per member: 25 → 10",
-        "publishing | publishing: off → on",
         "analytics | analytics: off → on",
     ])
     assert.deepEqual(formatChanges(await f.plan("creator")), [
@@ -163,7 +161,6 @@ test("Every preset previews exactly the settings it would change from normalized
         "giveaways | giveaways: off → on",
         "reminders | reminders: off → on",
         "reminders | reminders per member: 25 → 10",
-        "publishing | publishing: off → on",
         "analytics | analytics: off → on",
     ])
     assert.deepEqual(formatChanges(await f.plan("relaxed")), [
@@ -306,7 +303,6 @@ test("Applying needs the owner or an Administrator and confirmed preview, handle
         profile = await f.t.run((ctx) => ctx.db.query("profileSettings").first()),
         giveaways = await f.t.run((ctx) => ctx.db.query("giveawaySettings").first()),
         reminders = await f.t.run((ctx) => ctx.db.query("reminderSettings").first()),
-        publishing = await f.t.run((ctx) => ctx.db.query("publishingSettings").first()),
         analytics = await f.t.run((ctx) => ctx.db.query("analyticsSettings").first())
     assert.deepEqual(
         [
@@ -322,10 +318,9 @@ test("Applying needs the owner or an Administrator and confirmed preview, handle
             giveaways?.enabled,
             reminders?.enabled,
             reminders?.memberLimit,
-            publishing?.enabled,
             analytics?.enabled,
         ],
-        [true, 20, 60, { channelId: null, rewardsOnly: false }, true, true, 3, true, 30, true, true, 15, true, true],
+        [true, 20, 60, { channelId: null, rewardsOnly: false }, true, true, 3, true, 30, true, true, 15, true],
     )
     assert.deepEqual(await f.audit(), [
         ["leveling", "preset gaming"],
@@ -333,7 +328,6 @@ test("Applying needs the owner or an Administrator and confirmed preview, handle
         ["profile", "preset gaming"],
         ["giveaways", "preset gaming"],
         ["reminders", "preset gaming"],
-        ["publishing", "preset gaming"],
         ["analytics", "switch"],
     ])
     // A second application changes nothing, and creator diffs only the differing leveling/profile/reminder settings
@@ -578,7 +572,6 @@ test("The dashboard applies a confirmed preset as one request and records each f
             ["tickets", "preset support", "preset"],
             ["helpdesk", "preset support", "preset"],
             ["reminders", "preset support", "preset"],
-            ["publishing", "preset support", "preset"],
             ["analytics", "switch", "preset"],
         ],
     )
@@ -624,7 +617,7 @@ test("Applying a multi-family preset emits exactly one coalesced Bot Config summ
     assert.ok(preview.changes.length > 1)
     await f.apply("gaming", preview.token)
     const auditEntries = await f.t.run((ctx) => ctx.db.query("auditLogEntries").collect())
-    assert.equal(auditEntries.length, 7)
+    assert.equal(auditEntries.length, 6)
     assert.ok(auditEntries.every((row) => row.source === "preset"))
     const fluxerCards = await f.t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
     assert.equal(fluxerCards.length, 1)

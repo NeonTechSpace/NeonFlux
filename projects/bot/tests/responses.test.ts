@@ -6,6 +6,7 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Deferred, Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
+import { responsesRechecks } from "../src/responses.ts"
 import { ResponseStoreError, type ResponseStore } from "../src/responses-store.ts"
 
 const token = Redacted.make("synthetic-neonflux-test-token")
@@ -1127,6 +1128,76 @@ test("a custom command is answered after a busy minute of ordinary chat, which o
                     platform.replies.requests().map((request) => (request.body as Body).content),
                     ["Be kind", "Be kind"],
                 )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("ordinary text that fires no known trigger costs no backend call, until the autoresponders change", async () => {
+    const fixtures = createFixtures()
+    const requests: Array<Parameters<ResponseStore["evaluate"]>[0]> = []
+    let triggers = [
+            { mode: "exact" as const, text: "hello there" },
+            { mode: "contains" as const, text: "how do i join" },
+        ],
+        release: Deferred.Deferred<void> | undefined
+    const store: ResponseStore = {
+        ...managementStore().store,
+        evaluate: (request) =>
+            Effect.gen(function* () {
+                requests.push(request)
+                const answer = triggers
+                if (release) yield* Deferred.await(release)
+                return request.triggers && !request.content.startsWith("?")
+                    ? { send: false as const, autoTriggers: answer }
+                    : { send: false as const }
+            }),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: fixtures.ids.guild }, { responses: store }),
+                )
+                platformFixtures(bot)
+                yield* bot.ready()
+                const asked = (...contents: string[]) =>
+                    Effect.gen(function* () {
+                        const before = requests.length
+                        for (const content of contents) {
+                            yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
+                            yield* bot.idle()
+                        }
+                        return requests.slice(before).map((request) => [request.content, request.triggers ?? false])
+                    })
+                // The first message asks for the list, and more chatter than the check's limit then asks nothing
+                assert.deepEqual(yield* asked("good morning"), [["good morning", true]])
+                assert.deepEqual(yield* asked(...Array.from({ length: 60 }, (_, index) => `chatter ${index}`)), [])
+                assert.deepEqual(yield* asked("  HELLO There ", "hello there friend", "So, how do I join this?"), [
+                    ["  HELLO There ", false],
+                    ["So, how do I join this?", false],
+                ])
+                // Text that starts like a prefix still asks, since a prefix just changed on the website makes it a command
+                assert.deepEqual(yield* asked("?rules"), [["?rules", false]])
+                // A change forgets the list, also one that an answer from before the change brings afterwards
+                responsesRechecks.get(fixtures.ids.guild)!()
+                release = yield* Deferred.make<void>()
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "before the change" }))
+                while (requests.at(-1)!.content !== "before the change") yield* Effect.yieldNow
+                triggers = [{ mode: "contains", text: "chatter" }]
+                responsesRechecks.get(fixtures.ids.guild)!()
+                yield* Deferred.succeed(release, undefined)
+                yield* bot.idle()
+                release = undefined
+                assert.deepEqual(yield* asked("after the change", "more chatter", "how do i join"), [
+                    ["after the change", true],
+                    ["more chatter", false],
+                ])
+                // !auto forgets it too, and with no autoresponder left ordinary text asks once
+                triggers = []
+                yield* asked('!auto create hi exact "hi" text "Hi"')
+                assert.deepEqual(yield* asked("more chatter", "more chatter", "?rules"), [["more chatter", true]])
                 assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),

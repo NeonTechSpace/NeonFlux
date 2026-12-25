@@ -24,6 +24,7 @@ import {
 } from "./metadata-log-projector.ts"
 import { createWebhookNames } from "./metadata-log-webhooks.ts"
 import { COUNTER_AUDIT_REASON } from "./counter-worker.ts"
+import { REPORT_AUDIT_REASON } from "./report-command.ts"
 import { remember } from "./optional-work.ts"
 import { messageRevisionsOf } from "./message-revisions.ts"
 import { readAuthenticatedBotId } from "./safety-permissions.ts"
@@ -31,8 +32,11 @@ import { readChannelParent } from "./channel-parents.ts"
 
 /** How long gateway events skip admission after the backend answered that metadata logs, or message logging, are off, unless a logs change rechecks sooner */
 export const METADATA_OFF_RECHECK_MS = 60000
-/** Maximum age of the in-memory routing manifest before an opportunistic refresh */
-export const METADATA_ROUTING_TTL_MS = 300000
+/**
+ * Maximum age of the in-memory routing manifest before an opportunistic refresh. Every logs change rechecks it at once, so this only
+ * bounds a change the bot missed
+ */
+export const METADATA_ROUTING_TTL_MS = 3600000
 /** Minimum interval between automatic routing refreshes triggered by an unexpected unrouted answer */
 const UNROUTED_RECHECK_COOLDOWN_MS = 10000
 /** Each server's recheck after a logs change made on the dashboard or restored from a backup, which reach the bot outside chat */
@@ -138,6 +142,13 @@ function ownCounterEntry(name: string, payload: unknown, botId: string | undefin
     )
 }
 
+/** The audit entry of a report command NeonFlux deleted. It names the member who reported, so it stays out of logs */
+function ownReportEntry(name: string, payload: unknown, botId: string | undefined) {
+    if (name !== "guildAuditLogEntryCreate" || !botId) return false
+    const entry = payload as GuildAuditLogEntryCreate
+    return entry.actionType === 72 && entry.userId === botId && entry.reason === REPORT_AUDIT_REASON
+}
+
 /**
  * Webhook messages wait for the server's buckets and the bill guard. Posts also wait for their own switch, which is kept in memory, so
  * while the switch is off a webhook's post costs no backend call and no read. A channel the backend answered excluded is remembered
@@ -213,6 +224,7 @@ export function createMetadataGatewayAdmission(
 
     // The backend says whether this server's message events reach a log channel and returns the active routing manifest.
     // An answer to a read sent before a later recheck says nothing about the settings the recheck follows, so only the latest read decides
+    // Answers whether the read went through
     const readMessages = (client: Client, failed: "forget" | "keep") =>
         Effect.gen(function* () {
             known = client
@@ -220,7 +232,7 @@ export function createMetadataGatewayAdmission(
             const result = yield* store
                 .work({ serverId, operation: { type: "messages" } })
                 .pipe(Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.void)))
-            if (asked !== generation) return
+            if (asked !== generation) return true
             if (result?.type === "messages") {
                 messageRevisionsOf(client).keepText(serverId, result.logged)
                 messagesLogged = result.logged
@@ -244,16 +256,21 @@ export function createMetadataGatewayAdmission(
                         stageReceipts.clear()
                     }
                 }
-            } else if (failed === "forget") messageRevisionsOf(client).keepText(serverId, false)
+                return true
+            }
+            if (failed === "forget") messageRevisionsOf(client).keepText(serverId, false)
+            return false
         })
 
     const refreshIfStale = (client: Client, now: number) =>
-        routing && now - routing.fetchedAt > METADATA_ROUTING_TTL_MS ? readMessages(client, "keep") : Effect.void
+        routing && now - routing.fetchedAt > METADATA_ROUTING_TTL_MS
+            ? Effect.asVoid(readMessages(client, "keep"))
+            : Effect.void
 
     const handleUnroutedResponse = (client: Client, now: number) => {
         if (now - lastUnroutedRecheckAt < UNROUTED_RECHECK_COOLDOWN_MS) return Effect.void
         lastUnroutedRecheckAt = now
-        return readMessages(client, "keep")
+        return Effect.asVoid(readMessages(client, "keep"))
     }
 
     // previous is what the bot last knew of a changed or deleted resource or message, so a record can name what changed
@@ -273,7 +290,7 @@ export function createMetadataGatewayAdmission(
             if (routing && !canGatewayNameRoute(routing, name, payload)) return
             const asked = generation
             const botId = yield* readAuthenticatedBotId(client).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (ownCounterEntry(name, payload, botId)) return
+            if (ownCounterEntry(name, payload, botId) || ownReportEntry(name, payload, botId)) return
             const scope = observation(serverId, now)
             // A changed thread's tags show by name when the SDK holds its forum
             const forum =
@@ -515,16 +532,21 @@ export function createMetadataGatewayAdmission(
             }),
         // At a server's start the first edit already shows its earlier text where message events are logged and caches the routing manifest.
         // A failed read keeps nothing, and the first admitted message event starts keeping it
-        start: (client: Client) => readMessages(client, "forget"),
+        start: (client: Client) => Effect.asVoid(readMessages(client, "forget")),
         // A logs change ends the pauses at once and asks the backend again for the updated routing manifest. Text kept
-        // before stays unless the answer says they are not, and a failed read changes nothing
+        // before stays unless the answer says they are not. After a failed read the next event asks again
         recheck: () =>
             Effect.suspend(() => {
                 offUntil = 0
                 messagesOffUntil = 0
                 generation++
                 excludedWebhookChannels.clear()
-                return known ? readMessages(known, "keep") : Effect.void
+                if (!known) return Effect.void
+                return readMessages(known, "keep").pipe(
+                    Effect.map((read) => {
+                        if (!read && routing) routing = { ...routing, fetchedAt: -Infinity }
+                    }),
+                )
             }),
     })
 }

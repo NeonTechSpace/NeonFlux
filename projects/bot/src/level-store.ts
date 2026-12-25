@@ -3,6 +3,7 @@ import {
     LevelingManageResult,
     LevelingPreflightResult,
     LevelingQueryResult,
+    LevelingVoiceResult,
     LevelingWorkResult,
     type LevelingAwardRequest,
     type LevelingManageRequest,
@@ -10,6 +11,7 @@ import {
     type LevelingProfile,
     type LevelingQueryRequest,
     type LevelingSettings,
+    type LevelingVoiceRequest,
     type LevelingWorkRequest,
     sameLevelingFence,
 } from "@neonflux/contracts/leveling"
@@ -26,6 +28,7 @@ export interface LevelingStore {
     query(input: LevelingQueryRequest): Effect.Effect<LevelingQueryResult, LevelingStoreError>
     preflight(input: LevelingPreflightRequest): Effect.Effect<LevelingPreflightResult, LevelingStoreError>
     award(input: LevelingAwardRequest): Effect.Effect<LevelingAwardResult, LevelingStoreError>
+    voice(input: LevelingVoiceRequest): Effect.Effect<LevelingVoiceResult, LevelingStoreError>
     work(input: LevelingWorkRequest): Effect.Effect<LevelingWorkResult, LevelingStoreError>
 }
 export function createLevelingStore(config: BackendConfig): LevelingStore {
@@ -56,7 +59,7 @@ export function createLevelingStore(config: BackendConfig): LevelingStore {
                     return (
                         v.type === "settings" &&
                         v.settings.revision > op.expectedRevision &&
-                        // A null level-up patch turns the messages off, which the settings show by leaving them out
+                        // A null level-up or voice patch turns it off, which the settings show by leaving it out
                         Object.entries(op.patch).every(
                             ([k, value]) =>
                                 JSON.stringify(value ?? undefined) ===
@@ -147,6 +150,10 @@ export function createLevelingStore(config: BackendConfig): LevelingStore {
                     (v.profile.userId === input.candidate.userId &&
                         sameLevelingFence(v.profile.fence, input.fence) &&
                         v.profile.xp >= v.xpAdded),
+            ),
+        voice: (input) =>
+            call("voice", input, LevelingVoiceResult, (v) =>
+                v.levelUps.every((levelUp) => input.members.some((member) => member.userId === levelUp.userId)),
             ),
         work: (input) =>
             call("work", input, LevelingWorkResult, (v) => {

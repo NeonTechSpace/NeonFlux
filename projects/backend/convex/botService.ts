@@ -85,7 +85,9 @@ import * as jail from "./jail.ts"
 import * as rights from "./rights.ts"
 import * as feed from "./feed.ts"
 import * as counters from "./counters.ts"
+import * as linkPreviews from "./linkPreviews.ts"
 import * as reminders from "./reminders.ts"
+import * as reports from "./reports.ts"
 import * as giveaways from "./giveaways.ts"
 import * as boards from "./boards.ts"
 import * as metadataLogs from "./metadataLogs.ts"
@@ -488,6 +490,7 @@ export const levelsQuery = botQuery(262144, leveling.query)
 export const levelsPreflight = botQuery(262144, leveling.preflight)
 export const levelsManage = botMutation(262144, leveling.manage)
 export const levelsAward = botMutation(262144, leveling.award)
+export const levelsVoice = botMutation(2097152, leveling.voice)
 export const levelsWork = botMutation(262144, levelingWork.work)
 
 export const eventsQuery = botQuery(65536, events.query)
@@ -573,6 +576,12 @@ export const feedWork = botMutation(4096, feed.work)
 export const countersQuery = botQuery(4096, counters.query)
 export const countersManage = botMutation(8192, counters.manage)
 export const countersWork = botMutation(4096, counters.work)
+// A reporter's or an author's 1000 role IDs, the quoted text and the reason
+export const reportsSubmit = botMutation(65536, reports.submit)
+export const reportsQuery = botQuery(65536, reports.query)
+export const reportsManage = botMutation(65536, reports.manage)
+export const linksGet = botQuery(4096, linkPreviews.get)
+export const linksManage = botMutation(32768, linkPreviews.manage)
 export const remindersQuery = botQuery(4096, reminders.query)
 export const remindersManage = botMutation(8192, reminders.manage)
 export const remindersWork = botMutation(16384, reminders.work)

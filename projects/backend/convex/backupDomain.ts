@@ -9,7 +9,7 @@ import {
     type BackupMove,
     type BackupNativeProof,
 } from "@neonflux/contracts/backup"
-import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
+import { altGuardSettings, probationSettings, reportSettings, warningLimit } from "@neonflux/contracts/moderation"
 import { metadataGroupCategories } from "@neonflux/contracts/metadata-logs"
 import { movedChannels, places } from "@neonflux/contracts/structure"
 import { PROBATION_EXEMPT_ROLE_LIMIT, rule } from "./moderationDomain.ts"
@@ -201,6 +201,7 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
                 value: {
                     ...item.value,
                     advancedVerificationEnabled: item.value.advancedVerificationEnabled ?? false,
+                    turnstileEnabled: item.value.turnstileEnabled ?? true,
                     reservations: item.value.reservations ?? [],
                 },
             }
@@ -211,6 +212,7 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
                 value: {
                     ...item.value,
                     ...warningLimit(item.value),
+                    ...reportSettings(item.value),
                     ...altGuardSettings(item.value),
                     ...probation,
                     probationExemptRoleIds: [...probation.probationExemptRoleIds].sort(),
@@ -326,8 +328,8 @@ function eventDates(
     return { ...item, value }
 }
 /**
- * What restoring a setting leaves on the server. An archive without leveling's levelUp keeps the server's current level-up messages, as
- * the restore does, so the preview's comparison, shown changes and desired hash use the current value in its place. A restore never posts
+ * What restoring a setting leaves on the server. An archive without leveling's levelUp or voice keeps the server's current level-up
+ * messages and voice XP, as the restore does, so the preview's comparison, shown changes and desired hash use the current value in its place. A restore never posts
  * for a date that passed, so an event or a schedule that is on whose first date has started begins its repeat again at its next date, with a
  * count reduced to the dates left. Once no date is left, an event returns without a calendar and a schedule paused. An event keeps only
  * the reminders that come for every date of its calendar, as `!event` and the dashboard require, and leaves out a longer one
@@ -364,12 +366,12 @@ export function backupTarget(
             ? { ...item, value: { ...item.value, calendar: restarted } }
             : { ...item, value: { ...item.value, enabled: false } }
     }
-    return item.family === "leveling" &&
-        item.value.levelUp === undefined &&
-        current?.family === "leveling" &&
-        current.value.levelUp !== undefined
-        ? { ...item, value: { ...item.value, levelUp: current.value.levelUp } }
-        : item
+    if (item.family !== "leveling" || current?.family !== "leveling") return item
+    const { levelUp, voice } = current.value
+    return {
+        ...item,
+        value: { ...(levelUp ? { levelUp } : {}), ...(voice ? { voice } : {}), ...item.value },
+    }
 }
 /**
  * The fewest moves that put the server's channels in the archive's order. channels is the server's list in Fluxer's order, and positions

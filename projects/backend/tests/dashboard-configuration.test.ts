@@ -551,6 +551,12 @@ test("Schedules, celebrations and greetings need Embed links only for content wi
     assert.equal(await hasEmbed("greetings", greeting), true)
     assert.equal(await hasEmbed("greetings", { type: "module", route: "welcome", enabled: true }), true)
     assert.equal(await hasEmbed("greetings", { ...greeting, expectedTemplateRevision: 2 }), true)
+    // A greeting written in one step posts text alone, and its channel is read like any other destination
+    const written = { type: "set", route: "welcome", text: "Hi {user.name}", channelId: "61" } as const
+    assert.deepEqual(await f.t.run((ctx) => configurationNativeTarget(ctx, "10", "greetings", written)), {
+        channelId: "61",
+        hasEmbed: false,
+    })
     assert.equal(await hasEmbed("milestones", enable), true)
     // Once the template is gone, the route posts the text saved with it
     await f.apply("publishing", { type: "draft-delete", kind: "template", name: "text", expectedRevision: 2 })

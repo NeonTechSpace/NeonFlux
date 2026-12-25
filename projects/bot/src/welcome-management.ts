@@ -11,10 +11,11 @@ import type { BotConfig } from "./config.ts"
 import { moderationActor } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
-import { readWelcomeDestination, readWelcomeMember } from "./welcome-permissions.ts"
+import { readWelcomeDestination, readWelcomeMember, WelcomePermissionError } from "./welcome-permissions.ts"
+import { fixSentence } from "./permission-fix.ts"
 import { greetingsHelp, type GreetingsCommand } from "./welcome-command.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, notSetUp, onOff, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 import { refusedReason } from "./backend-http.ts"
 import { GreetingsStoreError, type GreetingsStore } from "./welcome-store.ts"
 import { PublishingStoreError, publishingErrorMessage, type PublishingStore } from "./publishing-store.ts"
@@ -75,6 +76,28 @@ function routeCard(
             ["Shared limit", `${settings.claimsPerMinute} greetings a minute`],
             ["History kept", `${settings.retentionDays} days`],
         ],
+    }
+}
+
+/** What one command set up: The greeting is on, where it goes, its text and how to change it */
+function setCard(route: GreetingsRoute, settings: GreetingsSettings, prefix: string): Card {
+    const value = settings.routes[route],
+        command = `${prefix}${route === "dm" ? "welcome dm" : route}`
+    return {
+        title: `${routeNames[route]} is on`,
+        fields: [
+            ["Channel", value.channelId ? format.channelMention(value.channelId) : "The member's DMs"],
+            [
+                "Sent",
+                route === "goodbye"
+                    ? "When a member leaves"
+                    : value.timing === "verified"
+                      ? "After the member verifies"
+                      : "When the member joins",
+            ],
+            ["Text", snippet(value.content?.content ?? "", 500)],
+        ],
+        note: `See it with ${code(`${command} preview`)}, change it with ${code(`${command} set`)} and turn it off with ${code(`${command} module off`)}. The text is saved as template ${value.templateName}, for ${code(`${prefix}publish template`)}`,
     }
 }
 
@@ -193,7 +216,15 @@ export function handleGreetingsCommand(
             return
         }
         let operation: GreetingsManageRequest["operation"]
-        if (command.type === "configure") {
+        if (command.type === "set") {
+            if (command.channelId) yield* readWelcomeDestination(context.client, config.serverId, command.channelId)
+            operation = {
+                type: "set",
+                route: command.route,
+                text: command.text,
+                ...(command.channelId ? { channelId: command.channelId } : {}),
+            }
+        } else if (command.type === "configure") {
             if (!publishing) {
                 yield* reply(notSetUp("Publishing"))
                 return
@@ -247,21 +278,29 @@ export function handleGreetingsCommand(
         if (!saved.duplicate)
             yield* command.type === "configure"
                 ? card(routeCard(command.route, settings, prefix, `${name} saved`))
-                : reply(
-                      command.type === "module"
-                          ? `${name} is ${onOff(settings.routes[command.route].enabled).toLowerCase()}`
-                          : command.type === "clear"
-                            ? `${name} is cleared and off`
-                            : command.claimsPerMinute !== undefined
-                              ? `Greetings now send at most ${settings.claimsPerMinute} a minute`
-                              : `Greeting history is now kept ${settings.retentionDays} days`,
-                  )
+                : command.type === "set"
+                  ? card(setCard(command.route, settings, prefix))
+                  : reply(
+                        command.type === "module"
+                            ? `${name} is ${onOff(settings.routes[command.route].enabled).toLowerCase()}`
+                            : command.type === "clear"
+                              ? `${name} is cleared and off`
+                              : command.claimsPerMinute !== undefined
+                                ? `Greetings now send at most ${settings.claimsPerMinute} a minute`
+                                : `Greeting history is now kept ${settings.retentionDays} days`,
+                    )
         if (worker) yield* worker.notify()
     }).pipe(
         Effect.catch((error) =>
             reply(
                 (error instanceof GreetingsStoreError && refusedReason(error)) ||
                     (error instanceof PublishingStoreError && publishingErrorMessage(error)) ||
+                    (error instanceof WelcomePermissionError &&
+                        error.stage === "destination" &&
+                        !("error" in command) &&
+                        (command.type === "set" || command.type === "configure") &&
+                        command.channelId &&
+                        `NeonFlux can only greet in a text or announcement channel it may post in. ${fixSentence({ permissions: ["ViewChannel", "SendMessages"], channelId: command.channelId })}`) ||
                     (error instanceof GreetingsStoreError && error.status === 403
                         ? "Greetings can't be changed right now because of your permissions or the server's DEFCON level"
                         : "NeonFlux could not confirm the greeting settings or delivery. Check them before you try again"),

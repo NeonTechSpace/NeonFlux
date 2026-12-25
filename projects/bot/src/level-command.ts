@@ -1,4 +1,9 @@
-import { LEVELING_LIMITS, type LevelingRewardMode } from "@neonflux/contracts/leveling"
+import {
+    LEVELING_LIMITS,
+    LEVELING_VOICE_DAILY_STEPS,
+    type LevelingRewardMode,
+    type LevelingVoice,
+} from "@neonflux/contracts/leveling"
 import { commands } from "@neontechspace/fluxerly/effect"
 import { argument, freeText, wholeNumber } from "./command-arguments.ts"
 
@@ -8,6 +13,8 @@ export type LevelCommand =
     | { type: "status" }
     | { type: "module"; enabled: boolean }
     | { type: "rate"; xp: number; cooldown: number }
+    /** null turns voice XP off */
+    | { type: "voice"; voice: LevelingVoice | null }
     | { type: "exclude"; field: "channels" | "roles"; ids: string[] }
     /** An empty list lets every channel earn XP again */
     | { type: "only"; ids: string[] }
@@ -33,8 +40,8 @@ export function levelHelp() {
         "!leaderboard [next]: Members ordered by XP",
         "!level config: The XP settings and reward roles",
         "!level rate <1-100 XP> <15-3600 seconds>: XP per message and the wait between messages",
+        "!level voice <1-100 XP>|off [daily XP]: XP for every 5 minutes in a call, up to 4 hours a day unless a daily XP is named",
         "!level map <1-1000> @role: Give a role at a level",
-        "!level unmap <level>: Stop giving a level's role",
         "!level rewards stack|replace: Keep earlier reward roles or replace them with the highest earned role",
         "!level module on|off: Turn leveling on or off",
         "Send !level help all for the other commands",
@@ -42,6 +49,7 @@ export function levelHelp() {
 }
 /** The forms !level help leaves out, listed by !level help all */
 export const levelHelpAll = [
+    "!level unmap <level>: Stop giving a level's role",
     "!level config only|channels|roles|rewards [next]: The full list of one setting",
     "!level only channels <IDs...|none>: Only these channels earn XP, up to 500, or none for every channel",
     "!level status: Reward role changes still waiting or blocked",
@@ -74,6 +82,15 @@ export function parseLevelCommand(args: readonly string[]): LevelCommand | { err
         const xp = wholeNumber(args[1], ...LEVELING_LIMITS.xpPerMessage),
             cooldown = wholeNumber(args[2], ...LEVELING_LIMITS.cooldownSeconds)
         if (xp !== undefined && cooldown !== undefined) return { type: "rate", xp, cooldown }
+    }
+    if (verb === "voice" && args.length === 2 && args[1] === "off") return { type: "voice", voice: null }
+    if (verb === "voice" && (args.length === 2 || args.length === 3)) {
+        const xp = wholeNumber(args[1], ...LEVELING_LIMITS.voiceXp),
+            dailyXp =
+                args.length === 3
+                    ? wholeNumber(args[2], ...LEVELING_LIMITS.voiceDailyXp)
+                    : xp && xp * LEVELING_VOICE_DAILY_STEPS
+        if (xp !== undefined && dailyXp !== undefined) return { type: "voice", voice: { xp, dailyXp } }
     }
     if (verb === "exclude" && args.length >= 3 && ["channels", "roles"].includes(args[1]!)) {
         const field = args[1] as "channels" | "roles",

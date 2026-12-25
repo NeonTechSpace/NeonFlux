@@ -1,5 +1,5 @@
 import { isName } from "@neonflux/contracts/common"
-import type { PublishingDraftEdit, PublishingQueryRequest, PublishingSettings } from "@neonflux/contracts/publishing"
+import type { PublishingDraftEdit, PublishingQueryRequest } from "@neonflux/contracts/publishing"
 import type { PublishingKind } from "@neonflux/contracts/publishing-base"
 import { commands } from "@neontechspace/fluxerly/effect"
 import { argument } from "./command-arguments.ts"
@@ -9,7 +9,8 @@ export type PublishingCommand =
     | { type: "help" }
     | { type: "schedule"; command: ScheduleCommand | { error: string } }
     | { type: "query"; operation: PublishingQueryRequest["operation"]; next?: true }
-    | { type: "settings"; patch: Partial<PublishingSettings> }
+    /** The switch publishing had, and its state. It is always on now, so both forms only say so */
+    | { type: "module" }
     | { type: "create"; kind: PublishingKind; name: string }
     | {
           type: "draft"
@@ -49,11 +50,10 @@ export const publishingHelpAll = [
     '!publish field <name> add "name" "value" [on|off]: Add a field, on to show it side by side',
     '!publish field <name> set <1-25> "name" "value" [on|off] | remove <1-25>: Change or remove a field',
     "!publish clear <name> content|embed|fields|<embed part>: Clear part of a draft",
-    "!publish status [post-number]: Whether publishing is on, or one post",
+    "!publish status <post-number>: One post",
     "!publish reconcile <post-number>: Check a post that was not confirmed",
     "!publish resolve <post-number> sent <message-id> | failed: Record by hand what happened to a post",
     "!publish forget <post-number>: Stop following a post. The message stays",
-    "!publish module on|off: Turn publishing on or off",
 ]
 const nameValue = (value: string | undefined) =>
     value && isName(value.toLowerCase()) ? value.toLowerCase() : undefined
@@ -109,7 +109,7 @@ export function parsePublishingCommand(input: readonly string[]): PublishingComm
         return { type: "draft", kind, name, operation: "send", channelId }
     const postNo = commands.parseArgument(args[0], argument.positive)
     if (kind === "draft" && verb === "status" && args.length <= 1 && (!args.length || postNo))
-        return { type: "query", operation: postNo ? { type: "post-show", postNo } : { type: "settings" } }
+        return postNo ? { type: "query", operation: { type: "post-show", postNo } } : { type: "module" }
     if (kind === "draft" && verb === "posts" && next)
         return { type: "query", operation: { type: "post-list" }, ...next }
     if (kind === "draft" && (verb === "forget" || verb === "reconcile") && args.length === 1 && postNo)
@@ -117,7 +117,7 @@ export function parsePublishingCommand(input: readonly string[]): PublishingComm
     if (verb === "edit" && args.length === 2 && postNo && nameValue(args[1]))
         return { type: "edit", kind, postNo, name: nameValue(args[1])! }
     if (kind === "draft" && verb === "module" && args.length === 1 && ["on", "off"].includes(args[0]!))
-        return { type: "settings", patch: { enabled: args[0] === "on" } }
+        return { type: "module" }
     if (kind === "draft" && verb === "resolve" && postNo && args[1] === "failed" && args.length === 2)
         return { type: "resolve", postNo, outcome: "failed" }
     const messageId = commands.parseArgument(args[2], argument.id)

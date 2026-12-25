@@ -16,24 +16,27 @@ export function turnstileHostnames(): string[] {
     return listed
 }
 
-/** Reports only configuration presence and hostname agreement, never the secret or a live challenge result */
-export function turnstileBackendReady(): boolean {
-    if (!process.env.TURNSTILE_SECRET_KEY?.trim()) return false
+/**
+ * What the host set up: "off" without a secret, which is an ordinary installation, and "broken" when the hostnames do not fit the website.
+ * It never holds the secret or a live result
+ */
+export function turnstileSetup(): "off" | "ready" | "broken" {
+    if (!process.env.TURNSTILE_SECRET_KEY?.trim()) return "off"
     try {
         const website = configuredWebsiteUrl()
-        return !!website && turnstileHostnames().includes(new URL(website).hostname)
+        return website && turnstileHostnames().includes(new URL(website).hostname) ? "ready" : "broken"
     } catch {
-        return false
+        return "broken"
     }
 }
+/** Whether a server's website check asks Cloudflare too. A secret with wrong hostnames still counts, so a mistake there never drops the check */
+export const asksTurnstile = (settings: { turnstileEnabled?: boolean | undefined }) =>
+    settings.turnstileEnabled !== false && turnstileSetup() !== "off"
 
-export function requireTurnstileBackend() {
-    if (!turnstileBackendReady())
-        fail(
-            400,
-            "Configure the Turnstile secret and the dashboard hostname in Convex before enabling advanced verification",
-            "REFUSED",
-        )
+/** Asking Cloudflare can be chosen only where it works */
+export function requireTurnstileSetup(patch: { turnstileEnabled?: boolean | undefined }) {
+    if (patch.turnstileEnabled === true && turnstileSetup() !== "ready")
+        fail(400, "Cloudflare Turnstile is not set up on this NeonFlux. The visual check works without it", "REFUSED")
 }
 
 export async function verifyTurnstileToken(token: string): Promise<void> {

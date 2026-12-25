@@ -2570,7 +2570,7 @@ test("Native timeout and backend quarantine block public deselection and its dis
     assert.equal((await read(await f.dispatch(recovery, timed))).claimed, true)
 })
 
-test("Turning advanced verification off stays reachable at DEFCON 1 while turning it on is blocked", async (test) => {
+test("Turning advanced verification or Cloudflare off stays reachable at DEFCON 1 while turning them on is blocked", async (test) => {
     const f = fixture(test)
     setTestEnv({
         NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
@@ -2582,24 +2582,29 @@ test("Turning advanced verification off stays reachable at DEFCON 1 while turnin
     const off = await read(await f.settings({ advancedVerificationEnabled: false }))
     assert.equal(off.settings.advancedVerificationEnabled, false)
     await status(await f.settings({ advancedVerificationEnabled: true }), 403)
+    assert.equal((await read(await f.settings({ turnstileEnabled: false }))).settings.turnstileEnabled, false)
+    await status(await f.settings({ turnstileEnabled: true }), 403)
 })
 
-test("Only enable advanced verification with a backend secret and matching dashboard hostname", async (t) => {
-    const f = fixture(t)
+test("Advanced verification needs no Turnstile keys, and Cloudflare can be turned on only where it works", async (t) => {
+    const f = fixture(t),
+        shown = async () => read(await f.query({ type: "settings" }))
     setTestEnv({
         NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
         TURNSTILE_SECRET_KEY: undefined,
         TURNSTILE_HOSTNAMES: undefined,
     })
-    const missing = await f.settings({ advancedVerificationEnabled: true })
+    await status(await f.settings({ advancedVerificationEnabled: true }), 200)
+    const missing = await f.settings({ turnstileEnabled: true })
     assert.equal(missing.status, 400)
     assert.equal((await missing.json()).code, "REFUSED")
+    assert.equal((await shown()).turnstile, false)
+    await status(await f.settings({ turnstileEnabled: false }), 200)
     setTestEnv({ TURNSTILE_SECRET_KEY: "synthetic-widget-secret", TURNSTILE_HOSTNAMES: "other.example.test" })
-    await status(await f.settings({ advancedVerificationEnabled: true }), 400)
+    await status(await f.settings({ turnstileEnabled: true }), 400)
+    assert.equal((await shown()).turnstile, true)
     setTestEnv({ TURNSTILE_HOSTNAMES: "dashboard.example.test" })
-    await status(await f.settings({ advancedVerificationEnabled: true }), 200)
-    setTestEnv({ TURNSTILE_SECRET_KEY: undefined })
-    await status(await f.settings({ advancedVerificationEnabled: false }), 200)
+    assert.equal((await read(await f.settings({ turnstileEnabled: true }))).settings.turnstileEnabled, true)
 })
 
 test("Changing humansOnly and panelsEnabled records scope field revisions, and dashboard role withdrawals attribute source dashboard", async (test) => {

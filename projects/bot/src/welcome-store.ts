@@ -92,6 +92,13 @@ export function createGreetingsStore(config: BackendConfig): GreetingsStore {
                         r.content === undefined &&
                         r.channelId === undefined
                     )
+                if (op.type === "set")
+                    return (
+                        r.enabled &&
+                        r.channelId === op.channelId &&
+                        r.content?.content === op.text &&
+                        r.content.embed === undefined
+                    )
                 return op.type === "module"
                     ? r.enabled === op.enabled
                     : r.templateName === op.templateName &&

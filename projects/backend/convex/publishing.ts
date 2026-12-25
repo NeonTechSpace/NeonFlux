@@ -1,5 +1,6 @@
 import { isGameStore } from "@neonflux/contracts/feeds"
 import { changeConfiguration } from "./configurationChange.ts"
+import { bumpConfigurationRevision } from "./configurationRevision.ts"
 import { v } from "convex/values"
 import { cutText, isName } from "@neonflux/contracts/common"
 import {
@@ -7,6 +8,7 @@ import {
     equalPublishingContent,
     type PublishingAttempt,
     type PublishingConsumer,
+    type PublishingContent,
     type PublishingGrant,
     type PublishingKind,
     type PublishingPost,
@@ -236,7 +238,6 @@ export async function reservePublishing(
         current = await state(ctx, input.serverId),
         existing = input.existing
     if (existing && existing.serverId !== input.serverId) fail(409, "Publishing server changed")
-    if (input.provenance.type === "draft" && !current.enabled) fail(403, "Publishing disabled")
     if (existing) {
         const prior = existing.attemptId ? await ctx.db.get(existing.attemptId) : null
         const retryUnclaimedCard =
@@ -461,6 +462,33 @@ export async function releaseConsumerPublication(
     await ctx.db.delete(row._id)
     await ctx.db.delete(attempt._id)
 }
+/** How many names a composed draft tries before it is refused */
+const COMPOSE_TRIES = 20
+/** Saves a composed text as a draft. A draft that already has the name and the same text is used again, and any other one is left as it is */
+async function composeDraft(
+    ctx: MutationCtx,
+    serverId: string,
+    value: string,
+    content: PublishingContent,
+    now: number,
+) {
+    const canonical = canonicalPublishingContent(publishingContent(content, true)),
+        base = publishingName(value)
+    for (let at = 1; at <= COMPOSE_TRIES; at++) {
+        const suffix = at === 1 ? "" : `-${at}`,
+            name = `${base.slice(0, 32 - suffix.length)}${suffix}`
+        const taken = await ctx.db
+            .query("publishingDrafts")
+            .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId).eq("kind", "draft").eq("name", name))
+            .unique()
+        if (taken && equalPublishingContent(taken.canonicalContent, canonical)) return taken
+        if (taken) continue
+        await applyPublishingConfiguration(ctx, serverId, { type: "draft-create", kind: "draft", name, content }, now)
+        await bumpConfigurationRevision(ctx, serverId, "publishing")
+        return draft(ctx, serverId, "draft", name)
+    }
+    fail(409, `Too many drafts are named like ${base}. Delete one with !publish delete, then try again`, "REFUSED")
+}
 const configuration = (op: PublishingManageOperation): op is PublishingConfigurationOperation =>
     op.type === "settings" || op.type.startsWith("draft-")
 export const manage = serviceMutation({
@@ -477,7 +505,6 @@ export const manage = serviceMutation({
             op.type === "settings" && op.patch.enabled === false,
         )
         if (!(await reserveSource(ctx, identity.serverId, identity.messageId, now))) return { duplicate: true }
-        const current = await state(ctx, identity.serverId)
         if (configuration(op)) {
             return changeConfiguration(
                 ctx,
@@ -529,10 +556,12 @@ export const manage = serviceMutation({
             await settle(ctx, row, attempt, op.outcome, now, messageId)
             return { duplicate: false, type: "resolved", post: await publicPost(ctx, (await ctx.db.get(row._id))!) }
         }
-        const selected = await draft(ctx, identity.serverId, op.kind, op.name, op.expectedRevision)
+        const selected =
+            op.type === "compose"
+                ? await composeDraft(ctx, identity.serverId, op.name, op.content, now)
+                : await draft(ctx, identity.serverId, op.kind, op.name, op.expectedRevision)
         const content = publishingContent(selected.content, true)
         if (op.type === "preview") return { duplicate: false, type: "preview", draft: publicDraft(selected) }
-        if (!current.enabled) fail(403, "Publishing disabled")
         const { botId, channelId, botAuthorized, actorAuthorized } = op.context
         if (!botAuthorized || !actorAuthorized) fail(403, "Publishing channel permission required")
         const existing =
@@ -550,7 +579,7 @@ export const manage = serviceMutation({
         )
             fail(409, "Tracked post cannot be edited")
         if (
-            channelId !== (existing?.channelId ?? (op.type === "send" ? op.channelId : undefined)) ||
+            channelId !== (existing?.channelId ?? (op.type === "edit" ? undefined : op.channelId)) ||
             (existing && botId !== existing.botId)
         )
             fail(409, "Publishing destination changed")
@@ -1088,8 +1117,6 @@ export async function applyPublishingConfiguration(
             },
         })
         if (op.type !== "edit") fail(400, "Invalid publishing operation")
-        const current = await state(ctx, serverId)
-        if (!current.enabled) fail(403, "Publishing disabled")
         const selected = await draft(ctx, serverId, op.kind, op.name, op.expectedRevision)
         const content = publishingContent(selected.content, true)
         if (!context.botAuthorized || !context.actorAuthorized) fail(403, "Publishing channel permission required")

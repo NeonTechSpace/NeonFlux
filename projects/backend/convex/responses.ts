@@ -241,16 +241,17 @@ export const evaluate = serviceMutation({
             return { send: true, messageId: input.messageId, ruleName: row.name, reply: rendered }
         }
         if (!parsed) {
-            // A miss against exact triggers alone still has active rules. The bot may pause checks only when none exist
-            if (
-                rows.length ||
-                (await ctx.db
-                    .query("responseMatchers")
-                    .withIndex("by_trigger", (q) => q.eq("serverId", input.serverId))
-                    .first())
-            )
-                return { send: false }
-            return { send: false, autoIdle: true }
+            if (rows.length && !message.triggers) return { send: false }
+            // A miss against exact triggers alone still has active rules. The bot may pause checks only when none exist, and checks only text
+            // that fires one of the listed triggers, so the list is complete or left out. Rules matched above without a matcher have one by now
+            const matchers = await ctx.db
+                .query("responseMatchers")
+                .withIndex("by_trigger", (q) => q.eq("serverId", input.serverId))
+                .take(message.triggers ? MAX_DEFINITIONS + 1 : 1)
+            if (!matchers.length) return { send: false, autoIdle: true }
+            return message.triggers && matchers.length <= MAX_DEFINITIONS
+                ? { send: false, autoTriggers: matchers.map((matcher) => matcher.trigger) }
+                : { send: false }
         }
         // A custom command that exists but cannot reply still counts as known for typo suggestions
         if (rows.length) return { send: false, defined: true }

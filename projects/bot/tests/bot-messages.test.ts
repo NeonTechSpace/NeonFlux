@@ -24,7 +24,7 @@ test("webhook and other bots' messages cost no backend call while bot message ch
                 const bot = yield* createTestBot(
                     createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
                 )
-                platform(bot)
+                platform(bot, { actorOwner: false, actorPermissions: 0n })
                 yield* bot.ready()
                 const baseline = b.calls.length
                 const hook = bot.fixtures.nextId(),

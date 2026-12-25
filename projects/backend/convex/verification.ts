@@ -1,10 +1,10 @@
 import { v } from "convex/values"
-import { action, internalMutation, internalQuery } from "./_generated/server.js"
+import { action, internalMutation, internalQuery, mutation } from "./_generated/server.js"
 import { requireServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
 import { internal } from "./_generated/api.js"
-import type { VerificationView } from "../verification-contracts.js"
+import type { VerificationRide, VerificationView } from "../verification-contracts.js"
 import {
     VerificationClaimRequest,
     VerificationDeliveryRequest,
@@ -20,7 +20,7 @@ import {
     type VerificationReviewResult,
 } from "@neonflux/contracts/verification"
 import { serverPrefix } from "./generalSettings.ts"
-import { verifiedDashboardIdentity } from "./dashboard.ts"
+import { storedCookieSession, verifiedDashboardIdentity } from "./dashboard.ts"
 import {
     verificationHash,
     VERIFICATION_ATTEMPTS,
@@ -28,15 +28,22 @@ import {
     VERIFICATION_LINK_TTL,
     VERIFICATION_SOLVE_TTL,
 } from "./captchaDomain.ts"
-import { createMotionCaptcha, motionAnswer, motionChallenge, MOTION_CAPTCHA_INSTRUCTION } from "./motionCaptcha.ts"
-import { isSparkPath } from "@neonflux/contracts/motion-captcha"
+import {
+    beginRide,
+    createMotionCaptcha,
+    motionChallenge,
+    rideMotion,
+    rideOn,
+    rideWorthChecking,
+} from "./motionCaptcha.ts"
+import { MOTION_CAPTCHA_LOOP, MOTION_CAPTCHA_VERSION, isSparkPath } from "@neonflux/contracts/motion-captcha"
 import { memberContext } from "./rolesDomain.ts"
 import { rolePanel } from "./rolesStore.ts"
 import { requireAdministrator } from "./moderationStore.ts"
 import { participationAvailability, rolePolicy } from "./roleClaims.ts"
 import { decode, fail, fresh, requireServer } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
-import { verifyTurnstileToken } from "./turnstile.ts"
+import { asksTurnstile, verifyTurnstileToken } from "./turnstile.ts"
 
 type Read = MutationCtx | QueryCtx
 const clearedCaptcha = { motionSeed: undefined }
@@ -64,32 +71,36 @@ async function current(ctx: Read, row: Doc<"verificationLinks">) {
         panel.published.messageId !== row.publishedMessageId
     )
         fail(403, "Advanced verification unavailable or rules changed")
-    return panel
-}
-// Motion rows store only a private seed. Frames are regenerated for each view.
-function challenge(row: Doc<"verificationLinks">): { motionFrames?: string } {
-    if (!row.motionSeed) return {}
-    return motionChallenge(row.motionSeed)
+    return policy.settings
 }
 const deliveryDeadline = (row: Doc<"verificationLinks">) => (row.solveExpiresAt ?? 0) + 180000
-async function view(ctx: Read, row: Doc<"verificationLinks">, includeChallenge = true): Promise<VerificationView> {
+async function view(
+    ctx: Read,
+    row: Doc<"verificationLinks">,
+    { challenge = false, turnstile = false } = {},
+): Promise<VerificationView> {
     const expired =
         (row.status === "issued" && Date.now() >= row.linkExpiresAt) ||
         (row.status === "started" && Date.now() >= (row.solveExpiresAt ?? 0)) ||
         ((row.status === "solved" || row.status === "redeemed") &&
             !row.deliveryOutcome &&
             Date.now() >= deliveryDeadline(row))
+    const over = row.status === "started" && row.attempts >= VERIFICATION_ATTEMPTS
     return {
         challengeId: row._id,
         serverId: row.serverId,
         panelName: row.panelName,
         prefix: await serverPrefix(ctx, row.serverId),
-        status: expired ? "expired" : row.status,
+        // A last try that was left without an end, such as by a reload, cannot be taken up again
+        status: expired ? "expired" : over ? "failed" : row.status,
         linkExpiresAt: row.linkExpiresAt,
         expiresAt: row.solveExpiresAt ?? row.linkExpiresAt,
         attemptsRemaining: Math.max(0, VERIFICATION_ATTEMPTS - row.attempts),
-        instruction: MOTION_CAPTCHA_INSTRUCTION,
-        ...(includeChallenge && row.status === "started" && !expired ? challenge(row) : {}),
+        // Only a private seed is stored. The field that waits is drawn from it for each view
+        ...(challenge && row.motionSeed && row.status === "started" && !expired && !over
+            ? motionChallenge(row.motionSeed)
+            : {}),
+        ...(turnstile && row.status === "issued" && !expired ? { turnstile: true as const } : {}),
         ...((expired || row.status === "expired") && row.solvedAt !== undefined ? { deliveryExpired: true } : {}),
         ...(row.deliveryOutcome ? { deliveryOutcome: row.deliveryOutcome } : {}),
     }
@@ -116,28 +127,32 @@ async function owned(ctx: Read, userId: string, sessionId: string, challengeId?:
     if (row && row.userId !== userId) fail(403, "Verification request belongs to another account")
     if (!row || (row.sessionId !== undefined && row.sessionId !== sessionId))
         fail(403, "Verification request belongs to another session")
-    await current(ctx, row)
-    return row
+    return { row, turnstile: asksTurnstile(await current(ctx, row)) }
 }
 export const inspectPrivate = internalQuery({
     args: { ...identityArgs, linkHash: v.string(), includeChallenge: v.optional(v.boolean()) },
+    handler: async (ctx, args): Promise<VerificationView> => {
+        const { row, turnstile } = await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash)
+        return view(ctx, row, { turnstile, challenge: args.includeChallenge ?? true })
+    },
+})
+export const inspectChallenge = internalQuery({
+    args: { ...identityArgs, challengeId: v.string() },
     handler: async (ctx, args): Promise<VerificationView> =>
-        view(
-            ctx,
-            await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash),
-            args.includeChallenge ?? true,
-        ),
+        view(ctx, (await owned(ctx, args.userId, args.sessionId, args.challengeId)).row),
 })
 export const startPrivate = internalMutation({
-    args: { ...identityArgs, linkHash: v.string() },
+    args: { ...identityArgs, linkHash: v.string(), turnstilePassed: v.boolean() },
     handler: async (ctx, args): Promise<VerificationView> => {
-        let row = await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash)
-        if (row.status !== "issued") return view(ctx, row)
+        const { row, turnstile } = await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash)
+        if (row.status !== "issued") return view(ctx, row, { challenge: true })
         const now = Date.now()
         if (now >= row.linkExpiresAt) {
             await ctx.db.patch(row._id, { status: "expired" })
             return view(ctx, { ...row, status: "expired" })
         }
+        // The server may have turned Cloudflare on since the page was read
+        if (turnstile && !args.turnstilePassed) fail(400, "Complete the Turnstile verification")
         const captcha = createMotionCaptcha()
         await ctx.db.patch(row._id, {
             status: "started",
@@ -146,28 +161,90 @@ export const startPrivate = internalMutation({
             solveExpiresAt: now + VERIFICATION_SOLVE_TTL,
             ...captcha,
         })
-        row = (await ctx.db.get(row._id))!
-        return view(ctx, row)
+        return view(ctx, (await ctx.db.get(row._id))!, { challenge: true })
     },
 })
-export const answerPrivate = internalMutation({
+async function rideOwner(ctx: MutationCtx, sessionToken: string, challengeId: string) {
+    const session = await storedCookieSession(ctx, sessionToken),
+        row = await rowById(ctx, challengeId),
+        kept = await ctx.db
+            .query("dashboardSessionSecrets")
+            .withIndex("by_session", (q) => q.eq("sessionId", session._id))
+            .unique()
+    if (!kept || row.userId !== session.userId || row.sessionId !== session._id)
+        fail(403, "Verification request belongs to another session")
+    return { row, kept }
+}
+/**
+ * One try of the visual check, from its beginning to its end. The page sends where the spark was and gets back the light and the motion up
+ * to a moment ahead, so where the whirl goes next is unknown to it until the ride so far was checked. It is a mutation the website server
+ * calls with the cookie session, without asking Fluxer, because it runs several times a second and only on a check that was just started
+ */
+export const ride = mutation({
     args: {
-        ...identityArgs,
+        sessionToken: v.string(),
         challengeId: v.string(),
-        path: v.array(v.object({ x: v.number(), y: v.number(), t: v.number() })),
+        /** Begins a try, going on from this frame of the waiting field */
+        from: v.optional(v.number()),
+        /** Goes on with the ride a beginning answered with */
+        ride: v.optional(v.number()),
+        /** The first frame the page has not received */
+        frames: v.optional(v.number()),
+        path: v.optional(v.array(v.object({ x: v.number(), y: v.number(), t: v.number() }))),
     },
-    handler: async (ctx, args): Promise<VerificationView> => {
-        const row = await owned(ctx, args.userId, args.sessionId, args.challengeId)
-        if (!isSparkPath(args.path)) fail(400, "Invalid spark path")
-        const result = motionAnswer(row, args.path, Date.now())
+    handler: async (ctx, args): Promise<VerificationRide> => {
+        const { row, kept } = await rideOwner(ctx, args.sessionToken, args.challengeId),
+            now = Date.now(),
+            seed = row.motionSeed,
+            found = kept.verificationRide?.challengeId === row._id ? kept.verificationRide : undefined
+        if (row.status !== "started" || !seed || now >= (row.solveExpiresAt ?? 0))
+            return { light: 0, view: await view(ctx, row) }
+        if (args.from !== undefined) {
+            if (!Number.isInteger(args.from) || args.from < 0 || args.from >= MOTION_CAPTCHA_LOOP)
+                fail(400, "Invalid ride")
+            await current(ctx, row)
+            // A beginning whose answer got lost is repeated as it was. Any other is the next try, so a link draws at most two ways
+            if (found?.t === 0 && found.from === args.from && found.attempt === row.attempts)
+                return {
+                    ride: found.startedAt,
+                    light: found.light,
+                    motion: rideMotion(seed, found.attempt, found, 0),
+                }
+            if (row.attempts >= VERIFICATION_ATTEMPTS) return { light: 0, view: await view(ctx, row) }
+            const attempt = row.attempts + 1,
+                begun = beginRide(seed, attempt, args.from, now)
+            await ctx.db.patch(row._id, { attempts: attempt })
+            await ctx.db.patch(kept._id, { verificationRide: { challengeId: row._id, attempt, ...begun } })
+            return { ride: now, light: begun.light, motion: rideMotion(seed, attempt, begun, 0) }
+        }
+        const { path, frames = 0 } = args
+        if (!isSparkPath(path) || !Number.isInteger(frames) || frames < 0) fail(400, "Invalid ride")
+        // Checks of a ride that ended or was replaced change nothing
+        if (!found || found.startedAt !== args.ride || found.attempt !== row.attempts)
+            return { light: 0, view: await view(ctx, row) }
+        const { challengeId, attempt, ...before } = found,
+            repeated = path[path.length - 1]!.t <= before.t
+        if (!repeated && !rideWorthChecking(before, path)) fail(400, "Invalid ride")
+        const { ride: after, end, whirl } = rideOn(seed, attempt, before, path, now)
+        if (!end) {
+            if (!repeated) await ctx.db.patch(kept._id, { verificationRide: { challengeId, attempt, ...after } })
+            return { light: Math.round(after.light * 100) / 100, motion: rideMotion(seed, attempt, after, frames) }
+        }
+        if (end === "won") await current(ctx, row)
+        const status = end === "won" ? "solved" : attempt >= VERIFICATION_ATTEMPTS ? "failed" : "started"
+        await ctx.db.patch(kept._id, { verificationRide: undefined })
         await ctx.db.patch(row._id, {
-            ...result,
-            ...(result.status === "solved" ? { solvedAt: Date.now() } : {}),
-            ...(result.status !== "started" ? clearedCaptcha : {}),
+            status,
+            ...(end === "won" ? { solvedAt: now } : {}),
+            ...(status !== "started" ? clearedCaptcha : {}),
         })
         // A solved proof waits for the bot to grant the verification role
-        if (result.status === "solved") await ringWork(ctx)
-        return view(ctx, (await ctx.db.get(row._id))!)
+        if (end === "won") await ringWork(ctx)
+        return {
+            light: Math.round(after.light * 100) / 100,
+            whirl: { x: Math.round(whirl.x), y: Math.round(whirl.y) },
+            view: await view(ctx, (await ctx.db.get(row._id))!),
+        }
     },
 })
 export const inspect = action({
@@ -181,7 +258,12 @@ export const inspect = action({
     },
 })
 export const start = action({
-    args: { sessionToken: v.string(), linkToken: v.string(), turnstileToken: v.string() },
+    args: {
+        sessionToken: v.string(),
+        linkToken: v.string(),
+        turnstileToken: v.optional(v.string()),
+        version: v.optional(v.number()),
+    },
     handler: async (ctx, args): Promise<VerificationView> => {
         const identity = await verifiedDashboardIdentity(ctx, args.sessionToken)
         const binding = { ...identity, linkHash: await verificationHash(args.linkToken) }
@@ -190,24 +272,24 @@ export const start = action({
             includeChallenge: false,
         })
         if (existing.status === "expired") return existing
-        await verifyTurnstileToken(args.turnstileToken)
-        return ctx.runMutation(internal.verification.startPrivate, binding)
+        // A page from before the whirl gets a started check without a picture, which it answers with a request to reload. Nothing is
+        // stored, so the link still works after that
+        if (args.version !== MOTION_CAPTCHA_VERSION)
+            return { ...existing, status: "started", expiresAt: Date.now() + VERIFICATION_SOLVE_TTL }
+        // Decided here and not by the page: Cloudflare is asked exactly when the server's settings and the host's keys say so
+        const turnstilePassed = existing.turnstile === true
+        if (turnstilePassed) await verifyTurnstileToken(args.turnstileToken ?? "")
+        return ctx.runMutation(internal.verification.startPrivate, { ...binding, turnstilePassed })
     },
 })
+/** Takes the finished path of a page from before the whirl, which reads an answer without a picture as a request to reload */
 export const answer = action({
-    args: {
-        sessionToken: v.string(),
-        challengeId: v.string(),
-        path: v.array(v.object({ x: v.number(), y: v.number(), t: v.number() })),
-    },
-    handler: async (ctx, args): Promise<VerificationView> => {
-        const identity = await verifiedDashboardIdentity(ctx, args.sessionToken)
-        return ctx.runMutation(internal.verification.answerPrivate, {
-            ...identity,
+    args: { sessionToken: v.string(), challengeId: v.string(), path: v.any() },
+    handler: async (ctx, args): Promise<VerificationView> =>
+        ctx.runQuery(internal.verification.inspectChallenge, {
+            ...(await verifiedDashboardIdentity(ctx, args.sessionToken)),
             challengeId: args.challengeId,
-            path: args.path,
-        })
-    },
+        }),
 })
 
 export const issue = serviceMutation({

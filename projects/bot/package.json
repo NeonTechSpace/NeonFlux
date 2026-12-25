@@ -10,7 +10,7 @@
         "test": "pnpm run build && node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --shard --priority backup.test.ts --priority voice.test.ts --priority server-runtime.test.ts --priority cost.test.ts tests/*.test.ts",
         "check": "pnpm run typecheck && pnpm run build:emit && node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --shard --priority backup.test.ts --priority voice.test.ts --priority server-runtime.test.ts --priority cost.test.ts tests/*.test.ts",
         "dev": "node --env-file-if-exists=.env --watch src/main.ts",
-        "start": "node --env-file-if-exists=.env dist/main.js",
+        "start": "node --optimize-for-size --env-file-if-exists=.env dist/main.js",
         "simulate": "fluxerly simulate scripts/simulate-bot.ts",
         "dev:playground": "fluxerly dev scripts/simulate-bot.ts",
         "smoke:live": "node --env-file-if-exists=.env scripts/smoke-live.ts"

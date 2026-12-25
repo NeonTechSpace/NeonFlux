@@ -150,6 +150,14 @@ export const PublishingManageOperation = Schema.Union([
     ...PublishingConfigurationOperation.members,
     Schema.Struct({ type: Schema.Literal("preview"), ...revised }),
     Schema.Struct({ type: Schema.Literal("send"), ...revised, channelId: Id, context: PublishingContext }),
+    // Saves the text as a draft and sends it at once. The draft takes the name, or the name with a number when another draft has it
+    Schema.Struct({
+        type: Schema.Literal("compose"),
+        name: SchedulesNameInput,
+        content: PublishingContent,
+        channelId: Id,
+        context: PublishingContext,
+    }),
     Schema.Struct({ type: Schema.Literal("edit"), ...revised, ...tracked, context: PublishingContext }),
     Schema.Struct({ type: Schema.Literal("forget"), ...tracked }),
     // Staff record what happened to an unknown outcome. A send names the bot's message that the bot read back

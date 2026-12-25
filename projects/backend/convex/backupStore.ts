@@ -448,6 +448,7 @@ export async function backupRewriteConfig(
             "channelId",
             "parentId",
             "logChannelId",
+            "reportChannelId",
             "categoryId",
             "generatorChannelId",
             "guardChannelId",

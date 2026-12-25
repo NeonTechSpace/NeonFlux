@@ -54,6 +54,7 @@ import { ticketPanelIndexes } from "./ticket-panels.ts"
 import { createTemporaryRoleStore } from "./temprole-store.ts"
 import { settleTemporaryRole } from "./temprole-worker.ts"
 import { causeFix } from "./permission-fix.ts"
+import { reportChannelProblem } from "./reports.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { ensureSuggestionTags, readSuggestionForum, SuggestionTagError } from "./suggestion-forum.ts"
 import { forgetEventCards, rememberEventCard, seedEventReactions } from "./event-reactions.ts"
@@ -188,6 +189,10 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
             job.family === "leveling" && job.operation.type === "settings"
                 ? job.operation.patch.levelUp?.channelId
                 : undefined
+        const reportId =
+            job.family === "moderation" && job.operation.type === "settings"
+                ? job.operation.patch.reportChannelId
+                : undefined
         const channelIds = [
             ...new Set([
                 ...(target.channelIds ?? []),
@@ -204,6 +209,16 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
                 (channelId === levelUpId && !postChannel(channel, false))
             )
                 return yield* Effect.fail(new DashboardConfigurationError({ stage: "reference" }))
+            // The same rule as !report channel, since a report's card names who sent it
+            if (channelId === reportId) {
+                const problem = reportChannelProblem(
+                    channel,
+                    serverId,
+                    yield* client.roles.fetchAll(serverId, { timeoutMs: 5000 }),
+                    `#${channel.name ?? channel.id}`,
+                )
+                if (problem) return yield* Effect.fail(new DashboardActionProblemError({ problem }))
+            }
             references.push({ id: channelId, type: "channel", serverId, exists: true })
         }
         // A lockdown or temporary role grant needs Manage roles of the same member, so the website promises no more than chat allows

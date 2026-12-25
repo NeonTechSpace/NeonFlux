@@ -12,7 +12,13 @@ import type {
     RolesWithdrawal,
 } from "@neonflux/contracts/roles"
 import { ROLES_PANEL_MAPPINGS } from "@neonflux/contracts/roles"
-import { format, type BotEventContext, type Client, type SendError } from "@neontechspace/fluxerly/effect"
+import {
+    format,
+    permissionBits,
+    type BotEventContext,
+    type Client,
+    type SendError,
+} from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { moderationActor } from "./moderation.ts"
@@ -21,7 +27,7 @@ import { code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-
 import { readNativeMember } from "./member-evidence.ts"
 import { roleHelp, type RoleCommand, type RoleCommandName } from "./role-command.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
-import { readSafetyAuthority } from "./safety-permissions.ts"
+import { channelPermissionInput, readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
 import {
     backgroundRoleWork,
     evaluateRoleRequest,
@@ -35,20 +41,50 @@ import {
 } from "./roles.ts"
 import { RolesStoreError, rolesErrorMessage, type RolesStore } from "./roles-store.ts"
 import { performPublishingGrant } from "./publishing.ts"
-import { readPublishingAuthority } from "./publishing-permissions.ts"
-import { equalPublishingContent } from "@neonflux/contracts/publishing-base"
-import type { PublishingStore } from "./publishing-store.ts"
+import { PublishingPermissionError, readPublishingAuthority } from "./publishing-permissions.ts"
+import { equalPublishingContent, type PublishingContent } from "@neonflux/contracts/publishing-base"
+import type { PublishingManageOperation } from "@neonflux/contracts/publishing"
+import { publishingErrorMessage, PublishingStoreError, type PublishingStore } from "./publishing-store.ts"
 import type { startRoleReactionWorker } from "./role-reconciliation.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { sentenceList } from "./permission-fix.ts"
+import { fixSentence, sentenceList } from "./permission-fix.ts"
 import { warnFailure } from "./contained.ts"
 
 // Printed with the server's prefix when the verification panel cannot be created because another panel has its name
-const rulesNameTaken =
+const rulesNameTaken = (command: "configure" | "set") =>
     "A role panel named rules already exists, so NeonFlux cannot create the verification panel. " +
     "Delete it with !roles delete rules, or create the verification panel on the dashboard under another name, " +
-    "then send !verify configure again"
+    `then send !verify ${command} again`
+/** A reaction panel's name from its text, such as pick-a-color. The name rules stays free for the rules panel */
+const panelNameOf = (text: string) => {
+    const name = text
+        .normalize("NFKD")
+        .replace(/\p{M}/gu, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-/, "")
+        .slice(0, 28)
+        .replace(/-$/, "")
+    return name && name !== "rules" ? name : "role-panel"
+}
+/** How many names a new panel tries, so panels with the same text get a number each */
+const PANEL_NAMES = 20
+/** The text of a panel one command posts, with a line for each emoji and its role unless the text already names every role */
+const panelText = (text: string, rows: readonly { emoji: string; roleId: string }[]) =>
+    rows.every((row) => text.includes(format.roleMention(row.roleId)))
+        ? text
+        : `${text}\n${rows.map((row) => `${row.emoji} ${format.roleMention(row.roleId)}`).join("\n")}`
+/** What NeonFlux lacks in a panel's channel to add the reactions members click, as permission names */
+const missingForReactions = (client: Client, authority: SafetyAuthority) => {
+    const bits = client.permissions.calculate({
+        guild: authority.guild,
+        member: authority.bot,
+        roles: authority.roles,
+        ...channelPermissionInput(authority),
+    })
+    return (["AddReactions", "ReadMessageHistory"] as const).filter((name) => !permissionBits.has(bits, name))
+}
 const roles = (ids: readonly string[]) => ids.map(format.roleMention).join(", ")
 // The feature a member's role claims come from, by their consumer key prefix
 const what = (consumerPrefix: string) =>
@@ -406,6 +442,10 @@ export function handleRoleCommand(
     const prefix = replyPrefix(config.serverId, context.message.guildId)
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
+    const panelChannel =
+        !("error" in command) && (command.type === "post" || command.type === "set" || command.type === "publish")
+            ? command.channelId
+            : undefined
     // !roles choose, !verify and a staff reconcile run in their member's line with memberRoleWork, and a withdrawal, retirement and
     // deletion take each member's lock in their background work, so their answers never hold the event handlers
     return Effect.gen(function* () {
@@ -843,6 +883,10 @@ export function handleRoleCommand(
                               ["Reaction roles", onOff(s.panelsEnabled)],
                               ["Rules verification", onOff(s.verificationEnabled)],
                               ["Advanced verification", onOff(Boolean(s.advancedVerificationEnabled))],
+                              // Without the host's Turnstile keys there is nothing to choose, so it is not shown
+                              ...(s.advancedVerificationEnabled && found.turnstile
+                                  ? [["Cloudflare check", onOff(s.turnstileEnabled !== false)] as const]
+                                  : []),
                               ["Panels", code(`${prefix}roles list`)],
                           ],
                       },
@@ -933,6 +977,8 @@ export function handleRoleCommand(
             }
             result = yield* manage({ type: "settings", patch: { advancedVerificationEnabled: command.enabled } })
         }
+        if (command.type === "cloudflare")
+            result = yield* manage({ type: "settings", patch: { turnstileEnabled: command.enabled } })
         if (command.type === "humans")
             result = yield* manage({ type: "settings", patch: { humansOnly: command.humansOnly } })
         if (command.type === "mode")
@@ -1120,10 +1166,237 @@ export function handleRoleCommand(
                     // The only 409 this create answers is a taken name, and no verification panel exists to hold it
                     Effect.catchIf(
                         (error) => error instanceof RolesStoreError && error.status === 409,
-                        () => reply(withPrefix(rulesNameTaken, prefix)).pipe(Effect.as(undefined)),
+                        () => reply(withPrefix(rulesNameTaken("configure"), prefix)).pipe(Effect.as(undefined)),
                     ),
                 )
             }
+        }
+        // Posts or edits a panel's message through publishing. Answers the post once Fluxer and the backend confirmed it, and otherwise
+        // replies why it did not. One command message reserves one post, so a redelivered one ends here
+        const sendPanel = (
+            sender: SafetyAuthority,
+            channelId: string,
+            content: PublishingContent,
+            operation: (
+                context: Extract<PublishingManageOperation, { type: "send" }>["context"],
+            ) => PublishingManageOperation,
+            retry = "",
+        ) =>
+            Effect.gen(function* () {
+                const reserved = yield* publishing!.manage({
+                    serverId: config.serverId,
+                    actor: moderationActor(sender),
+                    messageId: message.id,
+                    createdAt: source.createdAt,
+                    operation: operation({
+                        originServerId: sender.guild.id,
+                        botId: sender.botId,
+                        channelId,
+                        actorAuthorized: true,
+                        botAuthorized: true,
+                    }),
+                })
+                if (reserved.duplicate) return undefined
+                if (reserved.type !== "post" || !equalPublishingContent(reserved.grant.content, content))
+                    return yield* Effect.fail(new RoleHandlingError({ stage: "snapshot" }))
+                const delivered = yield* performPublishingGrant(
+                    publishing!,
+                    config.serverId,
+                    actor.userId,
+                    client,
+                    reserved.grant,
+                )
+                if (delivered.outcome === "sent" && delivered.acknowledged) return reserved
+                const postNo = reserved.post.postNo
+                yield* reply(
+                    delivered.outcome === "failed"
+                        ? `The panel could not be posted. See post #${postNo} with ${code(`${prefix}publish status ${postNo}`)}${retry}`
+                        : `The panel post is not confirmed yet, run ${code(`${prefix}publish reconcile ${postNo}`)}`,
+                )
+                return undefined
+            })
+        const bindPanel = (panel: RolesPanel, post: { postNo: number; generation: number }, activate = false) =>
+            Effect.gen(function* () {
+                const current = yield* readSafetyAuthority(client, config.serverId, actor.userId)
+                return yield* manage(
+                    {
+                        type: "panel-bind",
+                        name: panel.name,
+                        expectedRevision: panel.revision,
+                        postNo: post.postNo,
+                        expectedPostGeneration: post.generation,
+                        ...(activate ? { activate: true as const } : {}),
+                    },
+                    moderationActor(current),
+                )
+            })
+        // The free name of a new reaction panel, or its panel when an earlier try saved it without posting it
+        const panelFor = (text: string) =>
+            Effect.gen(function* () {
+                const base = panelNameOf(text)
+                for (let at = 1; at <= PANEL_NAMES; at++) {
+                    const panelName = at === 1 ? base : `${base}-${at}`
+                    const panel = yield* findPanel(panelName).pipe(
+                        Effect.catch((error) =>
+                            error instanceof RolesStoreError && error.status === 404
+                                ? Effect.succeed(undefined)
+                                : Effect.fail(error),
+                        ),
+                    )
+                    if (!panel) return { name: panelName }
+                    if (panel.kind === "reaction" && !panel.published && !panel.withdrawing)
+                        return { name: panelName, panel }
+                }
+                return undefined
+            })
+        // One command sets a panel up: It saves the panel, posts its message and turns both on once the post is confirmed. Every permission is
+        // checked before anything is saved, and a try that stopped halfway goes on when the command is sent again
+        if (command.type === "post" || command.type === "set") {
+            if (!publishing) {
+                yield* reply(notSetUp("Publishing"))
+                return
+            }
+            const rows =
+                    command.type === "post" ? command.mappings : [{ emoji: command.emoji, roleId: command.roleId }],
+                mappings = rows.map((row) => ({ ...row, prerequisiteRoleIds: [], exclusionRoleIds: [] })),
+                content = { content: command.type === "post" ? panelText(command.text, rows) : command.text }
+            if (content.content.length > 2000) {
+                yield* reply("The text and the list of roles together hold up to 2000 characters. Shorten the text")
+                return
+            }
+            const fresh = yield* readRoleAuthority(client, config.serverId, actor.userId, {
+                configuration: true,
+                roleIds: rows.map((row) => row.roleId),
+            })
+            const sender = yield* readPublishingAuthority(client, config.serverId, actor.userId, command.channelId),
+                missing = missingForReactions(client, sender)
+            if (missing.length) {
+                yield* reply(
+                    `NeonFlux adds the reactions members click. ${fixSentence({ permissions: missing, channelId: command.channelId })}`,
+                )
+                return
+            }
+            const state = command.type === "set" ? yield* memberState : undefined,
+                rules = state?.panels.find((panel) => panel.kind === "verification")
+            const place = command.type === "post" ? yield* panelFor(command.text) : { name: "rules", panel: rules }
+            if (!place) {
+                yield* reply(
+                    `This server already has ${PANEL_NAMES} role panels with that text. Delete one with ${code(`${prefix}roles delete <name>`)} or change the text`,
+                )
+                return
+            }
+            // Members accept the exact text they saw, so any other rules message asks everyone again
+            const posted = rules?.published
+            if (command.type === "set" && posted && !command.confirmed) {
+                const where = format.channelMention(posted.channelId),
+                    same =
+                        posted.revision === rules.revision &&
+                        posted.channelId === command.channelId &&
+                        posted.content.content === command.text &&
+                        rules.mappings.length === 1 &&
+                        rules.mappings[0]!.emoji === command.emoji &&
+                        rules.mappings[0]!.roleId === command.roleId
+                yield* reply(
+                    !same
+                        ? `The rules panel is already posted in ${where}. A new one asks every member to accept the rules again, and features such as autorole and birthdays wait for each member until then. To post it, send the same command with ${code("confirm")} at the end`
+                        : state!.settings.verificationEnabled && rules.enabled
+                          ? `Rules verification is already on with that panel in ${where}. If its message is gone, send the same command with ${code("confirm")} at the end`
+                          : `That rules panel is already posted in ${where}. Turn it on with ${code(rules.enabled ? `${prefix}verify module on` : `${prefix}roles enable ${rules.name}`)}`,
+                )
+                return
+            }
+            const saved = yield* manage(
+                place.panel
+                    ? {
+                          type: "panel-update",
+                          name: place.panel.name,
+                          expectedRevision: place.panel.revision,
+                          patch: { mappings, ...(command.type === "post" ? { exclusive: command.exclusive } : {}) },
+                          roles: roleSnapshots(fresh),
+                      }
+                    : {
+                          type: "panel-create",
+                          name: place.name,
+                          kind: command.type === "post" ? "reaction" : "verification",
+                          mappings,
+                          roles: roleSnapshots(fresh),
+                          ...(command.type === "post" ? { exclusive: command.exclusive } : {}),
+                      },
+                moderationActor(fresh),
+            ).pipe(
+                Effect.catchIf(
+                    (error) =>
+                        command.type === "set" &&
+                        !place.panel &&
+                        error instanceof RolesStoreError &&
+                        error.status === 409 &&
+                        error.code !== "REFUSED",
+                    () => reply(withPrefix(rulesNameTaken("set"), prefix)).pipe(Effect.as(undefined)),
+                ),
+            )
+            if (!saved || saved.duplicate || saved.type !== "panel") return
+            const sent = yield* sendPanel(
+                sender,
+                command.channelId,
+                content,
+                (postContext) => ({
+                    type: "compose",
+                    name: saved.panel.name,
+                    content,
+                    channelId: command.channelId,
+                    context: postContext,
+                }),
+                ". Send the same command again to try once more",
+            )
+            if (!sent) return
+            const bound = yield* bindPanel(saved.panel, sent.post, true)
+            if (bound.duplicate || bound.type !== "panel") return
+            const panel = bound.panel,
+                unsynced = yield* syncReactions(panel),
+                draftName = sent.grant.draftName!,
+                postNo = sent.post.postNo
+            const where = ["Posted", `In ${format.channelMention(command.channelId)}, post #${postNo}`] as const
+            yield* card(
+                command.type === "post"
+                    ? {
+                          title: `Role panel ${panel.name} is on`,
+                          fields: [
+                              where,
+                              [
+                                  "Roles",
+                                  panel.mappings.map((m) => `${m.emoji} ${format.roleMention(m.roleId)}`).join("\n"),
+                              ],
+                              ["Members pick", panel.exclusive ? "One role" : "Any number of roles"],
+                              ...(unsynced ? [["Reactions", unsynced] as const] : []),
+                          ],
+                          note: [
+                              `Add or change a role with ${code(`${prefix}roles map ${panel.name} <emoji> @role`)}, and take one out with ${code(`${prefix}roles unmap ${panel.name} <emoji>`)}`,
+                              `The text does not follow those changes. Change it with ${code(`${prefix}publish set ${draftName} content "text"`)}, then ${code(`${prefix}publish edit ${postNo} ${draftName}`)}`,
+                              `Turn the panel off with ${code(`${prefix}roles disable ${panel.name}`)}`,
+                          ].join("\n"),
+                      }
+                    : {
+                          title: "Rules verification is on",
+                          fields: [
+                              where,
+                              ["Members react with", command.emoji],
+                              ["They get", format.roleMention(command.roleId)],
+                              ...(unsynced ? [["Reactions", unsynced] as const] : []),
+                          ],
+                          note: [
+                              ...(posted
+                                  ? [
+                                        "Members accept the rules again on this message. The earlier one no longer counts, so it can be deleted",
+                                    ]
+                                  : []),
+                              ...(state?.settings.advancedVerificationEnabled
+                                  ? ["Advanced verification is on, so members also get a link to the web check"]
+                                  : []),
+                              `Change the text, role, emoji or channel by sending ${code(`${prefix}verify set`)} again, which asks every member to accept again. Turn verification off with ${code(`${prefix}verify module off`)}`,
+                          ].join("\n"),
+                      },
+            )
+            return
         }
         if (command.type === "publish") {
             if (!publishing) {
@@ -1152,56 +1425,16 @@ export function handleRoleCommand(
                 command.channelId,
                 !!draft.draft.content.embed,
             )
-            const reserved = yield* publishing.manage({
-                serverId: config.serverId,
-                actor: moderationActor(fresh),
-                messageId: message.id,
-                createdAt: source.createdAt,
-                operation: {
-                    type: "send",
-                    kind: "draft",
-                    name: draft.draft.name,
-                    expectedRevision: draft.draft.revision,
-                    channelId: command.channelId,
-                    context: {
-                        originServerId: fresh.guild.id,
-                        botId: fresh.botId,
-                        channelId: command.channelId,
-                        actorAuthorized: true,
-                        botAuthorized: true,
-                    },
-                },
-            })
-            if (reserved.duplicate) return
-            if (reserved.type !== "post" || !equalPublishingContent(reserved.grant.content, draft.draft.content))
-                return yield* Effect.fail(new RoleHandlingError({ stage: "snapshot" }))
-            const delivered = yield* performPublishingGrant(
-                publishing,
-                config.serverId,
-                actor.userId,
-                client,
-                reserved.grant,
-            )
-            const postNo = reserved.post.postNo
-            if (delivered.outcome !== "sent" || !delivered.acknowledged) {
-                yield* reply(
-                    delivered.outcome === "failed"
-                        ? `The panel could not be posted. See post #${postNo} with ${code(`${prefix}publish status ${postNo}`)}`
-                        : `The panel post is not confirmed yet, run ${code(`${prefix}publish reconcile ${postNo}`)}`,
-                )
-                return
-            }
-            const current = yield* readSafetyAuthority(client, config.serverId, actor.userId)
-            result = yield* manage(
-                {
-                    type: "panel-bind",
-                    name: panel.name,
-                    expectedRevision: panel.revision,
-                    postNo: reserved.post.postNo,
-                    expectedPostGeneration: reserved.post.generation,
-                },
-                moderationActor(current),
-            )
+            const reserved = yield* sendPanel(fresh, command.channelId, draft.draft.content, (postContext) => ({
+                type: "send",
+                kind: "draft",
+                name: draft.draft.name,
+                expectedRevision: draft.draft.revision,
+                channelId: command.channelId,
+                context: postContext,
+            }))
+            if (!reserved) return
+            result = yield* bindPanel(panel, reserved.post)
             if (result && !result.duplicate && result.type === "panel") {
                 if (panel.published) notes.push("The earlier message no longer gives roles")
                 if (panel.kind === "reaction") {
@@ -1369,15 +1602,17 @@ export function handleRoleCommand(
                     ? `${name === "roles" ? "Role panels" : name === "verify" ? "Rules verification" : "Autorole"} ${command.enabled ? "on" : "off"}`
                     : command.type === "advanced"
                       ? `Advanced verification ${command.enabled ? "on" : "off"}`
-                      : command.type === "humans"
-                        ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
-                        : command.type === "autorole"
-                          ? `${format.roleMention(command.roleId)} ${command.operation === "add" ? "added to" : "removed from"} autorole`
-                          : command.type === "reservation"
-                            ? command.roleIds.length
-                                ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
-                                : `Reservation for ${format.userMention(command.userId)} removed`
-                            : "Role settings saved",
+                      : command.type === "cloudflare"
+                        ? `Web verification ${command.enabled ? "asks Cloudflare too" : "uses only the visual check"}`
+                        : command.type === "humans"
+                          ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
+                          : command.type === "autorole"
+                            ? `${format.roleMention(command.roleId)} ${command.operation === "add" ? "added to" : "removed from"} autorole`
+                            : command.type === "reservation"
+                              ? command.roleIds.length
+                                  ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
+                                  : `Reservation for ${format.userMention(command.userId)} removed`
+                              : "Role settings saved",
             )
         }
     }).pipe(
@@ -1385,7 +1620,12 @@ export function handleRoleCommand(
             reply(
                 error instanceof RolesStoreError
                     ? rolesErrorMessage(error)
-                    : (error instanceof RolePermissionError && rolePermissionFix(error)) ||
+                    : error instanceof PublishingStoreError
+                      ? // Posting the panel was refused, which says nothing about its roles
+                        publishingErrorMessage(error)
+                      : error instanceof PublishingPermissionError && error.stage === "destination" && panelChannel
+                        ? `NeonFlux posts panels in a text or announcement channel. ${fixSentence({ permissions: ["ViewChannel", "SendMessages"], channelId: panelChannel })}`
+                        : (error instanceof RolePermissionError && rolePermissionFix(error)) ||
                           "NeonFlux couldn't confirm the member's roles or the panel. Check them before you try again",
             ),
         ),

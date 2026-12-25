@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { commands } from "@neontechspace/fluxerly/effect"
+import { createFixtures } from "@neontechspace/fluxerly/effect/testing"
 import { parseSuggestionCommand, suggestionCritical, suggestionPublic } from "../src/suggestion-command.ts"
 import { parseManagement } from "../src/response-command.ts"
 
@@ -53,14 +55,12 @@ test("suggestion grammar binds immutable quoted text, explicit command votes, fr
     for (const args of [
         ["submit", ""],
         ["submit", "x".repeat(2001)],
-        ["submit", "two", "tokens"],
         ["vote", "0", "up"],
         ["vote", "01", "up"],
         ["vote", "4", "reaction"],
         ["status", "4", "withdrawn", "reason"],
         ["status", "4", "planned"],
         ["status", "4", "planned", "x".repeat(501)],
-        ["owner", "4", "8", "0"],
         ["replace", "4", "8", "2", "confirm"],
         ["withdraw", "4", "yes"],
         ["withdraw", "4", "8", "confirm"],
@@ -73,6 +73,43 @@ test("suggestion grammar binds immutable quoted text, explicit command votes, fr
         ["disable", "1"],
     ])
         assert("error" in parseSuggestionCommand(args), JSON.stringify(args))
+})
+
+test("a suggestion needs no quotes and keeps its text as typed, while a mistyped form is not posted", () => {
+    const say = (source: string) => {
+        const parsed = commands.parseQuoted(
+            { message: createFixtures().message(), prefix: "!", source: `suggest ${source}` } as never,
+            { allowUnmatchedQuotes: true },
+        )
+        assert(parsed && !("reason" in parsed))
+        return parseSuggestionCommand(parsed.args, `suggest ${source}`)
+    }
+    for (const [source, text] of [
+        ["Add a movie night", "Add a movie night"],
+        ['"Add a movie night"', "Add a movie night"],
+        ["submit Add a movie night", "Add a movie night"],
+        ['submit "Add a movie night"', "Add a movie night"],
+        ["Don't close the café", "Don't close the café"],
+        ['A "quiet" voice channel', 'A "quiet" voice channel'],
+        ['A 27" monitor raffle', 'A 27" monitor raffle'],
+        ["Line one\nline two", "Line one\nline two"],
+        ["submit list every event in one place", "list every event in one place"],
+        ["Voting for the next game", "Voting for the next game"],
+    ] as const)
+        assert.deepEqual(say(source), { type: "submit", text }, source)
+    for (const [source, hint] of [
+        ["list of movies we should watch", /!suggest submit <text>/],
+        ["vot 5 up", /Did you mean !suggest vote 5 up\?/],
+        ["enabel", /Did you mean !suggest enable\?/],
+        ["pizza", /in a few words/],
+        ["submit", /Write the suggestion/],
+        ["x ".repeat(1001), /up to 2000 characters/],
+        ["vote 5 upp", /Check quoting, numbers and IDs/],
+    ] as const) {
+        const parsed = say(source)
+        assert("error" in parsed, source)
+        assert.match(parsed.error, hint, source)
+    }
 })
 
 test("restricted recovery and public participation stay separate", () => {

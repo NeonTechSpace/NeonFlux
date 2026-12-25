@@ -51,7 +51,7 @@ import { readSchedulesContext } from "./schedule-permissions.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { serverOption } from "./server-scope.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { code, notSetUp, onOff, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
+import { code, notSetUp, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 
 export class PublishingHandlingError extends Data.TaggedError("PublishingHandlingError")<{
     readonly stage: "grant" | "snapshot" | "identity"
@@ -226,16 +226,6 @@ export function performPublishingGrant(
             const createsPost = forumType(authority.channel!.type)
             if (createsPost && (grant.action !== "send" || grant.forumPostName === undefined))
                 return yield* Effect.fail(new PublishingHandlingError({ stage: "grant" }))
-            // Automatic writes act as the bot. Their consumer fence checks the module and publishing switches at claim
-            if (!dashboard && actorId !== grant.botId) {
-                const settings = yield* store.query({
-                    serverId,
-                    actor: moderationActor(authority),
-                    operation: { type: "settings" },
-                })
-                if (settings.type !== "settings" || !settings.settings.enabled)
-                    return yield* Effect.fail(new PublishingHandlingError({ stage: "grant" }))
-            }
             if (grant.action === "edit") {
                 if (!grant.messageId || !grant.expectedContent)
                     return yield* Effect.fail(new PublishingHandlingError({ stage: "grant" }))
@@ -532,6 +522,12 @@ export function handlePublishing(
             yield* reply(withPrefix(publishingHelp, prefix))
             return
         }
+        if (command.type === "module") {
+            yield* reply(
+                `Publishing is always on now, so there is nothing to turn on or off. NeonFlux posts a draft or a role panel only when you send it, such as with ${code(`${prefix}publish send <name> #channel`)}`,
+            )
+            return
+        }
         const query = (operation: PublishingQueryRequest["operation"]) =>
             store.query({ serverId: config.serverId, actor, operation })
         const createdAt = yield* sourceTimestamp(message)
@@ -621,14 +617,11 @@ export function handlePublishing(
                         : {}),
                 })
             }
-            if (result.type === "settings")
-                yield* card({ title: "Publishing", fields: [["Status", onOff(result.settings.enabled)]] })
             return
         }
         let result: PublishingManageResult
         let expectedDraft: PublishingDraft | undefined
-        if (command.type === "settings") result = yield* manage({ type: "settings", patch: command.patch })
-        else if (command.type === "create")
+        if (command.type === "create")
             result = yield* manage({ type: "draft-create", kind: command.kind, name: command.name })
         else if (command.type === "resolve") {
             const found = yield* query({ type: "post-show", postNo: command.postNo })
@@ -944,7 +937,6 @@ export function handlePublishing(
             yield* reply(
                 `Post #${result.post.postNo} is now recorded as ${result.post.outcome === "sent" ? `posted in ${format.channelMention(result.post.channelId)}` : "not posted"}. Nothing was sent or edited`,
             )
-        else yield* reply(`Publishing is ${result.settings.enabled ? "on" : "off"}`)
     }).pipe(
         Effect.catch((error) =>
             reply(

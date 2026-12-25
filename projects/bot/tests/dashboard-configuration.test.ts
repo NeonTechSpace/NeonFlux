@@ -54,7 +54,7 @@ async function run(
         ids: { user: string; channel: string; role: string; listed: string[] },
         owner: string,
     ) => { operation: D.DashboardConfigurationOperation; native?: D.DashboardConfigurationNativeTarget },
-    scenario: "valid" | "revoked" | "malformed" | "foreign" | "missing-embed" = "valid",
+    scenario: "valid" | "revoked" | "malformed" | "foreign" | "missing-embed" | "public" = "valid",
     channelType?: number,
     listedChannels = 0,
 ) {
@@ -84,6 +84,7 @@ async function run(
                         Permissions.ManageRoles |
                         Permissions.ManageMessages,
                     ...(scenario === "missing-embed" ? { channelDeny: Permissions.EmbedLinks } : {}),
+                    ...(scenario === "public" ? { everyonePermissions: Permissions.ViewChannel } : {}),
                 })
                 p.guildRoute.remove()
                 bot.rest.respond("GET /guilds/:id", { body: f.guild({ owner_id: p.targetId }) })
@@ -317,6 +318,41 @@ test("A dashboard level-up channel must take plain messages, while an excluded X
             assert.equal(result.executions.length, applies ? 1 : 0)
             assert.equal(result.failures.length, applies ? 0 : 1)
         })
+})
+
+test("A dashboard report channel must be a text channel that not everyone can read", async (t) => {
+    for (const [name, scenario, type, problem] of [
+        ["private", "valid", 0, undefined],
+        ["public", "public", 0, /Everyone can read #.+Choose a channel only staff can read/],
+        ["forum", "valid", 15, /Choose a text channel of this server/],
+    ] as const)
+        await t.test(name, async (st) => {
+            const result = await run(
+                st,
+                (ids) => ({
+                    operation: {
+                        family: "moderation",
+                        operation: { type: "settings", patch: { reportChannelId: ids.channel } },
+                    },
+                    native: { channelIds: [ids.channel] },
+                }),
+                scenario,
+                type,
+            )
+            assert.equal(result.executions.length, problem ? 0 : 1)
+            assert.equal(result.failures.length, problem ? 1 : 0)
+            if (problem) assert.match(JSON.stringify(result.failures[0]), problem)
+        })
+    // Every other channel setting of moderation may stay public
+    const logs = await run(
+        t,
+        (ids) => ({
+            operation: { family: "moderation", operation: { type: "settings", patch: { logChannelId: ids.channel } } },
+            native: { channelIds: [ids.channel] },
+        }),
+        "public",
+    )
+    assert.equal(logs.executions.length, 1)
 })
 
 test("Dashboard civil calendars resolve actual DST folds and reject gaps and caller-authored dates", async (t) => {

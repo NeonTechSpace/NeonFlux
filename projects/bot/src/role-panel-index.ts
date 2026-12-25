@@ -1,8 +1,11 @@
 import type { RolesPanel } from "@neonflux/contracts/roles"
 import { Clock, Effect } from "effect"
 
-/** How long a learned panel list answers reactions before a reaction reads the backend again */
-export const panelIndexTtlMs = 600000
+/**
+ * How long a learned panel or card list answers reactions before a reaction reads the backend again. Every change NeonFlux makes or is
+ * told of forgets the list at once, so this only bounds a change it missed
+ */
+export const panelIndexTtlMs = 3600000
 
 // The published role and verification panel messages of one server, learned from the complete panel list that role
 // handling already reads from the backend. A reaction on any other message then needs no member, permission or backend

@@ -1766,7 +1766,7 @@ test("multi-mode DMs reject server-only commands immediately, route !mydata befo
                 )
                 // Multi-mode DM safety help, quoting error and purge redirect include --server and server prefix
                 const modHelp = (yield* exchange(bot, sent, `!mod --server ${serverB} help`))!
-                assert.match(modHelp, new RegExp(`!mod --server ${serverB} warn`))
+                assert.match(modHelp, new RegExp(`!warn --server ${serverB} @user`))
                 const quoteErr = (yield* exchange(bot, sent, `!mod --server ${serverB} "unclosed`))!
                 assert.match(quoteErr, new RegExp(`Use !mod --server ${serverB} help for examples$`))
                 const purgeRefusal = (yield* exchange(bot, sent, `!mod --server ${serverB} purge 5`))!

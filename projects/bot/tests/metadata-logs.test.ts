@@ -37,7 +37,6 @@ import {
     executeMetadataLogBatch,
     executeMetadataLogRecord,
     matchesMetadataLogMessage,
-    matchesMetadataLogSnapshot,
     observeMetadataLogRecord,
     packMetadataLogBatches,
 } from "../src/metadata-logs.ts"
@@ -172,35 +171,6 @@ test("Embed snapshot comparison refuses changed colors, extra media, fields, att
         embed,
         serverId: f.ids.guild,
     }
-    const raw = {
-        id: messageId,
-        guild_id: f.ids.guild,
-        channel_id: f.ids.channel,
-        author: { id: f.ids.bot, bot: true },
-        content: "",
-        embeds: [{ type: "rich", ...embed }],
-        attachments: [],
-    }
-    assert.equal(matchesMetadataLogSnapshot(raw, expected), true)
-    for (const patch of [
-        { color: embed.color + 1 },
-        { title: "Changed" },
-        { description: "Changed" },
-        { url: "https://synthetic.invalid" },
-        { image: { url: "https://synthetic.invalid" } },
-        { fields: [] },
-        { footer: {} },
-        { type: "image" },
-    ])
-        assert.equal(matchesMetadataLogSnapshot({ ...raw, embeds: [{ ...raw.embeds[0], ...patch }] }, expected), false)
-    for (const patch of [
-        { content: "extra" },
-        { attachments: [{ id: f.nextId() }] },
-        { webhook_id: f.nextId() },
-        { embeds: [...raw.embeds, ...raw.embeds] },
-        { author: { id: f.ids.bot, bot: true, system: "false" } },
-    ])
-        assert.equal(matchesMetadataLogSnapshot({ ...raw, ...patch }, expected), false)
     const typed = {
         id: messageId,
         guildId: f.ids.guild,
@@ -212,14 +182,30 @@ test("Embed snapshot comparison refuses changed colors, extra media, fields, att
         stickers: [],
     } as unknown as Message
     assert.equal(matchesMetadataLogMessage(typed, expected), true)
-    assert.equal(
-        matchesMetadataLogMessage(
-            { ...typed, embeds: [{ type: "rich", ...embed, url: "https://synthetic.invalid" }] },
-            expected,
-        ),
-        false,
-    )
-    assert.equal(matchesMetadataLogMessage({ ...typed, webhookId: f.nextId() }, expected), false)
+    for (const patch of [
+        { color: embed.color + 1 },
+        { title: "Changed" },
+        { description: "Changed" },
+        { url: "https://synthetic.invalid" },
+        { image: { url: "https://synthetic.invalid" } },
+        { fields: [] },
+        { footer: {} },
+        { type: "image" },
+    ])
+        assert.equal(
+            matchesMetadataLogMessage(
+                { ...typed, embeds: [{ type: "rich", ...embed, ...patch }] } as unknown as Message,
+                expected,
+            ),
+            false,
+        )
+    for (const patch of [
+        { content: "extra" },
+        { attachments: [{ id: f.nextId() }] },
+        { webhookId: f.nextId() },
+        { embeds: [...typed.embeds, ...typed.embeds] },
+    ])
+        assert.equal(matchesMetadataLogMessage({ ...typed, ...patch } as unknown as Message, expected), false)
     assert.equal(matchesMetadataLogMessage({ ...typed, author: { ...typed.author, isSystem: true } }, expected), false)
 })
 
@@ -851,27 +837,6 @@ test("runtime adapter structurally binds actual bulk projection and rejects leak
             }),
         ),
         /MetadataLogsStoreError/,
-    )
-    const messageId = f.nextId()
-    assert.equal(
-        matchesMetadataLogSnapshot(
-            {
-                id: messageId,
-                channel_id: f.ids.channel,
-                author: { id: f.ids.bot, bot: true },
-                content: r.grant.content,
-                embeds: [{ title: "extra" }],
-            },
-            {
-                messageId,
-                channelId: f.ids.channel,
-                botId: f.ids.bot,
-                serverId: f.ids.guild,
-                content: r.grant.content,
-                embed: r.grant.embed,
-            },
-        ),
-        false,
     )
 })
 test("metadata commands say why a record, a DM change or a post without a message cannot be handled", async () => {
@@ -3139,19 +3104,6 @@ test("embedIndex-aware matching and reconcile observation verify each batched em
         }),
         false,
     )
-    // Snapshot matcher agrees with embedIndex checks
-    assert.equal(
-        matchesMetadataLogSnapshot(multiRaw, {
-            serverId: f.ids.guild,
-            channelId: f.ids.channel,
-            messageId: multiRaw.id,
-            botId: f.ids.bot,
-            content: "",
-            embed: e2,
-            embedIndex: 2,
-        }),
-        true,
-    )
     // observeMetadataLogRecord emits embedIndex on matched batched deliveries
     await Effect.runPromise(
         Effect.scoped(
@@ -4031,6 +3983,64 @@ test("in-channel metadata reports omit server stamp and --server, DM overrides n
                 assert.equal(dmErr.path, `/channels/${f.ids.channel}/messages`)
                 assert.match((dmErr.body as { content: string }).content, /Allow direct messages from this server/)
                 assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("known log routing is kept for an hour, and after a logs change whose read failed the next event reads it again", async () => {
+    const r = state(),
+        admissions: MetadataLogsAdmitRequest[] = []
+    let reads = 0,
+        category: "resources" | "membership" = "resources",
+        failing = false
+    r.store.work = () =>
+        Effect.suspend(() => {
+            reads++
+            return failing
+                ? Effect.fail(new MetadataLogsStoreError({ operation: "work", status: null }))
+                : Effect.succeed({
+                      type: "messages",
+                      logged: false,
+                      webhookPosts: false,
+                      enabled: true,
+                      configRevision: 1,
+                      activeCategories: [category],
+                      enabledEvents: [],
+                      disabledEvents: [],
+                  } as const)
+        })
+    r.store.admit = (input) =>
+        Effect.sync(() => {
+            admissions.push(input)
+            return { admitted: false, duplicate: false, reason: "excluded" } as const
+        })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: "synthetic-routing-age-token" })
+                bot.rest.respond("GET /users/@me", { body: bot.fixtures.botUser() })
+                yield* bot.ready()
+                const admit = createMetadataGatewayAdmission(r.store, f.ids.guild, () => Effect.void)
+                yield* admit.start(bot.client)
+                const leave = () => admit("guildMemberRemove", { guildId: f.ids.guild, userId: f.ids.user }, bot.client)
+                yield* TestClock.adjust("59 minutes")
+                yield* leave()
+                assert.deepEqual([reads, admissions.length], [1, 0])
+                // The change reaches the bot while the backend cannot be read, so the old routing is not trusted for the rest of the hour
+                category = "membership"
+                failing = true
+                yield* admit.recheck()
+                assert.equal(reads, 2)
+                failing = false
+                yield* leave()
+                assert.deepEqual([reads, admissions.length], [3, 1])
+                yield* leave()
+                assert.deepEqual([reads, admissions.length], [3, 2])
+                yield* TestClock.adjust("61 minutes")
+                yield* leave()
+                assert.deepEqual([reads, admissions.length], [4, 3])
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

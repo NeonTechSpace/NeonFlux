@@ -44,6 +44,8 @@ export class SafetyPermissionError extends Data.TaggedError("SafetyPermissionErr
     readonly operation?: PermissionReadOperation
     /** Fluxer answered that what was read does not exist */
     readonly notFound?: boolean
+    /** Fluxer answered that this server has no such member, not only that something is missing */
+    readonly memberAbsent?: boolean
     readonly status?: number
     readonly retryAfterMs?: number
 }> {}
@@ -55,6 +57,7 @@ function permissionReadError(error: unknown, operation: PermissionReadOperation)
         stage: "permissions",
         operation,
         ...(errors.isNotFound(error) ? { notFound: true } : {}),
+        ...(errors.isNotFound(error, "member") ? { memberAbsent: true } : {}),
         ...(status !== undefined ? { status } : {}),
         ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
     })

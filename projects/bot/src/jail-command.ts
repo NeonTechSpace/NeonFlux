@@ -17,8 +17,8 @@ export const jailHelp = [
     "!jail status: Whether jail is on, how far setup got and the channels it could not change",
     "!jail list [next]: Who is jailed, and until when",
     "!jail module on|off: Turn new jails on or off. Members already jailed stay jailed",
-    "!mod jail @member [length] [reason]: Take a member's roles and keep them in the jail channel",
-    "!mod unjail @member [reason]: Give the member's roles back",
+    "!jail @member [length] [reason]: Take a member's roles and keep them in the jail channel",
+    "!unjail @member [reason]: Give the member's roles back",
 ].join("\n")
 
 /** What a jailed member may still run, since anything else could carry their text out of the jail channel or hand them a room */

@@ -6,7 +6,7 @@ import { SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS, readSetupSections } from "../c
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { defaultAlertSettings } from "../convex/alertsDomain.ts"
-import { scopedTest } from "./test-env.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 import { insertDocument } from "./schema-documents.ts"
 import { defaultRolesSettings } from "../convex/rolesDomain.ts"
 
@@ -156,6 +156,58 @@ test("the bot reads every feature's state and the roles each enabled feature ass
         { id: "autorole", state: "on" },
     )
     assert.deepEqual(status.managedRoles, [{ feature: "autorole", roleIds: ["40", "41"] }])
+})
+test("rules verification with the website check is ready without Turnstile keys, and needs a step only when they cannot work", async () => {
+    const t = backend(),
+        mappings = [{ emoji: "✅", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+        settings = await t.run(async (ctx) => {
+            await ctx.db.insert("rolePanels", {
+                serverId: "10",
+                name: "rules",
+                kind: "verification",
+                revision: 1,
+                enabled: true,
+                exclusive: false,
+                mappings,
+                withdrawing: false,
+                published: {
+                    revision: 1,
+                    publishedAt: now,
+                    postNo: 1,
+                    postGeneration: 1,
+                    channelId: "30",
+                    messageId: "50",
+                    botId: "999",
+                    content: { content: "Synthetic rules" },
+                    mappings,
+                    exclusive: false,
+                },
+            })
+            return ctx.db.insert("roleSettings", {
+                serverId: "10",
+                dashboardRevision: 0,
+                nextPanelRevision: 2,
+                config: { ...defaultRolesSettings(), verificationEnabled: true, advancedVerificationEnabled: true },
+            })
+        })
+    const state = async () => {
+        const status = (await (await botCall(t, "/setup/status", { serverId: "10" })).json()) as {
+            sections: { id: string; state: string }[]
+        }
+        return status.sections.find((row) => row.id === "verification")?.state
+    }
+    setTestEnv({ NEONFLUX_WEBSITE_URL: "https://dashboard.example.test", TURNSTILE_SECRET_KEY: undefined })
+    assert.equal(await state(), "on")
+    setTestEnv({ TURNSTILE_SECRET_KEY: "synthetic-widget-secret" })
+    assert.equal(await state(), "on")
+    setTestEnv({ TURNSTILE_HOSTNAMES: "other.example.test" })
+    assert.equal(await state(), "setup")
+    await t.run(async (ctx) => {
+        const row = (await ctx.db.get(settings))!
+        await ctx.db.patch(settings, { config: { ...row.config, turnstileEnabled: false } })
+    })
+    assert.equal(await state(), "on")
+    setTestEnv({ TURNSTILE_HOSTNAMES: undefined, TURNSTILE_SECRET_KEY: undefined, NEONFLUX_WEBSITE_URL: undefined })
 })
 test("the bot reads every role a feature assigns, with temporary role defaults first and one role of every grant", async () => {
     const t = backend(),
@@ -355,12 +407,19 @@ test("setup status exposes enabled security and invite log channels and records 
             ],
         })
     })
-    const status = (await (await botCall(t, "/setup/status", { serverId: "10" })).json()) as {
-        securityLogChannelIds?: string[]
-    }
+    const readStatus = async () =>
+        (await (await botCall(t, "/setup/status", { serverId: "10" })).json()) as {
+            securityLogChannelIds?: string[]
+            reportChannelId?: string
+        }
+    const status = await readStatus()
     assert.deepEqual(status.securityLogChannelIds?.sort(), ["701", "702"])
+    assert.equal("reportChannelId" in status, false)
     await t.mutation(api.setupCheck.request, args)
-    const publicLogProblem = [{ kind: "security-log-public", channel: { id: "701", name: "security-logs" } }]
+    const publicLogProblem = [
+        { kind: "security-log-public", channel: { id: "701", name: "security-logs" } },
+        { kind: "security-log-public", feature: "reports", channel: { id: "704", name: "reports" } },
+    ]
     assert.deepEqual(await (await botCall(t, "/setup/record", { serverId: "10", problems: publicLogProblem })).json(), {
         recorded: true,
     })

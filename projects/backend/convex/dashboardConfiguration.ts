@@ -26,7 +26,13 @@ import type {
     DashboardConfigurationSnapshot,
     DashboardConfigurationCursors,
 } from "../dashboard-contracts.js"
-import { dashboardSession, liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
+import {
+    dashboardSession,
+    liveGrant,
+    recordCreatorCheck,
+    renewedDashboardSession,
+    verifiedManager,
+} from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import {
     bumpConfigurationRevision,
@@ -77,6 +83,7 @@ import { applyJailManagement } from "./jail.ts"
 import { applyRightsManagement } from "./rights.ts"
 import { applyFeedManagement } from "./feed.ts"
 import { applyCounterManagement } from "./counters.ts"
+import { applyLinkPreviewSettings } from "./linkPreviews.ts"
 import { applyReminderSettings } from "./remindersStore.ts"
 import { applyGiveawayManagement } from "./giveaways.ts"
 import { applyBoardManagement } from "./boards.ts"
@@ -521,6 +528,14 @@ async function applyOperation(
             )
         case "feeds":
             return applyFeedManagement(ctx, identity, operation as DashboardConfigurationOperationMap["feeds"])
+        case "links":
+            return {
+                settings: await applyLinkPreviewSettings(
+                    ctx,
+                    serverId,
+                    (operation as DashboardConfigurationOperationMap["links"]).patch,
+                ),
+            }
         case "reminders":
             return {
                 settings: await applyReminderSettings(
@@ -703,6 +718,7 @@ export const execute = serviceMutation({
             now = Date.now()
         if (!session) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
         integer(input.observedAt, Math.max(0, now - 60000), now + 60000)
+        await recordCreatorCheck(ctx, job.mcpTokenId, true)
         const resolved = await resolveJobOperation(ctx, job)
         if (resolved.conflict) return { job: publicConfigurationJob((await ctx.db.get(job._id))!) }
         const family = configurationFamily(job.family)

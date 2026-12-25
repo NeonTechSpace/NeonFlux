@@ -7,6 +7,7 @@ export {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
     MCP_CHANNEL_FILTER_MODES,
+    MCP_CREATOR_REFUSED,
     MCP_DEFAULT_MESSAGE_LIMIT,
     MCP_DEFAULT_TTL_DAYS,
     MCP_MAX_FILTER_CHANNELS,
@@ -143,17 +144,20 @@ export type McpReadReadyJob = typeof McpReadReadyJob.Type
 export const McpReadReadyResult = Schema.Struct({ jobs: List(McpReadReadyJob, 4) })
 export type McpReadReadyResult = typeof McpReadReadyResult.Type
 
+// Every job reads the key's creator first. creatorManages is whether they still manage the server, left out when Fluxer did not say
 export const McpReadAnswerRequest = Schema.Union([
     Schema.Struct({
         serverId: Id,
         jobId: Str(128),
         ok: Schema.Literal(true),
+        creatorManages: Schema.optionalKey(Schema.Literal(true)),
         result: McpReadResult,
     }),
     Schema.Struct({
         serverId: Id,
         jobId: Str(128),
         ok: Schema.Literal(false),
+        creatorManages: Schema.optionalKey(Schema.Boolean),
         error: Str(500),
     }),
 ])

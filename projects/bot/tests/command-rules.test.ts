@@ -135,6 +135,7 @@ const f = createFixtures()
 const allowedChannel = "7001",
     otherChannel = "7002",
     threadId = "7003",
+    categoryId = "7004",
     allowedRole = "8001",
     memberId = "6001",
     adminId = "6002",
@@ -239,7 +240,10 @@ function tooling(
     const channels = bot.rest.respond("GET /channels/:id", (request) => {
         const id = request.path.split("/")[2]!
         return {
-            body: id === threadId ? fx.thread({ id, parent_id: allowedChannel }) : fx.channel({ id, type: 0 }),
+            body:
+                id === threadId
+                    ? fx.thread({ id, parent_id: allowedChannel })
+                    : fx.channel({ id, type: id === categoryId ? 4 : 0 }),
         }
     })
     const posts = bot.rest.respond("POST /channels/:id/messages", (request) => ({
@@ -404,6 +408,9 @@ test("managers change rules in chat, which apply at once, and others cannot", as
                 "Only the server owner or members with Manage community can change command rules",
             ])
             assert.deepEqual(manageCalls, [])
+            // A category matches no message, so a rule on one would refuse the command everywhere
+            yield* say(`!commands rule ping channels <#${categoryId}>`, otherChannel, managerId)
+            assert.match(replies().at(-1)!, /A category does not count/)
             yield* say(`!commands rule ping channels <#${allowedChannel}>`, otherChannel, managerId)
             assert.deepEqual(rules()[0]!.channelIds, [allowedChannel])
             assert.equal(replies().at(-1), `!ping: In <#${allowedChannel}>, for everyone`)

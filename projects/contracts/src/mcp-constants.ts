@@ -17,6 +17,9 @@ export const MCP_MAX_FILTER_CHANNELS = 100
 export const MCP_MAX_MESSAGE_LIMIT = 50
 export const MCP_DEFAULT_MESSAGE_LIMIT = 20
 export const MCP_READ_JOB_EXPIRY_MS = 30_000
+/** What a client reads once the bot found that a key's creator no longer manages the server */
+export const MCP_CREATOR_REFUSED =
+    "The creator of this MCP key no longer manages this server. Someone who manages it has to create a new key under AI access in the Dashboard"
 
 /**
  * Configuration families blocked over MCP. Currently empty so every dashboard configuration family
@@ -68,6 +71,8 @@ export interface McpTokenSummary {
     readonly expiresAt: number
     readonly lastUsedAt?: number
     readonly revokedAt?: number
+    /** Present while every request with the key is refused, because its creator no longer manages the server */
+    readonly creatorManages?: false
 }
 
 export interface McpTokenCreateResult {

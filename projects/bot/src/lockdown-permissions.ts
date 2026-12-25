@@ -16,7 +16,6 @@ import {
     Permissions,
     type Client,
     type GuildChannel,
-    type GuildFeatureToggle,
     type GuildRole,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Data, Effect, Exit } from "effect"
@@ -292,11 +291,6 @@ export function lockdownSettled(row: LockdownWorkRow, channel: GuildChannel, ser
     const allowLeft =
         row.botSet && own?.allow.toString() === row.botSet.allow && own.deny.toString() === row.botSet.deny
     return ((current?.deny ?? 0n) & bits) === 0n && !allowLeft
-}
-
-/** Filters a guild's features to the toggleable values Fluxer accepts in guild edits */
-export function guildFeatureToggles(features: readonly string[]): GuildFeatureToggle[] {
-    return [...guildFeatures.toggles(features)]
 }
 
 /**

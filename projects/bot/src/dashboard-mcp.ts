@@ -1,4 +1,5 @@
 import {
+    MCP_CREATOR_REFUSED,
     mcpChannelAllowed,
     type McpReadChannel,
     type McpReadMessage,
@@ -16,9 +17,9 @@ import {
     type Message,
 } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
-import type { DashboardMcpStore } from "./dashboard-mcp-store.ts"
+import type { DashboardMcpAnswer, DashboardMcpStore } from "./dashboard-mcp-store.ts"
 import { clip } from "./reply-style.ts"
-import { readSafetyAuthority } from "./safety-permissions.ts"
+import { readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
 import { sorted } from "./structure.ts"
 
 const READ_REQUIRED = Permissions.ViewChannel | Permissions.ReadMessageHistory
@@ -85,9 +86,9 @@ function readReadableChannels(
     serverId: string,
     job: McpReadReadyJob,
     work: Extract<McpReadReadyJob["work"], { type: "channels" }>,
+    { guild, roles, actor, bot }: SafetyAuthority,
 ) {
     return Effect.gen(function* () {
-        const { guild, roles, actor, bot } = yield* readSafetyAuthority(client, serverId, job.actorId)
         const all = (yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 })).filter(
             (channel) => channel.guildId === serverId && channelKind(channel.type) !== undefined,
         )
@@ -194,26 +195,20 @@ function readReadableChannels(
     })
 }
 
-function readServerRoles(client: Client, serverId: string, job: McpReadReadyJob) {
-    return Effect.gen(function* () {
-        const { roles } = yield* readSafetyAuthority(client, serverId, job.actorId)
-        const mapped: McpReadRole[] = [...roles]
-            .sort((a, b) => b.position - a.position || (a.id === b.id ? 0 : BigInt(a.id) < BigInt(b.id) ? -1 : 1))
-            .slice(0, MAX_ROLES)
-            .map((role) => ({
-                id: role.id,
-                name: label(role.name, role.id),
-                position: clampInt(role.position, 0, 10000),
-                color: clampInt(role.color, 0, 0xffffff),
-                hoist: role.hoist === true,
-                managed: role.managed,
-                mentionable: role.mentionable === true,
-            }))
-        return {
-            type: "roles" as const,
-            roles: mapped,
-        } satisfies McpReadResult
-    })
+function readServerRoles({ roles }: SafetyAuthority) {
+    const mapped: McpReadRole[] = [...roles]
+        .sort((a, b) => b.position - a.position || (a.id === b.id ? 0 : BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+        .slice(0, MAX_ROLES)
+        .map((role) => ({
+            id: role.id,
+            name: label(role.name, role.id),
+            position: clampInt(role.position, 0, 10000),
+            color: clampInt(role.color, 0, 0xffffff),
+            hoist: role.hoist === true,
+            managed: role.managed,
+            mentionable: role.mentionable === true,
+        }))
+    return Effect.succeed({ type: "roles" as const, roles: mapped } satisfies McpReadResult)
 }
 
 function readChannelMessages(
@@ -221,9 +216,9 @@ function readChannelMessages(
     serverId: string,
     job: McpReadReadyJob,
     work: Extract<McpReadReadyJob["work"], { type: "messages" }>,
+    { guild, roles, actor, bot }: SafetyAuthority,
 ) {
     return Effect.gen(function* () {
-        const { guild, roles, actor, bot } = yield* readSafetyAuthority(client, serverId, job.actorId)
         const all = (yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 })).filter(
             (channel) => channel.guildId === serverId,
         )
@@ -312,45 +307,61 @@ function readChannelMessages(
     })
 }
 
-function runReadJob(client: Client, serverId: string, job: McpReadReadyJob): Effect.Effect<McpReadResult, unknown> {
-    if (job.work.type === "manager") {
-        return Effect.gen(function* () {
-            const authority = yield* readSafetyAuthority(client, serverId, job.actorId, {
-                permission: Permissions.ManageGuild,
-            })
-            if (!authority.isOwner && !authority.isAdmin && !authority.nativePermissionAuthorized)
-                return yield* Effect.fail("The token creator needs Manage community to change these settings")
-            return {
-                type: "manager" as const,
-                originServerId: authority.guild.id,
-                actorId: authority.actorId,
-                managerAuthorized: true as const,
-            }
+function runReadJob(
+    client: Client,
+    serverId: string,
+    job: McpReadReadyJob,
+    authority: SafetyAuthority,
+): Effect.Effect<McpReadResult, unknown> {
+    if (job.work.type === "manager")
+        return Effect.succeed({
+            type: "manager" as const,
+            originServerId: authority.guild.id,
+            actorId: authority.actorId,
+            managerAuthorized: true as const,
         })
-    }
-    if (job.work.type === "channels") return readReadableChannels(client, serverId, job, job.work)
-    if (job.work.type === "roles") return readServerRoles(client, serverId, job)
-    return readChannelMessages(client, serverId, job, job.work)
+    if (job.work.type === "channels") return readReadableChannels(client, serverId, job, job.work, authority)
+    if (job.work.type === "roles") return readServerRoles(authority)
+    return readChannelMessages(client, serverId, job, job.work, authority)
 }
 
-/** Handles live MCP reads and manager checks for one server */
+const readFailure = (error: unknown) =>
+    typeof error === "string"
+        ? clip(error, 500, "")
+        : "Could not read server data from Fluxer. Check bot permissions and try again"
+
+/**
+ * Reads the key's creator once, which every job needs, and refuses the job when they no longer manage the server. The answer carries
+ * what that read showed, so a chat read or a change also counts as a check of the creator. A failed read says nothing about them
+ */
+function answerReadJob(client: Client, serverId: string, job: McpReadReadyJob): Effect.Effect<DashboardMcpAnswer> {
+    return Effect.gen(function* () {
+        const authority = yield* readSafetyAuthority(client, serverId, job.actorId, {
+            permission: Permissions.ManageGuild,
+        }).pipe(
+            // The server has no such member, so the creator left
+            Effect.catch((error) =>
+                error.operation === "actor" && error.memberAbsent ? Effect.succeed(undefined) : Effect.fail(error),
+            ),
+        )
+        if (!authority || !(authority.isOwner || authority.isAdmin || authority.nativePermissionAuthorized))
+            return { ok: false as const, creatorManages: false, error: MCP_CREATOR_REFUSED }
+        return yield* runReadJob(client, serverId, job, authority).pipe(
+            Effect.map((result) => ({ ok: true as const, creatorManages: true as const, result })),
+            Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, creatorManages: true, error: readFailure(error) }),
+            ),
+        )
+    }).pipe(Effect.catch((error) => Effect.succeed({ ok: false as const, error: readFailure(error) })))
+}
+
+/** Handles live MCP reads and checks of a key's creator for one server */
 export function processDashboardMcpPass(store: DashboardMcpStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
         const { jobs } = yield* store.ready(serverId)
         for (const job of jobs) {
-            const outcome = yield* runReadJob(client, serverId, job).pipe(
-                Effect.map((result) => ({ ok: true as const, result })),
-                Effect.catch((error) =>
-                    Effect.succeed({
-                        ok: false as const,
-                        error:
-                            typeof error === "string"
-                                ? clip(error, 500, "")
-                                : "Could not read server data from Fluxer. Check bot permissions and try again",
-                    }),
-                ),
-            )
-            yield* store.answer(serverId, job.id, outcome).pipe(Effect.ignore)
+            const answer = yield* answerReadJob(client, serverId, job)
+            yield* store.answer(serverId, job.id, answer).pipe(Effect.ignore)
         }
     })
 }

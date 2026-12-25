@@ -1,4 +1,4 @@
-import { turnstileBackendReady } from "./turnstile.ts"
+import { turnstileSetup } from "./turnstile.ts"
 import { v } from "convex/values"
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
@@ -28,7 +28,9 @@ import { readOnboarding } from "./onboardingStore.ts"
 import { readLfgSettings } from "./lfg.ts"
 import { readShowcaseSettings } from "./showcases.ts"
 import { readProfileSettings } from "./profiles.ts"
+import { readLinkPreviewSettings } from "./linkPreviews.ts"
 import { readReminderSettings } from "./remindersStore.ts"
+import { waitingReports } from "./reports.ts"
 import { readGiveawaySettings } from "./giveawaysStore.ts"
 import { readBoardSettings } from "./boardsStore.ts"
 import { readCounterSettings } from "./countersStore.ts"
@@ -95,7 +97,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         onboarding,
         tempGrant,
         tempSettings,
-        publishing,
+        draftRow,
         greetingsRow,
         schedules,
         ticketsRow,
@@ -120,6 +122,8 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         antiNukeRow,
         reminders,
         giveaways,
+        links,
+        waitingReport,
         youtubeState,
         twitchState,
         feedsState,
@@ -151,9 +155,9 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             .first(),
         readTemporaryRoleSettings(ctx, serverId),
         ctx.db
-            .query("publishingSettings")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .unique(),
+            .query("publishingDrafts")
+            .withIndex("by_server_kind_name", (q) => q.eq("serverId", serverId))
+            .first(),
         ctx.db
             .query("greetingSettings")
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
@@ -214,6 +218,8 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         readAntiNuke(ctx, serverId),
         readReminderSettings(ctx, serverId),
         readGiveawaySettings(ctx, serverId),
+        readLinkPreviewSettings(ctx, serverId),
+        waitingReports(ctx, serverId, 1),
         subscription("youtubeSubscriptions"),
         subscription("twitchSubscriptions"),
         feedState(["bluesky", "x"]),
@@ -229,7 +235,8 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             rules?.enabled &&
             !rules.withdrawing &&
             rules.published?.revision === rules.revision &&
-            (!roles.advancedVerificationEnabled || turnstileBackendReady()),
+            // Without Turnstile keys the website check works alone. Only keys that cannot work keep members out
+            (!roles.advancedVerificationEnabled || roles.turnstileEnabled === false || turnstileSetup() !== "broken"),
         )
     // Temporary roles have no switch. They are on while a grant or a role default exists
     const temporary = exists(tempGrant) || tempSettings.roles.length > 0
@@ -364,7 +371,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
                 onboarding.steps.some((step) => step.type !== "link"),
             ),
         },
-        { id: "publishing", state: state(publishing?.enabled ?? false) },
+        { id: "publishing", state: state(exists(draftRow)) },
         { id: "greetings", state: state(Object.values(greetings.routes).some((route) => route.enabled)) },
         { id: "schedules", state: schedulesState },
         { id: "tickets", state: ticketsState },
@@ -429,6 +436,16 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         // Reminders and giveaways need no setup, so they are on while their switches are
         { id: "reminders", state: state(reminders.enabled) },
         { id: "giveaways", state: state(giveaways.enabled) },
+        // Link previews need setup when every platform is turned off
+        {
+            id: "links",
+            state: state(
+                links.enabled,
+                Object.values(links.hosts).some((host) => host !== null),
+            ),
+        },
+        // Reports are on while a staff channel is chosen, and need setup while one waits because staff could not be shown its card
+        { id: "reports", state: state(Boolean(moderation.reportChannelId), !waitingReport.length) },
         // Counters are on when enabled with at least one active counter, and need setup when enabled with none
         { id: "counters", state: countersState },
     ]
@@ -708,11 +725,13 @@ export const status = serviceQuery({
                 }
             }
         }
-        const securityLogChannelIds = [...securityChannels].slice(0, 20)
+        const securityLogChannelIds = [...securityChannels].slice(0, 20),
+            moderationNow = moderationConfig(await readModeration(ctx, serverId))
         return {
             sections: await readSetupSections(ctx, serverId),
             managedRoles: await managedRoles(ctx, serverId),
-            staffRoleIds: moderationConfig(await readModeration(ctx, serverId)).staffRoleIds,
+            staffRoleIds: moderationNow.staffRoleIds,
+            ...(moderationNow.reportChannelId ? { reportChannelId: moderationNow.reportChannelId } : {}),
             ...(rightsNow.enabled ? { rights: rightsNow } : {}),
             threadFeatures: events?.threads ? ["events"] : [],
             ...(actions.length ? { alertActions: actions } : {}),

@@ -131,7 +131,8 @@ export interface DashboardRolesView {
     serverId: string
     general: { prefix: string }
     roles: {
-        turnstileBackendReady?: boolean
+        /** Whether the host set the Turnstile keys. Without them the website check works alone */
+        turnstile?: "off" | "ready" | "broken"
         revision: number
         settings: RolesSettings
         panels: RolesPanel[]
@@ -469,6 +470,7 @@ import type { RightsView } from "@neonflux/contracts/rights"
 import type { CounterView } from "@neonflux/contracts/counters"
 import type { BoardView } from "@neonflux/contracts/boards"
 import type { FeedView } from "@neonflux/contracts/feeds"
+import type { LinkPreviewView } from "@neonflux/contracts/link-previews"
 import type { ReminderSettings } from "@neonflux/contracts/reminders"
 import type { GiveawayView } from "@neonflux/contracts/giveaways"
 
@@ -547,6 +549,7 @@ export interface DashboardConfigurationDataMap {
     feeds: FeedView
     reminders: { settings: ReminderSettings }
     giveaways: GiveawayView
+    links: LinkPreviewView
     /** rules holds at most COMMAND_RULE_LIMIT rules, one per command */
     commandrules: CommandRulesState
 }

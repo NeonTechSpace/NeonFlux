@@ -3,7 +3,8 @@ import { Effect, Schema } from "effect"
 import { createBackendRequest } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 
-export type DashboardMcpAnswer = { ok: true; result: McpReadResult } | { ok: false; error: string }
+export type DashboardMcpAnswer =
+    { ok: true; creatorManages: true; result: McpReadResult } | { ok: false; creatorManages?: boolean; error: string }
 
 /** Backend client for live MCP channel and message read jobs */
 export function createDashboardMcpStore(backend: BackendConfig) {

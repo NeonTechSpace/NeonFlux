@@ -82,6 +82,8 @@ export const RolesSettings = Schema.Struct({
     panelsEnabled: Schema.Boolean,
     verificationEnabled: Schema.Boolean,
     advancedVerificationEnabled: flag,
+    /** Whether the website check asks Cloudflare Turnstile too. Absent means yes, and it counts only where the host set the keys */
+    turnstileEnabled: flag,
     autoroleEnabled: Schema.Boolean,
     humansOnly: Schema.Boolean,
     autoroleIds: Ids(ROLES_AUTOROLES).check(Schema.makeFilter(distinct)),
@@ -235,6 +237,7 @@ export const RolesManageOperation = Schema.Union([
             panelsEnabled: flag,
             verificationEnabled: flag,
             advancedVerificationEnabled: flag,
+            turnstileEnabled: flag,
             autoroleEnabled: flag,
             humansOnly: flag,
             autoroleIds: optional(Ids(ROLES_AUTOROLES)),
@@ -266,6 +269,8 @@ export const RolesManageOperation = Schema.Union([
         expectedRevision: Int(1),
         postNo: Int(1),
         expectedPostGeneration: Int(1),
+        /** Also turns the panel and its module on, for a panel one command sets up */
+        activate: optional(Schema.Literal(true)),
     }),
     Schema.Struct({ type: Schema.Literal("withdraw"), name: nameInput, revision: Int(1), deletePanel: flag }),
     Schema.Struct({ type: Schema.Literal("autorole-withdraw"), revision: Int(1) }),
@@ -352,7 +357,8 @@ export const RolesQueryRequest = Schema.Struct({
 })
 export type RolesQueryRequest = typeof RolesQueryRequest.Type
 export const RolesQueryResult = Schema.Union([
-    Schema.Struct({ type: Schema.Literal("settings"), settings: RolesSettings }),
+    /** `turnstile` tells whether the host set the Turnstile keys, without which the setting for it has no effect */
+    Schema.Struct({ type: Schema.Literal("settings"), settings: RolesSettings, turnstile: flag }),
     Schema.Struct({ type: Schema.Literal("panel"), panel: RolesPanel }),
     Schema.Struct({ type: Schema.Literal("panels"), panels: List(RolesPanel, 10), page: Int(1), totalPages: Int(1) }),
     Schema.Struct({ type: Schema.Literal("claims"), claims: List(RolesClaim, 10), nextCursor }),

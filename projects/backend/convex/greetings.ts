@@ -25,12 +25,14 @@ import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { internal } from "./_generated/api.js"
 import { config as moderationConfig, readSettings as readModeration, requireAdministrator } from "./moderationStore.ts"
 import { canonicalPublishingContent } from "./publishingDomain.ts"
-import { currentTemplate } from "./publishing.ts"
+import { applyPublishingConfiguration, currentTemplate } from "./publishing.ts"
+import { bumpConfigurationRevision } from "./configurationRevision.ts"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { canonicalJson, decode, fail, requireServer, fresh, integer, name, source } from "./validation.ts"
 import {
     defaultGreetings,
     greetingMember,
+    greetingPlaceholders,
     greetingRoutes,
     greetingTemplate,
     renderGreeting,
@@ -594,6 +596,66 @@ export const discover = serviceMutation({
     },
 })
 
+/** The name of the template that holds the text a route was given in one step */
+const OWN_TEMPLATE: Record<GreetingsRoute, string> = { welcome: "welcome", dm: "welcome-dm", goodbye: "goodbye" }
+/** How many names are tried for that template before the change is refused */
+const OWN_TEMPLATE_TRIES = 20
+/**
+ * Saves a route's text as a template of its own. The template the route follows is changed only when it has the route's own name, holds
+ * nothing but text and no other greeting follows it. Any other template stays as it is, and the text gets a free name
+ */
+async function saveGreetingText(
+    ctx: MutationCtx,
+    serverId: string,
+    destination: GreetingsRoute,
+    routes: Record<GreetingsRoute, GreetingsRouteSettings>,
+    text: string,
+    now: number,
+) {
+    const unknown = [...text.matchAll(/\{([^{}]+)\}/g)].find((m) => !greetingPlaceholders(destination).includes(m[1]!))
+    if (unknown)
+        fail(
+            400,
+            `This greeting cannot fill in ${unknown[0].slice(0, 40)}. Use ${greetingPlaceholders(destination)
+                .map((key) => `{${key}}`)
+                .join(", ")}`,
+            "REFUSED",
+        )
+    const own = OWN_TEMPLATE[destination],
+        followed = routes[destination].templateName,
+        shared = greetingRoutes.some((route) => route !== destination && routes[route].templateName === followed)
+    const current =
+        followed && !shared && new RegExp(`^${own}(?:-\\d+)?$`).test(followed)
+            ? await currentTemplate(ctx, serverId, followed)
+            : null
+    const base = { kind: "template" as const, content: { content: text } }
+    let saved
+    if (current && !current.content.embed)
+        saved = await applyPublishingConfiguration(
+            ctx,
+            serverId,
+            { ...base, type: "draft-set", name: current.name, expectedRevision: current.revision },
+            now,
+        )
+    else {
+        let free: string | undefined
+        for (let at = 1; at <= OWN_TEMPLATE_TRIES && !free; at++) {
+            const candidate = at === 1 ? own : `${own}-${at}`
+            if (!(await currentTemplate(ctx, serverId, candidate))) free = candidate
+        }
+        if (!free)
+            fail(
+                409,
+                `Templates ${own} to ${own}-${OWN_TEMPLATE_TRIES} all exist. Delete one with !publish template delete, then try again`,
+                "REFUSED",
+            )
+        saved = await applyPublishingConfiguration(ctx, serverId, { ...base, type: "draft-create", name: free }, now)
+    }
+    if (saved.duplicate || saved.type !== "draft") fail(503, "Greeting template unavailable")
+    await bumpConfigurationRevision(ctx, serverId, "publishing")
+    return saved.draft
+}
+
 // Dashboard jobs carry the same operation as chat
 export async function applyGreetingConfiguration(
     ctx: MutationCtx,
@@ -621,6 +683,18 @@ export async function applyGreetingConfiguration(
                 fail(409, "That greeting is not configured yet. Configure its template and channel first", "REFUSED")
             config.routes[destination] = { ...current, enabled, revision }
             if (enabled) activatedAt[destination] = now
+        } else if (op.type === "set") {
+            const template = await saveGreetingText(ctx, serverId, destination, config.routes, op.text, now)
+            config.routes[destination] = {
+                revision,
+                enabled: true,
+                timing: destination === "goodbye" ? "join" : (op.timing ?? current.timing),
+                templateName: template.name,
+                templateRevision: template.revision,
+                content: greetingTemplate(template.content, destination),
+                ...(op.channelId !== undefined ? { channelId: op.channelId } : {}),
+            }
+            activatedAt[destination] = now
         } else {
             // A route that keeps its saved template version keeps its saved content, even after the template changed
             const kept =

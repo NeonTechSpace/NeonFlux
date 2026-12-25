@@ -1568,7 +1568,7 @@ test("The overview reports each feature as on, needing setup or off", async () =
         Object.fromEntries(
             (await t.query(api.dashboardViews.overview, args)).sections.map((section) => [section.id, section.state]),
         )
-    assert.equal(overview.sections.length, 40)
+    assert.equal(overview.sections.length, 42)
     assert.equal(overview.sections.length, DashboardOverviewSection.literals.length)
     assert.deepEqual(
         [
@@ -1576,7 +1576,7 @@ test("The overview reports each feature as on, needing setup or off", async () =
             overview.sections.filter((section) => section.state === "setup").length,
             overview.sections.filter((section) => section.state === "off").length,
         ],
-        [0, 0, 40],
+        [0, 0, 42],
     )
     await t.run(async (ctx) => {
         await ctx.db.insert("responseSettings", { serverId: "10", customEnabled: true, autoEnabled: false })
@@ -1699,7 +1699,7 @@ test("The overview reports each feature as on, needing setup or off", async () =
     assert.equal(active.counters, "on")
     assert.equal(active.alerts, "on")
 })
-test("Independent features publish while Drafts and templates stays off by default", async () => {
+test("Every feature publishes on a new server, where the switch drafts once had is off", async () => {
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
         args = { sessionToken: admitted.sessionToken, serverId: "10" },
@@ -1720,7 +1720,7 @@ test("Independent features publish while Drafts and templates stays off by defau
         return json
     }
     const source = () => ({ messageId: String(++sequence), createdAt: now })
-    // Drafts and templates starts off and refuses draft sends while off
+    // The stored switch reads as off and refuses nothing
     assert.deepEqual(await call("/publishing/query", { actor: owner, operation: { type: "settings" } }), {
         type: "settings",
         settings: { enabled: false },
@@ -1741,23 +1741,20 @@ test("Independent features publish while Drafts and templates stays off by defau
             edit: { type: "content", content: "Draft content" },
         },
     })
-    await call(
-        "/publishing/manage",
-        {
-            ...source(),
-            actor: owner,
-            operation: {
-                type: "send",
-                kind: "draft",
-                name: "note",
-                expectedRevision: 2,
-                channelId: "50",
-                context: { botId: "60", channelId: "50", botAuthorized: true, actorAuthorized: true },
-            },
+    const sent = await call("/publishing/manage", {
+        ...source(),
+        actor: owner,
+        operation: {
+            type: "send",
+            kind: "draft",
+            name: "note",
+            expectedRevision: 2,
+            channelId: "50",
+            context: { botId: "60", channelId: "50", botAuthorized: true, actorAuthorized: true },
         },
-        403,
-    )
-    // Events publish while Drafts and templates stays off
+    })
+    assert.equal(sent.type, "post")
+    // Events publish too
     const eventContext = {
         observedAt: now,
         actor: owner,
@@ -2562,7 +2559,7 @@ test("overview reports configured false only on untouched servers and true when 
         true,
     )
 
-    // Each non-toggle configuration artifact marks configured: true even with all 40 feature switches off
+    // Each non-toggle configuration artifact marks configured: true even with all 42 feature switches off
     const offToggleCases: Array<[string, (t: ReturnType<typeof backend>, sessionToken: string) => Promise<void>]> = [
         [
             "saved general prefix",
@@ -2793,9 +2790,13 @@ test("overview reports configured false only on untouched servers and true when 
     for (const [label, setup] of offToggleCases) {
         const result = await readOverview(setup)
         assert.equal(
-            result.sections.every((section) => section.state === "off"),
+            // Publishing has no switch, so it counts as in use from its first draft or template
+            result.sections.every(
+                (section) =>
+                    section.state === "off" || (section.id === "publishing" && label.includes("publishingDrafts")),
+            ),
             true,
-            `${label} should keep all 40 feature toggles off`,
+            `${label} should keep all 42 feature toggles off`,
         )
         assert.equal(result.configured, true, `${label} should mark server configured`)
     }

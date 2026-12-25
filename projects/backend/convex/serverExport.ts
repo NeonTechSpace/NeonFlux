@@ -68,6 +68,7 @@ const LIVE_STATE: Partial<Record<DashboardConfigurationFamily, string[]>> = {
     rights: ["suspendedCount"],
     feeds: ["xConfigured", "xPaused"],
     giveaways: ["giveaways"],
+    links: ["defaults"],
 }
 const FAMILIES = [
     "general",
@@ -119,6 +120,7 @@ function exportCase(row: Awaited<ReturnType<typeof publicCase>>): ServerExportCa
         ...(row.channelId ? { channelId: row.channelId } : {}),
         ...(row.ruleName ? { ruleName: row.ruleName } : {}),
         ...(row.linkedCaseNo ? { linkedCaseNo: row.linkedCaseNo } : {}),
+        ...(row.message ? { message: row.message } : {}),
         reason: row.erased ? null : row.reason,
         outcome: row.outcome,
         voided: row.voided,

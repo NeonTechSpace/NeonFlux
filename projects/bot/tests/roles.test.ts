@@ -4505,6 +4505,58 @@ test("verify advanced toggles web verification and roles status reports it", asy
     )
 })
 
+test("verify cloudflare switches Turnstile, and roles status names it only where the host set it up", async () => {
+    assert.deepEqual(parseRoleCommand("verify", ["cloudflare", "off"]), { type: "cloudflare", enabled: false })
+    assert.ok("error" in parseRoleCommand("verify", ["cloudflare"]))
+    const remote = rolesBoundary()
+    let keys = true
+    const store: typeof remote.store = {
+        ...remote.store,
+        query: (input) =>
+            remote.store
+                .query(input)
+                .pipe(Effect.map((found) => (found.type === "settings" ? { ...found, turnstile: keys } : found))),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const f = createFixtures()
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token, serverId: f.ids.guild, websiteUrl: "https://dashboard.synthetic.invalid" },
+                        { roles: store },
+                    ),
+                )
+                const p = nativeRoles(bot)
+                yield* bot.ready()
+                const replies = () => p.send.requests().map((r) => r.body as Body)
+                const shown = () =>
+                    replies()
+                        .at(-1)!
+                        .embeds![0]!.fields!.find((field) => field.name === "Cloudflare check")?.value
+                yield* emit(bot, "!verify advanced on")
+                yield* emit(bot, "!roles status")
+                assert.equal(shown(), "On")
+                yield* emit(bot, "!verify cloudflare off")
+                assert.equal(replies().at(-1)!.content, "Web verification uses only the visual check")
+                assert.deepEqual(
+                    (remote.calls.findLast((c) => c.method === "manage")!.input as RolesManageRequest).operation,
+                    { type: "settings", patch: { turnstileEnabled: false } },
+                )
+                yield* emit(bot, "!roles status")
+                assert.equal(shown(), "Off")
+                keys = false
+                yield* emit(bot, "!roles status")
+                assert.equal(shown(), undefined)
+                keys = true
+                yield* emit(bot, "!verify cloudflare on")
+                assert.equal(replies().at(-1)!.content, "Web verification asks Cloudflare too")
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
 test("verify advanced on requires NEONFLUX_WEBSITE_URL and !verify reports missing web verification when enabled without it", async () => {
     const remote = rolesBoundary()
     await Effect.runPromise(

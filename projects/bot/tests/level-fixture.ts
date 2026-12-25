@@ -47,6 +47,7 @@ export function levelsBoundary(overrides: Partial<LevelingStore> = {}) {
         },
         preflight: () => Effect.succeed({ eligible: false, reason: "disabled" }),
         award: () => Effect.succeed({ awarded: false, reason: "disabled" }),
+        voice: () => Effect.succeed({ enabled: false, awarded: 0, rewardQueued: false, levelUps: [] }),
         work: (input) =>
             input.operation.type === "list"
                 ? Effect.succeed({ type: "accounts", accounts: [], sweepPending: false })
@@ -73,6 +74,11 @@ export function levelsBoundary(overrides: Partial<LevelingStore> = {}) {
             Effect.suspend(() => {
                 record("award", input)
                 return base.award(input)
+            }),
+        voice: (input) =>
+            Effect.suspend(() => {
+                record("voice", input)
+                return base.voice(input)
             }),
         work: (input) =>
             Effect.suspend(() => {

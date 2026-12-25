@@ -79,6 +79,7 @@ export function publicCase(row: Doc<"moderationCases">): ModerationCase {
         reason: row.reason,
         ...(row.ruleName ? { ruleName: row.ruleName } : {}),
         ...(row.linkedCaseNo ? { linkedCaseNo: row.linkedCaseNo } : {}),
+        ...(row.message ? { message: row.message } : {}),
         createdAt: row.createdAt,
         expiresAt: row.expiresAt,
         outcome: row.outcome as ModerationCase["outcome"],

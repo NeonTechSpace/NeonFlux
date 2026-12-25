@@ -23,7 +23,6 @@ import {
     seedLfgReaction,
     syncLfgCards,
     updateLfgCard,
-    type LfgCardEntry,
 } from "./lfg-worker.ts"
 import { memberFacts, readNativeMember } from "./member-evidence.ts"
 import { withRoleMember } from "./roles.ts"
@@ -44,7 +43,6 @@ export {
     rememberLfgChannel,
     seedLfgReaction,
     syncLfgCards,
-    type LfgCardEntry,
 }
 
 const isJoinEmoji = (emoji: ReactionEmoji) => reactions.matches(emoji, lfgJoinEmoji)

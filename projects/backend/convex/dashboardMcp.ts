@@ -1,8 +1,9 @@
-import { turnstileBackendReady } from "./turnstile.ts"
-import { v } from "convex/values"
+import { turnstileSetup } from "./turnstile.ts"
+import { ConvexError, v } from "convex/values"
 import {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
+    MCP_CREATOR_REFUSED,
     MCP_DEFAULT_MESSAGE_LIMIT,
     MCP_MAX_FILTER_CHANNELS,
     MCP_MAX_MESSAGE_LIMIT,
@@ -58,7 +59,13 @@ import type {
     DashboardWorkRequestResult,
 } from "../dashboard-contracts.js"
 import { validPrefix } from "@neonflux/contracts/general"
-import { dashboardSession, liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
+import {
+    dashboardSession,
+    liveGrant,
+    recordCreatorCheck,
+    renewedDashboardSession,
+    verifiedManager,
+} from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { normalizeAuditSource, readAuditEntryForServer, recordAudit } from "./auditLog.ts"
@@ -100,6 +107,9 @@ const MCP_JOB_RETENTION_MS = DAY_MS
 const MCP_MAX_RETAINED_JOBS = 200
 const MCP_READ_JOB_RETENTION_MS = 5 * 60000
 const MCP_MAX_PENDING_READ_JOBS = 4
+// How long the last check of a key's creator counts while the key is used, and how soon a refused key may ask again
+const CREATOR_CHECK_MS = 15 * 60000
+const CREATOR_RECHECK_MS = 60000
 const encoder = new TextEncoder()
 
 const scopeValidator = v.union(v.literal("read"), v.literal("read-write"))
@@ -152,14 +162,15 @@ function publicToken(row: Doc<"dashboardMcpTokens">): McpTokenSummary {
         expiresAt: row.expiresAt,
         ...(row.lastUsedAt !== undefined ? { lastUsedAt: row.lastUsedAt } : {}),
         ...(row.revokedAt !== undefined ? { revokedAt: row.revokedAt } : {}),
+        ...(row.creatorManages === false ? { creatorManages: false as const } : {}),
     }
 }
 
-async function resolveMcpToken(
-    ctx: QueryCtx | MutationCtx,
-    bearerToken: string,
-    requiredScope: McpTokenScope = "read",
-): Promise<Doc<"dashboardMcpTokens">> {
+/** When a key's creator may be checked again */
+const nextCreatorCheck = (token: Doc<"dashboardMcpTokens">) =>
+    (token.creatorCheckAt ?? token.createdAt) + (token.creatorManages === false ? CREATOR_RECHECK_MS : CREATOR_CHECK_MS)
+
+async function findMcpToken(ctx: QueryCtx | MutationCtx, bearerToken: string): Promise<Doc<"dashboardMcpTokens">> {
     if (!TOKEN_PATTERN.test(bearerToken)) fail(401, "Invalid MCP token")
     const hash = await sha256Hex(bearerToken)
     const row = await ctx.db
@@ -169,6 +180,22 @@ async function resolveMcpToken(
     const now = Date.now()
     if (!row || row.revokedAt !== undefined || row.expiresAt <= now) fail(401, "MCP token expired or revoked")
     if (!(await isServed(ctx, row.serverId))) fail(403, "NeonFlux is no longer installed on this server")
+    return row
+}
+
+async function resolveMcpToken(
+    ctx: QueryCtx | MutationCtx,
+    bearerToken: string,
+    requiredScope: McpTokenScope = "read",
+): Promise<Doc<"dashboardMcpTokens">> {
+    const row = await findMcpToken(ctx, bearerToken)
+    // A query cannot ask the bot itself, so the refusal tells the MCP route when checkCreator may
+    if (row.creatorManages === false)
+        throw new ConvexError({
+            status: 403,
+            error: MCP_CREATOR_REFUSED,
+            ...(nextCreatorCheck(row) <= Date.now() ? { creatorCheckDue: true } : {}),
+        })
     if (requiredScope === "read-write" && row.scope !== "read-write")
         fail(403, "This MCP token is read-only. Create a read-write token to change settings")
     return row
@@ -437,6 +464,23 @@ export const capabilities = query({
     },
 })
 
+/**
+ * Asks the bot whether a key's creator still manages the server, unless that was checked recently. The MCP route calls it for a key in
+ * use, so an unused key costs nothing. Nothing waits for the answer: The last one counts until the bot gives another. Returns when to
+ * call again
+ */
+export const checkCreator = mutation({
+    args: { bearerToken: v.string() },
+    handler: async (ctx, { bearerToken }): Promise<{ nextAt: number }> => {
+        const token = await findMcpToken(ctx, bearerToken)
+        const now = Date.now()
+        if (nextCreatorCheck(token) > now) return { nextAt: nextCreatorCheck(token) }
+        await enqueueReadJob(ctx, token, { type: "manager" })
+        await ctx.db.patch(token._id, { creatorCheckAt: now })
+        return { nextAt: nextCreatorCheck({ ...token, creatorCheckAt: now }) }
+    },
+})
+
 export interface McpOverviewResult {
     serverId: string
     tokenName: string
@@ -555,7 +599,7 @@ export const readConfig = query({
                 serverId: token.serverId,
                 general: { prefix: general?.prefix ?? "!" },
                 roles: {
-                    turnstileBackendReady: turnstileBackendReady(),
+                    turnstile: turnstileSetup(),
                     revision: state?.dashboardRevision ?? 0,
                     settings: state?.config ?? defaultRolesSettings(),
                     panels: panels.map(publicRolePanel),
@@ -969,11 +1013,11 @@ export const saveStructure = mutation({
     },
 })
 
-// The change stays in Convex. The bot only checks the creator's current authority for this job.
+// The change stays in Convex. The bot only checks the creator's current authority for this job. checkCreator asks without a change
 type ManagerChange =
     | { family: "general"; expectedRevision: number; prefix: string; replyStyle?: "embed" | "text" }
     | { family: "analytics"; expectedRevision: number; enabled: boolean }
-type StoredWork = Exclude<McpReadJobWork, { type: "manager" }> | { type: "manager"; change: ManagerChange }
+type StoredWork = Exclude<McpReadJobWork, { type: "manager" }> | { type: "manager"; change?: ManagerChange }
 
 async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">, work: StoredWork) {
     if (work.type === "messages") requireMessageReadToken(token)
@@ -1086,18 +1130,10 @@ export const expireReadJob = internalMutation({
     },
 })
 
-export const cleanupReadJob = internalMutation({
-    args: { id: v.id("dashboardMcpReadJobs") },
-    handler: async (ctx, { id }) => {
-        const row = await ctx.db.get(id)
-        if (row && row.cleanupAt <= Date.now()) await ctx.db.delete(id)
-    },
-})
-
 async function liveReadGrant(ctx: QueryCtx | MutationCtx, job: Doc<"dashboardMcpReadJobs">, now: number) {
     if (job.expiresAt <= now) return null
     const work = job.work as StoredWork
-    if (work.type === "manager") return liveGrant(ctx, job)
+    if (work.type === "manager" && work.change) return liveGrant(ctx, job)
     const token = await ctx.db.get(job.mcpTokenId)
     return token &&
         token.revokedAt === undefined &&
@@ -1149,6 +1185,9 @@ export const answerReadJob = serviceMutation({
             await ctx.db.patch(row._id, { state: "failed", error: "MCP token expired or was revoked" })
             return { recorded: false }
         }
+        // An older bot answers without creatorManages, and its confirmation of a manager says the same
+        const manages = input.creatorManages ?? (input.ok && input.result.type === "manager" ? true : undefined)
+        if (manages !== undefined) await recordCreatorCheck(ctx, row.mcpTokenId, manages)
         if (!input.ok) {
             await ctx.db.patch(row._id, { state: "failed", error: input.error })
             return { recorded: true }
@@ -1160,6 +1199,10 @@ export const answerReadJob = serviceMutation({
                 fail(403, "MCP manager confirmation does not match this server and token creator")
             const actor = { userId: row.actorId, name: grant.userName, source: "mcp" as const }
             const change = work.change
+            if (!change) {
+                await ctx.db.patch(row._id, { state: "done" })
+                return { recorded: true }
+            }
             const save =
                 change.family === "general"
                     ? await writeGeneral(ctx, row.serverId, actor, change, change.expectedRevision)

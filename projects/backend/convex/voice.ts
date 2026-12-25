@@ -111,7 +111,7 @@ export const query = serviceQuery({
             room: room ? publicVoiceRoom(room) : null,
             generators,
             rooms: rooms.length,
-            ...(gateFor(settings, op.actor, "public").allowed ? {} : { paused: true as const }),
+            ...(gateFor(settings, { actor: op.actor, command: "public" }).allowed ? {} : { paused: true as const }),
         }
     },
 })

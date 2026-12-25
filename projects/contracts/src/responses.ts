@@ -6,6 +6,8 @@ import { Id, Ids, Int, List, Millis, Name, Str, Text, hasText, isName, origin } 
 
 /** Lists show ten definitions per page */
 export const RESPONSE_PAGE_SIZE = 10
+/** A server holds at most this many custom commands and autoresponders together */
+export const RESPONSE_DEFINITIONS = 100
 export const ResponseKind = Schema.Literals(["custom", "auto"])
 export type ResponseKind = typeof ResponseKind.Type
 /**
@@ -75,15 +77,55 @@ export const BUILT_IN_COMMANDS = [
     "level",
     "voice",
     "lfg",
+    "previews",
+    "report",
     "mydata",
 ] as const
 export const DM_ONLY_COMMANDS = ["mydata"] as const
 type BuiltInCommand = (typeof BUILT_IN_COMMANDS)[number]
 export type ServerCommand = Exclude<BuiltInCommand, (typeof DM_ONLY_COMMANDS)[number]>
-/** Whether a lowercase name can name a custom command or autoresponder: a stored name that no server command already uses */
+/**
+ * The words people know from other bots, such as !ban, which run the moderation command they stand for. They stay free as custom
+ * command names, and a server's own custom command with such a name answers instead
+ */
+export const MODERATION_WORDS = [
+    "ban",
+    "tempban",
+    "unban",
+    "kick",
+    "warn",
+    "warnings",
+    "mute",
+    "tempmute",
+    "unmute",
+    "timeout",
+    "untimeout",
+    "purge",
+    "slowmode",
+    "lock",
+    "unlock",
+    "unjail",
+    "case",
+    "cases",
+] as const
+export const ModerationWord = Schema.Literals(MODERATION_WORDS)
+export type ModerationWord = typeof ModerationWord.Type
+/**
+ * Built-in commands that came after servers had given these names to custom commands of their own. Like the moderation words they stay
+ * free, and a server's own custom command with such a name answers instead
+ */
+export const YIELDING_COMMANDS = ["previews", "report"] as const
+export type YieldingCommand = (typeof YIELDING_COMMANDS)[number]
+export const isYieldingCommand = (value: string | undefined): value is YieldingCommand =>
+    (YIELDING_COMMANDS as readonly (string | undefined)[]).includes(value)
+/** The names a server's own custom command takes over from NeonFlux */
+export const OWN_COMMAND_NAMES = [...MODERATION_WORDS, ...YIELDING_COMMANDS] as const
+export const OwnCommandName = Schema.Literals(OWN_COMMAND_NAMES)
+/** Whether a lowercase name can name a custom command or autoresponder: a stored name that no server command keeps for itself */
 export const isResponseName = (value: string) =>
     isName(value) &&
     (!(BUILT_IN_COMMANDS as readonly string[]).includes(value) ||
+        isYieldingCommand(value) ||
         (DM_ONLY_COMMANDS as readonly string[]).includes(value))
 /** A stored name. Requests may name a definition in any case and with surrounding space, which the backend removes */
 const name = Name
@@ -280,12 +322,24 @@ export const ResponseEvaluateRequest = Schema.Struct({ ...message, roleIds: Ids(
 export type ResponseEvaluateRequest = typeof ResponseEvaluateRequest.Type
 /**
  * What the bot sends. It omits roleIds until it has read the member, and the backend answers memberRequired when a
- * definition could reply, so every reply follows a fresh member read
+ * definition could reply, so every reply follows a fresh member read. triggers asks for autoTriggers with a plain refusal, which the
+ * bot sends only while it holds no list, so later checks stay small
  */
-export const ResponseEvaluateInput = Schema.Struct({ ...message, roleIds: Schema.optionalKey(Ids(1000)) }).check(
-    threaded,
-)
+export const ResponseEvaluateInput = Schema.Struct({
+    ...message,
+    roleIds: Schema.optionalKey(Ids(1000)),
+    triggers: Schema.optionalKey(Schema.Literal(true)),
+}).check(threaded)
 export type ResponseEvaluateInput = typeof ResponseEvaluateInput.Type
+/** An enabled autoresponder's trigger as it is matched: lowercase, which can make a 200-character text longer */
+export const ResponseAutoTrigger = Schema.Struct({ mode: ResponseTrigger.fields.mode, text: Str(400) })
+export type ResponseAutoTrigger = typeof ResponseAutoTrigger.Type
+/** Whether a message's text fires a trigger. The bot and the backend share this rule, so a message the bot skips is one the backend would not answer */
+export const triggerMatches = (trigger: ResponseTrigger, content: string) => {
+    const text = content.trim().toLowerCase(),
+        needle = trigger.text.toLowerCase()
+    return trigger.mode === "exact" ? text === needle : text.includes(needle)
+}
 // The role request comes first, because the plain refusal would otherwise accept it and drop the extra key
 export const ResponseEvaluateResult = Schema.Union([
     Schema.Struct({ send: Schema.Literal(false), memberRequired: Schema.Literal(true) }),
@@ -293,8 +347,15 @@ export const ResponseEvaluateResult = Schema.Union([
     Schema.Struct({ send: Schema.Literal(false), defined: Schema.Literal(true) }),
     /** No custom command has that name. These are the ones the member could use here, for a typo hint */
     Schema.Struct({ send: Schema.Literal(false), customNames: Schema.Array(name) }),
-    /** autoIdle tells the bot no enabled autoresponder exists, so ordinary non-command messages skip evaluate until reloaded */
-    Schema.Struct({ send: Schema.Literal(false), autoIdle: Schema.optionalKey(Schema.Literal(true)) }),
+    /**
+     * Ordinary text no autoresponder answered. autoIdle says no enabled one exists, and autoTriggers, when asked for, lists the trigger
+     * of every enabled one, so the bot asks again only for text that fires a trigger until the autoresponders change
+     */
+    Schema.Struct({
+        send: Schema.Literal(false),
+        autoIdle: Schema.optionalKey(Schema.Literal(true)),
+        autoTriggers: Schema.optionalKey(List(ResponseAutoTrigger, RESPONSE_DEFINITIONS)),
+    }),
     Schema.Struct({ send: Schema.Literal(true), messageId: Id, ruleName: name, reply: ResponseReply }),
 ])
 export type ResponseEvaluateResult = typeof ResponseEvaluateResult.Type

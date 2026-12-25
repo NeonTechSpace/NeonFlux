@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { CommandRules } from "./command-rules.ts"
 import { Id, Int, Millis, origin } from "./common.ts"
+import { OwnCommandName } from "./responses.ts"
 
 // General settings: the command prefix and reply style, which chat and the website share under one revision, and the bot's nickname
 
@@ -34,13 +35,17 @@ export const GeneralNickname = Schema.Struct({
 export type GeneralNickname = typeof GeneralNickname.Type
 export const GeneralGetRequest = Schema.Struct({ serverId: Id })
 export type GeneralGetRequest = typeof GeneralGetRequest.Type
-/** commandRules is left out while a server has none. The bot keeps them in memory beside the prefix */
+/**
+ * commandRules is left out while a server has none. ownWords names the moderation words, such as ban, and the built-in commands that
+ * give way, such as report, that the server's own custom commands answer to, and is left out while there are none. The bot keeps both in memory beside the prefix
+ */
 export const GeneralGetResult = Schema.Struct({
     prefix,
     replyStyle,
     revision: Int(),
     nickname: GeneralNickname,
     commandRules: Schema.optionalKey(CommandRules),
+    ownWords: Schema.optionalKey(Schema.Array(OwnCommandName)),
 })
 export type GeneralGetResult = typeof GeneralGetResult.Type
 const manage = { ...origin, serverId: Id, actorId: Id, managerAuthorized: Schema.Boolean, expectedRevision: Int() }

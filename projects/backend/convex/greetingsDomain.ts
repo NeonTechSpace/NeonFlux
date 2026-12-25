@@ -54,16 +54,18 @@ function mapText(content: PublishingContent, transform: (value: string) => strin
     }
     return result
 }
+/** The placeholders a route's text may use */
+export const greetingPlaceholders = (destination: GreetingsRoute) => [
+    "user.name",
+    "user.id",
+    "user.mention",
+    "server.name",
+    "server.id",
+    ...(destination === "dm" ? [] : ["channel.id"]),
+]
 export function greetingTemplate(value: unknown, destination: GreetingsRoute): PublishingContent {
     const result = publishingContent(value, true),
-        allowed = [
-            "user.name",
-            "user.id",
-            "user.mention",
-            "server.name",
-            "server.id",
-            ...(destination === "dm" ? [] : ["channel.id"]),
-        ]
+        allowed = greetingPlaceholders(destination)
     mapText(result, (value) => {
         for (const m of value.matchAll(/\{([^{}]+)\}/g))
             if (!allowed.includes(m[1]!)) fail(400, "Unsupported greeting placeholder")

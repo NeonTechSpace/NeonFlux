@@ -1,6 +1,7 @@
 import {
     ChannelType,
     commands,
+    links,
     MessageBuilder,
     MessageType,
     type BotOptions,
@@ -11,7 +12,7 @@ import {
     type Observation,
     type ReplyInput,
 } from "@neontechspace/fluxerly/effect"
-import { createHealthProbe, evaluateHealth } from "@neontechspace/fluxerly/health"
+import { createHealthProbe } from "@neontechspace/fluxerly/health"
 import { Cause, Clock, Context, Deferred, Effect, Exit, Scope, Semaphore, Stream } from "effect"
 import type { AfkStore } from "./afk-store.ts"
 import { handleAfk } from "./afk.ts"
@@ -19,11 +20,26 @@ import type { BotConfig, BotRootConfig } from "./config.ts"
 import { createCacheSnapshotSync } from "./cache-snapshots.ts"
 import { parseManagement } from "./response-command.ts"
 import type { ResponseStore } from "./responses-store.ts"
-import { handleManagement, handleResponse, responsesRechecks } from "./responses.ts"
+import { createTriggerMemory, handleManagement, handleResponse, responsesRechecks } from "./responses.ts"
 import { notSetUp } from "./reply-style.ts"
 import type { ModerationStore } from "./moderation-store.ts"
-import { handleSafetyCommand, initializeModeration, moderationActor, applyDefconPresence } from "./moderation.ts"
-import { parseSafetyCommand, safetyGateClass, safetyNames, type SafetyName } from "./moderation-command.ts"
+import {
+    handleSafetyCommand,
+    initializeModeration,
+    moderationActor,
+    applyDefconPresence,
+    repliedMessage,
+} from "./moderation.ts"
+import {
+    isModerationWord,
+    jailsMember,
+    parseModerationWord,
+    parseSafetyCommand,
+    safetyGateClass,
+    safetyNames,
+    wordFeature,
+    type SafetyName,
+} from "./moderation-command.ts"
 import { readAuthenticatedBotId, readSafetyAuthority, verifyPrivateAuthor } from "./safety-permissions.ts"
 import {
     admitMemberMessage,
@@ -38,6 +54,7 @@ import {
     trackModerationHints,
 } from "./protections.ts"
 import { moderationGate } from "@neonflux/contracts/moderation"
+import { isYieldingCommand } from "@neonflux/contracts/responses"
 import type { ServiceDashboardWork, ServiceWorkKind } from "@neonflux/contracts/service"
 import type { ModerationActor } from "@neonflux/contracts/shared"
 import type { PublishingStore } from "./publishing-store.ts"
@@ -72,6 +89,7 @@ import { parseLevelCommand, parseRankCommand, parseLeaderboardCommand } from "./
 import { handleLevelCommand } from "./level-management.ts"
 import { levelCandidate, startLevelCreditWorker } from "./leveling.ts"
 import { startLevelRoleWorker } from "./level-worker.ts"
+import { startVoiceXp } from "./voice-xp.ts"
 import type { EventsStore } from "./event-store.ts"
 import { parseEventCommand, eventCritical, eventPublic } from "./event-command.ts"
 import { handleEventCommand } from "./event-management.ts"
@@ -130,7 +148,10 @@ import {
     handleNicknameCommand,
     handlePrefixCommand,
     handleRepliesCommand,
+    refreshPrefix,
     serverCommandRule,
+    serverOwnsCommand,
+    serverOwnsWord,
     withPrefix,
     type GeneralSettingsStore,
 } from "./general-settings.ts"
@@ -206,6 +227,13 @@ import { createCounterRuntime } from "./counter-worker.ts"
 import type { BoardStore } from "./board-store.ts"
 import { handleBoardCommand } from "./board-management.ts"
 import { createBoardRuntime } from "./board-worker.ts"
+import type { LinkPreviewStore } from "./links-store.ts"
+import { handlePreviewsCommand } from "./links-management.ts"
+import { createLinkPreviewRuntime } from "./links-worker.ts"
+import type { ReportStore } from "./report-store.ts"
+import { parseReportCommand, privateReport } from "./report-command.ts"
+import { handleReportCommand } from "./report-management.ts"
+import { createReportRuntime, type ReportRuntime } from "./reports.ts"
 import type { ReminderStore } from "./remind-store.ts"
 import { parseRemindCommand, remindCritical, remindStaff } from "./remind-command.ts"
 import { handleRemindCommand } from "./remind-management.ts"
@@ -236,6 +264,7 @@ import { createUsageGuard, startUsageReporter, type UsageGuard } from "./usage.t
 import { anyOf } from "./closest-name.ts"
 import {
     commandHint,
+    createWordAnswers,
     handleHelpAll,
     handleHelpCommand,
     helpAllRequest,
@@ -326,6 +355,8 @@ export interface BotStores {
     readonly feed?: FeedStore | undefined
     readonly counters?: CounterStore | undefined
     readonly boards?: BoardStore | undefined
+    readonly links?: LinkPreviewStore | undefined
+    readonly reports?: ReportStore | undefined
     readonly reminders?: ReminderStore | undefined
     readonly giveaways?: GiveawayStore | undefined
     readonly structure?: StructureStore | undefined
@@ -391,6 +422,10 @@ const GUILD_FRAME_BYTES = 1073741824
 const MULTI_REST = { concurrency: 6, mediaConcurrency: 2, maxQueued: 256, queuedJsonMaxBytes: 4194304 } as const
 // Warn when an event handler runs past thirty seconds without completing, matching Fluxerly's default request deadline
 const HUNG_HANDLER_MS = 30000
+/** The commands besides the moderation words whose last argument is text as typed */
+const FREE_TEXT_COMMANDS: ReadonlySet<string> = new Set(["suggest", "ticket", "welcome", "goodbye"])
+// Text that can start with a server's command prefix. Any other text is ordinary chat without a prefix read
+const PREFIX_START = /^[!$%&*+,.?~^|:/-]/
 const RUNTIME_START_CONCURRENCY = 4
 const GUILD_LIST_LIMIT = 100000
 // The servers Fluxer lists for the bot. A list that reached the limit is truncated and cannot prove absence beyond its
@@ -431,9 +466,6 @@ const CACHE = {
     channels: { maxEntries: 20000, maxBytes: 33554432 },
     voiceStates: { maxEntries: 10000, maxBytes: 4194304 },
 } as const
-
-/** Evaluates liveness and readiness from the client's local diagnostics without contacting Fluxer */
-export const readBotHealth = (client: Client) => Effect.promise(() => evaluateHealth(client))
 
 // Guild channel types whose messages can be routed to a server runtime when a gateway event omits guildId
 const routableGuildChannelTypes: readonly number[] = [
@@ -622,7 +654,20 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                         yield* messageContext.reply({ content: serverOnlyReply(dmName) })
                         return
                     }
-                    selected = selectServerCommand(content, scope, served, guildId)
+                    // A message link names the server its report is for, so a report in a DM needs no selector
+                    const reported = guildId === undefined ? privateReport(content) : undefined,
+                        report =
+                            reported && served(reported.target.serverId)
+                                ? {
+                                      serverId: reported.target.serverId,
+                                      content: `!report ${links.message(
+                                          { id: reported.target.messageId, channelId: reported.target.channelId },
+                                          { id: reported.target.channelId, guildId: reported.target.serverId },
+                                      )} ${reported.rest}`,
+                                  }
+                                : undefined
+                    selected =
+                        reported?.command && report ? report : selectServerCommand(content, scope, served, guildId)
                     if (selected && "error" in selected) {
                         yield* messageContext.reply({ content: selected.error })
                         return
@@ -635,6 +680,8 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                             intakeNo = open.intakeNo
                         }
                     }
+                    // Without !report a link is a report only when no ticket question waited for it
+                    selected ??= report
                     if (!selected) return
                 }
                 const serverId = selected && !("error" in selected) ? selected.serverId : guildId
@@ -1299,10 +1346,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     const tracked = stores.moderation && trackModerationHints(stores.moderation),
         moderation = tracked?.store,
         moderationHints = tracked?.hints
-    let responsesAutoIdle = false
-    const clearResponsesAutoIdle = () => {
-        responsesAutoIdle = false
-    }
+    const autoTriggers = createTriggerMemory()
+    const answersWord = createWordAnswers(config.serverId)
     const {
         responses,
         publishing,
@@ -1326,6 +1371,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     const stickyMessages = stores.sticky
         ? createStickyRuntime(stores.sticky, config.serverId, optional("sticky"))
         : undefined
+    const reports = stores.reports ? createReportRuntime(stores.reports, moderation, config) : undefined
+    const linkPreviews = stores.links ? createLinkPreviewRuntime(stores.links, config.serverId) : undefined
     const helpDesk = stores.helpDesk
         ? createHelpDeskRuntime(stores.helpDesk, config.serverId, optional("helpdesk"))
         : undefined
@@ -1373,6 +1420,11 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
         ? createJail(stores.jail, stores.moderation, config, () => metadataWorker?.notify() ?? Effect.void)
         : undefined
     let cleanupWorker: Effect.Success<ReturnType<typeof startCleanupWorker>> | undefined
+    // A staff reaction on a report card. It runs after the panels, so their reactions never ask for the report channel
+    const reportReaction = (event: Parameters<ReportRuntime["reaction"]>[0], userId: string) =>
+        reports
+            ? contained(reports.reaction(event, userId), "A report card's reaction could not be applied")
+            : Effect.void
     let suggestionWorker: Effect.Success<ReturnType<typeof startSuggestionsWorker>> | undefined
     // A 👍 or 👎 votes on a suggestion card. A card is no role panel, so the vote runs after the role path, and a failed vote never fails the event
     const suggestionReaction = (
@@ -1419,6 +1471,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             : Effect.void
     let levelCredits: Effect.Success<ReturnType<typeof startLevelCreditWorker>> | undefined
     let levelRewards: Effect.Success<ReturnType<typeof startLevelRoleWorker>> | undefined
+    let voiceXp: Effect.Success<ReturnType<typeof startVoiceXp>> | undefined
     let greetingWorker: Effect.Success<ReturnType<typeof startGreetingsWorker>> | undefined
     const roleBackend = stores.roles
     // A member event wakes greeting discovery only when its observation recorded a change, so one that changed nothing costs no discovery
@@ -1528,6 +1581,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                 // Voice rooms start first and never fail setup, so another feature's startup failure cannot strand recorded rooms
                 if (voiceRooms) yield* voiceRooms.start(client)
                 if (stickyMessages) yield* stickyMessages.start(client)
+                if (linkPreviews) yield* linkPreviews.start(client)
+                if (reports) yield* reports.start(client)
                 if (securityAlerts) yield* securityAlerts.start()
                 if (rights) yield* rights.start()
                 if (antiNuke) yield* antiNuke.start()
@@ -1659,10 +1714,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         }),
                     )
                 }
-                responsesRechecks.set(config.serverId, clearResponsesAutoIdle)
+                responsesRechecks.set(config.serverId, autoTriggers.forget)
                 yield* Effect.addFinalizer(() =>
                     Effect.sync(() => {
-                        if (responsesRechecks.get(config.serverId) === clearResponsesAutoIdle)
+                        if (responsesRechecks.get(config.serverId) === autoTriggers.forget)
                             responsesRechecks.delete(config.serverId)
                     }),
                 )
@@ -1691,6 +1746,13 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         levels,
                         config.serverId,
                         client,
+                        Effect.suspend(() => levelRewards?.notify() ?? Effect.void),
+                    )
+                    voiceXp = yield* startVoiceXp(
+                        levels,
+                        config.serverId,
+                        client,
+                        optional("levels"),
                         Effect.suspend(() => levelRewards?.notify() ?? Effect.void),
                     )
                 }
@@ -1772,9 +1834,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 ))
                         // A command in a DM about this server also refreshes the server's reply style
                         const here = message.guildId === config.serverId,
-                            configured = (
-                                here ? /^[!$%&*+,.?~^|:/-]/.test(content) || helpMention : content.startsWith("!")
-                            )
+                            configured = (here ? PREFIX_START.test(content) || helpMention : content.startsWith("!"))
                                 ? yield* readPrefix
                                 : "!"
                         const prefix = here ? configured : "!"
@@ -1789,17 +1849,42 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             commandBody !== undefined
                                 ? commands.parseQuoted({ message, prefix: invocationPrefix!, source: commandBody })
                                 : undefined
-                        const typed = quoted && !("reason" in quoted) ? quoted : undefined
-                        // The quoted parser names a quote that never closes or a backslash with nothing to escape
-                        const syntaxProblem =
-                            quoted && "reason" in quoted ? `${quoted.reason}.` : "Check quoting and syntax."
-                        const name = helpMention
+                        const typedName = helpMention
                             ? "help"
                             : commandBody === undefined
                               ? undefined
                               : /^([a-z0-9][a-z0-9_-]*)(?:\s|$)/i.exec(commandBody)?.[1]?.toLowerCase()
+                        // A word people know from other bots, such as !ban, unless the server's own custom command has that name
+                        const word =
+                            moderation &&
+                            isModerationWord(typedName) &&
+                            !(here && responses && serverOwnsWord(config.serverId, typedName))
+                                ? typedName
+                                : undefined
+                        // These commands end in text that needs no quotes, so a quote that never closes there is an ordinary character
+                        const reread =
+                            (word || (typedName && FREE_TEXT_COMMANDS.has(typedName))) && quoted && "reason" in quoted
+                                ? commands.parseQuoted(
+                                      { message, prefix: invocationPrefix!, source: commandBody! },
+                                      { allowUnmatchedQuotes: true },
+                                  )
+                                : quoted
+                        const typed = reread && !("reason" in reread) ? reread : undefined
+                        // The quoted parser names a quote that never closes or a backslash with nothing to escape
+                        const syntaxProblem =
+                            quoted && "reason" in quoted ? `${quoted.reason}.` : "Check quoting and syntax."
+                        const replied = here ? repliedMessage(message) : undefined
+                        // !jail @member acts on a member like !mod jail, and every other !jail form sets jail up
+                        const jailing = typedName === "jail" && !!typed && jailsMember(typed.args, replied)
+                        const name = word ? wordFeature(word) : jailing ? "mod" : typedName
+                        // The newer built-in commands give way to a custom command that had their name first. The prefix read named it, so
+                        // this reads only memory
+                        const builtIn =
+                            here && responses && isYieldingCommand(name) && serverOwnsCommand(config.serverId, name)
+                                ? undefined
+                                : name
                         // `!<command> help all [next]` lists the forms a command's help leaves out. It parses and passes the gates as that command's help
-                        const helpAll = typed && !helpMention ? helpAllRequest(name, typed.args) : undefined
+                        const helpAll = typed && !helpMention ? helpAllRequest(builtIn, typed.args) : undefined
                         const command = helpAll ? { ...typed!, args: helpAll.helpArgs } : typed
                         // Parser usage text names the prefix this command was invoked with, and in a multi-server DM
                         // the server selector the help it points to needs
@@ -1855,8 +1940,21 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             : undefined
                         const parsedSafety = safetyName
                             ? command
-                                ? usage(parseSafetyCommand(safetyName, command.args))
-                                : quotingError(`${safetyName} help for examples`)
+                                ? usage(
+                                      word
+                                          ? parseModerationWord(
+                                                word,
+                                                command.args,
+                                                here ? message.channelId : undefined,
+                                                replied,
+                                            )
+                                          : parseSafetyCommand(
+                                                safetyName,
+                                                jailing ? ["jail", ...command.args] : command.args,
+                                                replied,
+                                            ),
+                                  )
+                                : quotingError(word ? `${word} help` : `${safetyName} help for examples`)
                             : undefined
                         const parsedPublishing =
                             name === "publish"
@@ -1869,7 +1967,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             : undefined
                         const parsedRoles = roleName
                             ? command
-                                ? usage(parseRoleCommand(roleName, command.args))
+                                ? usage(parseRoleCommand(roleName, command.args, commandBody))
                                 : quotingError(`${roleName} help for examples`)
                             : undefined
                         const parsedRolePicker =
@@ -1905,13 +2003,13 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const greetingName = name === "welcome" || name === "goodbye" ? name : undefined
                         const parsedGreeting = greetingName
                             ? command
-                                ? usage(parseGreetingsCommand(greetingName, command.args))
+                                ? usage(parseGreetingsCommand(greetingName, command.args, commandBody))
                                 : quotingError(`${greetingName} help for examples`)
                             : undefined
                         const parsedTicket =
                             name === "ticket"
                                 ? command
-                                    ? usage(parseTicketCommand(command.args))
+                                    ? usage(parseTicketCommand(command.args, commandBody))
                                     : quotingError("ticket help for examples")
                                 : undefined
                         const parsedMilestone =
@@ -1923,7 +2021,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const parsedSuggestion =
                             name === "suggest"
                                 ? command
-                                    ? usage(parseSuggestionCommand(command.args))
+                                    ? usage(parseSuggestionCommand(command.args, commandBody))
                                     : quotingError("suggest help")
                                 : undefined
                         const parsedCleanup =
@@ -1943,6 +2041,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 ? command
                                     ? usage(parseLfgCommand(command.args))
                                     : quotingError("lfg help")
+                                : undefined
+                        // The words after !report are free text, so quotes and apostrophes in a reason need no pairs
+                        const parsedReport =
+                            builtIn === "report"
+                                ? usage(
+                                      parseReportCommand(
+                                          commandBody!.slice("report".length),
+                                          message.type === MessageType.Reply,
+                                      ),
+                                  )
                                 : undefined
                         const parsedRemind =
                             name === "remind" ? usage(parseRemindCommand(command?.args, commandBody!)) : undefined
@@ -1968,6 +2076,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 (metadataInvocation && metadata) ||
                                 (name === "milestone" && milestones) ||
                                 (name === "ticket" && tickets) ||
+                                (parsedReport && reports) ||
                                 (safetyName && moderation)
                             )) {
                                 yield* reply({ content: serverOnlyReply(name, configured) })
@@ -2002,12 +2111,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             const publishingCritical =
                                 parsedPublishing &&
                                 !("error" in parsedPublishing) &&
-                                ((parsedPublishing.type === "settings" && parsedPublishing.patch.enabled === false) ||
+                                (parsedPublishing.type === "module" ||
                                     parsedPublishing.type === "reconcile" ||
                                     (parsedPublishing.type === "query" &&
-                                        ["settings", "post-show", "post-list"].includes(
-                                            parsedPublishing.operation.type,
-                                        )) ||
+                                        ["post-show", "post-list"].includes(parsedPublishing.operation.type)) ||
                                     (parsedPublishing.type === "schedule" &&
                                         scheduleCritical(parsedPublishing.command)))
                             const roleCritical =
@@ -2043,6 +2150,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 name === "ticket" ||
                                 name === "milestone" ||
                                 name === "cleanup" ||
+                                parsedReport ||
                                 // These must stay reachable at DEFCON 1
                                 name === "recovery" ||
                                 name === "preset" ||
@@ -2083,6 +2191,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                             name === "nickname" ||
                                             name === "commands" ||
                                             name === "sticky" ||
+                                            builtIn === "previews" ||
                                             name === "youtube" ||
                                             name === "twitch" ||
                                             name === "feed" ||
@@ -2118,6 +2227,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 name === "ticket" ||
                                 name === "milestone" ||
                                 name === "cleanup" ||
+                                parsedReport ||
                                 gateClass === "public" ||
                                 gateClass === "appeal"
                             )
@@ -2137,6 +2247,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 {
                                     actor: read ? yield* authority : unprivilegedActor(message.author.id),
                                     command: gateClass,
+                                    ...(word ? { word: true as const } : {}),
                                 },
                                 !privateInvocation,
                                 commandBody === undefined && !helpMention,
@@ -2147,16 +2258,42 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                           serverId: config.serverId,
                                           actor: yield* authority,
                                           command: gateClass,
+                                          ...(word ? { word: true as const } : {}),
                                       })
                                     : admitted.gate
                             const blocked = admitted.blocked
                             yield* applyDefconPresence(context.client, config, gate.defcon)
                             if (
-                                (name !== "ticket" && name !== "milestone" && name !== "cleanup" && !gate.allowed) ||
+                                (name !== "ticket" &&
+                                    name !== "milestone" &&
+                                    name !== "cleanup" &&
+                                    !parsedReport &&
+                                    !gate.allowed) ||
                                 blocked === true
                             ) {
+                                // Automod may have acted on the words of a report without deleting it, and it still names its author
+                                if (
+                                    reports &&
+                                    parsedReport &&
+                                    !("error" in parsedReport) &&
+                                    parsedReport.type === "report" &&
+                                    !privateInvocation
+                                ) {
+                                    yield* reports.hide(message)
+                                    return
+                                }
                                 if (!privateInvocation && store)
                                     yield* handleAfk(store, config.serverId, context, false, prefix)
+                                return
+                            }
+                            // The words answer staff only once manual moderation is on, since another bot may own them until then, and a
+                            // member's text that no word can read stays unanswered, as it was before the words existed
+                            if (
+                                word &&
+                                here &&
+                                !(yield* answersWord(word, gate, parsedSafety!, context, invocationPrefix!))
+                            ) {
+                                if (store) yield* handleAfk(store, config.serverId, context, false, prefix)
                                 return
                             }
                             // A message protection could not judge gets no public command or reply. Leveling collection still runs
@@ -2165,7 +2302,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             // A command without a rule reads only memory
                             const commandRule =
                                 commandBody !== undefined && !helpMention && gateClass !== "critical"
-                                    ? serverCommandRule(config.serverId, name)
+                                    ? serverCommandRule(config.serverId, builtIn)
                                     : undefined
                             if (commandRule && !protectionUnknown) {
                                 const refusal = yield* commandRuleRefusal(
@@ -2205,6 +2342,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             if (candidate && (yield* levelCredits.wanted) && (yield* optional("levels")))
                                 yield* levelCredits.offer(candidate)
                         }
+                        // Link previews search the text here, and everything else runs beside this path
+                        if (
+                            linkPreviews &&
+                            !privateInvocation &&
+                            !protectionUnknown &&
+                            commandBody === undefined &&
+                            !helpMention &&
+                            !isConfined(config.serverId, message.author.id)
+                        )
+                            yield* linkPreviews.message(message)
                         if (protectionUnknown) {
                             if (store) yield* handleAfk(store, config.serverId, context, false, prefix)
                             return
@@ -2217,7 +2364,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             return yield* Effect.failCause(pingExit.cause)
                         // AFK and responses are independent, so their backend calls run side by side and each keeps its own failure
                         const afk: Effect.Effect<void, unknown> =
-                            store && !privateInvocation
+                            // An AFK answer would name the member whose report NeonFlux is about to hide
+                            store && !privateInvocation && !parsedReport
                                 ? handleAfk(store, config.serverId, context, true, prefix)
                                 : Effect.void
                         const [afkExit, responseExit] = yield* Effect.all(
@@ -2323,6 +2471,27 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                             )
                                             return
                                         }
+                                        if (parsedReport) {
+                                            yield* handleReportCommand(
+                                                stores.reports,
+                                                reports,
+                                                moderation,
+                                                config,
+                                                parsedReport,
+                                                context,
+                                            )
+                                            return
+                                        }
+                                        if (!privateInvocation && builtIn === "previews") {
+                                            yield* handlePreviewsCommand(
+                                                stores.links,
+                                                linkPreviews,
+                                                config,
+                                                command?.args ?? ["invalid quoting"],
+                                                context,
+                                            )
+                                            return
+                                        }
                                         if (!privateInvocation && name === "youtube") {
                                             yield* handleYoutubeCommand(
                                                 stores.youtube,
@@ -2420,7 +2589,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                 Effect.ensuring(
                                                     Effect.sync(() => {
                                                         moderationHints?.recheck()
-                                                        clearResponsesAutoIdle()
+                                                        autoTriggers.forget()
                                                         if (applyingPreset)
                                                             forgetEventCards(context.client, config.serverId)
                                                     }).pipe(
@@ -2912,8 +3081,21 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                             : withPrefix(parsed.help, invocationPrefix!),
                                                 })
                                             } else if (responses) {
-                                                if (name === "auto") clearResponsesAutoIdle()
-                                                yield* handleManagement(responses, config.serverId, parsed, context)
+                                                // Forgotten once the change is done, whatever became of it, so no answer from before it is kept
+                                                yield* handleManagement(
+                                                    responses,
+                                                    config.serverId,
+                                                    parsed,
+                                                    context,
+                                                ).pipe(
+                                                    Effect.ensuring(
+                                                        Effect.sync(() => {
+                                                            if (name === "auto") autoTriggers.forget()
+                                                            // The prefix read also names the moderation words custom commands answer to
+                                                            else refreshPrefix(config.serverId)
+                                                        }),
+                                                    ),
+                                                )
                                             } else {
                                                 yield* reply({
                                                     content: notSetUp(
@@ -2925,17 +3107,24 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                         }
                                         // A prefixed message can only match the custom command of its name, so it is the member's own command
                                         // and has no limit, and a prefix without a command name matches nothing. Other text is an autoresponder check, which has a
-                                        // limit and skips backend evaluation while the server has no enabled autoresponder. Limited or paused evaluation skips the hint too, since a custom command of that name may exist
+                                        // limit and asks the backend only when the text fires the trigger of an enabled autoresponder. Text that starts like a prefix asks
+                                        // while there are any, since a prefix just changed on the website makes it a command. Limited or paused evaluation skips the hint too, since a custom command of that name may exist
                                         const evaluated = !responses
                                             ? true
                                             : invocationPrefix
                                               ? name !== undefined && (yield* optional("custom"))
-                                              : !responsesAutoIdle && (yield* optional("responses"))
+                                              : (autoTriggers.mayAnswer(content) ||
+                                                    (autoTriggers.any() && PREFIX_START.test(content))) &&
+                                                (yield* optional("responses"))
                                         const response =
                                             responses && evaluated
-                                                ? yield* handleResponse(responses, config.serverId, context)
+                                                ? yield* handleResponse(
+                                                      responses,
+                                                      config.serverId,
+                                                      context,
+                                                      invocationPrefix ? undefined : autoTriggers,
+                                                  )
                                                 : undefined
-                                        if (!invocationPrefix && response?.autoIdle) responsesAutoIdle = true
                                         // An unknown command close to ones the member can use gets one hint. Other text after the prefix stays unanswered, so chat stays quiet
                                         const suggestion =
                                             evaluated && !response?.known && name && !privateInvocation
@@ -2945,6 +3134,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                       response?.customNames ?? [],
                                                       commandBody!.trim().split(/\s+/).length - 1,
                                                       context,
+                                                      moderationHints?.settings()?.manualModerationEnabled ?? false,
                                                   )
                                                 : []
                                         if (suggestion.length)
@@ -3188,7 +3378,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     Effect.suspend(() => {
                         const previous = messageRevisionsOf(client).deleted(event.id)
                         return admitMetadata?.("messageDelete", event, client, previous) ?? Effect.void
-                    }).pipe(Effect.ensuring(boards?.messagesDeleted([event.id]) ?? Effect.void)),
+                    }).pipe(
+                        Effect.ensuring(boards?.messagesDeleted([event.id]) ?? Effect.void),
+                        Effect.ensuring(linkPreviews?.messagesDeleted([event.id]) ?? Effect.void),
+                    ),
             },
             messageDeleteBulk: {
                 handler: ({ event, client }) =>
@@ -3196,7 +3389,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const memory = messageRevisionsOf(client)
                         const previous = event.ids.map((id) => memory.deleted(id))
                         return admitMetadata?.("messageDeleteBulk", event, client, previous) ?? Effect.void
-                    }).pipe(Effect.ensuring(boards?.messagesDeleted(event.ids) ?? Effect.void)),
+                    }).pipe(
+                        Effect.ensuring(boards?.messagesDeleted(event.ids) ?? Effect.void),
+                        Effect.ensuring(linkPreviews?.messagesDeleted(event.ids) ?? Effect.void),
+                    ),
             },
             // Resource changes compare against Fluxerly's cached prior snapshot delivered on context.previous
             guildRoleCreate: {
@@ -3243,6 +3439,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             Effect.andThen(
                                 jail && event.guildId === config.serverId
                                     ? jail.channelSeen(event, client)
+                                    : Effect.void,
+                            ),
+                            // Reports wait while everyone can read the staff channel, and follow once it is private
+                            Effect.andThen(
+                                reports && event.guildId === config.serverId
+                                    ? reports.channelChanged(event.id)
                                     : Effect.void,
                             ),
                         )
@@ -3318,6 +3520,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             voiceStateUpdate: {
                 handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
+                        if (voiceXp) yield* voiceXp.changed
                         if (voiceRooms) yield* voiceRooms.voiceState(event, context.receipt, context.previous)
                         if (admitMetadata)
                             yield* admitMetadata.voiceState(event, client, context.receipt, context.previous)
@@ -3326,6 +3529,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             voiceStateSnapshot: {
                 handler: ({ event, client, context }) =>
                     Effect.gen(function* () {
+                        if (voiceXp) yield* voiceXp.changed
                         if (voiceRooms) yield* voiceRooms.snapshot(event, context.sessionEpoch, context.receipt)
                         if (admitMetadata) yield* admitMetadata.voiceSnapshot(event, client, context.receipt)
                     }),
@@ -3333,6 +3537,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             guildDelete: {
                 handler: ({ event, context }) =>
                     Effect.gen(function* () {
+                        if (voiceXp && event.id === config.serverId) yield* voiceXp.changed
                         if (voiceRooms && event.id === config.serverId) yield* voiceRooms.unavailable(context.receipt)
                         if (admitMetadata && event.id === config.serverId) {
                             yield* admitMetadata.voiceClear(context.receipt)
@@ -3424,7 +3629,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             Effect.flatMap((handled) =>
                                 handled
                                     ? Effect.void
-                                    : suggestionReaction(event, client, true).pipe(
+                                    : reportReaction(event, event.userId).pipe(
+                                          Effect.andThen(suggestionReaction(event, client, true)),
                                           Effect.andThen(lfgReaction(event, client, true)),
                                           Effect.andThen(eventReaction(event, client, true)),
                                       ),
@@ -3503,10 +3709,21 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                         : Effect.forEach(
                                               event.reactions,
                                               (reaction) =>
-                                                  suggestionReaction(
-                                                      { ...event, userId: reaction.userId, emoji: reaction.emoji },
-                                                      client,
-                                                      true,
+                                                  reportReaction(
+                                                      { ...event, emoji: reaction.emoji },
+                                                      reaction.userId,
+                                                  ).pipe(
+                                                      Effect.andThen(
+                                                          suggestionReaction(
+                                                              {
+                                                                  ...event,
+                                                                  userId: reaction.userId,
+                                                                  emoji: reaction.emoji,
+                                                              },
+                                                              client,
+                                                              true,
+                                                          ),
+                                                      ),
                                                   ),
                                               { discard: true },
                                           ).pipe(

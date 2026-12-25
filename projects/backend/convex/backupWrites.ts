@@ -1,5 +1,5 @@
 import type { BackupConfigObject, BackupXpObject } from "@neonflux/contracts/backup"
-import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
+import { altGuardSettings, probationSettings, reportSettings, warningLimit } from "@neonflux/contracts/moderation"
 import type { RolesRoleSnapshot } from "@neonflux/contracts/shared"
 import type { MutationCtx } from "./_generated/server.js"
 import type { ConfigurationIdentity } from "./validation.ts"
@@ -146,10 +146,11 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
         case "moderation": {
             const { privateDataRoleId, ...settings } = item.value
             // An archive without a case period keeps cases until erased, as the server it came from did, and one without a warning limit,
-            // alt guard or probation has them off
+            // member reports, alt guard or probation has them off
             const patch = {
                 ...settings,
                 ...warningLimit(settings),
+                ...reportSettings(settings),
                 ...altGuardSettings(settings),
                 ...probationSettings(settings),
                 caseRetentionDays: settings.caseRetentionDays ?? null,
@@ -249,6 +250,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     patch: {
                         ...flags,
                         advancedVerificationEnabled: flags.advancedVerificationEnabled ?? false,
+                        turnstileEnabled: flags.turnstileEnabled ?? true,
                         ...(canonicalBackupJson(config.autoroleIds) !== canonicalBackupJson(autoroleIds)
                             ? { autoroleIds }
                             : {}),

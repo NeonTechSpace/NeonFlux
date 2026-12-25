@@ -14,6 +14,7 @@ import {
     type GeneralNicknameRecordResult,
     type GeneralNicknameSetResult,
 } from "@neonflux/contracts/general"
+import { OWN_COMMAND_NAMES } from "@neonflux/contracts/responses"
 import type { DashboardSaveResult, FieldConflictDetail } from "../dashboard-contracts.js"
 import { readCommandRules } from "./commandRules.ts"
 import { configurationRevision } from "./configurationRevision.ts"
@@ -176,17 +177,42 @@ export async function writeNickname(
             nicknameResult,
         })
 }
+/**
+ * The moderation words, such as ban, and the built-in commands that give way, such as report, that the server's own custom commands
+ * answer to. Each is one index lookup that finds nothing on most servers, and none is made while custom commands are off
+ */
+async function readOwnWords(ctx: QueryCtx, serverId: string) {
+    const responses = await ctx.db
+        .query("responseSettings")
+        .withIndex("by_server", (q) => q.eq("serverId", serverId))
+        .unique()
+    if (!responses?.customEnabled) return []
+    const owned = await Promise.all(
+        OWN_COMMAND_NAMES.map(async (word) => {
+            const custom = await ctx.db
+                .query("responseDefinitions")
+                .withIndex("by_server_kind_name", (q) =>
+                    q.eq("serverId", serverId).eq("kind", "custom").eq("name", word),
+                )
+                .first()
+            return custom?.enabled ? [word] : []
+        }),
+    )
+    return owned.flat()
+}
 export const get = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<GeneralGetResult> => {
         const { serverId } = decode(GeneralGetRequest, request),
             row = await readGeneral(ctx, serverId),
-            commandRules = await readCommandRules(ctx, serverId)
+            commandRules = await readCommandRules(ctx, serverId),
+            ownWords = await readOwnWords(ctx, serverId)
         return {
             ...generalView(row),
             revision: row?.revision ?? 0,
             nickname: publicNickname(row, await configurationRevision(ctx, serverId, "nickname")),
             ...(commandRules.length ? { commandRules } : {}),
+            ...(ownWords.length ? { ownWords } : {}),
         }
     },
 })

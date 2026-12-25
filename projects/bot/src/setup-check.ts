@@ -35,6 +35,7 @@ import { rightsAboveDefault, type BotRight, type RightsSettings } from "@neonflu
 import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
 import { alertActionPermissions } from "./alerts-worker.ts"
 import { privateChannel } from "./lockdown-permissions.ts"
+import { everyoneViews } from "./reports.ts"
 
 export function createSetupStore(backend: BackendConfig) {
     const request = createBackendRequest(backend)
@@ -93,8 +94,8 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
     reaction: {
         name: "Reaction roles",
         permissions: Permissions.AddReactions,
-        on: "Turn it on with `!roles module on`",
-        setup: "Publish a panel with `!roles publish <panel> #channel <draft>`",
+        on: 'Post a panel with `!roles post #channel "Pick a color" <emoji> @role`, which turns it on',
+        setup: 'Post a panel with `!roles post #channel "Pick a color" <emoji> @role`',
     },
     autorole: {
         name: "Autorole",
@@ -106,7 +107,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Rules verification",
         permissions: Permissions.ManageRoles | Permissions.AddReactions,
         on: "Turn it on with `!verify module on`",
-        setup: "Run `!verify configure @role <emoji>`, `!verify publish #channel <draft>`, then `!verify module on`. Automatic roles wait until members accept the rules",
+        setup: 'Post the rules panel with `!verify set #channel @role <emoji> "Read the rules and react"`. Automatic roles wait until members accept the rules',
     },
     rolepicker: {
         name: "Role picker",
@@ -125,11 +126,15 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         on: "Add a step with `!onboarding add rules`, then `!onboarding on`",
         setup: "Add the rules step with `!onboarding add rules`",
     },
-    publishing: { name: "Publishing", permissions: 0n, on: "Turn it on with `!publish module on`" },
+    publishing: {
+        name: "Publishing",
+        permissions: 0n,
+        on: "Start a draft with `!publish create <name>`, then post it with `!publish send <name> #channel`",
+    },
     greetings: {
         name: "Welcome and goodbye",
         permissions: 0n,
-        on: "Set a route with `!welcome configure <template> #channel join`, then `!welcome module on`",
+        on: "Turn it on with `!welcome set #channel Hi {user.mention}, welcome to {server.name}`",
     },
     schedules: {
         name: "Scheduled posts",
@@ -241,6 +246,20 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         permissions: 0n,
         on: "Turn them on with `!remind module on`",
         setup: "Turn them on with `!remind module on`",
+    },
+    // Answers need permissions only in the channel of the link, which NeonFlux checks before each one
+    links: {
+        name: "Link previews",
+        permissions: 0n,
+        on: "Turn them on with `!previews on`",
+        setup: "Every platform is off. Choose a host with `!previews host x default`",
+    },
+    // NeonFlux deletes a report command from the channel, and a card's reactions run moderation actions with their own checks
+    reports: {
+        name: "Member reports",
+        permissions: Permissions.ManageMessages | Permissions.AddReactions,
+        on: "Choose a staff channel with `!report channel #channel`",
+        setup: "Reports wait, because NeonFlux cannot post them where only staff can read. Check that channel's permissions, or choose another with `!report channel #channel`",
     },
     // A giveaway's card needs permissions only in its channel, which NeonFlux checks before it posts
     giveaways: {
@@ -527,6 +546,17 @@ function readSafetyAudit(
                     })
             }
         }
+        if (status.reportChannelId) {
+            const channel = yield* client.channels
+                .fetch(status.reportChannelId, { timeoutMs: 5000 })
+                .pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (channel?.guildId === serverId && everyoneViews(channel, serverId, roles))
+                problems.push({
+                    kind: "security-log-public",
+                    feature: "reports",
+                    channel: { id: channel.id, name: clip(channel.name ?? "", 100, "") || channel.id },
+                })
+        }
         return problems
     })
 }
@@ -586,6 +616,8 @@ function safetyText(problem: Safety) {
         return `Bot-only staff rights are on with limits above the default for ${sentenceList([...problem.rights])}. A hacked staff account can do that much through NeonFlux before it is stopped. Lower them with \`!mod rights limit\``
     if (problem.kind === "staff-permissions")
         return `The ${problem.staffClass} staff role ${format.roleMention(problem.role.id)} lacks ${labelList(problem.permissions)}, which its ${staffCommands[problem.staffClass]} commands need. Grant ${them(problem.permissions)} to the role`
+    if (problem.kind === "security-log-public" && problem.feature === "reports")
+        return `Everyone can read ${format.channelMention(problem.channel.id)}, which is chosen for member reports. NeonFlux posts none there, since a report names who sent it. Restrict View channel to staff roles, or choose another channel with \`!report channel #channel\``
     if (problem.kind === "security-log-public")
         return `Security logs go to ${format.channelMention(problem.channel.id)}, which non-staff members can view. Restrict View channel on that channel to staff roles only or route security logs to a private staff channel`
     return (

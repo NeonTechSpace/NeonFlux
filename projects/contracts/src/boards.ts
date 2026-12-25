@@ -31,11 +31,7 @@ export const isBoardEmoji = (value: string) =>
 /** The form a board stores its emoji in, whichever one was typed */
 export const boardEmojiForm = (value: string) => (customEmoji.test(value) ? value : reactions.normalizeUnicode(value))
 export const BoardEmoji = Schema.String.check(Schema.makeFilter(isBoardEmoji))
-/** What makes two emojis the same reaction: A custom emoji's ID, or a Unicode emoji without its optional emoji-style selector */
-export const boardEmojiKey = (emoji: string | { readonly name: string; readonly id?: string | null | undefined }) =>
-    typeof emoji === "string"
-        ? (customEmoji.exec(emoji)?.[1] ?? reactions.normalizeUnicode(emoji))
-        : (emoji.id ?? reactions.normalizeUnicode(emoji.name))
+
 export const BoardThreshold = Int(1, BOARD_THRESHOLD_MAX)
 /** Why NeonFlux stopped a board: Its channel is gone or cannot hold posts, or NeonFlux cannot post there */
 export const BoardProblem = Schema.Literals(["channel", "permission"])

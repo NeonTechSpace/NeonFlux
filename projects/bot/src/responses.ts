@@ -1,4 +1,9 @@
-import type { ResponseManageRequest, ResponseReply } from "@neonflux/contracts/responses"
+import {
+    triggerMatches,
+    type ResponseAutoTrigger,
+    type ResponseManageRequest,
+    type ResponseReply,
+} from "@neonflux/contracts/responses"
 import { permissionBits, type BotEventContext, type GuildRole, type Message } from "@neontechspace/fluxerly/effect"
 import { Data, Effect } from "effect"
 import {
@@ -177,7 +182,38 @@ function nativeReply(reply: ResponseReply) {
 /** Server-scoped invalidation hooks so dashboard or backup changes clear cached idle autoresponder state */
 export const responsesRechecks = new Map<string, () => void>()
 
-export function handleResponse(store: ResponseStore, serverId: string, context: BotEventContext<"messageCreate">) {
+/**
+ * The triggers of a server's enabled autoresponders, learned from one evaluation and kept until the autoresponders change. While they
+ * are known, ordinary text that fires none costs no backend call. The backend still decides every text that fires one
+ */
+export function createTriggerMemory() {
+    let known: readonly ResponseAutoTrigger[] | undefined,
+        generation = 0
+    return {
+        /** False only when the known triggers show that no autoresponder could answer this text */
+        mayAnswer: (content: string) => !known || known.some((trigger) => triggerMatches(trigger, content)),
+        known: () => known !== undefined,
+        any: () => (known?.length ?? 0) > 0,
+        /** The generation an evaluation starts under. An answer to one sent before a change says nothing about what followed it */
+        asked: () => generation,
+        learn: (triggers: readonly ResponseAutoTrigger[], asked: number) => {
+            if (asked === generation) known = triggers
+        },
+        forget: () => {
+            known = undefined
+            generation++
+        },
+    }
+}
+type TriggerMemory = ReturnType<typeof createTriggerMemory>
+
+/** Pass triggers for ordinary text, whose answer can teach the server's triggers, and none for a command */
+export function handleResponse(
+    store: ResponseStore,
+    serverId: string,
+    context: BotEventContext<"messageCreate">,
+    triggers?: TriggerMemory,
+) {
     return Effect.gen(function* () {
         const { message, client, reply } = context
         const createdAt = yield* sourceTimestamp(message)
@@ -194,7 +230,9 @@ export function handleResponse(store: ResponseStore, serverId: string, context: 
             userId: message.author.id,
             userName: message.author.username,
             content: message.content,
+            ...(triggers && !triggers.known() ? { triggers: true as const } : {}),
         }
+        const asked = triggers?.asked() ?? 0
         // Most messages match nothing. The member is needed only when a definition could reply, and the author's member from the message event or a member event keeps the cached copy current
         let result = yield* store.evaluate(request)
         if (!result.send && "memberRequired" in result) {
@@ -211,16 +249,18 @@ export function handleResponse(store: ResponseStore, serverId: string, context: 
             )
             result = yield* store.evaluate({ ...request, roleIds: [serverId, ...member.roleIds] })
         }
-        if (!result.send)
+        if (!result.send) {
+            if ("autoIdle" in result && result.autoIdle) triggers?.learn([], asked)
+            else if ("autoTriggers" in result && result.autoTriggers) triggers?.learn(result.autoTriggers, asked)
             return {
                 known: "defined" in result,
                 customNames: "customNames" in result ? result.customNames : [],
-                autoIdle: "autoIdle" in result && result.autoIdle === true,
             }
+        }
         // The backend reservation stays consumed, so a redelivered message never replies twice
         yield* reply(nativeReply(result.reply)).pipe(
             Effect.mapError(() => new ResponseHandlingError({ stage: "send" })),
         )
-        return { known: true, customNames: [] as readonly string[], autoIdle: false }
+        return { known: true, customNames: [] as readonly string[] }
     })
 }

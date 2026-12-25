@@ -26,6 +26,7 @@ import { Deferred, Effect, Fiber, Redacted, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
 import { createBotOptions } from "../src/bot.ts"
+import { moderationRechecks } from "../src/protections.ts"
 import { performActionGrant } from "../src/moderation.ts"
 import { parseSafetyCommand, safetyGateClass, safetyNames, type SafetyName } from "../src/moderation-command.ts"
 import { manageConfirmation, queryCard } from "../src/moderation-format.ts"
@@ -1259,7 +1260,7 @@ test("enabled protection supplies fresh native context for creates and edits and
                 const bot = yield* createTestBot(
                     createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
                 )
-                const p = platform(bot)
+                const p = platform(bot, { actorOwner: false, actorPermissions: 0n })
                 yield* bot.ready()
                 const message = bot.fixtures.message({
                     content: "!ping",
@@ -1361,11 +1362,14 @@ test("serialized management precedes a queued protective evaluation using barrie
                 const bot = yield* createTestBot(
                     createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
                 )
-                platform(bot)
+                const p = platform(bot)
                 yield* bot.ready()
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!automod module on" }))
                 yield* Deferred.await(entered)
-                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "ordinary" }))
+                yield* bot.emit(
+                    "MESSAGE_CREATE",
+                    bot.fixtures.message({ content: "ordinary", author: bot.fixtures.user({ id: p.targetId }) }),
+                )
                 assert.deepEqual(order, ["manage-start"])
                 yield* Deferred.succeed(release, undefined)
                 yield* bot.idle()
@@ -2212,7 +2216,7 @@ test("message protection sends a thread's parent channel without another channel
                 const bot = yield* createTestBot(
                     createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
                 )
-                const p = platform(bot)
+                const p = platform(bot, { actorOwner: false, actorPermissions: 0n })
                 const thread = bot.fixtures.thread()
                 const reads = bot.rest.respond(`GET /channels/${thread.id}`, { body: thread })
                 yield* bot.ready()
@@ -3908,7 +3912,7 @@ test("a dry-run log grant records a finding without target membership or hierarc
                 const bot = yield* createTestBot(
                     createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
                 )
-                const p = platform(bot)
+                const p = platform(bot, { actorOwner: false, actorPermissions: 0n })
                 yield* bot.ready()
                 yield* emit(bot, "ordinary flagged message")
                 assert.equal(
@@ -4912,7 +4916,7 @@ test("an automod warning that reaches the limit sends the same penalty request",
                 const bot = yield* createTestBot(
                     createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
                 )
-                const p = platform(bot)
+                const p = platform(bot, { actorOwner: false, actorPermissions: 0n })
                 targetId = p.targetId
                 yield* bot.ready()
                 yield* emit(bot, "a member's message")
@@ -5075,6 +5079,70 @@ test("a timed-out moderator cannot run moderation commands via DM with --server"
                     channel_id: p.dmId,
                 })
                 assert.equal(manageCalls.length, 1)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("a member protection never acts on costs no evaluation in ordinary chat, while everyone else, commands and a raised DEFCON still do", async () => {
+    const f = createFixtures(),
+        staffRole = f.nextId(),
+        b = boundary()
+    b.current.automodEnabled = true
+    b.current.staffRoleIds.moderation = [staffRole]
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
+                )
+                // The default author is an Administrator, and the target holds no permission
+                const p = platform(bot, { actorOwner: false, moreRoles: [{ id: staffRole, position: 2 }] })
+                yield* bot.ready()
+                const authors = () =>
+                    b.calls
+                        .filter((call) => call.method === "evaluate")
+                        .map((call) => (call.input as ModerationEvaluateRequest).userId)
+                const from = (userId: string, content = "ordinary") =>
+                    emit(bot, content, { author: bot.fixtures.user({ id: userId }) })
+                yield* from(f.ids.user)
+                assert.deepEqual(authors(), [])
+                yield* from(p.targetId)
+                assert.deepEqual(authors(), [p.targetId])
+                // A staff role is known from the settings the bot read, which a dashboard change forgets
+                yield* bot.emit(
+                    "GUILD_MEMBER_UPDATE",
+                    bot.fixtures.member({
+                        user: bot.fixtures.user({ id: p.targetId }),
+                        roles: [staffRole],
+                        communication_disabled_until: null,
+                    }),
+                )
+                yield* bot.idle()
+                yield* from(p.targetId)
+                assert.equal(authors().length, 1)
+                yield* bot.emit(
+                    "MESSAGE_UPDATE",
+                    bot.fixtures.message({
+                        content: "edited",
+                        author: bot.fixtures.user({ id: p.targetId }),
+                        edited_timestamp: "2026-10-04T01:00:00.000Z",
+                    }),
+                )
+                yield* bot.idle()
+                assert.equal(authors().length, 1)
+                moderationRechecks.get(f.ids.guild)!()
+                yield* from(f.ids.user)
+                yield* from(p.targetId)
+                assert.deepEqual(authors(), [p.targetId, f.ids.user, p.targetId])
+                // A command always asks, and so does every message once the last answer reported a raised DEFCON
+                yield* from(f.ids.user, "!ping")
+                assert.equal(authors().length, 4)
+                b.current.defcon = 2
+                yield* from(f.ids.user, "!ping")
+                yield* from(f.ids.user)
+                assert.equal(authors().length, 6)
                 assert.equal(bot.failures().length, 0)
             }),
         ),

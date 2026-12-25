@@ -62,6 +62,7 @@ import { TwitchOperation } from "./twitch.ts"
 import { CounterOperation } from "./counters.ts"
 import { BoardOperation } from "./boards.ts"
 import { FeedOperation } from "./feeds.ts"
+import { LinkPreviewOperation } from "./link-previews.ts"
 import { ReminderSettingsPatch } from "./reminders.ts"
 import { DASHBOARD_CONFIGURATION_FAMILIES } from "./dashboard-families.ts"
 import { GiveawayOperation } from "./giveaways.ts"
@@ -288,6 +289,7 @@ export const DashboardConfigurationOperationMap = {
     reminders: op("settings", { patch: ReminderSettingsPatch }),
     giveaways: GiveawayOperation,
     commandrules: CommandRuleOperation,
+    links: LinkPreviewOperation,
 } satisfies Record<DashboardConfigurationFamily, Schema.Top>
 export type DashboardConfigurationOperationMap = {
     [K in DashboardConfigurationFamily]: (typeof DashboardConfigurationOperationMap)[K]["Type"]

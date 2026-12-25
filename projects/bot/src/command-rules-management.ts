@@ -5,7 +5,7 @@ import {
     type CommandRule,
     type CommandRuleOperation,
 } from "@neonflux/contracts/command-rules"
-import { format, type BotEventContext, type Client, type Message } from "@neontechspace/fluxerly/effect"
+import { ChannelType, format, type BotEventContext, type Client, type Message } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
 import { readChannelParent, readKnownChannel } from "./channel-parents.ts"
 import { commandRulesHelp, type CommandRulesCommand } from "./command-rules-command.ts"
@@ -54,13 +54,16 @@ function describe(error: unknown, prefix: string) {
     return "Command rules are unavailable right now. Try again shortly"
 }
 
-/** Whether every ID names a channel of this server, with one read for a channel the bot does not hold */
+/**
+ * Whether every ID names a channel of this server that messages go to, with one read for a channel the bot does not hold. A rule on a
+ * category would match no message and so refuse the command everywhere
+ */
 function channelsExist(client: Client, serverId: string, channelIds: readonly string[]) {
     return Effect.forEach(
         channelIds,
         (id) =>
             readKnownChannel(client, id).pipe(
-                Effect.map((channel) => channel.guildId === serverId),
+                Effect.map((channel) => channel.guildId === serverId && channel.type !== ChannelType.Category),
                 Effect.catch(() => Effect.succeed(false)),
             ),
         { concurrency: 4 },
@@ -132,7 +135,7 @@ export function handleCommandRulesCommand(
             return
         }
         if (command.type === "channels" && !(yield* channelsExist(client, serverId, command.channelIds))) {
-            yield* reply("Name channels of this server")
+            yield* reply("Name channels of this server. A category does not count, so name the channels in it")
             return
         }
         if (

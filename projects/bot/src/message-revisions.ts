@@ -150,6 +150,16 @@ export function createMessageRevisions(limit = messageRevisionLimit, textBytes =
         },
         /** Notes a message of another bot or the system that the router does not otherwise remember */
         observed: exclude,
+        /**
+         * Forgets a message NeonFlux is about to delete because it must stay private, such as a report command, and notes it like another
+         * bot's, so message logs leave its deletion out
+         */
+        conceal: (id: string) => {
+            drop(id)
+            excluded.delete(id)
+            excluded.add(id)
+            if (excluded.size > limit) excluded.delete(excluded.keys().next().value!)
+        },
         /** Removes a deleted message and returns what the memory knew of it */
         deleted: (id: string): RememberedMessage | undefined => {
             const old = drop(id)

@@ -1,15 +1,17 @@
-import type { ServerCommand } from "@neonflux/contracts/responses"
+import type { ModerationGateResult } from "@neonflux/contracts/moderation"
+import { MODERATION_WORDS, type ModerationWord, type ServerCommand } from "@neonflux/contracts/responses"
 import { permissionBits, Permissions, type BotEventContext } from "@neontechspace/fluxerly/effect"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { cleanupHelpAll } from "./cleanup-command.ts"
 import { anyOf, closestNames, isCloseToAny } from "./closest-name.ts"
 import { eventHelpAll } from "./event-command.ts"
 import { withPrefix } from "./general-settings.ts"
 import { levelHelpAll } from "./level-command.ts"
 import { lfgHelpAll } from "./lfg-command.ts"
+import { reportHelpAll } from "./report-command.ts"
 import { metadataLogHelpAll } from "./metadata-log-command.ts"
 import { milestoneHelpAll } from "./milestone-command.ts"
-import { safetyHelpAll } from "./moderation-command.ts"
+import { isModerationWord, safetyHelpAll, wordHelp, type SafetyParse } from "./moderation-command.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { publishingHelpAll } from "./publishing-command.ts"
 import { code, replyCard, replyText, type Card } from "./reply-style.ts"
@@ -33,12 +35,12 @@ import { greetingsHelpAll } from "./welcome-command.ts"
 export type Audience = "everyone" | "staff" | "manager" | "admin"
 /** The groups !help lists, in this order, with the purpose it shows for each */
 const groups = {
-    basics: "Ping, help, away status, reminders, prefix and reply style",
+    basics: "Ping, help, away status, reminders, link previews, prefix and reply style",
     setup: "Check NeonFlux, apply presets, see activity and back up the server",
     moderation: "Cases, automatic rules, raid protection, logs and alerts",
     roles: "Role panels, verification, newcomer roles, the member list and counters",
     messages: "Announcements, greetings, custom replies and message cleanup",
-    support: "Tickets, the help desk, suggestions and boards",
+    support: "Tickets, reports to staff, the help desk, suggestions and boards",
     community: "Levels, events, birthdays, showcases, profiles and feeds",
     voice: "Temporary voice rooms and finding a group",
 } as const
@@ -164,7 +166,8 @@ export const commandTable = [
         feature: "moderation",
         group: "moderation",
         audience: "staff",
-        description: "Warn, time out, kick and ban members, and look up cases",
+        description:
+            "Warn, time out, kick and ban members, and look up cases. Words such as ban and warn work alone too",
     },
     {
         name: "automod",
@@ -185,7 +188,7 @@ export const commandTable = [
         feature: "moderation",
         group: "moderation",
         audience: "staff",
-        description: "Show or change the server's lockdown level",
+        description: "Limit who can use NeonFlux during trouble. It locks no channel, unlike lockdown",
     },
     {
         name: "logs",
@@ -468,11 +471,25 @@ export const commandTable = [
         description: "Show a member profile. Edit yours on the website",
     },
     {
+        name: "previews",
+        feature: "links",
+        group: "basics",
+        audience: "manager",
+        description: "Previews for X, TikTok, Instagram, Reddit and Bluesky links that show none",
+    },
+    {
+        name: "report",
+        feature: "reports",
+        group: "support",
+        audience: "everyone",
+        description: "Reply to a message with this to report it to staff. Nobody else sees it",
+    },
+    {
         name: "level",
         feature: "leveling",
         group: "community",
         audience: "admin",
-        description: "Set up message XP and reward roles",
+        description: "Set up XP for messages and calls, and reward roles",
     },
     {
         name: "voice",
@@ -539,12 +556,12 @@ export function audiences(bits: bigint): ReadonlySet<Audience> {
 
 /** What a member can run through each bot-only right, which !help lists for them */
 const rightCommands: Record<BotRight, readonly string[]> = {
-    kick: ["!mod kick"],
-    ban: ["!mod ban", "!mod unban"],
-    timeout: ["!mod timeout", "!mod untimeout"],
-    purge: ["!mod purge"],
-    slowmode: ["!mod slowmode"],
-    lock: ["!security lock", "!security unlock"],
+    kick: ["!kick"],
+    ban: ["!ban", "!unban"],
+    timeout: ["!mute", "!unmute"],
+    purge: ["!purge"],
+    slowmode: ["!slowmode"],
+    lock: ["!lock", "!unlock"],
     quarantine: ["!security quarantine", "!security release"],
     jail: ["!mod jail", "!mod unjail"],
 }
@@ -581,6 +598,7 @@ export function helpCard(
                 prefix,
             ),
         }
+    if (isModerationWord(topic) && (allowed.has("staff") || rights.length)) return withPrefix(wordHelp(topic), prefix)
     const group = Object.hasOwn(groups, topic)
         ? (topic as Group)
         : features.has(topic)
@@ -650,13 +668,20 @@ export const serverOnlyReply = (name: string | undefined, prefix = "!") =>
         : `No command matches that. Send ${code(`${prefix}help`)} in the server to see the commands you can use`
 const namesFor = (allowed: ReadonlySet<Audience>) =>
     commandTable.filter((entry) => allowed.has(entry.audience)).map((entry) => entry.name)
-/** The commands to name for an unknown one: built-in ones this audience can use and the server's custom commands */
+/** The commands to name for an unknown one: built-in ones this audience can use, with the moderation words for staff while they answer, and the server's custom commands */
 export const suggestCommand = (
     word: string,
     allowed: ReadonlySet<Audience>,
     custom: readonly string[] = [],
     following = 0,
-) => closestNames({ word, builtIn: namesFor(allowed), custom, following })
+    words = false,
+) =>
+    closestNames({
+        word,
+        builtIn: [...namesFor(allowed), ...(words && allowed.has("staff") ? MODERATION_WORDS : [])],
+        custom,
+        following,
+    })
 /** The audiences of the message's author. Help and hints only choose what to show, so this reads the copies that member, role and message events keep current */
 function authorAudiences(serverId: string, context: BotEventContext<"messageCreate">) {
     return readSafetyAuthority(context.client, serverId, context.message.author.id, { cached: true }).pipe(
@@ -682,11 +707,46 @@ export function commandHint(
     customNames: readonly string[],
     following: number,
     context: BotEventContext<"messageCreate">,
+    /** Whether the moderation words answer in this server */
+    words = false,
 ) {
     return Effect.gen(function* () {
-        if (!isCloseToAny({ word: name, builtIn: entries.keys(), custom: customNames, following })) return []
-        return suggestCommand(name, (yield* authorAudiences(serverId, context)).allowed, customNames, following)
+        const builtIn = words ? [...entries.keys(), ...MODERATION_WORDS] : entries.keys()
+        if (!isCloseToAny({ word: name, builtIn, custom: customNames, following })) return []
+        return suggestCommand(name, (yield* authorAudiences(serverId, context)).allowed, customNames, following, words)
     })
+}
+/** How long an administrator hears nothing more about the switch the moderation words wait for */
+const WORD_HINT_MS = 3600000
+/**
+ * Whether NeonFlux answers a moderation word such as !ban in this server. While manual moderation is off no word does anything, since
+ * another bot may answer them, and an administrator who types one hears once an hour how to turn it on. A word whose text cannot be read is
+ * answered only for members who can use some moderation command
+ */
+export function createWordAnswers(serverId: string) {
+    let hintedAt = Number.NEGATIVE_INFINITY
+    return (
+        word: ModerationWord,
+        gate: ModerationGateResult,
+        parsed: SafetyParse,
+        context: BotEventContext<"messageCreate">,
+        prefix: string,
+    ) =>
+        Effect.gen(function* () {
+            const on = gate.manualModerationEnabled !== false
+            if (on && !("error" in parsed)) return true
+            const { allowed, rights } = yield* authorAudiences(serverId, context)
+            if (on) return allowed.has("staff") || rights.length > 0
+            const now = yield* Clock.currentTimeMillis
+            if (allowed.has("admin") && now - hintedAt >= WORD_HINT_MS) {
+                hintedAt = now
+                yield* replyText(
+                    context,
+                    `${code(`${prefix}${word}`)} works once manual moderation is on. Turn it on with ${code(`${prefix}mod module on`)}`,
+                )
+            }
+            return false
+        })
 }
 /** !help and a mention of the bot followed by help. The member's server permissions decide which commands are listed */
 export function handleHelpCommand(
@@ -720,6 +780,7 @@ const moreForms: Readonly<Record<string, readonly string[]>> = {
     level: levelHelpAll,
     voice: voiceHelpAll,
     lfg: lfgHelpAll,
+    report: reportHelpAll,
     roles: roleHelpAll.roles,
     verify: roleHelpAll.verify,
     autorole: roleHelpAll.autorole,

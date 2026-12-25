@@ -172,7 +172,7 @@ test("the leaderboard and the audit list page with next from where the last repl
                 yield* bot.ready()
                 assert.deepEqual(JSON.parse(yield* say("!leaderboard")), {
                     color: 0x5560e6,
-                    title: "Message XP leaderboard",
+                    title: "XP leaderboard",
                     description: `<@${f.ids.user}>: Level 4, 2,000 XP`,
                     fields: [{ name: "Next", value: "`!leaderboard next`" }],
                 })
@@ -299,6 +299,7 @@ test("the config shows counts and one hint, and each list pages at ten with next
                         fields: [
                             { name: "Status", value: "Off" },
                             { name: "Rate", value: "15 XP at most every 1 minute" },
+                            { name: "Voice XP", value: "Off" },
                             { name: "XP channels", value: "Every channel" },
                             { name: "Excluded channels", value: "None" },
                             { name: "Excluded roles", value: "None" },
@@ -325,6 +326,7 @@ test("the config shows counts and one hint, and each list pages at ten with next
                         fields: [
                             { name: "Status", value: "On" },
                             { name: "Rate", value: "15 XP at most every 1 minute" },
+                            { name: "Voice XP", value: "Off" },
                             { name: "XP channels", value: "Only 500 channels" },
                             { name: "Excluded channels", value: "500 of 500" },
                             { name: "Excluded roles", value: "250 of 250" },

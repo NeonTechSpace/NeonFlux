@@ -18,6 +18,7 @@ import { rightsOwnerOnly } from "@neonflux/contracts/rights"
 import { validateEventCalendar } from "./eventsDomain.ts"
 import { resolveCivilInstant } from "./civilDomain.ts"
 import { cleanupContext } from "./cleanupDomain.ts"
+import { readLinkPreviewSettings } from "./linkPreviews.ts"
 import { cleanupAuthority } from "./cleanupStore.ts"
 import { ticketContext } from "./ticketDomain.ts"
 import { validateScheduleCalendar } from "./schedulesDomain.ts"
@@ -71,6 +72,7 @@ export async function configurationNativeTarget(
             )
         }
         if (patch.logChannelId) channels.add(requireId(patch.logChannelId))
+        if (patch.reportChannelId) channels.add(requireId(patch.reportChannelId))
         if (patch.staffRoleIds) Object.values(object(patch.staffRoleIds)).forEach((list) => add(list, roles))
         add(patch.probationExemptRoleIds, roles)
         const rule = op.rule ? object(op.rule) : patch
@@ -193,6 +195,9 @@ export async function configurationNativeTarget(
                     : ((templateName ? await currentTemplate(ctx, serverId, String(templateName)) : null)?.content ??
                       saved?.content)
             if (templateName || content) target.hasEmbed = !!content?.embed
+        } else if (op.type === "set" && op.channelId !== undefined) {
+            target.channelId = requireId(op.channelId)
+            target.hasEmbed = false
         }
     }
     if (
@@ -319,6 +324,14 @@ export async function configurationNativeTarget(
     if (family === "giveaways" && op.type === "start") channels.add(requireId(op.channelId))
     if (family === "giveaways" && op.type === "settings" && typeof patch.requiredRoleId === "string")
         roles.add(requireId(patch.requiredRoleId))
+    // Only added channels are checked, so an ignored channel that was deleted since does not block the change
+    if (family === "links" && Array.isArray(patch.ignoredChannelIds)) {
+        const stored = new Set((await readLinkPreviewSettings(ctx, serverId)).ignoredChannelIds)
+        add(
+            patch.ignoredChannelIds.filter((id) => !stored.has(id as string)),
+            channels,
+        )
+    }
     if (family === "lfg")
         for (const key of ["channelId", "generatorChannelId"])
             if (typeof patch[key] === "string") channels.add(requireId(patch[key]))

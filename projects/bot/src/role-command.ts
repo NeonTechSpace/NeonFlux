@@ -1,7 +1,7 @@
 import { isName, isToken } from "@neonflux/contracts/common"
-import { ROLES_MAPPING_SCOPE } from "@neonflux/contracts/roles"
+import { ROLES_MAPPING_SCOPE, ROLES_PANEL_MAPPINGS } from "@neonflux/contracts/roles"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument } from "./command-arguments.ts"
+import { argument, typedText } from "./command-arguments.ts"
 
 export type RoleCommandName = "roles" | "verify" | "autorole"
 export type RoleCommand =
@@ -12,6 +12,7 @@ export type RoleCommand =
     | { type: "resume"; name: string }
     | { type: "module"; enabled: boolean }
     | { type: "advanced"; enabled: boolean }
+    | { type: "cloudflare"; enabled: boolean }
     | { type: "humans"; humansOnly: boolean }
     | { type: "mode"; name: string; exclusive: boolean }
     | { type: "withdrawal"; name?: string }
@@ -24,6 +25,16 @@ export type RoleCommand =
     | { type: "unmap"; name: string; emoji: string }
     | { type: "scope"; name: string; emoji: string; field: "prerequisites" | "exclusions"; roleIds: string[] }
     | { type: "publish"; name?: string; channelId: string; draftName: string }
+    /** Creates a reaction panel, posts it and turns it on in one step */
+    | {
+          type: "post"
+          channelId: string
+          exclusive: boolean
+          text: string
+          mappings: { emoji: string; roleId: string }[]
+      }
+    /** Sets the rules panel up, posts it and turns rules verification on in one step */
+    | { type: "set"; channelId: string; roleId: string; emoji: string; text: string; confirmed: boolean }
     | { type: "choose"; name: string; emoji: string | null }
     | { type: "configure"; roleId: string; emoji: string }
     | { type: "verify" }
@@ -52,13 +63,66 @@ const scopes = (args: readonly string[], max = 20) => {
         : undefined
 }
 
+/** The one command that sets each feature up, as its help and its mistakes show it */
+export const rolePostExample = '!roles post #channel "Pick a color" 🔵 @Blue 🟢 @Green'
+export const verifySetExample = '!verify set #channel @Member ✅ "Read the rules and react"'
+const POST_LENGTH = 2000
+/** !roles post #channel [exclusive] "text" <emoji> @role ... reads its emojis and roles from the end, so the text may also go without quotes */
+function parseRolePost(args: readonly string[]): RoleCommand | { error: string } {
+    const usage = (problem: string) => ({ error: `${problem}, such as ${rolePostExample}` })
+    const channelId = commands.parseArgument(args[0], argument.channel)
+    if (!channelId) return usage("Name the channel first, then the text and each emoji with its role")
+    const mode = args[1]?.toLowerCase(),
+        named = mode === "exclusive" || mode === "toggle"
+    // An emoji typed right before its role mention is still an emoji and a role
+    const rest = args.slice(named ? 2 : 1).flatMap((value) => {
+        const joined = /^([^\s<]+|<a?:\w+:\d+>)(<@&\d+>)$/.exec(value)
+        return joined ? [joined[1]!, joined[2]!] : [value]
+    })
+    const isRole = (value: string | undefined) => value !== undefined && /^<@&\d+>$/.test(value)
+    const mappings: { emoji: string; roleId: string }[] = []
+    while (isRole(rest.at(-1)) && rest.length > 1 && !isRole(rest.at(-2))) {
+        const [emoji, role] = rest.splice(-2)
+        mappings.unshift({ emoji: emoji!, roleId: commands.parseArgument(role, argument.role)! })
+    }
+    const text = rest.join(" ").trim()
+    if (!mappings.length || rest.some(isRole)) return usage("End with each emoji and the role it gives")
+    if (!text) return usage("Write the text before the emojis")
+    if (mappings.length > ROLES_PANEL_MAPPINGS)
+        return { error: `A role panel holds up to ${ROLES_PANEL_MAPPINGS} emojis. Post the others as a second panel` }
+    if (
+        new Set(mappings.map((row) => row.emoji)).size !== mappings.length ||
+        new Set(mappings.map((row) => row.roleId)).size !== mappings.length
+    )
+        return usage("Use each emoji and each role once")
+    if (text.length > POST_LENGTH) return { error: `The text holds up to ${POST_LENGTH} characters` }
+    return { type: "post", channelId, exclusive: mode === "exclusive", text, mappings }
+}
+/**
+ * !verify set #channel @role <emoji> "text" [confirm], with the channel and the role in either order. A final confirm posts a new panel
+ * in place of the one members accepted
+ */
+function parseVerifySet(args: readonly string[], source?: string): RoleCommand | { error: string } {
+    const isRole = /^<@&\d+>$/.test(args[1] ?? ""),
+        [channel, role] = isRole ? [args[2], args[1]] : [args[1], args[2]]
+    const channelId = commands.parseArgument(channel, argument.channel),
+        roleId = commands.parseArgument(role, argument.role),
+        emoji = args[3],
+        confirmed = args.length > 5 && args.at(-1)!.toLowerCase() === "confirm",
+        text = confirmed
+            ? typedText(args.slice(0, -1), 4, source?.trimEnd().slice(0, -"confirm".length))
+            : typedText(args, 4, source)
+    if (!channelId || !roleId || !emoji || !text.trim())
+        return { error: `Name the channel, the access role, the emoji and the text, such as ${verifySetExample}` }
+    if (text.length > POST_LENGTH) return { error: `The text holds up to ${POST_LENGTH} characters` }
+    return { type: "set", channelId, roleId, emoji, text, confirmed }
+}
 export function roleHelp(name: RoleCommandName) {
     if (name === "verify")
         return [
             "!verify: Accept the server rules to get access",
             "!verify status: Whether your acceptance was saved and you have the access role",
-            "!verify configure @role <emoji>: The access role and the rules panel's reaction",
-            "!verify publish #channel <draft-name>: Post the rules panel, written with !publish",
+            `${verifySetExample}: Post the rules panel and turn it on. Members who react get the role`,
             "!verify module on|off: Turn rules verification on or off",
             "!verify advanced on|off: Turn web verification on or off",
             "Send !verify help all for the other commands",
@@ -74,9 +138,9 @@ export function roleHelp(name: RoleCommandName) {
             "Send !autorole help all for the other commands",
         ].join("\n")
     return [
-        "!roles create <name> toggle|exclusive: Start a panel. Exclusive allows one choice",
-        "!roles map <name> <emoji> @role: Give a role for a reaction",
-        "!roles publish <name> #channel <draft-name>: Post the panel, written with !publish",
+        `${rolePostExample}: Post a panel and turn it on. Write exclusive before the text to allow one choice`,
+        "!roles map <name> <emoji> @role: Add a reaction and its role, or change its role",
+        "!roles unmap <name> <emoji>: Remove a reaction's role",
         "!roles list [next]: The panels",
         "!roles choose <name> <emoji>|none: Pick a role without reacting, or none to clear it",
         "!roles module on|off: Turn reaction roles on or off",
@@ -87,7 +151,8 @@ export function roleHelp(name: RoleCommandName) {
 export const roleHelpAll = {
     roles: [
         "!roles show|enable|disable|delete <name>: Show a panel, turn it on or off, or delete it",
-        "!roles unmap <name> <emoji>: Remove a reaction's role",
+        "!roles create <name> toggle|exclusive: Start a panel without posting it. Exclusive allows one choice",
+        "!roles publish <name> #channel <draft-name>: Post a panel with a draft written with !publish, or post it again",
         "!roles requires|excludes <name> <emoji> @roles|none: Roles a member must have, or must not have",
         "!roles mode <name> toggle|exclusive: Allow any combination or one choice",
         "!roles status: Whether reaction roles are on and how the panels are doing",
@@ -97,6 +162,9 @@ export const roleHelpAll = {
         "!roles reconcile <name> [@user] [next] | withdraw <name> [@user]: Check members' panel roles a page at a time, or take a member's back, for Administrators",
     ],
     verify: [
+        "!verify configure @role <emoji>: The access role and the rules panel's reaction, without posting",
+        "!verify publish #channel <draft-name>: Post the rules panel with a draft written with !publish",
+        "!verify cloudflare on|off: Whether web verification asks Cloudflare too, where the bot's host set that up",
         "!verify review <reference>: Help a member who cannot finish the web check, for Administrators",
         "!verify reconcile [@user] [next] | withdraw [@user]: Check members' access roles a page at a time, or take a member's back, for Administrators",
         "!verify retire | next: Retire the rules panel and take back its roles, or continue if that stopped",
@@ -110,7 +178,12 @@ export const roleHelpAll = {
     ],
 } as const
 
-export function parseRoleCommand(name: RoleCommandName, args: readonly string[]): RoleCommand | { error: string } {
+/** source is the command after the prefix, so the text of a rules panel keeps its line breaks without quotes */
+export function parseRoleCommand(
+    name: RoleCommandName,
+    args: readonly string[],
+    source?: string,
+): RoleCommand | { error: string } {
     const verb = args[0]?.toLowerCase()
     const error = { error: `Check quoting and values. Use !${name} help for examples` }
     if (!verb) return name === "verify" ? { type: "verify" } : { type: "help" }
@@ -149,9 +222,12 @@ export function parseRoleCommand(name: RoleCommandName, args: readonly string[])
         return error
     }
     if (name === "verify") {
+        if (verb === "set") return parseVerifySet(args, source)
         const member = memberPage(args.slice(1), verb)
         if (verb === "advanced" && args.length === 2 && ["on", "off"].includes(args[1]!))
             return { type: "advanced", enabled: args[1] === "on" }
+        if (verb === "cloudflare" && args.length === 2 && ["on", "off"].includes(args[1]!))
+            return { type: "cloudflare", enabled: args[1] === "on" }
         if (verb === "review" && args.length === 2 && isToken(args[1]))
             return { type: "verification-review", challengeId: args[1]! }
         if (verb === "retire" && args.length === 1) return { type: "retire" }
@@ -165,6 +241,7 @@ export function parseRoleCommand(name: RoleCommandName, args: readonly string[])
             return { type: "member", operation: verb, ...member }
         return error
     }
+    if (verb === "post") return parseRolePost(args.slice(1))
     const panel = nameValue(args[1]),
         member = memberPage(args.slice(2), verb)
     if (!panel) return error

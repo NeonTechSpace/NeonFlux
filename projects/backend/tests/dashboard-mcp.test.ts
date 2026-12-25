@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
-import { api } from "../convex/_generated/api.js"
+import { api, internal } from "../convex/_generated/api.js"
+import { ConvexError } from "convex/values"
 import {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
+    MCP_CREATOR_REFUSED,
     MCP_MAX_TOKENS_PER_SERVER,
     MCP_NAME_MAX_LENGTH,
     MCP_TOKEN_PREFIX,
@@ -109,6 +111,195 @@ async function confirmSave(backend: ReturnType<typeof convexBackend>, bearerToke
     assert.ok(job?.result?.type === "manager")
     return job.result.save
 }
+
+const MINUTE = 60_000
+
+type TestBackend = ReturnType<typeof convexBackend>
+const checkJobs = (backend: TestBackend) => backend.run((ctx) => ctx.db.query("dashboardMcpReadJobs").collect())
+const tokenRow = (backend: TestBackend, name: string) =>
+    backend.run(async (ctx) => (await ctx.db.query("dashboardMcpTokens").collect()).find((row) => row.name === name)!)
+
+async function answerJob(backend: TestBackend, jobId: string, answer: Record<string, unknown>) {
+    const response = await botCall(backend, "/dashboard-mcp/read-answer", { serverId: "10", jobId, ...answer })
+    assert.equal(response.status, 200)
+    return (await response.json()) as { recorded: boolean }
+}
+
+/** The jobs the bot would work on now */
+async function readyJobs(backend: TestBackend) {
+    const response = await botCall(backend, "/dashboard-mcp/read-ready", { serverId: "10" })
+    return ((await response.json()) as { jobs: Array<{ id: string; actorId: string; work: unknown }> }).jobs
+}
+
+/** Whether a refused read says that the bot may be asked again */
+async function refusal(backend: TestBackend, bearerToken: string) {
+    let data: { status: number; error: string; creatorCheckDue?: boolean } | undefined
+    await assert.rejects(
+        () => backend.query(api.dashboardMcp.readConfig, { bearerToken, family: "general" }),
+        (error) => {
+            assert.ok(error instanceof ConvexError)
+            data = (typeof error.data === "string" ? JSON.parse(error.data) : error.data) as typeof data
+            return true
+        },
+    )
+    assert.equal(data!.status, 403)
+    assert.equal(data!.error, MCP_CREATOR_REFUSED)
+    return data!.creatorCheckDue === true
+}
+
+test("A key is refused once its creator stops managing the server, and works again after they return", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const created = now
+    const { token: bearerToken } = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Assistant",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+    const check = () => backend.mutation(api.dashboardMcp.checkCreator, { bearerToken })
+    const read = () => backend.query(api.dashboardMcp.readConfig, { bearerToken, family: "general" })
+
+    // Creating the key needed the right, so its first 15 minutes ask nothing
+    now = created + 14 * MINUTE
+    assert.deepEqual(await check(), { nextAt: created + 15 * MINUTE })
+    assert.equal((await checkJobs(backend)).length, 0)
+
+    // Later use asks once, however many reads follow within 15 minutes
+    now = created + 15 * MINUTE
+    const asked = now
+    for (let count = 0; count < 5; count++) {
+        await read()
+        assert.deepEqual(await check(), { nextAt: asked + 15 * MINUTE })
+        now += MINUTE / 60
+    }
+    const [first, ...others] = await readyJobs(backend)
+    assert.equal(others.length, 0)
+    assert.equal(first!.actorId, "20")
+    assert.deepEqual(first!.work, { type: "manager" })
+
+    // The bot finds that the right is gone, so every request is refused with the fix, and the Dashboard says so
+    await answerJob(backend, first!.id, { ok: false, creatorManages: false, error: MCP_CREATOR_REFUSED })
+    const refusedAt = now
+    assert.equal(await refusal(backend, bearerToken), false)
+    for (const refused of [
+        () => backend.query(api.dashboardMcp.capabilities, { bearerToken }),
+        () => backend.query(api.dashboardMcp.readAuditLog, { bearerToken }),
+        () => backend.mutation(api.dashboardMcp.requestRoleRead, { bearerToken }),
+        () => backend.mutation(api.dashboardMcp.updateGeneral, { bearerToken, expectedRevision: 0, prefix: "?" }),
+    ])
+        await assert.rejects(refused, /no longer manages this server/)
+    const list = async () => {
+        const { sessionToken } = await backend.action(api.dashboard.admit, {
+            accessToken: "synthetic-fluxer-oauth-token",
+        })
+        return backend.query(api.dashboardMcp.list, { sessionToken, serverId: "10" })
+    }
+    assert.equal((await list()).tokens[0]!.creatorManages, false)
+    assert.equal((await list()).tokens[0]!.revokedAt, undefined)
+
+    // A refused key asks at most once a minute, and stays refused while nobody answers
+    now = refusedAt + MINUTE - 1
+    assert.equal(await refusal(backend, bearerToken), false)
+    await check()
+    assert.equal((await checkJobs(backend)).length, 1)
+    now = refusedAt + MINUTE
+    assert.equal(await refusal(backend, bearerToken), true)
+    assert.deepEqual(await check(), { nextAt: now + MINUTE })
+    assert.equal(await refusal(backend, bearerToken), false)
+    const [unanswered] = await readyJobs(backend)
+    now += MINUTE / 2
+    await backend.mutation(internal.dashboardMcp.expireReadJob, { id: unanswered!.id as never })
+    assert.equal(await refusal(backend, bearerToken), false)
+
+    // The creator got the right back
+    now += MINUTE / 2
+    assert.equal(await refusal(backend, bearerToken), true)
+    await check()
+    const [again] = await readyJobs(backend)
+    await answerJob(backend, again!.id, {
+        ok: true,
+        creatorManages: true,
+        result: { type: "manager", managerAuthorized: true, actorId: "20", originServerId: "10" },
+    })
+    await read()
+    assert.equal((await list()).tokens[0]!.creatorManages, undefined)
+    assert.deepEqual(await check(), { nextAt: now + 15 * MINUTE })
+    assert.equal((await checkJobs(backend)).length, 3)
+})
+
+test("A key keeps its last yes while the bot is offline or cannot tell, and an unused key is never checked", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const create = (name: string) =>
+        backend.action(api.dashboardMcp.create, { sessionToken, serverId: "10", name, scope: "read", ttlDays: 30 })
+    const { token: bearerToken } = await create("Used")
+    await create("Unused")
+    const check = () => backend.mutation(api.dashboardMcp.checkCreator, { bearerToken })
+    const read = () => backend.query(api.dashboardMcp.readOverview, { bearerToken })
+
+    now += 20 * 24 * 60 * MINUTE
+    await backend.run((ctx) => cleanupMcpTokens(ctx, now))
+    assert.equal((await checkJobs(backend)).length, 0)
+
+    // Nobody answers the check, so the key works on and asks again only 15 minutes later
+    await check()
+    const [offline] = await readyJobs(backend)
+    now += MINUTE / 2
+    await backend.mutation(internal.dashboardMcp.expireReadJob, { id: offline!.id as never })
+    assert.deepEqual(await readyJobs(backend), [])
+    await read()
+    now += 14 * MINUTE
+    await check()
+    assert.equal((await checkJobs(backend)).length, 1)
+
+    // Fluxer fails, so the answer says nothing about the creator
+    now += MINUTE
+    await check()
+    const [failed] = await readyJobs(backend)
+    assert.deepEqual(await answerJob(backend, failed!.id, { ok: false, error: "Could not read server data" }), {
+        recorded: true,
+    })
+    await read()
+
+    const used = await tokenRow(backend, "Used"),
+        unused = await tokenRow(backend, "Unused")
+    assert.ok((await checkJobs(backend)).every((job) => job.mcpTokenId === used._id))
+    assert.equal(unused.creatorCheckAt, undefined)
+})
+
+test("A live read or a change that checked the creator saves the next check, and a live read can refuse the key", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const { token: bearerToken } = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Assistant",
+        scope: "read-write",
+        ttlDays: 30,
+    })
+    const check = () => backend.mutation(api.dashboardMcp.checkCreator, { bearerToken })
+    const roles = { type: "roles", roles: [] }
+
+    now += 20 * MINUTE
+    const live = await backend.mutation(api.dashboardMcp.requestRoleRead, { bearerToken })
+    await answerJob(backend, live.jobId, { ok: true, creatorManages: true, result: roles })
+    assert.deepEqual(await check(), { nextAt: now + 15 * MINUTE })
+
+    // A bot without the new answer still confirms a manager through the change itself
+    now += 20 * MINUTE
+    const change = await backend.mutation(api.dashboardMcp.updateGeneral, {
+        bearerToken,
+        expectedRevision: 0,
+        prefix: "?",
+    })
+    assert.equal((await confirmSave(backend, bearerToken, change.jobId)).saved, true)
+    assert.deepEqual(await check(), { nextAt: now + 15 * MINUTE })
+    assert.equal((await checkJobs(backend)).length, 2)
+
+    now += MINUTE
+    const refused = await backend.mutation(api.dashboardMcp.requestRoleRead, { bearerToken })
+    await answerJob(backend, refused.jobId, { ok: false, creatorManages: false, error: MCP_CREATOR_REFUSED })
+    assert.equal(await refusal(backend, bearerToken), false)
+})
 
 test("MCP guide examples pass backend operation validation and calendars stay in the future", async () => {
     const { backend, sessionToken } = await setupSession()
@@ -289,9 +480,9 @@ test("mints hashed per-server MCP tokens, records audit logs, and enforces activ
     )
 })
 
-test("enforces read-only scope across all write endpoints and allows reading all 37 configuration families and sections", async () => {
+test("enforces read-only scope across all write endpoints and allows reading all 38 configuration families and sections", async () => {
     assert.equal(MCP_BLOCKED_FAMILIES.length, 0)
-    assert.equal(MCP_ALLOWED_FAMILIES.length, 37)
+    assert.equal(MCP_ALLOWED_FAMILIES.length, 38)
 
     const { backend, sessionToken } = await setupSession()
     const readOnly = await backend.action(api.dashboardMcp.create, {
@@ -312,7 +503,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
     const overview = await backend.query(api.dashboardMcp.readOverview, { bearerToken: readOnly.token })
     assert.equal(overview.serverId, "10")
     assert.equal(overview.scope, "read")
-    assert.equal(overview.allowedFamilies.length, 37)
+    assert.equal(overview.allowedFamilies.length, 38)
     assert.equal(overview.blockedFamilies.length, 0)
 
     // Read-only tokens are refused on every write mutation
@@ -386,7 +577,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
         /read-only/,
     )
 
-    // All 37 configuration families and special sections are readable over MCP
+    // All 38 configuration families and special sections are readable over MCP
     for (const family of MCP_ALLOWED_FAMILIES) {
         const snapshot = await backend.query(api.dashboardMcp.readConfig, { bearerToken: readWrite.token, family })
         assert.equal(snapshot.serverId, "10")
@@ -461,6 +652,7 @@ test("executes MCP queued configuration jobs through liveGrant and invalidates i
     const executed = (await execRes.json()) as { job: { state: string } }
     assert.equal(execRes.status, 200, JSON.stringify(executed))
     assert.equal(executed.job.state, "applied")
+    assert.equal((await tokenRow(backend, "T3 Code")).creatorCheckAt, now)
 
     const jobView = await backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: queued.jobId })
     assert.equal(jobView?.state, "applied")
@@ -1110,6 +1302,12 @@ test("MCP queueRoles executes panel creation with publication, attributes mcp au
         roles: [{ originServerId: "10", roleId: "40", permissions: "0", botCanManage: true, actorCanManage: true }],
     })
     assert.equal(executed.job.state, "configured")
+    assert.deepEqual(
+        await backend.run(async (ctx) =>
+            (await ctx.db.query("dashboardMcpTokens").collect()).map((t) => t.creatorCheckAt),
+        ),
+        [now],
+    )
 
     const context = {
         originServerId: "10",
@@ -1256,6 +1454,12 @@ test("MCP queueMessage sends messages through publishing fence, records mcp audi
         source: { type: string }
     }
     assert.equal(grant.source.type, "dashboard-message")
+    assert.deepEqual(
+        await backend.run(async (ctx) =>
+            (await ctx.db.query("dashboardMcpTokens").collect()).map((t) => t.creatorCheckAt),
+        ),
+        [now],
+    )
 
     const binding = {
         postNo: grant.postNo,
@@ -1371,6 +1575,7 @@ test("MCP queueLogs executes metadata log updates, supports readConfig logs, and
     const executed = (await execRes.json()) as { job: { state: string }; settings: { enabled: boolean } }
     assert.equal(executed.job.state, "applied")
     assert.equal(executed.settings.enabled, true)
+    assert.equal((await tokenRow(backend, "Logs Agent")).creatorCheckAt, now)
 
     const doneJob = await backend.query(api.dashboardMcp.readLogsJob, {
         bearerToken: rw.token,

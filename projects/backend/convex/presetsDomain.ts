@@ -73,7 +73,6 @@ export interface PresetDefinition {
     profile?: { enabled: boolean; cooldownSeconds?: number | null }
     giveaways?: { enabled: boolean }
     reminders?: { enabled: boolean; memberLimit?: number }
-    publishing?: { enabled: boolean }
     analytics?: { enabled: boolean }
 }
 const rule = (
@@ -92,7 +91,7 @@ export const PRESETS: readonly PresetDefinition[] = [
         name: "gaming",
         kind: "community",
         description:
-            "Active leveling with level-up messages, events with threads, profiles, giveaways, reminders, publishing and analytics",
+            "Active leveling with level-up messages, events with threads, profiles, giveaways, reminders and analytics",
         leveling: {
             enabled: true,
             xpPerMessage: 20,
@@ -104,14 +103,13 @@ export const PRESETS: readonly PresetDefinition[] = [
         profile: { enabled: true, cooldownSeconds: 30 },
         giveaways: { enabled: true },
         reminders: { enabled: true, memberLimit: 15 },
-        publishing: { enabled: true },
         analytics: { enabled: true },
     },
     {
         name: "support",
         kind: "community",
         description:
-            "Private support tickets with a starter category, 90-day history, help desk follow-ups, publishing, reminders, analytics and leveling off",
+            "Private support tickets with a starter category, 90-day history, help desk follow-ups, reminders, analytics and leveling off",
         tickets: {
             enabled: true,
             retentionDays: 90,
@@ -123,7 +121,6 @@ export const PRESETS: readonly PresetDefinition[] = [
             },
         },
         helpdesk: { nudgeHours: 12 },
-        publishing: { enabled: true },
         reminders: { enabled: true, memberLimit: 10 },
         analytics: { enabled: true },
         leveling: { enabled: false },
@@ -132,10 +129,9 @@ export const PRESETS: readonly PresetDefinition[] = [
         name: "creator",
         kind: "community",
         description:
-            "Events with threads, giveaways, publishing, member profiles, relaxed leveling with reward-only notices, reminders and analytics",
+            "Events with threads, giveaways, member profiles, relaxed leveling with reward-only notices, reminders and analytics",
         events: { enabled: true, threads: true },
         giveaways: { enabled: true },
-        publishing: { enabled: true },
         profile: { enabled: true, cooldownSeconds: 60 },
         leveling: {
             enabled: true,

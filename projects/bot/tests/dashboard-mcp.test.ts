@@ -8,8 +8,9 @@ import {
     type GuildRole,
     type Message,
 } from "@neontechspace/fluxerly/effect"
+import { createTestClient } from "@neontechspace/fluxerly/effect/testing"
 import { Effect } from "effect"
-import type { McpReadReadyJob } from "@neonflux/contracts/mcp"
+import { MCP_CREATOR_REFUSED, type McpReadReadyJob } from "@neonflux/contracts/mcp"
 import { processDashboardMcpPass } from "../src/dashboard-mcp.ts"
 import type { DashboardMcpAnswer, DashboardMcpStore } from "../src/dashboard-mcp-store.ts"
 
@@ -23,6 +24,7 @@ function fakeClient(options: {
     botBitsByChannel: Record<string, bigint>
     messages?: Message[]
     onThreadsFetch?: () => void
+    onRead?: (name: string) => void
 }): Client {
     const guild = { id: "10", ownerId: "99", name: "NeonSpace" }
     const roles: GuildRole[] = options.roles ?? [
@@ -38,17 +40,25 @@ function fakeClient(options: {
             mentionable: false,
         },
     ]
-    const member = ({ userId }: { userId: string }) =>
-        Effect.succeed({ guildId: "10", userId, roleIds: [], user: { id: userId, bot: userId === "999" } })
+    const member = ({ userId }: { userId: string }) => {
+        options.onRead?.(`member ${userId}`)
+        return Effect.succeed({ guildId: "10", userId, roleIds: [], user: { id: userId, bot: userId === "999" } })
+    }
     return {
         guilds: {
             get: () => Effect.succeed(undefined),
-            fetch: () => Effect.succeed(guild),
+            fetch: () => {
+                options.onRead?.("guild")
+                return Effect.succeed(guild)
+            },
             getOrFetch: () => Effect.succeed(guild),
         },
         roles: {
             getAll: () => Effect.succeed(undefined),
-            fetchAll: () => Effect.succeed(roles),
+            fetchAll: () => {
+                options.onRead?.("roles")
+                return Effect.succeed(roles)
+            },
             getAllOrFetch: () => Effect.succeed(roles),
         },
         members: {
@@ -64,7 +74,10 @@ function fakeClient(options: {
             getOrFetchSelf: () => Effect.succeed({ id: "999", username: "NeonFlux", bot: true }),
         },
         channels: {
-            fetchAll: () => Effect.succeed(options.channels),
+            fetchAll: () => {
+                options.onRead?.("channels")
+                return Effect.succeed(options.channels)
+            },
             fetch: () => Effect.fail("not found"),
             getOrFetch: () => Effect.fail("not found"),
         },
@@ -86,7 +99,7 @@ function fakeClient(options: {
         permissions: {
             calculate: ({ member, channel }: { member: { userId: string }; channel?: { id: string } }) =>
                 !channel
-                    ? (options.actorServerBits ?? READ_BITS)
+                    ? (options.actorServerBits ?? READ_BITS | Permissions.ManageGuild)
                     : member.userId === "999"
                       ? (options.botBitsByChannel[channel.id] ?? 0n)
                       : (options.actorBitsByChannel[channel.id] ?? 0n),
@@ -569,7 +582,119 @@ test("MCP manager checks accept owners, administrators and managers and reject a
         if (authorized)
             assert.deepEqual(answers[0], {
                 ok: true,
+                creatorManages: true,
                 result: { type: "manager", originServerId: "10", actorId, managerAuthorized: true },
             })
+        else assert.deepEqual(answers[0], { ok: false, creatorManages: false, error: MCP_CREATOR_REFUSED })
+    }
+})
+
+const CREATOR_READS = ["guild", "roles", "member 20", "member 999"]
+
+async function answerWork(work: McpReadReadyJob["work"], options: Partial<Parameters<typeof fakeClient>[0]>) {
+    const answers: DashboardMcpAnswer[] = []
+    const reads: string[] = []
+    const store: DashboardMcpStore = {
+        ready: () =>
+            Effect.succeed({
+                jobs: [
+                    {
+                        id: "job",
+                        actorId: "20",
+                        work,
+                        filterMode: "allowlist",
+                        channelIds: [],
+                        createdAt: 1000,
+                        expiresAt: 31000,
+                    },
+                ],
+            }),
+        answer: (_serverId, _jobId, answer) => {
+            answers.push(answer)
+            return Effect.succeed({ recorded: true })
+        },
+    }
+    const client = fakeClient({
+        channels: makeChannels(),
+        actorBitsByChannel: { "101": READ_BITS },
+        botBitsByChannel: { "101": READ_BITS },
+        onRead: (name) => reads.push(name),
+        ...options,
+    })
+    await Effect.runPromise(processDashboardMcpPass(store, "10", client))
+    assert.equal(answers.length, 1)
+    return { answer: answers[0]!, reads }
+}
+
+test("A live read says whether the creator still manages the server without another Fluxer read, and refuses one who does not", async () => {
+    for (const work of [
+        { type: "channels" },
+        { type: "roles" },
+        { type: "messages", channelId: "101", limit: 5 },
+    ] as const) {
+        const allowed = await answerWork(work, {})
+        assert.equal(allowed.answer.ok, true)
+        assert.equal(allowed.answer.creatorManages, true)
+        assert.deepEqual(allowed.reads, work.type === "roles" ? CREATOR_READS : [...CREATOR_READS, "channels"])
+
+        // The creator can still read the channel, but the key ends with the right to manage. Nothing is read for them
+        const refused = await answerWork(work, { actorServerBits: READ_BITS })
+        assert.deepEqual(refused.answer, { ok: false, creatorManages: false, error: MCP_CREATOR_REFUSED })
+        assert.deepEqual(refused.reads, CREATOR_READS)
+    }
+    // A read that fails for its own reason still answers for the creator
+    const blocked = await answerWork({ type: "messages", channelId: "501", limit: 5 }, {})
+    assert.equal(blocked.answer.ok, false)
+    assert.equal(blocked.answer.creatorManages, true)
+})
+
+test("A creator who left the server no longer manages it, while a Fluxer failure says nothing about them", async () => {
+    for (const [status, body, creatorManages] of [
+        [404, { code: "UNKNOWN_MEMBER", message: "Synthetic missing member" }, false],
+        [404, { code: "UNKNOWN_GUILD", message: "Synthetic missing server" }, undefined],
+        [404, { message: "Synthetic 404 without a code" }, undefined],
+        [403, { code: "MISSING_ACCESS", message: "Synthetic refusal" }, undefined],
+    ] as const) {
+        const answers: DashboardMcpAnswer[] = []
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const native = yield* createTestClient({ logging: { level: "silent" } })
+                    const f = native.fixtures,
+                        ids = f.ids,
+                        creator = f.nextId()
+                    native.rest.respond("GET /users/@me", { body: f.botUser() })
+                    native.rest.respond(`GET /guilds/${ids.guild}`, { body: f.guild({ owner_id: ids.user }) })
+                    native.rest.respond(`GET /guilds/${ids.guild}/roles`, {
+                        body: [f.role({ id: ids.guild, permissions: "0" })],
+                    })
+                    native.rest.respond(`GET /guilds/${ids.guild}/members/${creator}`, { status, body })
+                    const store: DashboardMcpStore = {
+                        ready: () =>
+                            Effect.succeed({
+                                jobs: [
+                                    {
+                                        id: "check",
+                                        actorId: creator,
+                                        work: { type: "manager" },
+                                        filterMode: "allowlist",
+                                        channelIds: [],
+                                        createdAt: 1000,
+                                        expiresAt: 31000,
+                                    },
+                                ],
+                            }),
+                        answer: (_serverId, _jobId, answer) => {
+                            answers.push(answer)
+                            return Effect.succeed({ recorded: true })
+                        },
+                    }
+                    yield* processDashboardMcpPass(store, ids.guild, native.client)
+                }),
+            ),
+        )
+        assert.equal(answers.length, 1)
+        assert.equal(answers[0]!.ok, false)
+        assert.equal(answers[0]!.creatorManages, creatorManages, JSON.stringify(body))
     }
 })

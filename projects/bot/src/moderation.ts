@@ -14,10 +14,12 @@ import {
     format,
     hierarchy,
     isThreadChannel,
+    MessageType,
     permissionBits,
     Permissions,
     type BotEventContext,
     type Client,
+    type Message,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, type Types } from "effect"
 import { scopePrivateHelp, serverCommands, serverLabel, serverOption, serverReply } from "./server-scope.ts"
@@ -46,7 +48,7 @@ import {
     reasonText,
     type SafetyCommandText,
 } from "./moderation-format.ts"
-import { safetyHelp, type SafetyCommand, type SafetyName } from "./moderation-command.ts"
+import { safetyHelp, type RepliedMessage, type SafetyCommand, type SafetyName } from "./moderation-command.ts"
 import { ModerationStoreError, moderationErrorMessage, type ModerationStore } from "./moderation-store.ts"
 import { sourceTimestamp } from "./responses.ts"
 import {
@@ -58,6 +60,7 @@ import {
     readSafetyAuthority,
     restorablePostingBits,
     verifyPrivateAuthor,
+    SafetyPermissionError,
     type SafetyAuthority,
 } from "./safety-permissions.ts"
 import { fixSentence, labelList, permissionNames } from "./permission-fix.ts"
@@ -542,7 +545,7 @@ function validateReferences(
 }
 
 /** What to change when the backend refused an action for the bot's or the actor's permissions or rank, from the authority read for it */
-function moderationFix(
+export function moderationFix(
     code: string | undefined,
     authority: SafetyAuthority,
     action: ModerationActionType,
@@ -637,6 +640,14 @@ function rememberExchange(exchange: PurgeExchange, now: number, ...ids: string[]
     for (const id of ids) if (!exchange.ids.includes(id)) exchange.ids.push(id)
     exchange.ids.splice(0, Math.max(0, exchange.ids.length - purgeExchangeLimit))
     exchange.lastExchangeAt = now
+}
+
+/** The member's message a server command replies to, as Fluxer sent it with the command. A webhook's message has no member to act on */
+export function repliedMessage(message: Message): RepliedMessage | undefined {
+    const answered = message.type === MessageType.Reply ? message.referencedMessage : undefined
+    return answered && !answered.webhookId && !answered.author.isSystem && answered.channelId === message.channelId
+        ? { userId: answered.author.id, channelId: answered.channelId, messageId: answered.id }
+        : undefined
 }
 
 export function handleSafetyCommand(
@@ -897,7 +908,7 @@ export function handleSafetyCommand(
             })
             const text = dm ? dmText : commandText
             const card = continued(
-                queryCard(result, (command.kind === "query" ? command.view : undefined) ?? name, text),
+                queryCard(result, (command.kind === "query" ? command.view : undefined) ?? name, text, config.serverId),
                 result,
                 text,
             )
@@ -980,11 +991,16 @@ export function handleSafetyCommand(
                 yield* replyCard(
                     context,
                     config.serverId,
-                    queryCard({ type: "case", case: result.case }, name, commandText),
+                    queryCard({ type: "case", case: result.case }, name, commandText, config.serverId),
                 )
                 return
             }
-            yield* sendCard(client, dm, config, queryCard({ type: "case", case: result.case }, name, dmText))
+            yield* sendCard(
+                client,
+                dm,
+                config,
+                queryCard({ type: "case", case: result.case }, name, dmText, config.serverId),
+            )
             if (!privateInvocation)
                 yield* respond(`Case #${result.case.caseNo} checked. Nothing was done again. ${sentByDm}`)
             return
@@ -1090,7 +1106,8 @@ export function handleSafetyCommand(
                 authorityReadAt,
             )
             const c = result.case,
-                linked = c.linkedCaseNo ? `. Linked to case #${c.linkedCaseNo}` : ""
+                linked = c.linkedCaseNo ? `. Linked to case #${c.linkedCaseNo}` : "",
+                about = c.message ? `. The case links the message you replied to` : ""
             const done =
                 outcome.outcome === "uncertain"
                     ? // A recovery check reads the member and needs the real permission, which a member acting through a right lacks
@@ -1137,13 +1154,16 @@ export function handleSafetyCommand(
             }
             yield* answer(
                 context,
-                `Case #${c.caseNo}: ${name}${c.targetId ? ` of ${format.userMention(c.targetId)}` : c.channelId ? ` in ${format.channelMention(c.channelId)}` : ""}${length} ${done}${linked}${expired}${notified}${logged}${penalty}${lock}${leftOut}`,
+                `Case #${c.caseNo}: ${name}${c.targetId ? ` of ${format.userMention(c.targetId)}` : c.channelId ? ` in ${format.channelMention(c.channelId)}` : ""}${length} ${done}${linked}${about}${expired}${notified}${logged}${penalty}${lock}${leftOut}`,
             )
         } else
             yield* respond(
                 command.kind === "honeypot"
                     ? `${format.channelMention(command.channelId)} is ${command.operation === "add" ? "now" : "no longer"} a honeypot channel`
-                    : manageConfirmation(result, operation),
+                    : operation.type === "settings" && operation.patch.defcon !== undefined
+                      ? // Names the lockdown command, which locks channels as DEFCON does not
+                        withPrefix(manageConfirmation(result, operation), prefix)
+                      : manageConfirmation(result, operation),
             )
     }).pipe(
         Effect.catch((error) =>
@@ -1154,7 +1174,10 @@ export function handleSafetyCommand(
                     : error instanceof ModerationStoreError
                       ? (refused && moderationFix(error.code, refused.authority, refused.action, context.client)) ||
                         moderationErrorMessage(error)
-                      : "The command could not be completed. Check its status before you try again",
+                      : error instanceof SafetyPermissionError && error.operation === "target" && error.notFound
+                        ? // The read before the action found no such member. A ban, an unban and an unjail need none
+                          "That member is not in this server, so nothing was done. Only a ban works on someone who left, with their ID"
+                        : "The command could not be completed. Check its status before you try again",
             ),
         ),
     )

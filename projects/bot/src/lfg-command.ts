@@ -17,7 +17,7 @@ export type LfgCommand =
     | { type: "config-set"; patch: LfgSettingsPatch }
 
 export const lfgHelp = [
-    '!lfg "activity" <size> [in <time>] [note]: Post a group, such as !lfg "Deep Rock" 4 in 30m bring mics. The size counts you',
+    "!lfg <activity> <size> [in <time>] [note]: Post a group, such as !lfg Deep Rock 4 in 30m bring mics. The size counts you",
     "!lfg join|leave <group>: Join or leave a group",
     "!lfg start <group>: Start your group before it is full. A full group starts on its own",
     "!lfg cancel <group>: Cancel your group",
@@ -46,7 +46,15 @@ const reserved = new Set(["help", "list", "join", "leave", "start", "cancel", "c
 export const lfgStaff = (command: LfgCommand | { error: string }) =>
     "type" in command && command.type.startsWith("config")
 
-export function parseLfgCommand(args: readonly string[]): LfgCommand | { error: string } {
+const groupSize = (value: string | undefined) =>
+    commands.parseArgument(value, { type: "integer", min: LFG_LIMITS.maxSize[0], max: LFG_LIMITS.maxSize[1] })
+/** An activity of several words runs up to the group size and needs no quotes, unless one of its own words is a number */
+function joinActivity(args: readonly string[]) {
+    const size = args.findIndex((value, index) => index > 0 && groupSize(value) !== undefined)
+    return size > 1 ? [args.slice(0, size).join(" "), ...args.slice(size)] : args
+}
+export function parseLfgCommand(input: readonly string[]): LfgCommand | { error: string } {
+    const args = reserved.has(input[0]?.toLowerCase() ?? "") ? input : joinActivity(input)
     const verb = args[0]?.toLowerCase()
     if (!verb || (verb === "help" && args.length === 1)) return { type: "help" }
     if (verb === "list" && (args.length === 1 || (args.length === 2 && args[1]!.toLowerCase() === "next")))
@@ -61,18 +69,14 @@ export function parseLfgCommand(args: readonly string[]): LfgCommand | { error: 
     if (verb === "config") return parseConfig(args.slice(1))
     if (reserved.has(verb)) return { error: "Check the command. Use !lfg help" }
     const activity = args[0]!.trim(),
-        size = commands.parseArgument(args[1], {
-            type: "integer",
-            min: LFG_LIMITS.maxSize[0],
-            max: LFG_LIMITS.maxSize[1],
-        })
+        size = groupSize(args[1])
     if (!activity || activity.length > LFG_ACTIVITY_LENGTH || /[\r\n]/.test(activity))
         return {
-            error: `Activities need 1 to ${LFG_ACTIVITY_LENGTH} characters on one line. Quote names with spaces, such as !lfg "Deep Rock" 4`,
+            error: `Activities need 1 to ${LFG_ACTIVITY_LENGTH} characters on one line, such as !lfg Deep Rock 4. Quote a name that holds a number, such as !lfg "Portal 2" 2`,
         }
     if (!size)
         return {
-            error: `Give the group size from ${LFG_LIMITS.maxSize[0]} to ${LFG_LIMITS.maxSize[1]} after the activity, counting yourself, such as !lfg "Deep Rock" 4`,
+            error: `Give the group size from ${LFG_LIMITS.maxSize[0]} to ${LFG_LIMITS.maxSize[1]} after the activity, counting yourself, such as !lfg Deep Rock 4`,
         }
     let rest = args.slice(2),
         startsInMinutes: number | undefined

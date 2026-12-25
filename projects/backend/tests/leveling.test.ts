@@ -197,7 +197,7 @@ function fixture(t: TestContext) {
 
 test("Level routes authenticate before decoding, isolate the server and return disabled defaults without collection", async (t) => {
     const f = fixture(t)
-    for (const route of ["manage", "query", "preflight", "award", "work"]) {
+    for (const route of ["manage", "query", "preflight", "award", "voice", "work"]) {
         await status(await f.http(`/levels/${route}`, "Synthetic malformed body", false), 401)
         await status(await f.http(`/levels/${route}`, { serverId: "2" }), 403)
     }
@@ -1692,4 +1692,155 @@ test("An uncertain old-reward removal in replace mode stays blocked until reconc
         remainingRefs.map((ref) => ref.roleId),
         ["41"],
     )
+})
+
+const minute = 60000
+/** One voice XP request for time in calls that ended now */
+const voiceRequest = (now: number, batch: number, members: Record<string, unknown>[]) => ({
+    originServerId: "1",
+    serverId: "1",
+    batchId: `00000000-0000-4000-8000-${String(batch).padStart(12, "0")}`,
+    endedAt: now,
+    members: members.map((fields) => ({
+        userId: "20",
+        joinedAt,
+        roleIds: [],
+        timeoutUntil: null,
+        channelId: "70",
+        steps: 1,
+        ...fields,
+    })),
+})
+type Voice = { xp: number; dailyXp: number }
+async function voiceScene(t: TestContext, voice: Voice | null = { xp: 10, dailyXp: 480 }) {
+    const f = fixture(t)
+    await read(await f.manage({ type: "settings", expectedRevision: 1, patch: { enabled: true, voice } }))
+    const send = async (batch: number, members: Record<string, unknown>[], fields: Record<string, unknown> = {}) =>
+        read(await f.http("/levels/voice", { ...voiceRequest(f.now(), batch, members), ...fields }))
+    const xp = async (userId = "20") => (await read(await f.query({ type: "rank", userId }))).profile.xp
+    const change = async (patch: Record<string, unknown>) => {
+        const { settings } = await read(await f.query({ type: "settings" }, owner))
+        return read(
+            await f.manage({ type: "settings", expectedRevision: settings.revision, patch } as LevelingManageOperation),
+        )
+    }
+    return { ...f, send, xp, change }
+}
+const none = { enabled: true, awarded: 0, rewardQueued: false, levelUps: [] }
+
+test("Voice XP is off until it is chosen, and answers so while it or leveling is off", async (t) => {
+    const f = await voiceScene(t, null)
+    const off = { ...none, enabled: false }
+    assert.deepEqual(await f.send(1, [{}]), off)
+    const { settings } = await f.change({ voice: { xp: 10, dailyXp: 480 } })
+    assert.deepEqual(settings.voice, { xp: 10, dailyXp: 480 })
+    assert.deepEqual(await f.send(2, [{}, { userId: "21" }]), { ...none, awarded: 2 })
+    assert.equal(await f.xp(), 10)
+    f.advance(5 * minute)
+    await f.change({ enabled: false })
+    assert.deepEqual(await f.send(3, [{}]), off)
+    const cleared = await f.change({ enabled: true, voice: null })
+    assert.equal("voice" in cleared.settings, false)
+    assert.deepEqual(await f.send(4, [{}]), off)
+    assert.equal(await f.xp(), 10)
+})
+
+test("Voice XP credits a repeated request once and never more steps than time passed", async (t) => {
+    const f = await voiceScene(t)
+    assert.equal((await f.send(1, [{}])).awarded, 1)
+    assert.deepEqual(await f.send(1, [{}]), none)
+    assert.equal(await f.xp(), 10)
+    // A second bot process that overlaps a restart counts the same call under its own ID
+    f.advance(minute)
+    assert.deepEqual(await f.send(2, [{}]), none)
+    f.advance(4 * minute)
+    // The answer to a request got lost, so it comes back with the next one, each for its own 5 minutes
+    const lost = f.now()
+    f.advance(5 * minute)
+    assert.equal((await f.send(3, [{}], { endedAt: lost })).awarded, 1)
+    assert.equal((await f.send(4, [{}])).awarded, 1)
+    assert.deepEqual(await f.send(3, [{}], { endedAt: lost }), none)
+    assert.equal(await f.xp(), 30)
+    f.advance(10 * minute)
+    await f.send(5, [{ steps: 12 }])
+    assert.equal(await f.xp(), 50)
+    for (const endedAt of [f.now() - 16 * minute, f.now() + 5000])
+        await status(await f.http("/levels/voice", { ...voiceRequest(f.now(), 6, [{}]), endedAt }), 400)
+})
+
+test("Voice XP stops at the daily cap and starts again the next UTC day", async (t) => {
+    const f = await voiceScene(t, { xp: 40, dailyXp: 100 })
+    for (let batch = 1; batch <= 4; batch++) {
+        await f.send(batch, [{}])
+        f.advance(5 * minute)
+    }
+    assert.equal(await f.xp(), 100)
+    f.advance(LEVELING_DAY)
+    await f.send(9, [{}])
+    assert.equal(await f.xp(), 140)
+})
+
+test("Voice XP follows excluded channels and roles, timeouts, DEFCON, later joins and resets", async (t) => {
+    const f = await voiceScene(t)
+    await f.change({ excludedChannelIds: ["71"], excludedRoleIds: ["72"], onlyChannelIds: ["30"] })
+    const until = new Date(f.now() + LEVELING_DAY).toISOString()
+    const result = await f.send(1, [
+        { userId: "21", channelId: "71" },
+        { userId: "22", roleIds: ["72"] },
+        { userId: "23", timeoutUntil: until },
+        { userId: "24", joinedAt: until },
+        // Only-these channels limit messages, so a call outside them still counts
+        { userId: "25" },
+    ])
+    assert.equal(result.awarded, 1)
+    assert.equal(await f.xp("25"), 10)
+    const defcon = async (level: 1 | 2 | 3) =>
+        read(
+            await f.http("/moderation/manage", {
+                ...f.source(),
+                actor: owner,
+                operation: { type: "settings", patch: { defcon: level } },
+            }),
+        )
+    f.advance(5 * minute)
+    await defcon(2)
+    assert.deepEqual(await f.send(2, [{ userId: "25" }]), none)
+    await defcon(3)
+    f.advance(5 * minute)
+    await f.send(3, [{ userId: "25" }])
+    assert.equal(await f.xp("25"), 20)
+    f.advance(4 * minute)
+    await read(await f.manage({ type: "reset-server", confirm: "reset-server", reason: "Synthetic new season" }))
+    f.advance(minute)
+    // Four of these five minutes were before the reset
+    assert.deepEqual(await f.send(4, [{ userId: "25" }]), none)
+    f.advance(4 * minute)
+    assert.equal((await f.send(5, [{ userId: "25" }])).awarded, 1)
+    assert.equal(await f.xp("25"), 10)
+})
+
+test("A level reached in a call queues its reward and is announced only in a chosen channel", async (t) => {
+    const f = await voiceScene(t, { xp: 100, dailyXp: 10000 })
+    await read(await f.mappings(1))
+    const first = await f.send(1, [{}])
+    assert.deepEqual(first, { ...none, awarded: 1, rewardQueued: true })
+    assert.equal((await f.list())[0].userId, "20")
+    await f.change({ levelUp: { channelId: null, rewardsOnly: false } })
+    f.advance(5 * minute)
+    assert.deepEqual((await f.send(2, [{ userId: "21" }])).levelUps, [])
+    await f.change({ levelUp: { channelId: "90", rewardsOnly: true } })
+    f.advance(5 * minute)
+    assert.deepEqual((await f.send(3, [{ userId: "22" }])).levelUps, [{ userId: "22", level: 1, channelId: "90" }])
+    // Level 2 has no reward role
+    for (const batch of [4, 5, 6]) {
+        f.advance(5 * minute)
+        assert.deepEqual((await f.send(batch, [{ userId: "22" }])).levelUps, [])
+    }
+    assert.equal(await f.xp("22"), 400)
+    // The score counts behind ranks hold voice XP too
+    assert.deepEqual((await read(await f.query({ type: "rank", userId: "20" }))).rank, {
+        type: "exact",
+        position: 2,
+        tied: 1,
+    })
 })

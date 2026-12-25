@@ -47,6 +47,7 @@ import { twitchView } from "./twitchStore.ts"
 import { feedView } from "./feedStore.ts"
 import { boardView } from "./boardsStore.ts"
 import { counterView } from "./countersStore.ts"
+import { linkPreviewView } from "./linkPreviews.ts"
 import { readReminderSettings } from "./remindersStore.ts"
 import { GIVEAWAY_VIEW, type GiveawayView } from "@neonflux/contracts/giveaways"
 import {
@@ -622,6 +623,9 @@ export async function configurationData(
             break
         case "feeds":
             data = await feedView(ctx, serverId)
+            break
+        case "links":
+            data = await linkPreviewView(ctx, serverId)
             break
         case "reminders":
             data = { settings: await readReminderSettings(ctx, serverId) }

@@ -66,9 +66,7 @@ export function encryptBackupManifest<M extends { readonly backupId: string }>(
         plaintext.fill(0)
     }
 }
-/** How many parts the archive of this part has, or undefined for a file that is not a part */
-export const backupPartCount = (part: Uint8Array) =>
-    part.length >= ENVELOPE && part[0] === VERSION ? Buffer.from(part).readUInt16BE(19) : undefined
+
 /**
  * Every part of one archive, in any order, decrypted and joined. Each part is authenticated with its header before the JSON parser sees any
  * plaintext, and the buffers are zeroed after. Answers the manifest and the parts in their order, which the archive's digest hashes

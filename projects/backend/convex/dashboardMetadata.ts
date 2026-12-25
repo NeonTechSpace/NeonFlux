@@ -12,7 +12,13 @@ import {
     type DashboardMetadataReadyResult,
 } from "@neonflux/contracts/dashboard"
 import type { DashboardMetadataQueueResult, DashboardMetadataSnapshot } from "../dashboard-contracts.js"
-import { dashboardSession, liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
+import {
+    dashboardSession,
+    liveGrant,
+    recordCreatorCheck,
+    renewedDashboardSession,
+    verifiedManager,
+} from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateMetadataMerge, isDirectCommitMetadataEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
@@ -330,6 +336,7 @@ export const execute = serviceMutation({
         if (!job || job.serverId !== input.serverId || job.actorId !== input.actorId)
             fail(403, "Dashboard configuration grant mismatch")
         if (job.state !== "queued") return { job: publicDashboardMetadataJob(job), settings: null }
+        await recordCreatorCheck(ctx, job.mcpTokenId, input.managerAuthorized)
         const session = input.managerAuthorized === true ? await liveGrant(ctx, job) : null,
             now = Date.now()
         if (!session) {

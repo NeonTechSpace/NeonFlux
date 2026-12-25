@@ -11,7 +11,6 @@ import { permissionNames } from "@neonflux/contracts/permission-names"
 import { autoroleIds, safeRole } from "./rolesDomain.ts"
 import { rolePolicy } from "./roleClaims.ts"
 import { readRolePicker } from "./rolePickerStore.ts"
-import { turnstileBackendReady } from "./turnstile.ts"
 import { twitchConfig } from "./twitchDomain.ts"
 import { xConfig } from "./feedX.ts"
 import { websubConfig } from "./youtubeDomain.ts"
@@ -260,6 +259,7 @@ function backupConfigReferences(
                 .flat()
                 .forEach((id) => role(id, false, true))
             channel(item.value.logChannelId)
+            if (item.value.reportChannelId) channel(item.value.reportChannelId)
             item.value.honeypotChannelIds.forEach((id) => channel(id))
             ;(item.value.probationExemptRoleIds ?? []).forEach((id) => role(id))
             if (item.value.privateDataRoleId) role(item.value.privateDataRoleId, false, false, true)
@@ -506,8 +506,6 @@ function backupFamilyRefusal(
         return "An event with this name is published, cancelled or being forgotten, so a restore leaves it alone. Forget it or rename the archived one first"
     if (item.family === "schedule" && row?.cancelled === true)
         return "A schedule with this name was cancelled, and a cancelled schedule stays cancelled. Forget it first"
-    if (item.family === "roles" && item.value.advancedVerificationEnabled && !turnstileBackendReady())
-        return "Set up Turnstile for this dashboard before restoring advanced verification"
     if (item.family === "twitch" && !twitchConfig())
         return "Twitch alerts are not set up for this NeonFlux, so it cannot follow Twitch streamers"
     if (item.family === "feeds" && item.value.provider === "x" && !xConfig())

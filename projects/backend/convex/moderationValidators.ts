@@ -107,6 +107,8 @@ export const moderationSettings = v.object({
     warningPenaltyCount: v.optional(v.number()),
     warningPenaltyDays: v.optional(v.number()),
     warningPenaltySeconds: v.optional(v.number()),
+    reportChannelId: v.optional(nullableString),
+    reportHourlyLimit: v.optional(v.number()),
     joinPauseInvites: v.optional(v.boolean()),
     altGuardEnabled: v.optional(v.boolean()),
     altMinAccountAgeHours: v.optional(v.number()),

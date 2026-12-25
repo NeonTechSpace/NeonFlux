@@ -120,6 +120,9 @@ export const ModerationActionContext = Schema.Struct({
     actorViewsChannel: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ModerationActionContext = typeof ModerationActionContext.Type
+/** The message an action on a member is about, which staff named by replying to it */
+export const ModerationMessage = Schema.Struct({ channelId: Id, messageId: Id })
+export type ModerationMessage = typeof ModerationMessage.Type
 /** A ban lasts 60 seconds to two years, other durations one second to a year. The reason is optional and stored as empty text when left out */
 export const ModerationActionInput = Schema.Struct({
     type: ModerationActionType,
@@ -130,12 +133,14 @@ export const ModerationActionInput = Schema.Struct({
     slowmodeSeconds: Schema.optionalKey(Slowmode),
     reason: Schema.optionalKey(Text(512)),
     linkedCaseNo: Schema.optionalKey(Int(1)),
+    message: Schema.optionalKey(ModerationMessage),
     recoveryId: Schema.optionalKey(Token),
 }).check(
     Schema.makeFilter(
         (value) =>
-            value.durationSeconds === undefined ||
-            (value.type === "ban" ? value.durationSeconds >= 60 : value.durationSeconds <= 31536000),
+            (value.durationSeconds === undefined ||
+                (value.type === "ban" ? value.durationSeconds >= 60 : value.durationSeconds <= 31536000)) &&
+            (value.message === undefined || value.targetId !== undefined),
     ),
 )
 export type ModerationActionInput = typeof ModerationActionInput.Type
@@ -253,6 +258,11 @@ const warningLimitFields = {
     warningPenaltyDays: Schema.optionalKey(Int(1, 365)),
     warningPenaltySeconds: Schema.optionalKey(Int(1, 31536000)),
 }
+/** Member reports. Absent or null reportChannelId means members cannot report. See reportSettings for what absent values read as */
+const reportFields = {
+    reportChannelId: Schema.optionalKey(Schema.NullOr(Id)),
+    reportHourlyLimit: Schema.optionalKey(Int(1, 20)),
+}
 export const AltGuardAction = Schema.Literals(["log", "quarantine", "jail"])
 export type AltGuardAction = typeof AltGuardAction.Type
 /** Alt-account join screening, using only zero-REST Fluxer signals and server-local recent ban names. Starts off */
@@ -286,6 +296,7 @@ export const ModerationSettings = Schema.Struct({
     staffRoleIds: Schema.Struct(staff(UniqueRoleIds)),
     caseRetentionDays: CaseRetentionDays,
     ...warningLimitFields,
+    ...reportFields,
     ...altGuardFields,
     ...probationScalarFields,
     probationExemptRoleIds: Schema.optionalKey(UniqueRoleIds),
@@ -297,6 +308,11 @@ export const warningLimit = (settings: Pick<ModerationSettings, keyof typeof war
     warningPenaltyCount: settings.warningPenaltyCount ?? 3,
     warningPenaltyDays: settings.warningPenaltyDays ?? 30,
     warningPenaltySeconds: settings.warningPenaltySeconds ?? 3600,
+})
+/** Member reports as they apply: Off, and 5 reports per member and hour, where a server stored no value */
+export const reportSettings = (settings: Pick<ModerationSettings, keyof typeof reportFields>) => ({
+    reportChannelId: settings.reportChannelId ?? null,
+    reportHourlyLimit: settings.reportHourlyLimit ?? 5,
 })
 /** Effective alt-account join guard settings with safe off defaults when omitted on older rows */
 export const altGuardSettings = (
@@ -333,6 +349,7 @@ export const ModerationSettingsPatch = Schema.Struct({
     staffRoleIds: Schema.optionalKey(Schema.Struct(partial(staff(RoleIds)))),
     caseRetentionDays: CaseRetentionDays,
     ...warningLimitFields,
+    ...reportFields,
     ...altGuardFields,
     ...probationScalarFields,
     probationExemptRoleIds: Schema.optionalKey(RoleIds),
@@ -377,6 +394,8 @@ export const ModerationCase = Schema.Struct({
     reason: Str(512),
     ruleName: Schema.optionalKey(RuleName),
     linkedCaseNo: Schema.optionalKey(Int(1)),
+    /** The message the case is about, when staff opened it by replying to one. Erasing the case removes it */
+    message: Schema.optionalKey(ModerationMessage),
     createdAt: Millis,
     expiresAt: Millis,
     outcome: Schema.Literals(["pending", "succeeded", "failed", "uncertain"]),
@@ -596,7 +615,12 @@ export const ModerationQueryResult = Schema.Union([
     Schema.Struct({ type: Schema.Literal("jail-record"), roleIds: Ids(1000) }),
 ])
 export type ModerationQueryResult = typeof ModerationQueryResult.Type
-const gateFields = { actor: ModerationActor, command: Schema.Literals(["public", "staff", "critical", "appeal"]) }
+/** word asks for a moderation word such as !ban whether manual moderation is on, since the words answer only while it is */
+const gateFields = {
+    actor: ModerationActor,
+    command: Schema.Literals(["public", "staff", "critical", "appeal"]),
+    word: Schema.optionalKey(Schema.Literal(true)),
+}
 export const ModerationGateRequest = Schema.Struct({ serverId: Id, ...gateFields })
 export type ModerationGateRequest = typeof ModerationGateRequest.Type
 export const ModerationGateResult = Schema.Struct({
@@ -605,6 +629,8 @@ export const ModerationGateResult = Schema.Struct({
     messageProtectionEnabled: Schema.Boolean,
     joinProtectionEnabled: Schema.Boolean,
     botMessageProtectionEnabled: Schema.Boolean,
+    /** Only in the answer to a moderation word */
+    manualModerationEnabled: Schema.optionalKey(Schema.Boolean),
 })
 export type ModerationGateResult = typeof ModerationGateResult.Type
 /** The gate's answer from the settings. Staff and administrator are the backend's reading of the actor, and DEFCON 3 admits every command whoever sends it */
@@ -613,6 +639,7 @@ export function moderationGate(
     command: ModerationGateRequest["command"],
     staff = false,
     administrator = false,
+    word = false,
 ): ModerationGateResult {
     const allowed =
         settings.defcon === 3 ||
@@ -629,6 +656,7 @@ export function moderationGate(
             settings.securityEnabled &&
             (settings.joinEnabled || settings.watchlistEnabled || Boolean(settings.altGuardEnabled)),
         botMessageProtectionEnabled: settings.automodEnabled && settings.automodBotMessagesEnabled,
+        ...(word ? { manualModerationEnabled: settings.manualModerationEnabled } : {}),
     }
 }
 /** Attachment metadata checked by automod and probation without downloading file bytes */

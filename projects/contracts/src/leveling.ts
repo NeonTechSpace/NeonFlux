@@ -23,7 +23,15 @@ export const LEVELING_LIMITS = {
     excludedRoles: SERVER_ROLES,
     rewards: SERVER_ROLES,
     level: 1000,
+    voiceXp: [1, 100],
+    voiceDailyXp: [1, 10000],
 } as const
+/** Voice XP counts whole steps of this length in a call */
+export const LEVELING_VOICE_STEP_SECONDS = 300
+/** Without a chosen daily cap, voice XP stops after this many steps a day, which is 4 hours */
+export const LEVELING_VOICE_DAILY_STEPS = 48
+/** Members one voice XP request may hold. A server with more in calls at once sends another */
+export const LEVELING_VOICE_MEMBERS = 100
 const xp = Int(0, LEVELING_XP_CAP),
     xpPerMessage = Int(...LEVELING_LIMITS.xpPerMessage),
     cooldownSeconds = Int(...LEVELING_LIMITS.cooldownSeconds),
@@ -50,9 +58,16 @@ export type LevelingLevelUp = typeof LevelingLevelUp.Type
 /** Stack keeps every earned reward role. Replace keeps only the highest earned reward role */
 export const LevelingRewardMode = Schema.Literals(["stack", "replace"])
 export type LevelingRewardMode = typeof LevelingRewardMode.Type
+/** xp is what a member earns for every 5 minutes in a call, and dailyXp the most voice XP a member earns per UTC day */
+export const LevelingVoice = Schema.Struct({
+    xp: Int(...LEVELING_LIMITS.voiceXp),
+    dailyXp: Int(...LEVELING_LIMITS.voiceDailyXp),
+})
+export type LevelingVoice = typeof LevelingVoice.Type
 /**
  * Without levelUp, level-up messages are off. With onlyChannelIds, only messages in those channels earn XP, and without it every channel
- * does. Excluded channels and roles apply either way. Without rewardMode, reward roles stack
+ * does. Excluded channels and roles apply either way. Without rewardMode, reward roles stack. Without voice, time in calls earns no XP,
+ * and with it onlyChannelIds, which is about messages, does not limit the voice channels
  */
 export const LevelingSettings = Schema.Struct({
     enabled: Schema.Boolean,
@@ -69,6 +84,7 @@ export const LevelingSettings = Schema.Struct({
     mappings: LevelingMappings,
     rewardMode: Schema.optionalKey(LevelingRewardMode),
     levelUp: Schema.optionalKey(LevelingLevelUp),
+    voice: Schema.optionalKey(LevelingVoice),
 })
 export type LevelingSettings = typeof LevelingSettings.Type
 /** Missing rewardMode defaults to stack for settings saved before replace existed */
@@ -85,6 +101,8 @@ export const LevelingSettingsPatch = Schema.Struct({
     rewardMode: Schema.optionalKey(LevelingRewardMode),
     /** null turns level-up messages off */
     levelUp: Schema.optionalKey(Schema.NullOr(LevelingLevelUp)),
+    /** null turns voice XP off */
+    voice: Schema.optionalKey(Schema.NullOr(LevelingVoice)),
 }).check(Schema.makeFilter((value) => Object.keys(value).length > 0))
 export type LevelingSettingsPatch = typeof LevelingSettingsPatch.Type
 export const LevelingMemberContext = Schema.Struct({
@@ -275,6 +293,39 @@ export const LevelingAwardResult = Schema.Union([
     }),
 ])
 export type LevelingAwardResult = typeof LevelingAwardResult.Type
+/** A member's whole 5 minute steps in a call since the last request, and the channel they were in last */
+export const LevelingVoiceMember = Schema.Struct({
+    userId: Id,
+    joinedAt: IsoTime,
+    roleIds: Ids(1000),
+    timeoutUntil: Schema.NullOr(IsoTime),
+    channelId: Id,
+    steps: Int(1, 12),
+})
+export type LevelingVoiceMember = typeof LevelingVoiceMember.Type
+/** One server's voice XP of the 5 minutes that ended at endedAt. batchId names it, so a repeated request credits nobody twice */
+export const LevelingVoiceRequest = Schema.Struct({
+    ...origin,
+    serverId: Id,
+    batchId: Schema.String.check(Schema.isPattern(/^[a-f0-9-]{36}$/)),
+    endedAt: Millis,
+    members: List(LevelingVoiceMember, LEVELING_VOICE_MEMBERS).check(
+        Schema.isMinLength(1),
+        Schema.makeFilter((v) => new Set(v.map((m) => m.userId)).size === v.length),
+    ),
+})
+export type LevelingVoiceRequest = typeof LevelingVoiceRequest.Type
+/**
+ * enabled is false while leveling or voice XP is off, so the bot stops counting until a leveling change. levelUps lists the new levels
+ * to announce, which happens only with a chosen channel, since a call has no message to answer
+ */
+export const LevelingVoiceResult = Schema.Struct({
+    enabled: Schema.Boolean,
+    awarded: Int(0, LEVELING_VOICE_MEMBERS),
+    rewardQueued: Schema.Boolean,
+    levelUps: List(Schema.Struct({ userId: Id, level: Int(1), channelId: Id }), LEVELING_VOICE_MEMBERS),
+})
+export type LevelingVoiceResult = typeof LevelingVoiceResult.Type
 /**
  * A reward pass lists up to twice as many of a member's retained level references as there can be rewards, so one pass holds every
  * reference of the current membership, and its targets are the earned rewards and the roles of those references

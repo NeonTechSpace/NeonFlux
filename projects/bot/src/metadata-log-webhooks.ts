@@ -36,4 +36,3 @@ export function createWebhookNames() {
             }),
     }
 }
-export type WebhookNames = ReturnType<typeof createWebhookNames>

@@ -3,14 +3,12 @@ import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import {
     GIVEAWAY_DEFAULTS,
     GIVEAWAY_RUNNING,
-    GIVEAWAY_VIEW,
     GIVEAWAY_WINNERS_STORED,
     GiveawayDeliveryContext,
     type Giveaway,
     type GiveawayProblem,
     type GiveawaySettings,
     type GiveawaySettingsPatch,
-    type GiveawayView,
 } from "@neonflux/contracts/giveaways"
 import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { decode, fail } from "./validation.ts"
@@ -92,15 +90,7 @@ export const newestGiveaways = (ctx: Read, serverId: string, count: number, befo
         )
         .order("desc")
         .take(count)
-export async function giveawayView(ctx: Read, serverId: string): Promise<GiveawayView> {
-    return {
-        settings: await readGiveawaySettings(ctx, serverId),
-        running: (await runningGiveaways(ctx, serverId)).length,
-        giveaways: await Promise.all(
-            (await newestGiveaways(ctx, serverId, GIVEAWAY_VIEW)).map((row) => publicGiveaway(ctx, row)),
-        ),
-    }
-}
+
 /**
  * What the audit log reads: Settings and only the giveaways a change names, without winners or the host. Audit details outlive a member's
  * data deletion for 180 days, so member data stays out of them, and a list that moves on as new giveaways start cannot copy a row in

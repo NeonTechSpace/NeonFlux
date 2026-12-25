@@ -33,7 +33,6 @@ import {
     decryptBackupParts,
     BackupCryptoError,
     backupArchiveDigest,
-    backupPartCount,
     backupPartLimit,
 } from "../src/backup-crypto.ts"
 import { createCipheriv } from "node:crypto"
@@ -59,7 +58,7 @@ import { readNativeMembers } from "../src/member-evidence.ts"
 import { alertRuntimes, type SecurityAlerts } from "../src/alerts-worker.ts"
 import { allowBotPosting, postingPermissions } from "../src/safety-permissions.ts"
 import { ChannelType, createClient, Permissions, permissionBits, type Message } from "@neontechspace/fluxerly/effect"
-import { permissionKeyTitles, permissionNames, permissionTitles } from "@neonflux/contracts/permission-names"
+import { permissionKeyTitles, permissionNames } from "@neonflux/contracts/permission-names"
 import { answerMemberRequests, memberChunk, waitingClock } from "./member-chunks-fixture.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { metadataLogCategories } from "../src/metadata-log-command.ts"
@@ -260,7 +259,6 @@ test("an archive's parts are authenticated with their header, so a swapped, miss
     const parts = encryptBackupManifest(large, keys, 1024)
     assert(parts.length >= 3, `${parts.length} parts`)
     assert.deepEqual(validateBackupManifest(decryptBackupParts([...parts].reverse(), keys).manifest), large)
-    assert.equal(backupPartCount(parts[0]!), parts.length)
     // Swapping the numbers two parts carry breaks their authentication
     const swapped = parts.map((part) => Buffer.from(part))
     swapped[0]!.writeUInt16BE(2, 17)
@@ -590,17 +588,7 @@ test("a channel that NeonFlux's tickets or voice rooms made is labelled in the e
         ),
     )
 })
-test("the permission titles the backend and the website show are the SDK's, by bit and by name", () => {
-    const sdk = Object.entries(Permissions).map(([name, bit]) => ({
-        bit: Number(bit.toString(2).length - 1),
-        title: permissionBits.label(name as keyof typeof Permissions),
-    }))
-    assert.deepEqual(
-        Object.entries(permissionTitles)
-            .map(([bit, title]) => ({ bit: Number(bit), title }))
-            .sort((a, b) => a.bit - b.bit),
-        sdk.sort((a, b) => a.bit - b.bit),
-    )
+test("the permission titles the backend and the website show are the SDK's", () => {
     assert.deepEqual(
         permissionKeyTitles,
         Object.fromEntries(

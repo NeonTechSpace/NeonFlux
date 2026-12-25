@@ -47,16 +47,18 @@ export function observed(at: number, now: number) {
 }
 // Chat, dashboard jobs, presets and backups share these. Channel and role lists drop repeated IDs and mappings are kept in level order
 export function settingsPatch(current: LevelingSettings, value: unknown): LevelingSettings {
-    const { levelUp, onlyChannelIds, ...patch } = decode(LevelingSettingsPatch, value),
-        { levelUp: was, onlyChannelIds: wasOnly, ...rest } = current,
+    const { levelUp, onlyChannelIds, voice, ...patch } = decode(LevelingSettingsPatch, value),
+        { levelUp: was, onlyChannelIds: wasOnly, voice: wasVoice, ...rest } = current,
         unique = (ids: readonly string[]) => [...new Set(ids)],
         next = levelUp === undefined ? was : levelUp,
+        nextVoice = voice === undefined ? wasVoice : voice,
         only = onlyChannelIds === undefined ? wasOnly : unique(onlyChannelIds)
     return {
         ...rest,
         ...patch,
-        // Stored settings leave out level-up messages while they are off, and the only-these channels while every channel earns XP
+        // Stored settings leave out level-up messages and voice XP while they are off, and the only-these channels while every channel earns XP
         ...(next ? { levelUp: next } : {}),
+        ...(nextVoice ? { voice: nextVoice } : {}),
         ...(only?.length ? { onlyChannelIds: only } : {}),
         revision: advance(current.revision),
         ...(patch.excludedChannelIds ? { excludedChannelIds: unique(patch.excludedChannelIds) } : {}),

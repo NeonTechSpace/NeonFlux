@@ -4,10 +4,12 @@ import { COMMAND_RULE_LIMIT, LIMITABLE_COMMANDS } from "@neonflux/contracts/comm
 import { adapterFixture } from "./adapter-fixture.ts"
 import { createCommandRulesStore, CommandRulesStoreError } from "../../bot/src/command-rules-store.ts"
 import { createGeneralSettingsStore } from "../../bot/src/general-settings.ts"
+import { createResponseStore } from "../../bot/src/responses-store.ts"
 
 const modules = {
     "../convex/commandRules.ts": () => import("../convex/commandRules.ts"),
     "../convex/generalSettings.ts": () => import("../convex/generalSettings.ts"),
+    "../convex/responses.ts": () => import("../convex/responses.ts"),
 }
 const actor = {
     originServerId: "1",
@@ -83,4 +85,37 @@ test("critical commands, oversized lists and rules past the limit are refused", 
     // A rule already counted can still change
     const changed = await run(manage({ type: "set", command: LIMITABLE_COMMANDS[0], channelIds: ["41"] }))
     assert.equal(changed.rules.length, COMMAND_RULE_LIMIT)
+})
+
+test("the prefix read names the built-in words that custom commands answer to, only while they can", async (t) => {
+    const f = await adapterFixture(t, modules)
+    const responses = createResponseStore(f.config),
+        general = createGeneralSettingsStore(f.config, "1"),
+        run = (effect: unknown): Promise<any> => f.run(effect)
+    const manage = (operation: unknown) =>
+        run(
+            responses.manage({
+                ...f.source(),
+                actorId: "10",
+                originServerId: "1",
+                adminAuthorized: true,
+                kind: "custom",
+                operation,
+            } as never),
+        )
+    const words = async () => (await run(general.get())).ownWords
+    const create = (name: string) => manage({ type: "create", name, reply: { type: "text", text: "Ours" } })
+    await create("ban")
+    await create("rules")
+    // Custom commands start off, so none answers yet
+    assert.equal(await words(), undefined)
+    await manage({ type: "module", enabled: true })
+    assert.deepEqual(await words(), ["ban"])
+    await manage({ type: "disable", name: "ban" })
+    assert.equal(await words(), undefined)
+    // Commands added later give way to a custom command, and links never was one
+    await create("previews")
+    await create("report")
+    await create("links")
+    assert.deepEqual(await words(), ["previews", "report"])
 })

@@ -281,6 +281,7 @@ export async function reserveAction(
         reason,
         ...(options.ruleName ? { ruleName: options.ruleName } : {}),
         ...(input.linkedCaseNo ? { linkedCaseNo: input.linkedCaseNo } : {}),
+        ...(input.message ? { message: input.message } : {}),
         ...(context.targetBot ? { targetBot: true } : {}),
         ...(options.via ? { viaRight: options.via.right } : {}),
         createdAt: now,

@@ -21,13 +21,13 @@ export type VoiceCommand =
     | { type: "transfer"; userId: string }
 
 export const voiceHelp = [
-    '!voice rename "name": Rename your room',
+    "!voice rename <name>: Rename your room",
     "!voice lock|unlock: Stop new members joining, or let them join again",
     "!voice hide|show: Hide your room or show it again",
     "!voice allow|block @member: Let a member in or keep them out",
     "!voice limit <0-99>: Your room's member limit, 0 for none",
     "!voice claim: Take over the room you are in when its owner left",
-    '!voice generator add "Join to create" [category-ID|none]: Add a channel that makes a room for each member who joins',
+    "!voice generator add <name> [category-ID|none]: Add a channel that makes a room for each member who joins, such as Join to create",
     "!voice generator list: The room generators",
     "Send !voice help all for the other commands",
 ].join("\n")
@@ -39,7 +39,7 @@ export const voiceHelpAll = [
     "!voice rename|lock|unlock|hide|show|allow|block|limit|region|panel #room ...: Control a room you name, for staff",
     "!voice generator attach #voice-channel [category-ID|none]: Use an existing voice channel as a generator",
     "!voice generator remove #generator: Remove a generator",
-    '!voice generator set #generator name "name": Rename a generator',
+    "!voice generator set #generator name <name>: Rename a generator",
     "!voice generator set #generator category <category-ID|none>: Where its rooms go",
     '!voice generator set #generator template "{owner}\'s room": How new rooms are named',
     "!voice generator set #generator limit <1-99|none>: The member limit of new rooms",

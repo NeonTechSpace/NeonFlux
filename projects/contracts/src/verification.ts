@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { Id, Int, List, Millis, NameInput, Str } from "./common.ts"
 import { ModerationActor, RolesMemberContext } from "./shared.ts"
 
-// The bot side of advanced verification, see docs/WEB.md#web-verification. The website's own types stay in backend/verification-contracts.d.ts
+// The bot side of advanced verification, see docs/WEB.md#verification. The website's own types stay in backend/verification-contracts.d.ts
 
 const key = Str(256).check(Schema.isMinLength(1))
 // A bot-made link or claim secret

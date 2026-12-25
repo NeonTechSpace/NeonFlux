@@ -44,6 +44,16 @@ export function greetingsBoundary(overrides: Partial<GreetingsStore> = {}) {
                         enabled: false,
                         timing: "join",
                     }
+                else if (op.type === "set")
+                    settings.routes[op.route] = {
+                        ...settings.routes[op.route],
+                        revision: settings.routes[op.route].revision + 1,
+                        enabled: true,
+                        templateName: op.route === "dm" ? "welcome-dm" : op.route,
+                        templateRevision: 1,
+                        content: { content: op.text },
+                        ...(op.channelId ? { channelId: op.channelId } : {}),
+                    }
                 else
                     settings.routes[op.route] = {
                         ...settings.routes[op.route],

@@ -38,6 +38,7 @@ export const UNLIMITABLE_COMMANDS = [
     "verify",
     "milestone",
     "cleanup",
+    "report",
     "mydata",
 ] as const
 /** The built-in commands a rule can limit, by the name members type */
@@ -80,6 +81,7 @@ export const LIMITABLE_COMMANDS = [
     "giveaway",
     "counter",
     "feed",
+    "previews",
 ] as const
 export const CommandRuleName = Schema.Literals(LIMITABLE_COMMANDS)
 export type CommandRuleName = typeof CommandRuleName.Type

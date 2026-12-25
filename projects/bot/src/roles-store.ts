@@ -263,7 +263,7 @@ export function rolesErrorMessage(error: RolesStoreError) {
     if (error.code === "ROLE_NOT_ELIGIBLE")
         return "Choose a role below the NeonFlux role and your own highest role, with only ordinary member permissions and not a staff role"
     if (error.status === 403)
-        return "That role change is not allowed right now. Check server permissions, rules verification and lockdown status"
+        return "That role change is not allowed right now. Check server permissions, rules verification and the DEFCON level"
     if (error.status === 400) return "NeonFlux refused this role request. Check the command and current settings"
     if (error.status === 404) return "That panel or role change was not found"
     if (error.status === 409)

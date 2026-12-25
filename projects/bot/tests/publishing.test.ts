@@ -530,7 +530,7 @@ test("fresh admin and bot destination permissions fail closed before publishing 
     }
 })
 
-test("publishing honors DEFCON gates, keeps critical status and module disable, and clears AFK on return", async () => {
+test("publishing honors DEFCON gates, keeps its status in reach, and clears AFK on return", async () => {
     const f = createFixtures(),
         remote = publishingBoundary(),
         safety = boundary()
@@ -566,8 +566,10 @@ test("publishing honors DEFCON gates, keeps critical status and module disable, 
                 yield* emit(bot, '!publish set news content "blocked"')
                 assert.equal(remote.drafts.get("draft:news")!.revision, 1)
                 yield* emit(bot, "!publish status")
+                // Publishing has no switch any more, so its old command only says so and saves nothing
+                const saved = remote.calls.filter((call) => call.method === "manage").length
                 yield* emit(bot, "!publish module off")
-                assert.equal(remote.current.enabled, false)
+                assert.equal(remote.calls.filter((call) => call.method === "manage").length, saved)
                 // The author is known to have no status after the first message, so the others ask the backend nothing
                 assert.equal(cleared, 1)
                 assert.equal(bot.failures().length, 0)
@@ -856,10 +858,10 @@ test("a delayed publishing worker cannot dispatch after aging, reconciliation an
                 const remote = publishingBoundary()
                 const store = {
                     ...remote.store,
-                    query: (input: PublishingQueryRequest) =>
+                    dispatch: (input: PublishingDispatchRequest) =>
                         Deferred.succeed(entered, undefined).pipe(
                             Effect.andThen(Deferred.await(release)),
-                            Effect.andThen(remote.store.query(input)),
+                            Effect.andThen(remote.store.dispatch(input)),
                         ),
                 }
                 const bot = yield* createTestBot({ token: "synthetic-publishing-token" })

@@ -1386,6 +1386,46 @@ test("Owner erasure redacts all selected narratives without affecting another ca
     assert.equal((await read(await f.query({ type: "case-show", caseNo: other.case.caseNo }))).case.erased, false)
     assert.equal((await read(await f.query({ type: "recovery-target", targetId: "20" }))).recovery.status, "active")
 })
+test("A case keeps the message staff replied to until it is erased, and only an action on a member may name one", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable()
+    const message = { channelId: "30", messageId: "777" }
+    const created = await f.action("warn", { message })
+    assert.deepEqual(created.case.message, message)
+    const caseNo = created.case.caseNo,
+        shown = async () => (await read(await f.query({ type: "case-show", caseNo }))).case
+    assert.deepEqual((await shown()).message, message)
+    assert.equal("message" in (await f.action("warn")).case, false)
+    await status(
+        await f.post(
+            "/moderation/manage",
+            f.manageRequest({
+                type: "action",
+                action: { type: "slowmode", channelId: "30", slowmodeSeconds: 5, message },
+                context,
+            }),
+        ),
+        400,
+    )
+    await f.manage({ type: "erase", caseNo })
+    assert.equal("message" in (await shown()), false)
+})
+test("The gate names manual moderation only for a moderation word", async (ctx) => {
+    const f = fixture(ctx)
+    const gate = async (word?: true) =>
+        read(
+            await f.post("/moderation/gate", {
+                serverId: "1",
+                actor: owner,
+                command: "staff",
+                ...(word ? { word } : {}),
+            }),
+        )
+    assert.equal("manualModerationEnabled" in (await gate()), false)
+    assert.equal((await gate(true)).manualModerationEnabled, false)
+    await f.enable()
+    assert.equal((await gate(true)).manualModerationEnabled, true)
+})
 test("Audit expiry protects active recovery and open appeals, and known timeout expiry retires only metadata", async (ctx) => {
     const f = fixture(ctx)
     await f.enable()
@@ -2797,11 +2837,11 @@ test("Alt-guard join actions enforce quarantine and jail with safe fallbacks, an
         altAction: "quarantine",
         altQuarantineSeconds: 1800,
     })
-    // Dry-run logs alt-guard and sets burstActive
+    // Dry-run only writes it down, so the member is greeted like anyone
     const dryAlt = await read(await f.join("201", { altReasons: ["Account younger than 24h", "Default avatar"] }))
     assert.equal(dryAlt.case?.incident, "alt-guard")
     assert.equal(dryAlt.grant?.action, "log")
-    assert.equal(dryAlt.burstActive, true)
+    assert.equal(dryAlt.burstActive, undefined)
     assert.match(dryAlt.case?.reason ?? "", /dry run/)
 
     // Enforced quarantine applies configured duration
@@ -2852,6 +2892,7 @@ test("Alt-guard join actions enforce quarantine and jail with safe fallbacks, an
     assert.equal(jailed.case?.incident, "alt-guard")
     assert.equal(jailed.grant?.action, "jail")
     assert.equal(jailed.grant?.jailRoleId, "801")
+    assert.equal(jailed.grant?.durationSeconds, 1800)
     assert.equal(jailed.burstActive, true)
 
     // Join burst returns pauseInvites when enforced + joinPauseInvites + authorized, and burstActive on follow-up joins

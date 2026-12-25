@@ -92,7 +92,7 @@ export const evaluate = serviceMutation({
         const current = await state(ctx, serverId)
         const settings = config(current)
         // A member message may carry its gate request. While message protection is off nothing is stored for it
-        const gate = input.gate ? gateFor(settings, input.gate.actor, input.gate.command) : undefined
+        const gate = input.gate ? gateFor(settings, input.gate) : undefined
         const answer = (result: ModerationEvaluateResult): ModerationEvaluateResult =>
             gate ? { ...result, gate } : result
         if (gate && !gate.messageProtectionEnabled) return answer({ duplicate: false, blocked: false })
@@ -529,7 +529,8 @@ export const join = serviceMutation({
                   .first()
             : null
         if (burstCase && !watched && !altFlagged) return { duplicate: false, settings, burstActive: true }
-        let result: Awaited<ReturnType<typeof reserveAction>>
+        let result: Awaited<ReturnType<typeof reserveAction>>,
+            held = false
         if (watched || (burst && !burstCase)) {
             result = await reserveAction(ctx, {
                 serverId,
@@ -575,6 +576,7 @@ export const join = serviceMutation({
                     (desired === "quarantine" && context.currentTimeoutUntil === undefined) ||
                     (desired === "jail" && !jailReady))
             const action = !enforce || strongerTimeout || cannotAct ? "log" : desired
+            held = action !== "log"
             const dryRun = enforce ? "" : " (dry run)"
             const unable = enforce && cannotAct ? " (NeonFlux could not act)" : ""
             const suffix = `${dryRun}${unable}`
@@ -588,7 +590,7 @@ export const join = serviceMutation({
                 input: {
                     type: action,
                     targetId: userId,
-                    ...(action === "quarantine" ? { durationSeconds } : {}),
+                    ...(action === "quarantine" || action === "jail" ? { durationSeconds } : {}),
                     reason,
                 },
                 context,
@@ -631,7 +633,8 @@ export const join = serviceMutation({
             settings,
             ...result,
             ...(pauseInvites ? { pauseInvites: true as const } : {}),
-            burstActive: true as const,
+            // A flood of joins and a member who was held get no greeting. One who is only written down is greeted like anyone
+            ...(burst || held ? { burstActive: true as const } : {}),
         }
     },
 })

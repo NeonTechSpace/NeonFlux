@@ -85,9 +85,22 @@ export function publishingBoundary(overrides: Partial<PublishingStore> = {}) {
                         drafts.set(key(op.kind, op.name), draft)
                         return Effect.succeed({ duplicate: false, type: "draft", draft: structuredClone(draft) })
                     }
-                    const draft = drafts.get(key(op.kind, op.name))
+                    if (op.type === "compose") {
+                        const content = structuredClone(op.content)
+                        drafts.set(key("draft", op.name), {
+                            kind: "draft",
+                            name: op.name,
+                            revision: 1,
+                            content,
+                            canonicalContent: canonicalPublishingContent(content),
+                            createdAt: input.createdAt,
+                            updatedAt: input.createdAt,
+                        })
+                    }
+                    const kind = op.type === "compose" ? "draft" : op.kind
+                    const draft = drafts.get(key(kind, op.name))
                     if (!draft) return missing("manage")
-                    if (draft.revision !== op.expectedRevision)
+                    if (op.type !== "compose" && draft.revision !== op.expectedRevision)
                         return Effect.fail(new PublishingStoreError({ operation: "manage", status: 409 }))
                     if (op.type === "draft-delete") {
                         drafts.delete(key(op.kind, op.name))
@@ -136,11 +149,11 @@ export function publishingBoundary(overrides: Partial<PublishingStore> = {}) {
                         sourceId: input.messageId,
                         actorId: input.actor.userId,
                         botId: op.context.botId,
-                        action: op.type,
+                        action: op.type === "compose" ? "send" : op.type,
                         channelId: op.context.channelId,
                         dispatchExpiresAt: now + 180000,
                         nativeDeadlineMs: 5000,
-                        draftKind: op.kind,
+                        draftKind: kind,
                         draftName: op.name,
                         draftRevision: draft.revision,
                         content: structuredClone(draft.content),

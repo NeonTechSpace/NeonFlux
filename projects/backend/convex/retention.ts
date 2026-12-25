@@ -16,6 +16,7 @@ import { cleanupLeveling } from "./levelingCleanup.ts"
 import { cleanupMetadataLogs } from "./metadataLogsRetention.ts"
 import { cleanupMilestones } from "./milestonesCleanup.ts"
 import { cleanupModeration } from "./moderation.ts"
+import { cleanupReports } from "./reports.ts"
 import { cleanupRights } from "./rights.ts"
 import { cleanupPublishing } from "./publishing.ts"
 import { cleanupResponses } from "./responses.ts"
@@ -50,6 +51,7 @@ export const RETENTION_PASSES: readonly (readonly [string, RetentionPass])[] = [
     ["responses", cleanupResponses],
     ["moderation", cleanupModeration],
     ["rights", cleanupRights],
+    ["reports", cleanupReports],
     ["publishing", cleanupPublishing],
     ["roles", cleanupRoles],
     ["greetings", cleanupGreetings],

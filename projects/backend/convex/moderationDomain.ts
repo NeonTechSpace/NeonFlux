@@ -80,9 +80,12 @@ export function anyStaff(who: ModerationActor, settings: ModerationSettings) {
     )
 }
 /** The gate for a command from this actor */
-export function gateFor(settings: ModerationSettings, value: unknown, command: ModerationGateRequest["command"]) {
-    const who = actor(value)
-    return moderationGate(settings, command, anyStaff(who, settings), administrator(who))
+export function gateFor(
+    settings: ModerationSettings,
+    request: Pick<ModerationGateRequest, "command" | "word"> & { actor: unknown },
+) {
+    const who = actor(request.actor)
+    return moderationGate(settings, request.command, anyStaff(who, settings), administrator(who), request.word)
 }
 export function authorize(actor: ModerationActor, settings: ModerationSettings, scope: StaffClass, critical = false) {
     if (

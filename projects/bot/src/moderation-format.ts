@@ -1,5 +1,5 @@
 import type { Appeal, AppealCaseSummary } from "@neonflux/contracts/appeal"
-import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
+import { altGuardSettings, probationSettings, reportSettings, warningLimit } from "@neonflux/contracts/moderation"
 import type {
     AutomodAction,
     AutomodRule,
@@ -10,6 +10,7 @@ import type {
     ModerationCorrection,
     ModerationManageOperation,
     ModerationManageResult,
+    ModerationMessage,
     ModerationQueryResult,
     ModerationSettings,
     ProviderObservation,
@@ -17,7 +18,7 @@ import type {
     SecurityRecovery,
     StaffClass,
 } from "@neonflux/contracts/moderation"
-import { format } from "@neontechspace/fluxerly/effect"
+import { format, links } from "@neontechspace/fluxerly/effect"
 import { ago, at, clip, code, duration, onOff, type Card } from "./reply-style.ts"
 
 /** The full text of a safety command staff type, such as !mod show <case>, with the prefix and server option the reply needs */
@@ -133,8 +134,11 @@ const caseBy = (value: ModerationCase) =>
               : value.incident
                 ? `Security, ${incidentNames[value.incident].toLowerCase()}`
                 : "Security"
+/** The message a case is about, as a link */
+const caseMessageLink = (message: ModerationMessage, serverId: string) =>
+    links.message({ id: message.messageId, channelId: message.channelId }, { id: message.channelId, guildId: serverId })
 /** A case with its reason and a few facts. Its staff log and member notice show only when they did not arrive, and edits are counted with the command that lists them */
-function caseCard(value: ModerationCase, command: SafetyCommandText): Card {
+function caseCard(value: ModerationCase, command: SafetyCommandText, serverId?: string): Card {
     const undelivered = (
         [
             ["staff log", value.logOutcome],
@@ -154,6 +158,7 @@ function caseCard(value: ModerationCase, command: SafetyCommandText): Card {
             ["By", `${caseBy(value)}${value.viaRight ? `, through the ${value.viaRight} bot-only right` : ""}`],
             ["When", ago(value.createdAt)],
             ...field(value.linkedCaseNo, "Linked case", () => `Case #${value.linkedCaseNo}`),
+            ...field(value.message && serverId, "Message", () => caseMessageLink(value.message!, serverId!)),
             ...field(undelivered.length, "Not delivered", () =>
                 undelivered.join(", ").replace(/^./, (letter) => letter.toUpperCase()),
             ),
@@ -409,7 +414,11 @@ export function settingsCard(
                 ],
             }
         case "defcon":
-            return { title: "DEFCON", fields: [["Level", `${s.defcon}: ${defconMeaning[s.defcon]}`]] }
+            return {
+                title: "DEFCON",
+                fields: [["Level", `${s.defcon}: ${defconMeaning[s.defcon]}`]],
+                note: `DEFCON limits who can use NeonFlux and locks no channel. ${code(command("lockdown", "on"))} stops members from posting`,
+            }
         case "diagnose":
             return {
                 title: "DEFCON check",
@@ -463,6 +472,12 @@ export function settingsChange(
                 case "warningPenaltyDays":
                 case "warningPenaltySeconds":
                     return `Warning limit: ${warningLimitText(s)}`
+                // !report answers its own settings, and this serves a change made any other way
+                case "reportChannelId":
+                case "reportHourlyLimit":
+                    return s.reportChannelId
+                        ? `Reports go to ${format.channelMention(s.reportChannelId)}, up to ${plural(reportSettings(s).reportHourlyLimit, "report")} per member and hour`
+                        : "Reports are off"
                 case "manualModerationEnabled":
                     return `Manual moderation is ${now(s.manualModerationEnabled)}`
                 case "staffRoleIds":
@@ -556,7 +571,7 @@ export function settingsChange(
                 case "appealsEnabled":
                     return `Appeals are ${now(s.appealsEnabled)}`
                 case "defcon":
-                    return `DEFCON is now ${s.defcon}: ${defconMeaning[s.defcon]}`
+                    return `DEFCON is now ${s.defcon}: ${defconMeaning[s.defcon]}${s.defcon === 3 ? "" : ". It locks no channel, so members can still post. Stop that with `!lockdown on`"}`
                 case "caseRetentionDays":
                     return s.caseRetentionDays
                         ? `Cases are now kept for ${plural(s.caseRetentionDays, "day")}`
@@ -568,7 +583,12 @@ export function settingsChange(
 }
 
 /** A query result as a card. Lists name the command that shows one entry */
-export function queryCard(result: ModerationQueryResult, view: SettingsView, command: SafetyCommandText): Card {
+export function queryCard(
+    result: ModerationQueryResult,
+    view: SettingsView,
+    command: SafetyCommandText,
+    serverId?: string,
+): Card {
     switch (result.type) {
         case "settings":
             return settingsCard(
@@ -583,7 +603,7 @@ export function queryCard(result: ModerationQueryResult, view: SettingsView, com
         case "jail-record":
             return { title: "Jail", description: `${result.roleIds.length} roles stored` }
         case "case":
-            return caseCard(result.case, command)
+            return caseCard(result.case, command, serverId)
         case "case-history":
             return caseHistoryCard(result)
         case "cases":

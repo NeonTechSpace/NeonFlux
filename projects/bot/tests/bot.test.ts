@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ChannelType, MessageType, runBot, type Client } from "@neontechspace/fluxerly/effect"
+import { evaluateHealth } from "@neontechspace/fluxerly/health"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Logger, Queue, Redacted } from "effect"
-import { createBotOptions, readBotHealth } from "../src/bot.ts"
+import { createBotOptions } from "../src/bot.ts"
 import { botMetrics } from "../src/costs.ts"
 import { parseServerScope } from "@neonflux/contracts/service"
 import { fakeClient, quietSignal } from "./backend-fake.ts"
@@ -504,7 +505,7 @@ test("createBotOptions handles commands over a zstd-stream compressed gateway", 
     )
 })
 
-test("readBotHealth, loopback healthProbe and botMetrics track liveness, readiness, diagnostics and Prometheus metrics cleanly", async () => {
+test("The loopback health probe and botMetrics track liveness, readiness, diagnostics and Prometheus metrics cleanly", async () => {
     const fixtures = createFixtures()
     const logs = logCapture()
     let closedClient: Client | undefined
@@ -521,14 +522,14 @@ test("readBotHealth, loopback healthProbe and botMetrics track liveness, readine
                 closedClient = bot.client
 
                 // Before ready, the client is alive but not ready
-                const initialHealth = yield* readBotHealth(bot.client)
+                const initialHealth = yield* Effect.promise(() => evaluateHealth(bot.client))
                 assert.equal(initialHealth.alive, true)
                 assert.equal(initialHealth.ready, false)
 
                 yield* bot.ready()
 
-                // After ready, readBotHealth reports live Connected readiness and the HTTP health probe serves /livez and /readyz
-                const readyHealth = yield* readBotHealth(bot.client)
+                // After ready, it reports live Connected readiness and the HTTP health probe serves /livez and /readyz
+                const readyHealth = yield* Effect.promise(() => evaluateHealth(bot.client))
                 assert.equal(readyHealth.alive, true)
                 assert.equal(readyHealth.ready, true)
                 assert.equal(readyHealth.state, "Connected")
@@ -573,9 +574,9 @@ test("readBotHealth, loopback healthProbe and botMetrics track liveness, readine
         ).pipe(Effect.provide(logs.layer)),
     )
 
-    // After scope closure, readBotHealth reports Closed, botMetrics detaches diagnostics and the probe stops listening
+    // After scope closure, the health check reports Closed, botMetrics detaches diagnostics and the probe stops listening
     assert.ok(closedClient)
-    const closedHealth = await Effect.runPromise(readBotHealth(closedClient))
+    const closedHealth = await evaluateHealth(closedClient)
     assert.equal(closedHealth.alive, false)
     assert.equal(closedHealth.ready, false)
     assert.equal(closedHealth.state, "Closed")

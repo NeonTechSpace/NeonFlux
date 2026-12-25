@@ -47,6 +47,8 @@ const sections = [
     "boards",
     "reminders",
     "giveaways",
+    "links",
+    "reports",
     "lockdown",
     "antinuke",
     "jail",
@@ -91,7 +93,12 @@ export const SetupProblem = Schema.Union([
         kind: Schema.Literal("verification-bypass"),
         features: List(DashboardOverviewSection, 20).check(Schema.isMinLength(1)),
     }),
-    Schema.Struct({ kind: Schema.Literal("security-log-public"), channel: role }),
+    /** Members outside staff can read a channel that gets security logs or, with feature reports, the one chosen for member reports */
+    Schema.Struct({
+        kind: Schema.Literal("security-log-public"),
+        channel: role,
+        feature: Schema.optionalKey(Schema.Literal("reports")),
+    }),
 ])
 export type SetupProblem = typeof SetupProblem.Type
 export const SetupStatusRequest = Schema.Struct({ serverId: Id })
@@ -114,6 +121,8 @@ export const SetupStatus = Schema.Struct({
     rights: Schema.optionalKey(RightsSettings),
     /** Channels currently receiving security or invite logs, checked for public readability by the safety audit */
     securityLogChannelIds: Schema.optionalKey(List(Id, 20)),
+    /** The staff channel of member reports, checked the same way */
+    reportChannelId: Schema.optionalKey(Id),
 })
 export type SetupStatus = typeof SetupStatus.Type
 export const SetupReadyRequest = Schema.Struct({ serverId: Id })

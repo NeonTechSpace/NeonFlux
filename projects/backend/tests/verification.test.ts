@@ -3,12 +3,13 @@ import type { TestContext } from "node:test"
 import { api } from "../convex/_generated/api.js"
 import { defaultRolesSettings } from "../convex/rolesDomain.ts"
 import { verificationHash } from "../convex/captchaDomain.ts"
-import { decodeMotionFrames } from "@neonflux/contracts/motion-captcha"
-import { motionChallenge, sparkRoute, MOTION_CAPTCHA_INSTRUCTION } from "../convex/motionCaptcha.ts"
+import { decodeMotionFrames, MOTION_CAPTCHA_LOOP, MOTION_CAPTCHA_VERSION } from "@neonflux/contracts/motion-captcha"
+import type { VerificationView } from "../verification-contracts.js"
+import { motionChallenge, whirlAt, whirlWay } from "../convex/motionCaptcha.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { turnstileHostnames } from "../convex/turnstile.ts"
-import { fluxerDiscovery, fluxerOAuthMe, readTestEnv, scopedTest, setTestEnv } from "./test-env.ts"
+import { fluxerDiscovery, fluxerOAuthMe, scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-verification-service-secret-not-real-000"
 const test = scopedTest({
@@ -164,17 +165,40 @@ async function fixture(test: TestContext) {
         )
     const awaitHash = await verificationHash(linkToken)
     const start = (turnstileToken = `synthetic-turnstile-token-${++tokenSequence}`) =>
-        t.action(api.verification.start, { sessionToken, linkToken, turnstileToken })
-    const solve = async (challengeId: string) => {
-        const route = sparkRoute((await privateRow())!.motionSeed!)
-        const path = Array.from({ length: 101 }, (_, i) => ({
-            x: 24 + (208 * i) / 100,
-            y: route(24 + (208 * i) / 100),
-            t: i * 100,
-        }))
-        now += 10000
-        return t.action(api.verification.answer, { sessionToken, challengeId, path })
+        t.action(api.verification.start, {
+            sessionToken,
+            linkToken,
+            turnstileToken,
+            version: MOTION_CAPTCHA_VERSION,
+        })
+    const kept = () =>
+        t.run(async (ctx) => (await ctx.db.query("dashboardSessionSecrets").first())!.verificationRide ?? null)
+    const begin = (challengeId: string, from = 0) =>
+        t.mutation(api.verification.ride, { sessionToken, challengeId, from })
+    /** The next check of a ride, with the spark in the whirl or in a corner it never reaches */
+    const check = async (challengeId: string, inside = true, ms = 400) => {
+        const ride = (await kept())!,
+            way = whirlWay((await privateRow())!.motionSeed!, ride.attempt, ride.way)
+        const path = Array.from({ length: ms / 50 }, (_, index) => {
+            const t = ride.t + (index + 1) * 50
+            // Out of the whirl at the pace a hand could have
+            return { ...(inside ? whirlAt(way, t) : { x: Math.max(0, ride.x - (index + 1) * 7), y: ride.y }), t }
+        })
+        now += ms
+        return t.mutation(api.verification.ride, {
+            sessionToken,
+            challengeId,
+            ride: ride.startedAt,
+            // What the last answer reached to
+            frames: Math.ceil(((ride.t + 1500) / 1000) * 30) + 1,
+            path,
+        })
     }
+    const play = async (challengeId: string, inside = true): Promise<VerificationView> => {
+        const begun = await begin(challengeId)
+        for (let view = begun.view; ; view = (await check(challengeId, inside)).view) if (view) return view
+    }
+    const solve = (challengeId: string) => play(challengeId)
     const pauseProvider = () => {
         let release!: () => void, reached!: () => void
         const entered = new Promise<void>((resolve) => {
@@ -194,6 +218,10 @@ async function fixture(test: TestContext) {
         privateRow,
         start,
         solve,
+        kept,
+        begin,
+        check,
+        play,
         context,
         sessionToken,
         linkToken,
@@ -232,16 +260,23 @@ test("Turnstile hostnames default to the website origin's host, and an explicit 
     }
 })
 
-test("pending public challenge mutations reject a session revoked or expired during provider verification", async (test) => {
-    for (const operation of ["start", "answer"] as const)
+test("a session revoked or expired during provider verification or a ride ends the start and the ride", async (test) => {
+    for (const operation of ["start", "ride"] as const)
         for (const invalidation of ["revoked", "expired", "lifetime"] as const)
             await test.test(`${operation}: ${invalidation}`, async (test) => {
                 const f = await fixture(test),
                     challengeId = await f.issue()
-                if (operation === "answer") await f.start()
-                const barrier = f.pauseProvider(),
-                    pending = operation === "start" ? f.start() : f.solve(challengeId)
-                await barrier.entered
+                let resume = () => {},
+                    pending: Promise<unknown> | undefined
+                if (operation === "ride") {
+                    await f.start()
+                    await f.begin(challengeId)
+                } else {
+                    const barrier = f.pauseProvider()
+                    resume = barrier.release
+                    pending = f.start()
+                    await barrier.entered
+                }
                 if (invalidation === "revoked")
                     await f.t.mutation(api.dashboard.logout, { sessionToken: f.sessionToken })
                 else
@@ -252,11 +287,11 @@ test("pending public challenge mutations reject a session revoked or expired dur
                             invalidation === "expired" ? { expiresAt: f.now() } : { lifetimeAt: f.now() },
                         )
                     })
-                barrier.release()
-                await assert.rejects(pending, /Sign in again/)
+                resume()
+                await assert.rejects(pending ?? f.begin(challengeId), /Sign in again/)
                 const row = (await f.privateRow())!
                 assert.equal(row.status, operation === "start" ? "issued" : "started")
-                assert.equal(row.attempts, 0)
+                assert.equal(row.attempts, operation === "start" ? 0 : 1)
                 assert.equal(row.solvedAt, undefined)
             })
 })
@@ -294,12 +329,13 @@ test("completed human proof survives sign-out before its one-time native deliver
     assert.equal((await f.privateRow())!.status, "redeemed")
 })
 
-test("public advanced verification binds fresh ordinary-member OAuth, private raster, immutable start and single-use role proof", async (test) => {
+test("public advanced verification binds fresh ordinary-member OAuth, private field, immutable start and single-use role proof", async (test) => {
     const f = await fixture(test),
         challengeId = await f.issue()
     const before = await f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken })
     assert.equal(before.status, "issued")
-    assert.equal(before.motionFrames, undefined)
+    assert.equal(before.motion, undefined)
+    assert.equal(before.turnstile, true)
     const started = await f.start()
     assert.equal(started.status, "started")
     assert.equal(started.expiresAt, f.now() + 90000)
@@ -307,35 +343,31 @@ test("public advanced verification binds fresh ordinary-member OAuth, private ra
         "attemptsRemaining",
         "challengeId",
         "expiresAt",
-        "instruction",
         "linkExpiresAt",
-        "motionFrames",
+        "motion",
         "panelName",
         "prefix",
         "serverId",
         "status",
     ])
-    assert.equal(started.instruction, MOTION_CAPTCHA_INSTRUCTION)
-    const frames = decodeMotionFrames(started.motionFrames!)
-    assert.equal(frames.frameCount, 240)
-    assert.equal(frames.fps, 30)
-    assert.equal(frames.grid, 256)
+    assert.equal(decodeMotionFrames(started.motion!).length, MOTION_CAPTCHA_LOOP)
     const stored = (await f.privateRow())!,
         regenerated = motionChallenge(stored.motionSeed!)
     assert.match(stored.motionSeed!, /^[0-9a-f]{32}$/)
     assert.ok(JSON.stringify(stored).length < 2048)
-    assert.equal(started.motionFrames, regenerated.motionFrames)
+    assert.equal(started.motion, regenerated.motion)
     assert.equal(JSON.stringify(started).includes(stored.motionSeed!), false)
     f.advance(10000)
     const duplicate = await f.start()
     assert.equal(duplicate.expiresAt, started.expiresAt)
-    assert.equal(duplicate.motionFrames, started.motionFrames)
+    assert.equal(duplicate.motion, started.motion)
     const solved = await f.solve(challengeId)
     assert.equal(solved.status, "solved")
-    assert.equal(solved.motionFrames, undefined)
+    assert.equal(solved.motion, undefined)
     const cleared = (await f.privateRow())!
     assert.equal(cleared.motionSeed, undefined)
-    await assert.rejects(f.t.action(api.verification.answer, { sessionToken: f.sessionToken, challengeId, path: [] }))
+    assert.equal(await f.kept(), null)
+    assert.equal((await f.begin(challengeId)).view?.status, "solved")
     const binding = { serverId: "1", challengeId, context: f.context, panelVerified: true }
     const claim = (await (await f.http("/verification/claim", binding)).json()) as {
         claimed: boolean
@@ -489,45 +521,149 @@ test("public lifecycle rejects wrong identity, invalid service auth, copied sour
     assert.equal((await f.http("/verification/issue", { ...f.issueRequest(), serverId: "2" })).status, 403)
 })
 
-test("public failed paths consume attempts without exposing geometry or extending the deadline", async (test) => {
+test("a lost ride uses up a try, shows where the whirl was and leaves the deadline and the waiting field alone", async (test) => {
     const f = await fixture(test),
         challengeId = await f.issue(),
-        started = await f.start()
-    const answer = () =>
-        f.t.action(api.verification.answer, {
-            sessionToken: f.sessionToken,
-            challengeId,
-            path: [
-                { x: 24, y: 128, t: 0 },
-                { x: 25, y: 128, t: 1000 },
-            ],
-        })
-    f.advance(10000)
-    const first = await answer()
-    assert.equal(first.status, "started")
-    assert.equal(first.attemptsRemaining, 1)
-    assert.equal(first.expiresAt, started.expiresAt)
-    assert.equal(first.motionFrames, started.motionFrames)
-    assert.equal((await f.start()).motionFrames, started.motionFrames)
-    const second = await answer()
-    assert.equal(second.status, "failed")
-    assert.equal(second.attemptsRemaining, 0)
-    assert.equal(second.motionFrames, undefined)
+        started = await f.start(),
+        begun = await f.begin(challengeId, 30)
+    assert.deepEqual(Object.keys(begun).sort(), ["light", "motion", "ride"])
+    assert.equal(begun.light, 0.25)
+    // A second and a half of motion, and no word about the way
+    assert.equal(decodeMotionFrames(begun.motion!).length, 46)
+    const inside = await f.check(challengeId)
+    assert.deepEqual(Object.keys(inside).sort(), ["light", "motion"])
+    assert.ok(inside.light > begun.light)
+    let answer = inside
+    while (!answer.view) answer = await f.check(challengeId, false)
+    assert.equal(answer.light, 0)
+    assert.ok(Math.hypot(answer.whirl!.x - 128, answer.whirl!.y - 128) < 180)
+    assert.equal(answer.view.status, "started")
+    assert.equal(answer.view.attemptsRemaining, 1)
+    assert.equal(answer.view.expiresAt, started.expiresAt)
+    assert.equal(answer.view.motion, undefined)
+    assert.equal(await f.kept(), null)
+    assert.equal((await f.start()).motion, started.motion)
+    const first = (await f.privateRow())!.motionSeed!,
+        last = await f.play(challengeId, false)
+    assert.equal(last.status, "failed")
+    assert.equal(last.attemptsRemaining, 0)
+    assert.notDeepEqual(whirlWay(first, 1), whirlWay(first, 2))
     assert.equal((await f.privateRow())!.motionSeed, undefined)
-    await assert.rejects(answer())
+    assert.equal((await f.begin(challengeId)).view?.status, "failed")
+})
+
+test("a ride is answered once for every 400 ms, repeats lost answers and never runs ahead of the backend's clock", async (test) => {
+    const f = await fixture(test),
+        challengeId = await f.issue()
+    await f.start()
+    const begun = await f.begin(challengeId)
+    // The answer to the beginning was lost, so the page begins again without using up a try
+    f.advance(300)
+    const again = await f.begin(challengeId)
+    assert.deepEqual(again, begun)
+    assert.equal((await f.privateRow())!.attempts, 1)
+    await assert.rejects(f.check(challengeId, true, 350), /Invalid ride/)
+    const answer = await f.check(challengeId),
+        ride = (await f.kept())!
+    const repeated = await f.t.mutation(api.verification.ride, {
+        sessionToken: f.sessionToken,
+        challengeId,
+        ride: ride.startedAt,
+        frames: 46,
+        path: [{ x: 128, y: 128, t: 400 }],
+    })
+    assert.deepEqual(repeated, answer)
+    assert.deepEqual(await f.kept(), ride)
+    // Only what is missing is sent, and only up to a moment past the check
+    const rest = await f.t.mutation(api.verification.ride, {
+        sessionToken: f.sessionToken,
+        challengeId,
+        ride: ride.startedAt,
+        frames: 46,
+        path: [{ x: 128, y: 128, t: 400 }],
+    })
+    assert.equal(decodeMotionFrames(rest.motion!).length, 12)
+    // A check of another ride changes nothing
+    const stale = await f.t.mutation(api.verification.ride, {
+        sessionToken: f.sessionToken,
+        challengeId,
+        ride: ride.startedAt - 1,
+        frames: 0,
+        path: [{ x: 128, y: 128, t: 800 }],
+    })
+    assert.equal(stale.view?.status, "started")
+    assert.deepEqual(await f.kept(), ride)
+    // Samples from a moment that has not come yet end the try
+    f.advance(-700)
+    const early = await f.check(challengeId, true, 800)
+    assert.equal(early.view?.attemptsRemaining, 1)
+})
+
+test("a ride left behind counts as a try, and the last one cannot be taken up again after a reload", async (test) => {
+    const f = await fixture(test),
+        challengeId = await f.issue()
+    await f.start()
+    for (const attempts of [1, 2]) {
+        await f.begin(challengeId)
+        await f.check(challengeId)
+        assert.equal((await f.privateRow())!.attempts, attempts)
+    }
+    const view = await f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken })
+    assert.equal(view.status, "failed")
+    assert.equal(view.motion, undefined)
+    assert.equal((await f.begin(challengeId)).view?.status, "failed")
+})
+
+test("a won ride is refused when the rules changed while it ran", async (test) => {
+    const f = await fixture(test),
+        challengeId = await f.issue()
+    await f.start()
+    await f.begin(challengeId)
+    await f.check(challengeId)
+    await f.t.run(async (ctx) => {
+        const panel = (await ctx.db.query("rolePanels").first())!
+        await ctx.db.patch(panel._id, { revision: 2 })
+    })
+    await assert.rejects(async () => {
+        for (;;) if ((await f.check(challengeId)).view) return
+    }, /rules changed/)
+    assert.equal((await f.privateRow())!.solvedAt, undefined)
+})
+
+test("a page from before the whirl gets a check without a picture, and its link still works after a reload", async (test) => {
+    const f = await fixture(test),
+        challengeId = await f.issue(),
+        old = { sessionToken: f.sessionToken, linkToken: f.linkToken }
+    const view = await f.t.action(api.verification.start, { ...old, turnstileToken: "synthetic-old-page-token" })
+    // The page reads this as moving dots it could not show and asks to reload
+    assert.equal(view.status, "started")
+    assert.equal(view.motion, undefined)
+    assert.equal((view as { motionFrames?: string }).motionFrames, undefined)
+    assert.equal(f.turnstileCalls(), 0)
+    assert.equal((await f.privateRow())!.status, "issued")
+    await f.start()
+    const answered = await f.t.action(api.verification.answer, {
+        sessionToken: f.sessionToken,
+        challengeId,
+        path: [{ x: 24, y: 128, t: 0 }],
+    })
+    assert.equal(answered.status, "started")
+    assert.equal(answered.motion, undefined)
+    assert.equal((await f.privateRow())!.attempts, 0)
+    assert.equal((await f.solve(challengeId)).status, "solved")
 })
 
 test("public challenge deadline equality expires and refreshing start does not extend it", async (test) => {
     const f = await fixture(test),
         challengeId = await f.issue()
     await f.start()
+    await f.begin(challengeId)
     f.advance(90000)
     const expired = await f.start()
     assert.equal(expired.status, "expired")
-    assert.equal(expired.motionFrames, undefined)
-    assert.equal((await f.solve(challengeId)).status, "expired")
-    const row = (await f.privateRow())!
-    assert.equal(row.motionSeed, undefined)
+    assert.equal(expired.motion, undefined)
+    assert.equal((await f.check(challengeId)).view?.status, "expired")
+    assert.equal((await f.begin(challengeId)).view?.status, "expired")
 })
 
 test("reissue and staff review clear a started motion challenge's private payload", async (test) => {
@@ -605,12 +741,23 @@ test("manual review requires fresh native administrator and exact current member
     assert.equal(row!.motionSeed, undefined)
 })
 
-test("concurrent public submissions admit only one solve", async (test) => {
+test("two tabs cannot ride for one another", async (test) => {
     const f = await fixture(test),
         challengeId = await f.issue()
     await f.start()
-    const results = await Promise.allSettled([f.solve(challengeId), f.solve(challengeId)])
-    assert.equal(results.filter((result) => result.status === "fulfilled").length, 1)
+    await f.begin(challengeId)
+    await f.check(challengeId)
+    const first = (await f.kept())!.startedAt
+    await f.begin(challengeId)
+    const left = await f.t.mutation(api.verification.ride, {
+        sessionToken: f.sessionToken,
+        challengeId,
+        ride: first,
+        frames: 0,
+        path: [{ x: 128, y: 128, t: 800 }],
+    })
+    assert.ok(left.view)
+    assert.equal((await f.kept())!.t, 0)
 })
 
 test("rejoin epoch and disabled verification invalidate an in-flight proof, unrelated role saves do not", async (test) => {
@@ -701,9 +848,21 @@ test("started challenge rejects another session for the same account and invalid
             sessionToken: token,
             linkToken: f.linkToken,
             turnstileToken: "synthetic-second-session-token",
+            version: MOTION_CAPTCHA_VERSION,
         }),
     )
-    await assert.rejects(f.t.action(api.verification.answer, { sessionToken: f.sessionToken, challengeId, path: [] }))
+    await assert.rejects(f.t.mutation(api.verification.ride, { sessionToken: token, challengeId, from: 0 }))
+    for (const from of [-1, 0.5, MOTION_CAPTCHA_LOOP]) await assert.rejects(f.begin(challengeId, from), /Invalid ride/)
+    await assert.rejects(f.t.mutation(api.verification.ride, { sessionToken: f.sessionToken, challengeId }))
+    await assert.rejects(
+        f.t.mutation(api.verification.ride, {
+            sessionToken: f.sessionToken,
+            challengeId,
+            ride: 1,
+            frames: 0,
+            path: [],
+        }),
+    )
     assert.equal((await f.privateRow())!.attempts, 0)
 })
 
@@ -807,19 +966,76 @@ test("Simple acknowledgment cannot authorize dependent roles or advanced dispatc
     assert.equal(join.status, 403)
 })
 
-test("public start requires a bounded Turnstile token and configured server credentials", async (test) => {
+/** What a server chose for Cloudflare. Undefined is a server from before there was a choice */
+const choose = (f: Awaited<ReturnType<typeof fixture>>, turnstileEnabled: boolean | undefined) =>
+    f.t.run(async (ctx) => {
+        const row = (await ctx.db.query("roleSettings").first())!
+        await ctx.db.patch(row._id, {
+            config: { ...row.config, ...(turnstileEnabled === undefined ? {} : { turnstileEnabled }) },
+        })
+    })
+const startWithout = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.t.action(api.verification.start, {
+        sessionToken: f.sessionToken,
+        linkToken: f.linkToken,
+        version: MOTION_CAPTCHA_VERSION,
+    })
+test("Cloudflare is asked exactly when the host has keys and the server did not turn it off", async (test) => {
+    const cases = [
+        { key: true, chosen: undefined, asks: true },
+        { key: true, chosen: true, asks: true },
+        { key: true, chosen: false, asks: false },
+        { key: false, chosen: undefined, asks: false },
+        { key: false, chosen: true, asks: false },
+        { key: false, chosen: false, asks: false },
+    ]
+    for (const { key, chosen, asks } of cases)
+        await test.test(
+            `${key ? "keys" : "no keys"}, ${chosen === undefined ? "never chosen" : chosen}`,
+            async (test) => {
+                const f = await fixture(test),
+                    challengeId = await f.issue()
+                if (!key) setTestEnv({ TURNSTILE_SECRET_KEY: undefined, TURNSTILE_HOSTNAMES: undefined })
+                await choose(f, chosen)
+                const view = await f.t.action(api.verification.inspect, {
+                    sessionToken: f.sessionToken,
+                    linkToken: f.linkToken,
+                })
+                assert.equal(view.turnstile, asks ? true : undefined)
+                if (asks) {
+                    // A page that leaves the token out is refused, whatever it was shown
+                    await assert.rejects(startWithout(f), /Complete the Turnstile verification/)
+                    assert.equal((await f.privateRow())!.status, "issued")
+                } else {
+                    // A token nobody asked for is never sent to Cloudflare
+                    assert.equal((await f.start()).status, "started")
+                    assert.equal(f.turnstileCalls(), 0)
+                    assert.equal((await f.solve(challengeId)).status, "solved")
+                }
+            },
+        )
+})
+test("a server that turns Cloudflare on during a start without it still gets its answer checked", async (test) => {
     const f = await fixture(test)
     await f.issue()
-    // @ts-expect-error The public contract deliberately rejects a missing Turnstile token.
-    await assert.rejects(f.t.action(api.verification.start, { sessionToken: f.sessionToken, linkToken: f.linkToken }))
+    await choose(f, false)
+    const barrier = f.pauseProvider(),
+        pending = startWithout(f)
+    await barrier.entered
+    await choose(f, true)
+    barrier.release()
+    await assert.rejects(pending, /Complete the Turnstile verification/)
+    assert.equal((await f.privateRow())!.status, "issued")
+})
+
+test("public start requires a bounded Turnstile token and usable hostnames where Cloudflare is asked", async (test) => {
+    const f = await fixture(test)
+    await f.issue()
+    await assert.rejects(startWithout(f))
     for (const token of ["", " ", "x".repeat(2049)])
         await assert.rejects(f.start(token), /Complete the Turnstile verification/)
-    for (const key of ["TURNSTILE_SECRET_KEY", "TURNSTILE_HOSTNAMES"]) {
-        const previous = readTestEnv(key)
-        setTestEnv({ [key]: undefined })
-        await assert.rejects(f.start(), /Turnstile verification unavailable/)
-        setTestEnv({ [key]: previous })
-    }
+    setTestEnv({ TURNSTILE_HOSTNAMES: undefined })
+    await assert.rejects(f.start(), /Turnstile verification unavailable/)
     setTestEnv({ TURNSTILE_HOSTNAMES: " , " })
     await assert.rejects(f.start(), /Turnstile verification unavailable/)
     assert.equal(f.turnstileCalls(), 0)
@@ -880,14 +1096,22 @@ test("public start accepts an exact configured hostname and fences token replay 
     const token = "synthetic-single-use-turnstile-token",
         started = await f.start(token)
     f.advance(10000)
-    await assert.rejects(f.start(token), /Turnstile verification failed/)
-    assert.equal((await f.privateRow())!.solveExpiresAt, started.expiresAt)
+    // Starting again only shows the running check, so Cloudflare is not asked about it
+    assert.equal((await f.start(token)).expiresAt, started.expiresAt)
+    assert.equal(f.turnstileCalls(), 1)
+    f.advance(80000)
+    const next = { linkToken: "d".repeat(32) }
+    assert.equal((await f.http("/verification/issue", { ...f.issueRequest(), ...next })).status, 200)
+    const input = { sessionToken: f.sessionToken, ...next, version: MOTION_CAPTCHA_VERSION }
+    await assert.rejects(
+        f.t.action(api.verification.start, { ...input, turnstileToken: token }),
+        /Turnstile verification failed/,
+    )
     f.turnstileResponse(async () =>
         Response.json({ success: true, action: "verification_start", hostname: "synthetic.example.invalid" }),
     )
-    const duplicate = await f.start("x".repeat(2048))
-    assert.equal(duplicate.expiresAt, started.expiresAt)
-    assert.equal(f.turnstileCalls(), 3)
+    const other = await f.t.action(api.verification.start, { ...input, turnstileToken: "x".repeat(2048) })
+    assert.equal(other.status, "started")
 })
 
 test("public start rejects wrong account, stale session and policy before consuming a Turnstile token", async (test) => {
@@ -1057,7 +1281,7 @@ test("Verification reports the server prefix and expires pending delivery even w
     assert.equal((await inspect()).prefix, "??")
     assert.equal((await f.start()).prefix, "??")
     assert.equal((await f.solve(challengeId)).status, "solved")
-    f.advance(260000)
+    f.advance(265000)
     const expired = await inspect()
     assert.equal(expired.status, "expired")
     assert.equal(expired.deliveryExpired, true)

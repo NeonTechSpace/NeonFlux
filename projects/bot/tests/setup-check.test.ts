@@ -1225,6 +1225,7 @@ test("health safety flags public security log channels and ignores staff-only on
                             staffRoleIds: { moderation: [], cases: [], automod: [], security: [], appeals: [] },
                             threadFeatures: [],
                             securityLogChannelIds: [publicId, memberVisibleId, privateId],
+                            reportChannelId: publicId,
                         }),
                     ready: () => Effect.succeed({ queued: false }),
                     record: () => Effect.succeed({ recorded: true }),
@@ -1271,6 +1272,7 @@ test("health safety flags public security log channels and ignores staff-only on
                         }),
                     ],
                 })
+                bot.rest.respond(`GET /channels/${publicId}`, { body: bot.fixtures.channel({ id: publicId }) })
                 const [safety] = yield* say("!health safety")
                 assert.match(
                     safety!,
@@ -1281,6 +1283,7 @@ test("health safety flags public security log channels and ignores staff-only on
                     new RegExp(`Security logs go to <#${memberVisibleId}>, which non-staff members can view`),
                 )
                 assert.equal(safety!.includes(`<#${privateId}>`), false)
+                assert.match(safety!, new RegExp(`everyone can read <#${publicId}>`, "i"))
                 assert.match(
                     problemText({ kind: "security-log-public", channel: { id: publicId, name: "security-public" } }),
                     new RegExp(`^Safety: Security logs go to <#${publicId}>`),

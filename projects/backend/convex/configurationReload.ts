@@ -24,6 +24,7 @@ const RELOADABLE_FAMILIES = new Set([
     "metadata",
     "counters",
     "boards",
+    "links",
     "events",
     "suggestions",
     "presets",

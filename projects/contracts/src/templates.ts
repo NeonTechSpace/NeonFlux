@@ -385,6 +385,7 @@ export function extractTemplateReferences(item: BackupConfigObject): {
             for (const list of Object.values(item.value.staffRoleIds))
                 for (const id of list) addRole(id, { staff: true })
             addChannel(item.value.logChannelId, "text")
+            addChannel(item.value.reportChannelId, "text")
             for (const id of item.value.honeypotChannelIds) addChannel(id, "text")
             for (const id of item.value.probationExemptRoleIds ?? []) addRole(id)
             addRole(item.value.privateDataRoleId, { listed: true })
@@ -610,6 +611,9 @@ export function rewriteTemplateConfig(
                 value: {
                     ...v,
                     logChannelId: mapChannelNullable(v.logChannelId),
+                    ...(v.reportChannelId !== undefined
+                        ? { reportChannelId: mapChannelNullable(v.reportChannelId) }
+                        : {}),
                     honeypotChannelIds: mapChannels(v.honeypotChannelIds),
                     staffRoleIds: {
                         moderation: mapRoles(v.staffRoleIds.moderation),

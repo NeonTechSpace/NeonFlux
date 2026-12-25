@@ -2,17 +2,20 @@ import { changeConfiguration } from "./configurationChange.ts"
 import { v } from "convex/values"
 import {
     LEVELING_LIMITS,
+    LEVELING_VOICE_STEP_SECONDS,
     LevelingAwardRequest,
     LevelingManageOperation,
     LevelingManageRequest,
     LevelingPreflightRequest,
     LevelingQueryRequest,
+    LevelingVoiceRequest,
     type LevelingAwardResult,
     type LevelingCandidate,
     type LevelingManageResult,
     type LevelingPreflightResult,
     type LevelingQueryResult,
     type LevelingRejectReason,
+    type LevelingVoiceResult,
     sameLevelingFence,
 } from "@neonflux/contracts/leveling"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
@@ -51,7 +54,7 @@ import {
     startLevelingSweep,
     type LevelingRead,
 } from "./levelingStore.ts"
-import { decode, fail, listsChannel, source } from "./validation.ts"
+import { decode, fail, failedWith, listsChannel, source } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 async function admission(
     ctx: LevelingRead,
@@ -201,6 +204,103 @@ export const award = serviceMutation({
                 ? { levelUp: { level, channelId: announce.channelId } }
                 : {}),
         }
+    },
+})
+
+const VOICE_STEP = LEVELING_VOICE_STEP_SECONDS * 1000,
+    // Two processes and their clocks differ a little, so a step may end this much early
+    VOICE_SLACK = 30000,
+    // A request that failed is sent again with the next one, and an older one is refused
+    VOICE_WINDOW = 15 * 60000,
+    // A repeated request is always one of the newest, since the bot sends one request at a time
+    VOICE_BATCHES = 8
+/**
+ * Credits the time members spent in calls, one request per server every 5 minutes. A repeated request is found by its ID. Whoever sends
+ * it, a member never earns more steps than fit after the end of their last credited one, so an overlapping second bot process doubles
+ * nothing
+ */
+export const voice = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<LevelingVoiceResult> => {
+        const input = decode(LevelingVoiceRequest, request),
+            serverId = server(input.serverId),
+            now = Date.now(),
+            { endedAt } = input
+        if (endedAt < now - VOICE_WINDOW || endedAt > now + 1000) fail(400, "Invalid request")
+        let awarded = 0,
+            rewardQueued = false
+        const levelUps: LevelingVoiceResult["levelUps"] = [],
+            result = () => ({ enabled: true, awarded, rewardQueued, levelUps })
+        const state = await readLeveling(ctx, serverId),
+            config = state?.config
+        if (!config?.enabled || !config.voice) return { ...result(), enabled: false }
+        const { xp: perStep, dailyXp } = config.voice
+        const batches = await ctx.db
+            .query("levelingVoiceBatches")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        if (batches?.batchIds.includes(input.batchId)) return result()
+        const moderation = await ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique()
+        if (moderation && moderation.config.defcon !== 3) return result()
+        const batchIds = [...(batches?.batchIds ?? []), input.batchId].slice(-VOICE_BATCHES)
+        if (batches) await ctx.db.patch(batches._id, { batchIds })
+        else await ctx.db.insert("levelingVoiceBatches", { serverId, batchIds })
+        const day = Math.floor(now / LEVELING_DAY)
+        for (const member of input.members) {
+            if (
+                config.excludedChannelIds.includes(member.channelId) ||
+                config.excludedRoleIds.some((id) => member.roleIds.includes(id)) ||
+                Date.parse(member.joinedAt) > endedAt
+            )
+                continue
+            const old = await readProfile(ctx, serverId, member.userId)
+            const steps =
+                old?.voiceAt === undefined
+                    ? member.steps
+                    : Math.min(member.steps, Math.floor((endedAt - old.voiceAt + VOICE_SLACK) / VOICE_STEP))
+            // Time in a call before a reset does not count toward the score after it
+            const resetAt = Math.max(state?.resetAt ?? 0, old?.resetAt ?? 0)
+            if (steps < 1 || endedAt - steps * VOICE_STEP < resetAt - VOICE_SLACK) continue
+            const today = old?.voiceDay === day ? (old.voiceXp ?? 0) : 0,
+                before = currentXp(config, old),
+                earned = Math.min(steps * perStep, dailyXp - today, LEVELING_XP_CAP - before)
+            if (earned < 1) continue
+            try {
+                await participationProtection(ctx, serverId, member.userId, member.timeoutUntil, 3)
+            } catch (error) {
+                if (failedWith(error, 403)) continue
+                throw error
+            }
+            const profile = old ?? (await ensureProfile(ctx, serverId, member.userId)),
+                xp = before + earned,
+                level = levelForXp(xp)
+            await ctx.db.patch(profile._id, {
+                xp,
+                scoreEpoch: config.scoreEpoch,
+                joinedAt: member.joinedAt,
+                voiceAt: endedAt,
+                voiceDay: day,
+                voiceXp: today + earned,
+                ...(await rankProfile(ctx, profile, xp, config.scoreEpoch)),
+            })
+            awarded++
+            const leveled = level > levelForXp(before)
+            if (config.mappings.length > 0 && (leveled || profile.joinedAt !== member.joinedAt)) {
+                await queueLeveling(ctx, serverId, member.userId, now)
+                rewardQueued = true
+            }
+            const announce = config.levelUp
+            if (
+                leveled &&
+                announce?.channelId &&
+                (!announce.rewardsOnly || config.mappings.some((mapping) => mapping.level === level))
+            )
+                levelUps.push({ userId: member.userId, level, channelId: announce.channelId })
+        }
+        return result()
     },
 })
 

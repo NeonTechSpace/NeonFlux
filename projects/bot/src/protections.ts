@@ -196,6 +196,14 @@ const parent = (channel: SafetyAuthority["channel"]) =>
     isThreadChannel(channel) ? { parentChannelId: channel.parentId } : {}
 
 type GateRequest = Omit<ModerationGateRequest, "serverId">
+type ProtectionIdentity = Effect.Success<ReturnType<typeof protectionContext>>
+
+// Whom the backend's evaluation passes before it counts or stores anything: the owner, Administrators, NeonFlux itself and holders of a
+// staff role. Without known settings the staff roles are left to the backend
+const neverActedOn = (identity: ProtectionIdentity, settings: ModerationSettings | undefined) =>
+    identity.targetIsStaff ||
+    identity.context.targetProtected ||
+    Object.values(settings?.staffRoleIds ?? {}).some((ids) => ids.some((id) => identity.roleIds.includes(id)))
 
 function evaluateMemberMessage(
     store: ModerationStore,
@@ -204,10 +212,12 @@ function evaluateMemberMessage(
     message: Message,
     client: Client,
     gate?: GateRequest,
+    exempt: (identity: ProtectionIdentity) => boolean = () => false,
 ) {
     return Effect.gen(function* () {
         const facts = yield* messageFacts(config, event, message)
         const identity = yield* protectionContext(client, config.serverId, message.author.id, message.channelId)
+        if (exempt(identity)) return "exempt" as const
         const joinedAt = facts.joinedAt ?? parseTimestamp(identity.target.joinedAt)
         const result = yield* store.evaluate({
             ...facts,
@@ -225,7 +235,7 @@ const grantOf = (
     store: ModerationStore,
     config: BotConfig,
     client: Client,
-    { result, botId }: Effect.Success<ReturnType<typeof evaluateMemberMessage>>,
+    { result, botId }: Exclude<Effect.Success<ReturnType<typeof evaluateMemberMessage>>, "exempt">,
 ) =>
     result.grant
         ? performActionGrant(store, config.serverId, botId, client, result.grant, config).pipe(
@@ -241,7 +251,9 @@ function handleProtectionMessage(
     client: Client,
 ) {
     return evaluateMemberMessage(store, config, event, message, client).pipe(
-        Effect.flatMap((evaluated) => grantOf(store, config, client, evaluated)),
+        Effect.flatMap((evaluated) =>
+            evaluated === "exempt" ? Effect.succeed(false) : grantOf(store, config, client, evaluated),
+        ),
     )
 }
 
@@ -249,6 +261,7 @@ function handleProtectionMessage(
  * The gate answer for a member's message and, while message protection is on, the protection verdict. While the last answer
  * reported protection on, one evaluation answers both. For ordinary non-command chat when protection is known off at DEFCON 3,
  * the cached gate avoids a redundant backend round-trip until a chat command or dashboard/backup reload invalidates it.
+ * With protection on, the cached gate also answers ordinary chat of a member protection never acts on, such as an Administrator.
  * A protection that could not judge the message reports unknown, as containProtection does
  */
 export function admitMemberMessage(
@@ -263,31 +276,36 @@ export function admitMemberMessage(
     ordinaryChat = false,
 ) {
     return Effect.gen(function* () {
-        if (
-            ordinaryChat &&
-            gate.command === "public" &&
-            hints.known() &&
-            !hints.messageProtection() &&
-            hints.defcon() === 3
-        ) {
-            return {
-                gate: {
-                    allowed: true,
-                    defcon: 3 as const,
-                    messageProtectionEnabled: false,
-                    joinProtectionEnabled: hints.joinProtection(),
-                    botMessageProtectionEnabled: hints.botMessages(),
-                },
-                blocked: false as const,
-            }
-        }
+        const settled =
+            ordinaryChat && gate.command === "public" && hints.known() && hints.defcon() === 3
+                ? {
+                      gate: {
+                          allowed: true,
+                          defcon: 3 as const,
+                          messageProtectionEnabled: hints.messageProtection(),
+                          joinProtectionEnabled: hints.joinProtection(),
+                          botMessageProtectionEnabled: hints.botMessages(),
+                      },
+                      blocked: false as const,
+                  }
+                : undefined
+        if (settled && !settled.gate.messageProtectionEnabled) return settled
         const tried = protect && hints.messageProtection()
         if (tried) {
             const evaluated = yield* containProtection(
-                evaluateMemberMessage(store, config, event, message, client, gate),
+                evaluateMemberMessage(
+                    store,
+                    config,
+                    event,
+                    message,
+                    client,
+                    gate,
+                    (identity) => settled !== undefined && neverActedOn(identity, hints.settings()),
+                ),
                 undefined,
             )
-            if (evaluated) {
+            if (settled && evaluated === "exempt") return settled
+            if (evaluated && evaluated !== "exempt") {
                 const blocked = yield* containProtection(grantOf(store, config, client, evaluated), "unknown" as const)
                 return {
                     gate: evaluated.result.gate ?? (yield* store.gate({ serverId: config.serverId, ...gate })),

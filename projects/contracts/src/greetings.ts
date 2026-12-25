@@ -180,6 +180,20 @@ export const GreetingsManageRequest = Schema.Struct({
                     (v.route !== "goodbye" || v.timing === undefined || v.timing === "join"),
             ),
         ),
+        // Saves the text as the route's own template, points the route at it and turns it on, all at once. Without a timing the route keeps its own
+        Schema.Struct({
+            type: Schema.Literal("set"),
+            route: GreetingsRoute,
+            text: Text(2000),
+            channelId: optional(Id),
+            timing: optional(timing),
+        }).check(
+            Schema.makeFilter(
+                (v) =>
+                    (v.route === "dm" ? v.channelId === undefined : v.channelId !== undefined) &&
+                    (v.route !== "goodbye" || v.timing === undefined || v.timing === "join"),
+            ),
+        ),
         Schema.Struct({ type: Schema.Literal("module"), route: GreetingsRoute, enabled: Schema.Boolean }),
         Schema.Struct({ type: Schema.Literal("clear"), route: GreetingsRoute }),
         Schema.Struct({

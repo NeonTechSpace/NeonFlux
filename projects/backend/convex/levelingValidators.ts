@@ -15,4 +15,5 @@ export const levelingSettings = v.object({
     mappings: v.array(levelingMapping),
     rewardMode: v.optional(levelingRewardMode),
     levelUp: v.optional(v.object({ channelId: v.union(v.string(), v.null()), rewardsOnly: v.boolean() })),
+    voice: v.optional(v.object({ xp: v.number(), dailyXp: v.number() })),
 })

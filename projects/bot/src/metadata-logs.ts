@@ -9,7 +9,6 @@ import {
 import { randomBytes } from "node:crypto"
 import { errors, snowflakes, type Client, type Message } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit } from "effect"
-import { object } from "./metadata-log-projector.ts"
 import {
     MetadataLogPermissionError,
     readMetadataLogAutomationContext,
@@ -78,37 +77,6 @@ export function matchesMetadataLogMessage(message: Message, expected: ExpectedMe
         matchesEmbed &&
         message.attachments.length === 0 &&
         message.webhookId === undefined
-    )
-}
-
-export function matchesMetadataLogSnapshot(raw: unknown, expected: ExpectedMetadataLogMessage) {
-    const v = object(raw),
-        author = object(v?.author)
-    const embeds = v?.embeds
-    const validEmbedCount =
-        Array.isArray(embeds) &&
-        (expected.embedIndex !== undefined
-            ? embeds.length >= 1 && embeds.length <= MAX_BATCH_EMBEDS
-            : embeds.length === 1)
-    const embed = validEmbedCount ? object(embeds[expected.embedIndex ?? 0]) : undefined
-    const matchesEmbed =
-        !!embed &&
-        (embed.type === undefined || embed.type === "rich") &&
-        Object.keys(embed).every((key) => ["type", "title", "description", "color"].includes(key)) &&
-        embed.title === expected.embed.title &&
-        embed.description === expected.embed.description &&
-        embed.color === expected.embed.color
-    return (
-        v?.id === expected.messageId &&
-        v.channel_id === expected.channelId &&
-        author?.id === expected.botId &&
-        author.bot === true &&
-        (author.system === undefined || author.system === false) &&
-        (v.guild_id === undefined || v.guild_id === expected.serverId) &&
-        v.content === expected.content &&
-        matchesEmbed &&
-        (v.attachments === undefined || (Array.isArray(v.attachments) && v.attachments.length === 0)) &&
-        (v.webhook_id === undefined || v.webhook_id === null)
     )
 }
 

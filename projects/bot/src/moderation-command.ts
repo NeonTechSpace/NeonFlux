@@ -3,6 +3,7 @@ import { AutomodRuleType } from "@neonflux/contracts/moderation"
 import { rightsCritical } from "@neonflux/contracts/rights"
 import { isValidAttachmentExtension, normalizeAttachmentExtension } from "@neonflux/contracts/security-guards"
 import type { AppealMemberRequest, AppealStaffRequest } from "@neonflux/contracts/appeal"
+import { MODERATION_WORDS, type ModerationWord } from "@neonflux/contracts/responses"
 import type {
     AltGuardAction,
     AutomodAction,
@@ -10,6 +11,7 @@ import type {
     ModerationActionInput,
     ModerationActionType,
     ModerationManageOperation,
+    ModerationMessage,
     ModerationQueryOperation,
     ModerationSettings,
     ProbationAction,
@@ -40,7 +42,12 @@ export type SafetyCommand =
     | { kind: "help"; name: SafetyName }
     /** !mod rights, which holds its own request */
     | { kind: "rights"; command: RightsCommand }
-export type SafetyParse = SafetyCommand | { error: string }
+/** length marks an action whose length could not be read */
+export type SafetyParse = SafetyCommand | { error: string; length?: true }
+/** The message a command replies to and its author, who is the member an action without one is for */
+export interface RepliedMessage extends ModerationMessage {
+    readonly userId: string
+}
 
 /** Mentions or IDs, apart or split by commas, up to as many channels or roles as a server can have */
 const idList = (values: readonly string[], kind: typeof argument.role | typeof argument.channel) => {
@@ -98,15 +105,139 @@ function ruleDefaults(type: AutomodRuleType) {
                   : { threshold: 1, windowSeconds: 10 }
 }
 
+// What each moderation word runs, and what to type for it, which its help and a mistake in it show
+const wordForms: Record<ModerationWord, { feature: "mod" | "security"; verb: string; usage: string }> = {
+    ban: { feature: "mod", verb: "ban", usage: "!ban @user [7d] [reason]" },
+    tempban: { feature: "mod", verb: "ban", usage: "!tempban @user 7d [reason]" },
+    unban: { feature: "mod", verb: "unban", usage: "!unban <user-id> [reason]" },
+    kick: { feature: "mod", verb: "kick", usage: "!kick @user [reason]" },
+    warn: { feature: "mod", verb: "warn", usage: "!warn @user [reason]" },
+    warnings: { feature: "mod", verb: "list", usage: "!warnings [@user] [next]" },
+    mute: { feature: "mod", verb: "timeout", usage: "!mute @user 1h [reason]" },
+    tempmute: { feature: "mod", verb: "timeout", usage: "!tempmute @user 1h [reason]" },
+    unmute: { feature: "mod", verb: "untimeout", usage: "!unmute @user [reason]" },
+    timeout: { feature: "mod", verb: "timeout", usage: "!timeout @user 1h [reason]" },
+    untimeout: { feature: "mod", verb: "untimeout", usage: "!untimeout @user [reason]" },
+    purge: { feature: "mod", verb: "purge", usage: "!purge <1-100> [@user] [reason]" },
+    slowmode: { feature: "mod", verb: "slowmode", usage: "!slowmode [#channel] 10s|off [reason]" },
+    lock: { feature: "security", verb: "lock", usage: "!lock [#channel] [reason]" },
+    unlock: { feature: "security", verb: "unlock", usage: "!unlock [#channel] [reason]" },
+    unjail: { feature: "mod", verb: "unjail", usage: "!unjail @user [reason]" },
+    case: { feature: "mod", verb: "show", usage: "!case <number>" },
+    cases: { feature: "mod", verb: "list", usage: "!cases [@user] [next]" },
+}
+const wordNames: ReadonlySet<string> = new Set(MODERATION_WORDS)
+/** Whether a lowercase command name is a moderation word, such as ban */
+export const isModerationWord = (name: string | undefined): name is ModerationWord =>
+    name !== undefined && wordNames.has(name)
+/** The command a moderation word runs as, which its command rule, DEFCON class and replies follow */
+export const wordFeature = (word: ModerationWord) => wordForms[word].feature
+// The words that act on a member, so a reply to the member's message can name them
+const memberVerbs: ReadonlySet<string> = new Set([
+    "warn",
+    "kick",
+    "ban",
+    "unban",
+    "timeout",
+    "untimeout",
+    "jail",
+    "unjail",
+    "quarantine",
+    "release",
+])
+/** !mod mute and !mod unmute read as the timeout they are */
+const verbNames: Readonly<Record<string, string>> = {
+    mute: "timeout",
+    tempmute: "timeout",
+    unmute: "untimeout",
+    tempban: "ban",
+}
+const MEMBER_MENTION = /^<@!?\d+>$/
+/** A Fluxer ID a member would paste. In a reply a shorter number is text, such as !warn 3 strikes */
+const PASTED_ID = /^\d{15,20}$/
+const namesMember = (value: string | undefined, replied: RepliedMessage | undefined) =>
+    value !== undefined &&
+    commands.parseArgument(value, argument.user) !== undefined &&
+    (replied === undefined || MEMBER_MENTION.test(value) || PASTED_ID.test(value))
+/**
+ * An action on a member as its parser reads it: The verb, the member and the rest. A length may come before the member, and without a
+ * member the author of the replied message is the one meant
+ */
+function memberArguments(args: readonly string[], replied: RepliedMessage | undefined): readonly string[] {
+    const [verb, first, second, ...rest] = args
+    if (namesMember(first, replied)) return args
+    if (first !== undefined && namesMember(second, replied) && durationSeconds(first, 1, 63072000) !== undefined)
+        return [verb!, second!, first, ...rest]
+    return replied ? [verb!, replied.userId, ...args.slice(1)] : args
+}
+// What !jail sets up, so any other word after it in a reply is a length or a reason
+const jailForms: ReadonlySet<string> = new Set(["status", "help", "list", "module", "setup", "role", "channel"])
+/** Whether !jail names a member to jail, as a mention, a pasted ID or the author of the replied message, rather than a setting of jail */
+export const jailsMember = (args: readonly string[], replied: RepliedMessage | undefined) =>
+    args.slice(0, 2).some((value) => MEMBER_MENTION.test(value) || PASTED_ID.test(value))
+        ? !jailForms.has(args[0]!.toLowerCase())
+        : replied !== undefined && args.length > 0 && !jailForms.has(args[0]!.toLowerCase())
+/** What a moderation word prints for help and when it cannot be read */
+export function wordHelp(word: ModerationWord) {
+    const { verb, usage } = wordForms[word],
+        byReply = memberVerbs.has(verb) && verb !== "unban"
+    return `Use ${usage}${byReply ? `, or reply to the member's message with ${usage.replace(" @user", "")}` : ""}`
+}
+/**
+ * A moderation word as the command it stands for, such as !ban @user 7d spam for !mod ban @user 7d spam. channelId is the server channel
+ * it was sent in, which a lock, unlock or slowmode without a channel is for
+ */
+export function parseModerationWord(
+    word: ModerationWord,
+    args: readonly string[],
+    channelId?: string,
+    replied?: RepliedMessage,
+): SafetyParse {
+    const { feature, verb } = wordForms[word],
+        error = { error: wordHelp(word) }
+    if (args.length === 1 && args[0]!.toLowerCase() === "help") return error
+    let rest = [...args]
+    if (verb === "lock" || verb === "unlock" || verb === "slowmode") {
+        if (channelId && !/^<#\d+>$|^\d{15,20}$/.test(rest[0] ?? "")) rest = [`<#${channelId}>`, ...rest]
+        if (verb === "slowmode") {
+            const wait = rest[1]?.toLowerCase(),
+                seconds = wait === "off" ? 0 : (wholeNumber(wait, 0, 21600) ?? durationSeconds(wait, 1, 21600))
+            if (seconds === undefined) return error
+            rest = [rest[0]!, String(seconds), ...rest.slice(2)]
+        }
+    } else if (verb === "list") {
+        // A list needs no member, and a reply asks for the cases of the member it answers
+        if (replied && !rest.some((value) => namesMember(value, replied))) rest = [replied.userId, ...rest]
+    } else if (verb === "purge" && namesMember(rest[0], undefined) && !wholeNumber(rest[0], 1, 100))
+        rest = [rest[1] ?? "", rest[0]!, ...rest.slice(2)]
+    else if (verb === "show") rest = rest.map((value) => value.replace(/^#/, ""))
+    const parsed = parseSafetyCommand(feature, [verb, ...rest], replied)
+    if (!("error" in parsed)) {
+        const action = parsed.kind === "action" ? parsed.action : undefined
+        // A temporary ban without a length would be a permanent one, and a short number is no member, such as !warn 3 strikes
+        const misread =
+            (word === "tempban" && action?.durationSeconds === undefined) ||
+            (action?.targetId !== undefined &&
+                action.targetId !== replied?.userId &&
+                !rest.some((value) => MEMBER_MENTION.test(value) || PASTED_ID.test(value)))
+        return misread ? error : parsed
+    }
+    return parsed.length ? { error: `${error.error}. ${lengthHelp(verb)}` } : error
+}
+/** How to write the length of a ban or jail */
+const lengthHelp = (verb: string) =>
+    `A ${verb} length is a whole number with s, m, h, d or w, from 1m to ${verb === "ban" ? "730d" : "365d"}, such as 7d or 1h30m. A reason starts with a letter, so to begin with a number write a word first, such as \`after 3 strikes\``
+
 export function safetyHelp(name: SafetyName) {
     const help = {
         mod: [
-            "!mod warn|kick|ban|unban @user [reason]: Act on a member. Reasons are optional and need no quotes",
-            "!mod timeout @user 10m [reason]: Time out a member for a while",
-            "!mod ban @user 1d [reason]: Ban a member for a while",
-            "!mod purge <1-100> @user [reason]: Delete recent messages of a member. Without @user, you are asked to confirm a purge of everyone",
-            "!mod list [@user] [next]: Cases, newest first, here in a staff channel or by DM",
-            "!mod show <case>: One case, here in a staff channel or by DM",
+            "!warn @user [reason]: Warn a member. Reasons are optional and need no quotes",
+            "!mute @user 1h [reason] or !unmute @user: Time out a member for a while, or end it",
+            "!ban @user [7d] [reason] or !unban <user-id>: Ban a member for good or for a while, or end it",
+            "!kick @user [reason]: Remove a member, who can join again",
+            "Reply to a message with !warn, !mute 1h, !kick or !ban: Act on its author and link the case to the message",
+            "!purge <1-100> [@user] [reason]: Delete recent messages of a member. Without @user, you are asked to confirm a purge of everyone",
+            "!cases [@user] [next] or !case <number>: Cases, newest first, or one of them, here in a staff channel or by DM",
             "!mod staff moderation|cases|automod|security|appeals @role|none: The staff roles of each area",
             "!mod module on|off: Turn manual moderation on or off",
         ],
@@ -138,11 +269,12 @@ export function safetyHelp(name: SafetyName) {
             "!security module on|off: Turn security on or off",
         ],
         defcon: [
-            "!defcon status: The current lockdown level",
-            "!defcon set 3: Normal",
+            "!defcon status: Who can use NeonFlux right now",
+            "!defcon set 3: Normal, everyone can use their commands",
             "!defcon set 2: Staff commands and private appeals only",
             "!defcon set 1: Only owner and Administrator recovery",
             "!defcon diagnose: The level and which protections are on",
+            "DEFCON limits commands and locks no channel. To stop members from posting, use !lockdown on",
         ],
         appeal: [
             "!appeal cases [next]: Your cases, in a DM",
@@ -162,12 +294,14 @@ export function safetyHelp(name: SafetyName) {
 /** The forms !mod, !automod and !security help leave out, listed by help all */
 export const safetyHelpAll = {
     mod: [
-        "!mod untimeout @user [reason]: End a timeout",
+        "!mod warn|kick|ban|unban|mute|unmute|purge|list|show ...: The same as the short words, such as !mod warn @user",
+        "!lock|!unlock [#channel] [reason]: Stop or allow posting in this channel or another one",
+        "!slowmode [#channel] 10s|off [reason]: Time between messages in this channel or another one",
         "!mod jail @user [length] [reason]: Take a member's roles and keep them in the jail channel",
         "!mod unjail @user [reason]: Give a jailed member's roles back",
         ...rightsHelpAll,
         "!mod slowmode #channel <0-21600> [reason]: Seconds between messages, 0 to clear",
-        "!mod <action> @user case <number> [reason]: Link an action to an earlier case",
+        "!warn @user case <number> [reason]: Link an action to an earlier case, with any action",
         "!mod reason <case> <new reason>: Correct a case's reason",
         "!mod void <case>: Void a warning",
         "!mod history <case> [next]: A case's edits, here in a staff channel or by DM",
@@ -188,7 +322,7 @@ export const safetyHelpAll = {
     ],
     security: [
         "!security joins module on|off: Turn raid detection on or off",
-        "!security joins raid-mode off|defcon2: Raise the lockdown level to 2 during a raid",
+        "!security joins raid-mode off|defcon2: Set DEFCON 2 during a raid, which leaves only staff commands and locks no channel",
         "!security joins pause-invites on|off: Also pause server invites during an enforced join burst",
         "!security alt module on|off | age <0-8760> | avatar|spammer|evaders|names on|off | action log|quarantine|jail | duration <length>: Screen new joins for alt signals",
         "!security probation module on|off | window <1-10080> | links|invites|attachments|forwards on|off | action log|delete|timeout | duration <length> | exempt-roles @role...|none: Limit risky posts right after join",
@@ -203,10 +337,13 @@ export const safetyHelpAll = {
     ],
 } as const satisfies Partial<Record<SafetyName, readonly string[]>>
 
-export function parseSafetyCommand(name: SafetyName, args: readonly string[]): SafetyParse {
+export function parseSafetyCommand(name: SafetyName, input: readonly string[], replied?: RepliedMessage): SafetyParse {
     const error = { error: `Check quoting and values. Use !${name} help for examples` }
-    if (args.length === 0 || (args.length === 1 && args[0] === "help")) return { kind: "help", name }
-    const verb = args[0]?.toLowerCase()
+    if (input.length === 0 || (input.length === 1 && input[0] === "help")) return { kind: "help", name }
+    const typed = input[0]!.toLowerCase(),
+        verb = name === "mod" ? (verbNames[typed] ?? typed) : typed
+    const args =
+        memberVerbs.has(verb) && (name === "mod" || name === "security") ? memberArguments(input, replied) : input
     if (name === "appeal") {
         // Members use cases, submit, list, show and withdraw in a DM. Staff use review, approve, reject, module and status
         const waiting = verb === "review" && args[1]?.toLowerCase() === "open"
@@ -571,9 +708,7 @@ export function parseSafetyCommand(name: SafetyName, args: readonly string[]): S
             reasonText.trim() !== "" &&
             !/^\p{L}/u.test(reasonText.trimStart())
         if (refusedLength || (optionalLength && seconds !== undefined && seconds < 60))
-            return {
-                error: `${error.error}. A ${selected} length is a whole number with s, m, h, d or w, from 1m to ${selected === "ban" ? "730d" : "365d"}, such as 7d or 1h30m. A reason starts with a letter, so to begin with a number write a word first, such as \`after 3 strikes\``,
-            }
+            return { error: `${error.error}. ${lengthHelp(selected)}`, length: true }
         if (!id || reason === undefined || (needsDuration && !seconds)) return error
         return {
             kind: "action",
@@ -583,6 +718,10 @@ export function parseSafetyCommand(name: SafetyName, args: readonly string[]): S
                 ...(["lock", "unlock"].includes(selected) ? { channelId: id } : { targetId: id }),
                 ...(seconds ? { durationSeconds: seconds } : {}),
                 ...(linkedCaseNo ? { linkedCaseNo } : {}),
+                // The case keeps the message staff answered, also when they named its author themselves
+                ...(replied && memberVerbs.has(selected) && replied.userId === id
+                    ? { message: { channelId: replied.channelId, messageId: replied.messageId } }
+                    : {}),
             },
         }
     }

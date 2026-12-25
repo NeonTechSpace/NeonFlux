@@ -6,7 +6,7 @@ import {
     type TicketVisibility,
 } from "@neonflux/contracts/tickets"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument } from "./command-arguments.ts"
+import { argument, typedText } from "./command-arguments.ts"
 
 export type TicketCommand =
     | { type: "help" | "settings" }
@@ -64,7 +64,7 @@ export const ticketHelp = [
     "!ticket list [next]: The tickets you can see. A server channel lists only those whose readers include everyone who reads it",
     "!ticket show [number]: A ticket's state, people and channel. In the ticket's own channel the number may be left out",
     "!ticket claim [number]: Take a ticket",
-    '!ticket reply [number] "text": Reply in the ticket channel',
+    '!ticket reply <text> | <number> "text": Reply in this ticket\'s channel, or in the one you name',
     "!ticket close|reopen [number]: Close a ticket or open it again",
     "!ticket category create <name> private|public #parent|none @roles|none: Add a category",
     "!ticket module on|off: Turn tickets on or off",
@@ -76,25 +76,25 @@ export const ticketHelpAll = [
     "!ticket settings: The ticket settings",
     "!ticket retention <1-365>: Days a closed ticket's private text is kept, 30 by default",
     "!ticket category show|delete <name>: Show or delete a category",
-    '!ticket category set <name> description "text": Its public description',
+    "!ticket category set <name> description <text>: Its public description",
     "!ticket category set <name> visibility private|public: Whether its new tickets are private or public",
     "!ticket category set <name> parent #category|none: Where its channels go",
     "!ticket category set <name> staff @roles|none: Its support roles",
     "!ticket category set <name> enabled on|off: Turn a category on or off",
-    '!ticket question <category> add "question": Add an opening question, up to 25',
-    '!ticket question <category> set <1-25> "question": Change a question',
+    "!ticket question <category> add <question>: Add an opening question, up to 25",
+    "!ticket question <category> set <1-25> <question>: Change a question",
     "!ticket question <category> remove <1-25> | clear: Remove one question or all",
     "!ticket canned <category> set <name> <template>: A canned reply that follows a publishing template",
     "!ticket canned <category> remove <name> | list [next]: Remove or list canned replies",
     "!ticket panel <category> #channel|remove | !ticket panels [next]: Post or remove a panel members react to for a ticket, or list them",
-    '!ticket answer <number> <1-25> "answer": Answer an opening question, in a DM',
+    "!ticket answer <number> <1-25> <answer>: Answer an opening question, in a DM",
     "!ticket review|cancel <number>: Check your answers or stop, in a DM",
     "!ticket submit <number> private|public: Send your answers and open the ticket, in a DM",
     "!ticket intake <number>: A ticket's opening answers, privately or in a channel only its support roles see",
     "!ticket unclaim [number]: Release a ticket you took",
     "!ticket priority [number] low|normal|high|urgent: Set a ticket's priority",
     "!ticket reply [number] canned <name>: Post a canned reply",
-    '!ticket note <number> add "text" | list [next] | show <note>: Staff notes, privately or in a channel only its support roles see',
+    "!ticket note <number> add <text> | list [next] | show <note>: Staff notes, privately or in a channel only its support roles see",
     "!ticket transcript <number> capture: Bring the ticket's saved transcript up to date",
     "!ticket transcript <number> list [next] | show <transcript> [next] | file [transcript]: Read saved transcripts, privately or in a channel only the ticket's readers see",
     "!ticket attempt <number> [try]: What the last ticket action did, or one numbered try",
@@ -119,7 +119,10 @@ const roleIds = (input: readonly string[]) => {
         : undefined
 }
 
-export function parseTicketCommand(input: readonly string[]): TicketCommand | { error: string } {
+/** source is the command after the prefix, so text at the end of a command needs no quotes and keeps its line breaks */
+export function parseTicketCommand(input: readonly string[], source?: string): TicketCommand | { error: string } {
+    // args leaves the first word out, which the source still holds
+    const ending = (from: number) => typedText(input, from + 1, source)
     const args = [...input],
         verb = args.shift()?.toLowerCase() ?? "help"
     const error = { error: "Check quoting and syntax. Use !ticket help for examples" }
@@ -165,8 +168,8 @@ export function parseTicketCommand(input: readonly string[]): TicketCommand | { 
                 return { type: "category-set", name: category, field: "parent", value: parentId }
             if (field === "enabled" && args.length === 4 && ["on", "off"].includes(args[3]!))
                 return { type: "category-set", name: category, field, value: args[3] === "on" }
-            if (field === "description" && args.length === 4 && args[3]!.length <= 1000)
-                return { type: "category-set", name: category, field, value: args[3]! }
+            if (field === "description" && args.length >= 4 && ending(3).length <= 1000)
+                return { type: "category-set", name: category, field, value: ending(3) }
             const staff = field === "staff" ? roleIds(args.slice(3)) : undefined
             if (staff) return { type: "category-set", name: category, field: "staff", value: staff }
         }
@@ -175,11 +178,11 @@ export function parseTicketCommand(input: readonly string[]): TicketCommand | { 
         const category = name(args[0])!,
             operation = args[1]
         if (operation === "clear" && args.length === 2) return { type: "question", name: category, operation }
-        if (operation === "add" && args.length === 3 && text(args[2], 200))
-            return { type: "question", name: category, operation, text: args[2]! }
+        if (operation === "add" && text(ending(2), 200))
+            return { type: "question", name: category, operation, text: ending(2) }
         const index = commands.parseArgument(args[2], questionIndex)
-        if (operation === "set" && args.length === 4 && index && text(args[3], 200))
-            return { type: "question", name: category, operation, index, text: args[3]! }
+        if (operation === "set" && index && text(ending(3), 200))
+            return { type: "question", name: category, operation, index, text: ending(3) }
         if (operation === "remove" && args.length === 3 && index)
             return { type: "question", name: category, operation, index }
     }
@@ -210,10 +213,12 @@ export function parseTicketCommand(input: readonly string[]): TicketCommand | { 
     if (verb === "reply" && args.length === 2 && args[0] === "canned" && name(args[1]))
         return { type: "reply-canned", name: name(args[1])! }
     if (verb === "reply" && args.length === 1 && text(args[0])) return { type: "reply", text: args[0]! }
+    if (verb === "reply" && args.length > 1 && args[0] !== "canned" && !/^#?\d/.test(args[0]!) && text(ending(0)))
+        return { type: "reply", text: ending(0) }
     const no = commands.parseArgument(args[0], argument.positive)
     const answerIndex = verb === "answer" ? commands.parseArgument(args[1], questionIndex) : undefined
-    if (verb === "answer" && args.length === 3 && no && answerIndex && text(args[2]))
-        return { type: "answer", intakeNo: no, index: answerIndex, text: args[2]! }
+    if (verb === "answer" && no && answerIndex && text(ending(2)))
+        return { type: "answer", intakeNo: no, index: answerIndex, text: ending(2) }
     if ((verb === "review" || verb === "cancel") && args.length === 1 && no) return { type: verb, intakeNo: no }
     if (verb === "submit" && args.length === 2 && no && visibility(args[1]))
         return { type: "submit", intakeNo: no, visibility: visibility(args[1])! }
@@ -236,10 +241,12 @@ export function parseTicketCommand(input: readonly string[]): TicketCommand | { 
         if (args.length === 3 && args[1] === "canned" && name(args[2]))
             return { type: "reply-canned", ticketNo: no, name: name(args[2])! }
         if (args.length === 2 && text(args[1])) return { type: "reply", ticketNo: no, text: args[1]! }
+        // Without quotes the number could belong to the text, and the reply would go to another ticket
+        if (args.length > 2 && args[1] !== "canned")
+            return { error: `Put the text in quotes after a ticket number, such as !ticket reply ${no} "text"` }
     }
     if (verb === "note" && no) {
-        if (args[1] === "add" && args.length === 3 && text(args[2]))
-            return { type: "note", ticketNo: no, text: args[2]! }
+        if (args[1] === "add" && text(ending(2))) return { type: "note", ticketNo: no, text: ending(2) }
         if (args[1] === "list" && (args.length === 2 || (args.length === 3 && args[2] === "next")))
             return { type: "notes", ticketNo: no, ...(args[2] ? { next: true } : {}) }
         const noteNo = commands.parseArgument(args[2], argument.positive)

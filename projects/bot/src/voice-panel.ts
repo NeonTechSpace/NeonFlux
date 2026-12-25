@@ -15,7 +15,7 @@ export const VOICE_PANEL_EMOJI = {
     "\u{1F53D}": "limit-down",
     "\u{1F451}": "claim",
 } as const
-export type VoicePanelAction = (typeof VOICE_PANEL_EMOJI)[keyof typeof VOICE_PANEL_EMOJI]
+
 export const voicePanelAction = (emoji: { readonly id?: string | null; readonly name?: string | null }) => {
     if (emoji.id || !emoji.name) return undefined
     const normalized = reactions.normalizeUnicode(emoji.name)

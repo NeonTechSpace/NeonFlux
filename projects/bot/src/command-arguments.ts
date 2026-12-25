@@ -15,6 +15,15 @@ export const wholeNumber = (token: string | undefined, min: number, max: number)
     commands.parseArgument(token, { type: "integer", min, max })
 /** Text at the end of a command, such as a reason, which needs no quotes. A quoted part counts as one word */
 export const freeText = (args: readonly string[], from: number) => args.slice(from).join(" ")
+/**
+ * Text at the end of a command as it was typed, from the argument at from on. One pair of quotes around all of it is left out, and any
+ * other text keeps its quotes and line breaks. source is the command after the prefix, whose words before the text take no quotes
+ */
+export function typedText(args: readonly string[], from: number, source?: string) {
+    const before = source === undefined ? null : new RegExp(`^\\s*(?:\\S+\\s+){${from + 1}}`).exec(source),
+        typed = before ? source!.slice(before[0].length).trim() : undefined
+    return typed === undefined || (args.length === from + 1 && /^["']/.test(typed)) ? freeText(args, from) : typed
+}
 /** A duration in whole seconds from min through max, written in the units the SDK reads, in either case */
 export function durationSeconds(value: string | undefined, min: number, max: number) {
     const ms = commands.parseArgument(value, {

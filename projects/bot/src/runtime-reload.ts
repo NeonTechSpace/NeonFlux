@@ -16,9 +16,11 @@ import { counterRuntimes } from "./counter-worker.ts"
 import { refreshPrefix } from "./general-settings.ts"
 import { helpDeskRuntimes } from "./helpdesk-worker.ts"
 import { levelingRechecks } from "./leveling.ts"
+import { linkPreviewRuntimes } from "./links-worker.ts"
 import { metadataRechecks } from "./metadata-log-events.ts"
 import { onboardingRuntimes } from "./onboarding.ts"
 import { moderationRechecks } from "./protections.ts"
+import { reportRuntimes } from "./reports.ts"
 import { responsesRechecks } from "./responses.ts"
 import { stickyRuntimes } from "./sticky-worker.ts"
 import { forgetEventCards } from "./event-reactions.ts"
@@ -50,14 +52,23 @@ export function reloadServerRuntime(
         // Jail and bot-only rights keep their settings in memory
         case "jail":
             return jailRuntimes.get(serverId)?.reload() ?? Effect.void
-        // Moderation staff may read the jail channel, and cached message protection hints recheck on the next message
+        // Link previews read their settings again at the next link
+        case "links":
+            return linkPreviewRuntimes.get(serverId)?.reload() ?? Effect.void
+        // Moderation staff may read the jail channel, cached message protection hints recheck on the next message, and member reports
+        // may have another staff channel
         case "moderation":
             return Effect.sync(() => moderationRechecks.get(serverId)?.()).pipe(
+                Effect.andThen(reportRuntimes.get(serverId)?.reload() ?? Effect.void),
                 Effect.andThen(jailRuntimes.get(serverId)?.staffChanged() ?? Effect.void),
             )
-        // Autoresponder idle hints clear whenever response rules or settings change
+        // Autoresponder hints clear whenever response rules or settings change, and the prefix read names the moderation words that the
+        // server's custom commands answer to
         case "responses":
-            return Effect.sync(() => responsesRechecks.get(serverId)?.())
+            return Effect.sync(() => {
+                responsesRechecks.get(serverId)?.()
+                refreshPrefix(serverId)
+            })
         case "rights":
             return rightsRuntimes.get(serverId)?.reload() ?? Effect.void
         case "helpdesk":

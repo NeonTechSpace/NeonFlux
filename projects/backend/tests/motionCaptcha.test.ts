@@ -1,257 +1,270 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+    beginRide,
     createMotionCaptcha,
-    createMotionFrames,
+    fieldFrame,
+    leavesTheStart,
     motionChallenge,
-    motionRandom,
-    motionAnswer,
-    sparkRoute,
-    sparkPathValid,
+    motionField,
     motionFlashPeaks,
+    motionRandom,
     rasterizeMotionFrame,
+    rideMotion,
+    rideOn,
+    rideWorthChecking,
+    waitingField,
+    whirlAt,
+    whirlWay,
+    MOTION_CAPTCHA_DOTS,
     MOTION_CAPTCHA_FLASH_GUARD,
     MOTION_CAPTCHA_ZOOM_STEPS,
-    MOTION_CAPTCHA_DOTS,
-    SPARK_ROUTE_TOLERANCE,
+    SPARK_DRAIN,
+    SPARK_FILL,
+    SPARK_LAG_MS,
+    SPARK_LIT_AREA,
+    SPARK_TOLERANCE,
+    type SparkRide,
 } from "../convex/motionCaptcha.ts"
 import {
-    encodeMotionFrames,
     decodeMotionFrames,
+    encodeMotionFrames,
     isSparkPath,
-    SPARK_MAX_SAMPLES,
-    SPARK_START,
-    SPARK_GOAL,
-    SPARK_MAX_SPEED,
+    motionDotPixels,
+    MOTION_CAPTCHA_LOOP,
     MOTION_CAPTCHA_RGB,
+    SPARK_FIRST_LIGHT,
+    SPARK_MAX_SAMPLES,
+    SPARK_MAX_SPEED,
+    SPARK_RIDE_MS,
+    SPARK_SIZE,
+    SPARK_START,
+    WHIRL_RADIUS,
+    type SparkSample,
 } from "@neonflux/contracts/motion-captcha"
 
 const seed = "0123456789abcdef0123456789abcdef"
-const trace = (duration = 10000) => {
-    const route = sparkRoute(seed)
-    return Array.from({ length: 101 }, (_, i) => ({
-        x: 24 + (208 * i) / 100,
-        y: route(24 + (208 * i) / 100),
-        t: (i * duration) / 100,
-    }))
-}
-const valid = trace()
-const state = { status: "started", attempts: 0, startedAt: 0, solveExpiresAt: 90000, motionSeed: seed }
-
-test("a sampled route passes, including small input error inside the corridor", () => {
-    assert.ok(sparkPathValid(seed, valid, 10000))
-    assert.ok(
-        sparkPathValid(
-            seed,
-            valid.map((p, i) => ({ ...p, y: p.y + (i > 0 && i < 100 ? 3 : 0) })),
-            10000,
-        ),
-    )
-    assert.deepEqual(motionAnswer(state, valid, 10000), { status: "solved", attempts: 1 })
-})
-test("paths that leave the route, skip ahead or end outside the goal fail", () => {
-    const offRoute = valid.map((p, i) => ({ ...p, y: p.y + 25 * Math.sin((Math.PI * i) / 100) ** 2 }))
-    assert.ok(
-        offRoute
-            .slice(1)
-            .every((p, i) => Math.hypot(p.x - offRoute[i]!.x, p.y - offRoute[i]!.y) <= SPARK_MAX_SPEED * 0.1),
-    )
-    assert.equal(sparkPathValid(seed, offRoute, 10000), false)
-    assert.equal(
-        sparkPathValid(
-            seed,
-            valid.filter((_, i) => i < 30 || i > 65),
-            10000,
-        ),
-        false,
-    )
-    assert.equal(sparkPathValid(seed, valid.slice(0, -10), 10000), false)
-    const route = sparkRoute(seed),
-        lateStart = Array.from({ length: 101 }, (_, i) => ({
-            x: 64 + (168 * i) / 100,
-            y: route(64 + (168 * i) / 100),
-            t: i * 100,
-        }))
-    assert.equal(sparkPathValid(seed, lateStart, 10000), false)
-})
-test("paths that move too fast, finish too quickly or exceed the size or timing bounds fail", () => {
-    assert.equal(sparkPathValid(seed, trace(3000), 10000), false)
-    const fast = valid.map((p) => ({ ...p }))
-    fast[51]!.t = fast[50]!.t + 1
-    assert.equal(sparkPathValid(seed, fast, 10000), false)
-    const route = sparkRoute(seed),
-        oversized = Array.from({ length: SPARK_MAX_SAMPLES + 1 }, (_, i) => ({
-            x: 24 + (208 * i) / SPARK_MAX_SAMPLES,
-            y: route(24 + (208 * i) / SPARK_MAX_SAMPLES),
-            t: i * 50,
-        }))
-    assert.equal(sparkPathValid(seed, oversized, 12800), false)
-    assert.equal(sparkPathValid(seed, trace(26000), 90000), false)
-    assert.equal(sparkPathValid(seed, valid, 9999), false)
-    assert.equal(
-        sparkPathValid(
-            seed,
-            valid.map((p) => ({ ...p, t: p.t + 1 })),
-            10001,
-        ),
-        false,
-    )
-    assert.equal(
-        sparkPathValid(
-            seed,
-            valid.map((p, i) => (i === 51 ? { ...p, t: valid[50]!.t } : p)),
-            10000,
-        ),
-        false,
-    )
-})
-test("interpolated segments are checked, so samples cannot bridge a bend", () => {
-    let rejected = false
-    for (const side of [1, -1]) {
-        const route = sparkRoute(seed)
-        const path = Array.from({ length: 27 }, (_, i) => ({
-            x: 24 + i * 8,
-            y: route(24 + i * 8) + (i > 0 && i < 26 ? side * (SPARK_ROUTE_TOLERANCE - 0.05) : 0),
-            t: i * 250,
-        }))
-        assert.ok(
-            path.slice(1).every((p, i) => Math.hypot(p.x - path[i]!.x, p.y - path[i]!.y) <= SPARK_MAX_SPEED * 0.25),
-        )
-        if (!sparkPathValid(seed, path, 6500)) rejected = true
-    }
-    assert.ok(rejected, "A chord that exits the tolerance must be rejected even when its sampled endpoints are inside")
-})
-test("minimum human time rejects an otherwise valid speed-limited trace", () => {
-    let shortSeed = "",
-        points: Array<{ x: number; y: number; distance: number }> = []
-    for (let index = 1; index <= 64 && !shortSeed; index++) {
-        const candidate = index.toString(16).padStart(32, "0"),
-            route = sparkRoute(candidate)
-        const curve = Array.from({ length: 209 }, (_, x) => ({ x: x + 24, y: route(x + 24), distance: 0 }))
-        for (let i = 1; i < curve.length; i++)
-            curve[i]!.distance =
-                curve[i - 1]!.distance + Math.hypot(curve[i]!.x - curve[i - 1]!.x, curve[i]!.y - curve[i - 1]!.y)
-        if (curve[208]!.distance < 245) {
-            shortSeed = candidate
-            points = curve
-        }
-    }
-    assert.ok(shortSeed)
-    const path = Array.from({ length: 40 }, (_, i) => {
-        const distance = (points[208]!.distance * i) / 39,
-            end = points.findIndex((p) => p.distance >= distance),
-            b = points[Math.max(1, end)]!,
-            a = points[Math.max(1, end) - 1]!,
-            fraction = (distance - a.distance) / (b.distance - a.distance)
-        return { x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction, t: i * 100 }
+const begun = beginRide(seed, 1, 0, 0)
+/** Rides from one moment to another at a distance from the whirl's middle, which it takes up at the pace of a hand */
+const along = (ride: SparkRide, until: number, far = 0): SparkSample[] => {
+    const way = whirlWay(seed, 1, ride.way),
+        start = whirlAt(way, ride.t),
+        now = Math.hypot(ride.x - start.x, ride.y - start.y)
+    return Array.from({ length: (until - ride.t) / 50 }, (_, index) => {
+        const t = ride.t + (index + 1) * 50,
+            whirl = whirlAt(way, t),
+            away = far > now ? Math.min(far, now + (index + 1) * 5) : Math.max(far, now - (index + 1) * 5),
+            // Towards the middle of the field, so the spark stays in it
+            home = Math.atan2(128 - whirl.y, 128 - whirl.x)
+        return { x: whirl.x + Math.cos(home) * away, y: whirl.y + Math.sin(home) * away, t }
     })
-    assert.ok(path.slice(1).every((p, i) => Math.hypot(p.x - path[i]!.x, p.y - path[i]!.y) <= SPARK_MAX_SPEED * 0.1))
-    assert.equal(sparkPathValid(shortSeed, path, 10000), false)
-    assert.equal(
-        sparkPathValid(
-            shortSeed,
-            path.map((p) => ({ ...p, t: Math.round(p.t * 1.1) })),
-            10000,
-        ),
-        true,
-    )
+}
+
+test("a spark in the whirl fills in the time the rule says, also when it leans to the edge", () => {
+    for (const away of [0, SPARK_TOLERANCE - 1]) {
+        let ride = begun,
+            end: string | undefined
+        while (!end) {
+            const result = rideOn(seed, 1, ride, along(ride, ride.t + 400, away), ride.t + 400)
+            ride = result.ride
+            end = result.end
+        }
+        assert.equal(end, "won")
+        assert.ok(Math.abs(ride.t - (1 - SPARK_FIRST_LIGHT) * SPARK_FILL * 1000) <= 50, `${ride.t} ms`)
+    }
 })
-test("two failed paths exhaust attempts and the exact server deadline expires", () => {
-    const first = motionAnswer(state, [], 10000)
-    assert.deepEqual(first, { status: "started", attempts: 1 })
-    assert.deepEqual(motionAnswer({ ...state, ...first }, [], 10000), { status: "failed", attempts: 2 })
-    assert.deepEqual(motionAnswer(state, valid, 90000), { status: "expired", attempts: 0 })
-    for (const status of ["issued", "solved", "expired", "failed", "redeemed"])
-        assert.throws(() => motionAnswer({ ...state, status }, valid, 10000))
+test("a spark past the edge drains at once and goes out, and can be won back before that", () => {
+    const inside = rideOn(seed, 1, begun, along(begun, 1600), 1600).ride,
+        edge = rideOn(seed, 1, inside, along(inside, 2000, WHIRL_RADIUS + 2), 2000).ride,
+        outside = rideOn(seed, 1, edge, along(edge, 2200, WHIRL_RADIUS + 2), 2200)
+    assert.equal(outside.end, undefined)
+    assert.ok(Math.abs(outside.ride.light - (edge.light - 0.2 / SPARK_DRAIN)) < 1e-9)
+    const back = rideOn(seed, 1, outside.ride, along(outside.ride, 2600), 2600)
+    assert.ok(back.ride.light > outside.ride.light)
+    const gone = rideOn(seed, 1, outside.ride, along(outside.ride, 3800, WHIRL_RADIUS + 2), 3800)
+    assert.equal(gone.end, "out")
+    assert.equal(gone.ride.light, 0)
+    // Riding along the outside never wins, however exactly it is done
+    let ride = begun,
+        end: string | undefined
+    while (!end) {
+        const result = rideOn(seed, 1, ride, along(ride, ride.t + 400, SPARK_TOLERANCE + 1), ride.t + 400)
+        ride = result.ride
+        end = result.end
+    }
+    assert.equal(end, "out")
 })
-test("frame and path contracts reject malformed values and round trip public points", () => {
-    const frames = [[{ x: 10, y: 20, color: 0 }], [{ x: 255, y: 0, color: 3 }]]
-    assert.deepEqual(decodeMotionFrames(encodeMotionFrames(frames, 30)).frames, frames)
-    for (const payload of [
-        "",
-        "%%%",
-        Buffer.from([1, 1, 0, 255]).toString("base64"),
-        encodeMotionFrames(frames, 30).slice(0, -4),
-    ])
-        assert.throws(() => decodeMotionFrames(payload))
-    assert.ok(isSparkPath(valid))
-    for (const path of [
-        null,
-        [],
-        [{ x: 24, y: 128, t: 0 }],
-        valid.map((p) => ({ ...p, private: 1 })),
-        valid.map((p) => ({ ...p, x: NaN })),
-        valid.map((p) => ({ ...p, t: 0.5 })),
-    ])
-        assert.equal(isSparkPath(path), false)
+test("the whirl is looked for at every moment between samples, so far ones cannot jump over a gap", () => {
+    const inside = rideOn(seed, 1, begun, along(begun, 2000), 2000).ride,
+        path = along(inside, 2400),
+        // Out and back between two checks, with only the ends inside
+        aside = path.map((point, index) => (index === 3 ? { ...point, x: point.x + 60 } : point))
+    assert.equal(rideOn(seed, 1, inside, aside, 2400).end, "out", "Faster than a spark can go")
+    const sparse = [path[3]!, path[7]!]
+    assert.equal(rideOn(seed, 1, inside, sparse, 2400).end, undefined)
+    assert.equal(rideOn(seed, 1, inside, [path[7]!], 2400).end, "out", "Longer than samples may be apart")
 })
-test("the private seed alone regenerates frames, route and fixed endpoints", () => {
+test("a ride cannot be sent before its time, faster than a spark goes or long after it", () => {
+    const path = along(begun, 400)
+    assert.equal(rideOn(seed, 1, begun, path, 400).end, undefined)
+    assert.equal(rideOn(seed, 1, begun, path, 399).end, "out")
+    assert.equal(rideOn(seed, 1, begun, path, 401 + SPARK_LAG_MS).end, "out")
+    const ride = rideOn(seed, 1, begun, path, 400).ride,
+        reach = (SPARK_MAX_SPEED * 50) / 1000
+    for (const [step, end] of [
+        [reach, undefined],
+        [reach + 1, "out"],
+    ] as const)
+        assert.equal(rideOn(seed, 1, ride, [{ x: ride.x + step, y: ride.y, t: 450 }], 450).end, end)
+    // Counted samples count once, so a repeated request changes nothing
+    assert.deepEqual(rideOn(seed, 1, ride, path, 500).ride, ride)
+})
+test("checks shorter than 400 ms are not answered, except the last of a ride", () => {
+    assert.equal(rideWorthChecking(begun, along(begun, 350)), false)
+    assert.equal(rideWorthChecking(begun, along(begun, 400)), true)
+    assert.equal(rideWorthChecking(begun, []), false)
+    const late = { ...begun, t: SPARK_RIDE_MS - 100 }
+    assert.equal(rideWorthChecking(late, [{ x: 0, y: 0, t: SPARK_RIDE_MS }]), true)
+})
+test("a resting spark goes out on every way that is used, and each try has a way of its own", () => {
+    let refused = 0
+    for (let index = 0; index < 300; index++) {
+        const text = index.toString(16).padStart(32, "0")
+        let draw = 0
+        while (!leavesTheStart(whirlWay(text, 1, draw))) draw++
+        refused += draw
+        const way = whirlWay(text, 1, draw)
+        let ride: SparkRide = { ...begun, way: draw },
+            end: string | undefined
+        while (!end) {
+            const path = Array.from({ length: 8 }, (_, at) => ({ ...SPARK_START, t: ride.t + (at + 1) * 50 })),
+                result = rideOn(text, 1, ride, path, ride.t + 400)
+            ride = result.ride
+            end = result.end
+        }
+        assert.equal(end, "out")
+        assert.ok(way.x.every((x) => x - WHIRL_RADIUS >= 0 && x + WHIRL_RADIUS <= 256))
+        assert.ok(way.y.every((y) => y - WHIRL_RADIUS >= 0 && y + WHIRL_RADIUS <= 256))
+        assert.notDeepEqual(whirlWay(text, 1), whirlWay(text, 2))
+    }
+    assert.ok(refused < 30, `${refused} of 300 ways stayed around the middle`)
+})
+test("the private seed alone regenerates the field, and a ride goes on from it without a seam", () => {
     const captcha = createMotionCaptcha(motionRandom(seed))
     assert.deepEqual(Object.keys(captcha), ["motionSeed"])
     assert.match(captcha.motionSeed, /^[0-9a-f]{32}$/)
-    const challenge = motionChallenge(captcha.motionSeed)
-    assert.deepEqual(Object.keys(challenge), ["motionFrames"])
-    assert.deepEqual(motionChallenge(captcha.motionSeed), challenge)
-    const motion = decodeMotionFrames(challenge.motionFrames)
-    assert.equal(motion.fps, 30)
-    assert.equal(motion.frameCount, 240)
-    assert.equal(motion.grid, 256)
-    assert.ok(motion.frames.every((frame) => frame.length === MOTION_CAPTCHA_DOTS))
-    assert.ok(challenge.motionFrames.length < 400000)
-    const route = sparkRoute(captcha.motionSeed)
-    assert.equal(route(SPARK_START.x), SPARK_START.y)
-    assert.equal(route(SPARK_GOAL.x), SPARK_GOAL.y)
+    assert.deepEqual(motionChallenge(seed), motionChallenge(seed))
+    const loop = decodeMotionFrames(motionChallenge(seed).motion)
+    assert.equal(loop.length, MOTION_CAPTCHA_LOOP)
+    const from = 37,
+        ride = beginRide(seed, 1, from, 0),
+        frames = decodeMotionFrames(rideMotion(seed, 1, ride, 0))
+    assert.deepEqual(frames[0], loop[from])
+    // The loop closes: Its first frame follows its last as closely as any other
+    const field = motionField(seed, waitingField(seed).draw)
+    assert.deepEqual(
+        fieldFrame(field, MOTION_CAPTCHA_LOOP, SPARK_START).map(({ x, y }) => [Math.round(x), Math.round(y)]),
+        fieldFrame(field, 0, SPARK_START).map(({ x, y }) => [Math.round(x), Math.round(y)]),
+    )
+    // Later pieces join the earlier ones, and none reaches further than a second and a half past the last check
+    const later = decodeMotionFrames(rideMotion(seed, 1, { ...ride, t: 1000 }, 40))
+    assert.equal(frames.length, 46)
+    assert.deepEqual(later.slice(0, 6), frames.slice(40))
+    assert.equal(later.length, 36)
     for (const value of [-1, 1, NaN, Infinity]) assert.throws(() => createMotionCaptcha(() => value))
     assert.throws(() => motionRandom("bad"))
-    assert.ok(valid.slice(1).every((p, i) => Math.hypot(p.x - valid[i]!.x, p.y - valid[i]!.y) <= SPARK_MAX_SPEED * 0.1))
 })
-test("photosensitivity guard covers all zoom steps and reserves two spark footprints", () => {
-    const frames = decodeMotionFrames(motionChallenge(seed).motionFrames).frames,
-        peaks = motionFlashPeaks(frames)
-    assert.ok(peaks.every((peak, i) => peak <= MOTION_CAPTCHA_FLASH_GUARD[i]!.budget))
+test("a single frame is an even field wherever the whirl is, and its order says nothing", () => {
+    // Counts inside the whirl, in a circle beside it and in the whole frame, over many fields. A Poisson field has equal means and
+    // a variance as large as the mean in each
+    const inWhirl: number[] = [],
+        beside: number[] = [],
+        all: number[] = []
+    for (let index = 0; index < 1500; index++) {
+        const text = (index * 7919 + 1).toString(16).padStart(32, "a"),
+            whirl = { x: 60 + (index % 5) * 30, y: 90 },
+            frame = fieldFrame(motionField(text), index % 120, whirl),
+            count = (x: number, y: number) =>
+                frame.filter((dot) => (dot.x - x) ** 2 + (dot.y - y) ** 2 < WHIRL_RADIUS ** 2).length
+        inWhirl.push(count(whirl.x, whirl.y))
+        beside.push(count(whirl.x, 200))
+        all.push(frame.length)
+    }
+    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length,
+        spread = (values: number[]) => mean(values.map((value) => (value - mean(values)) ** 2)) / mean(values),
+        expected = (MOTION_CAPTCHA_DOTS * Math.PI * WHIRL_RADIUS ** 2) / 256 ** 2
+    for (const values of [inWhirl, beside]) {
+        assert.ok(Math.abs(mean(values) - expected) < 0.5, `${mean(values)} dots, not ${expected}`)
+        assert.ok(Math.abs(spread(values) - 1) < 0.15, `Spread ${spread(values)}`)
+    }
+    assert.ok(Math.abs(spread(all) - 1) < 0.15, `Spread ${spread(all)}`)
+    for (const frame of decodeMotionFrames(rideMotion(seed, 1, { ...begun, t: 6000 }, 180)))
+        assert.ok(
+            frame
+                .slice(1)
+                .every((dot, at) => dot.y > frame[at]!.y || (dot.y === frame[at]!.y && dot.x >= frame[at]!.x)),
+        )
+})
+test("frame and path contracts reject malformed values and round trip public points", () => {
+    const frames = [[{ x: 10.25, y: 20.5, color: 0 }], [], [{ x: 255.75, y: 0, color: 3 }]]
+    assert.deepEqual(decodeMotionFrames(encodeMotionFrames(frames)), frames)
+    for (const payload of [
+        "",
+        "%%%",
+        Buffer.from([1, 0, 0]).toString("base64"),
+        Buffer.from([2, 1, 0, 0, 0, 255]).toString("base64"),
+        Buffer.from(encodeMotionFrames(frames), "base64").subarray(0, -1).toString("base64"),
+    ])
+        assert.throws(() => decodeMotionFrames(payload))
+    for (const point of [
+        { x: 256, y: 0, color: 0 },
+        { x: 0.1, y: 0, color: 0 },
+        { x: 0, y: -1, color: 0 },
+        { x: 0, y: 0, color: 4 },
+    ])
+        assert.throws(() => encodeMotionFrames([[point]]))
+    const path = along(begun, 400)
+    assert.ok(isSparkPath(path))
+    for (const bad of [
+        null,
+        [],
+        path.map((p) => ({ ...p, private: 1 })),
+        path.map((p) => ({ ...p, x: NaN })),
+        path.map((p) => ({ ...p, y: 256 })),
+        path.map((p) => ({ ...p, t: p.t + 0.5 })),
+        path.toReversed(),
+        Array.from({ length: SPARK_MAX_SAMPLES + 1 }, (_, t) => ({ x: 0, y: 0, t })),
+    ])
+        assert.equal(isSparkPath(bad), false)
+})
+test("photosensitivity guard covers every zoom step, the whole ride and two spark footprints", () => {
+    const { draw, frames } = waitingField(seed),
+        field = motionField(seed, draw),
+        way = whirlWay(seed, 1, begun.way),
+        ride = Array.from({ length: way.x.length }, (_, at) => fieldFrame(field, at, { x: way.x[at]!, y: way.y[at]! }))
+    for (const shown of [frames, ride])
+        assert.ok(motionFlashPeaks(shown).every((peak, at) => peak <= MOTION_CAPTCHA_FLASH_GUARD[at]!.budget))
     for (const step of MOTION_CAPTCHA_ZOOM_STEPS) {
         const guard = MOTION_CAPTCHA_FLASH_GUARD.find(
             (g) => g.columns >= step.columns && g.rows >= step.rows && g.budget <= step.budget,
         )
         assert.ok(guard, "Uncovered zoom " + step.zoom)
-        assert.ok(step.budget * step.size ** 2 + 2 * (10 * 1.25 * step.zoom + 2) ** 2 <= 0.25 * 341 * 256)
+        const unit = 1.25 * step.zoom
+        assert.equal(step.size, motionDotPixels(unit))
+        assert.ok(step.budget * step.size ** 2 + 2 * SPARK_LIT_AREA * unit ** 2 <= 0.25 * 341 * 256)
+        // Any window of the step lies in a counted one, wherever it starts
+        for (let from = 0; from < 4; from++) assert.ok(from + guard.columns <= guard.width * 4 || guard.width === 64)
     }
+    // The core at its largest and the ring at its full length, as the page draws them
+    const outer = SPARK_SIZE / 2,
+        lit = Math.PI * 5.4 ** 2 + Math.PI * (outer ** 2 - (outer - 1.3) ** 2)
+    assert.ok(lit <= SPARK_LIT_AREA, `${lit} square units`)
     const linear = (value: number) =>
         value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4
-    for (const [r, g, b] of MOTION_CAPTCHA_RGB) assert.ok(linear(r) / (linear(r) + linear(g) + linear(b)) < 0.8)
-    const clustered = Array.from({ length: 2 }, () =>
-        Array.from({ length: MOTION_CAPTCHA_DOTS }, () => ({ x: 128, y: 128, color: 0 })),
-    )
-    assert.ok(motionFlashPeaks(clustered).some((peak, i) => peak > MOTION_CAPTCHA_FLASH_GUARD[i]!.budget))
+    for (const [r, g, b] of [...MOTION_CAPTCHA_RGB, [190, 148, 255], [245, 194, 94], [230, 211, 255]] as const)
+        assert.ok(linear(r) / (linear(r) + linear(g) + linear(b)) < 0.8)
+    const clustered = Array.from({ length: 2 }, () => Array.from({ length: 400 }, () => ({ x: 128, y: 128 })))
+    assert.ok(motionFlashPeaks(clustered).some((peak, at) => peak > MOTION_CAPTCHA_FLASH_GUARD[at]!.budget))
     assert.equal(rasterizeMotionFrame([{ x: 100, y: 100, color: 0 }], 1.25).pixels.filter(Boolean).length, 9)
-    const raw = createMotionFrames(sparkRoute(seed), motionRandom(seed))
-    assert.equal(raw.length, 240)
-})
-test("motionChallenge fast flash guard matches motionFlashPeaks across passing and retrying seeds", () => {
-    // Seeds 1, 4 and 5 pass on attempts 1, 2 and 3 respectively, exercising both rejections and acceptance
-    const seeds = [
-        "00000000000000000000000000000001",
-        "00000000000000000000000000000004",
-        "00000000000000000000000000000005",
-    ]
-    let rejectedCount = 0
-    for (const candidate of seeds) {
-        const route = sparkRoute(candidate),
-            random = motionRandom(candidate)
-        for (let draw = 0; draw < 6; draw++) random()
-        let expected: string | undefined
-        for (let attempt = 0; attempt < 32; attempt++) {
-            const frames = createMotionFrames(route, random),
-                peaks = motionFlashPeaks(frames)
-            if (peaks.every((peak, index) => peak <= MOTION_CAPTCHA_FLASH_GUARD[index]!.budget)) {
-                expected = encodeMotionFrames(frames, 30)
-                break
-            }
-            rejectedCount++
-        }
-        assert.ok(expected, `Reference flash guard found a field for ${candidate}`)
-        const challenge = motionChallenge(candidate)
-        assert.equal(challenge.motionFrames, expected, `Fast flash guard matched reference for ${candidate}`)
-    }
-    assert.ok(rejectedCount >= 3, "Multi-seed check exercised rejected attempts before acceptance")
+    assert.deepEqual([1.25, 2.5, 3.75, 5, 6.25].map(motionDotPixels), [3, 5, 7, 10, 10])
 })

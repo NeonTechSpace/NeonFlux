@@ -1,4 +1,4 @@
-import { requireTurnstileBackend } from "./turnstile.ts"
+import { requireTurnstileSetup, turnstileSetup } from "./turnstile.ts"
 import { v } from "convex/values"
 import {
     RolesManageOperation,
@@ -195,6 +195,7 @@ export const manage = serviceMutation({
             identity = source(input, now),
             op = input.operation
         const who = await requireAdministrator(ctx, identity.serverId, input.actor, rolesCritical(op))
+        if (op.type === "settings") requireTurnstileSetup(op.patch)
         if (
             op.type !== "withdraw-next" &&
             op.type !== "withdraw-departed" &&
@@ -261,7 +262,12 @@ export function changeRoles(
                                   k === "reservations",
                           )
                         : scopeKey === "settings:verification"
-                          ? keys.filter((k) => k === "verificationEnabled" || k === "advancedVerificationEnabled")
+                          ? keys.filter(
+                                (k) =>
+                                    k === "verificationEnabled" ||
+                                    k === "advancedVerificationEnabled" ||
+                                    k === "turnstileEnabled",
+                            )
                           : scopeKey === "settings:reaction"
                             ? keys.filter((k) => k === "panelsEnabled")
                             : keys
@@ -375,7 +381,10 @@ export async function applyRoleManagement(
               : op.type === "withdraw" || op.type === "autorole-withdraw"
                 ? // Retiring a panel or autorole withdraws each of its revisions in one command
                   `${sourceKey}:${op.type}:${op.revision}`
-                : sourceKey
+                : op.type === "panel-bind" && !("jobId" in identity)
+                  ? // One command creates a panel, posts it and binds the post
+                    `${sourceKey}:bind`
+                  : sourceKey
     if (!(await rolesReceipt(ctx, identity.serverId, receiptKey, now))) return { duplicate: true }
     const current = await rolesState(ctx, identity.serverId),
         policy = await rolePolicy(ctx, identity.serverId)
@@ -385,7 +394,6 @@ export async function applyRoleManagement(
         await ctx.db.patch(current._id, { dashboardRevision: revision + 1 })
     }
     if (op.type === "settings") {
-        if (op.patch.advancedVerificationEnabled === true) requireTurnstileBackend()
         // Chat edits of whole role lists name the revision they read, so a concurrent edit is never overwritten
         if (op.expectedRevision !== undefined && op.expectedRevision !== current.config.revision)
             fail(409, "Role settings changed")
@@ -546,7 +554,14 @@ export async function applyRoleManagement(
                 ? { clearGeneration: panel.published.clearGeneration }
                 : {}),
         }
-        await ctx.db.patch(panel._id, { revision, published })
+        await ctx.db.patch(panel._id, { revision, published, ...(op.activate ? { enabled: true } : {}) })
+        if (op.activate)
+            await ctx.db.patch(current._id, {
+                config: {
+                    ...current.config,
+                    ...(panel.kind === "reaction" ? { panelsEnabled: true } : { verificationEnabled: true }),
+                },
+            })
         await configReferences(
             ctx,
             identity.serverId,
@@ -657,6 +672,7 @@ export const query = serviceQuery({
             return {
                 type: "settings",
                 settings: (await readRolesSettings(ctx, serverId))?.config ?? defaultRolesSettings(),
+                turnstile: turnstileSetup() !== "off",
             }
         if (op.type === "panel-show")
             return { type: "panel", panel: publicRolePanel(await rolePanel(ctx, serverId, op.name)) }

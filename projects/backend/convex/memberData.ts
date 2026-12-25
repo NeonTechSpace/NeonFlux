@@ -86,6 +86,8 @@ export const MEMBER_DATA: readonly Entry[] = [
             scoreEpoch: row.scoreEpoch,
             joinedAt: row.joinedAt,
             lastAwardAt: row.lastAwardAt,
+            voiceAt: row.voiceAt,
+            voiceXp: row.voiceXp,
             correctedAt: row.correctedAt,
             resetAt: row.resetAt,
         }),
@@ -549,6 +551,27 @@ export const MEMBER_DATA: readonly Entry[] = [
         deleteRow,
     ),
     entry(
+        "reportEntries",
+        "reporterId",
+        "Reports you sent",
+        (row) => ({ reportNo: row.reportNo, reason: row.reason, createdAt: row.createdAt }),
+        // The card already in the staff channel stays, as with other messages NeonFlux sent
+        deleteRow,
+    ),
+    // Who sent a report stays out, since the author could turn on them
+    entry(
+        "messageReports",
+        "authorId",
+        "Your messages that were reported",
+        (row) => ({ reportNo: row.reportNo, text: row.content, count: row.count, createdAt: row.createdAt }),
+        {
+            keep: "A report protects the members who sent it. It is deleted 30 days after its last report",
+        },
+    ),
+    entry("reportBlocks", "userId", "Blocked from reporting messages", (row) => ({ createdAt: row.createdAt }), {
+        keep: "Stops reports that staff found false. It stays until staff lift it",
+    }),
+    entry(
         "reminders",
         "userId",
         "Reminders",
@@ -659,7 +682,7 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
     dashboardSessions:
         "A website sign-in, not server data. It ends at sign-out, after 30 days without use and at most 90 days after sign-in",
     dashboardSessionSecrets:
-        "Encrypted Fluxer OAuth token and verification throttle for a website sign-in, removed with its dashboard session",
+        "Encrypted Fluxer OAuth token, verification throttle and the state of a running visual check for a website sign-in, removed with its dashboard session",
     dashboardPrivateAccessJobs:
         "A website check of the member's own access to private cases. It is deleted within three minutes",
     editingPresence:

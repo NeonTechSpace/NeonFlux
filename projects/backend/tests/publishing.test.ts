@@ -280,7 +280,7 @@ test("Publishing read-only defaults do not create state and management rejects i
         400,
     )
 })
-test("Draft and template namespaces, revisions, clone independence and atomic editing remain usable with the module off", async (ctx) => {
+test("Drafts and templates stay apart with their own revisions, and the switch publishing once had blocks no send", async (ctx) => {
     const f = fixture(ctx)
     const first = await f.readyDraft()
     const template = await f.create("example", "template")
@@ -305,7 +305,7 @@ test("Draft and template namespaces, revisions, clone independence and atomic ed
     await read(
         await f.manage({ type: "preview", kind: first.kind, name: first.name, expectedRevision: first.revision }),
     )
-    await status(
+    const sent = await read(
         await f.manage({
             type: "send",
             kind: first.kind,
@@ -314,8 +314,8 @@ test("Draft and template namespaces, revisions, clone independence and atomic ed
             channelId: "30",
             context,
         }),
-        403,
     )
+    assert.equal(sent.type, "post")
     await status(
         await f.manage({
             type: "draft-update",
@@ -326,6 +326,27 @@ test("Draft and template namespaces, revisions, clone independence and atomic ed
         }),
         409,
     )
+})
+test("A composed post saves its text as a draft and sends it once, without touching another draft of that name", async (ctx) => {
+    const f = fixture(ctx)
+    await f.readyDraft()
+    const kept = (await read(await f.query({ type: "draft-show", kind: "draft", name: "example" }))).draft
+    const compose = (content: string, name = "Example", operation = {}) =>
+        f.manage({ type: "compose", name, content: { content }, channelId: "30", context, ...operation })
+    const first = await read(await compose("Pick a color"))
+    assert.deepEqual(
+        [first.type, first.grant.action, first.grant.draftName, first.grant.content.content],
+        ["post", "send", "example-2", "Pick a color"],
+    )
+    // The same text goes out from the same draft, and another text gets its own
+    assert.equal((await read(await compose("Pick a color"))).grant.draftName, "example-2")
+    assert.equal((await read(await compose("Pick a game"))).grant.draftName, "example-3")
+    assert.equal((await read(await compose("Long", "a".repeat(32)))).grant.draftName, "a".repeat(32))
+    assert.equal((await read(await compose("Longer", "a".repeat(32)))).grant.draftName, `${"a".repeat(30)}-2`)
+    assert.deepEqual((await read(await f.query({ type: "draft-show", kind: "draft", name: "example" }))).draft, kept)
+    // A refused send saves no draft
+    await status(await compose("Never", "never", { context: { ...context, botAuthorized: false } }), 403)
+    await status(await f.query({ type: "draft-show", kind: "draft", name: "never" }), 404)
 })
 test("Incomplete draft storage preserves authored values but blank preview or send is rejected", async (ctx) => {
     const f = fixture(ctx)

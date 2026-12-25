@@ -31,6 +31,7 @@ export const ServerExportCase = Schema.Struct({
     channelId: optional(Id),
     ruleName: optional(text),
     linkedCaseNo: optional(Int()),
+    message: optional(Schema.Struct({ channelId: Id, messageId: Id })),
     reason: Schema.NullOr(text),
     outcome: text,
     voided: Schema.Boolean,

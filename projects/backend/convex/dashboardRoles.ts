@@ -1,4 +1,4 @@
-import { requireTurnstileBackend } from "./turnstile.ts"
+import { requireTurnstileSetup } from "./turnstile.ts"
 import { DashboardPublishingContext } from "@neonflux/contracts/publishing"
 import type { RolesManageResult } from "@neonflux/contracts/roles"
 import { v } from "convex/values"
@@ -19,7 +19,7 @@ import {
     type DashboardRoleJob,
     type DashboardRoleReadyResult,
 } from "@neonflux/contracts/dashboard"
-import { liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
+import { liveGrant, recordCreatorCheck, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateRolesMerge, validExpectedBase } from "./configurationMerge.ts"
 import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
@@ -57,7 +57,7 @@ export function publicDashboardRoleJob(row: Doc<"dashboardRoleJobs">): Dashboard
 const sectionSettings: Record<"reaction" | "autorole" | "verification", string[]> = {
     reaction: ["panelsEnabled"],
     autorole: ["autoroleEnabled", "humansOnly", "autoroleIds", "reservations"],
-    verification: ["verificationEnabled", "advancedVerificationEnabled"],
+    verification: ["verificationEnabled", "advancedVerificationEnabled", "turnstileEnabled"],
 }
 const isWithdrawalOperation = (op: DashboardRoleOperation) =>
     op.type === "panel-retire" || op.type === "panel-delete" || op.type === "autorole-retire"
@@ -166,7 +166,7 @@ async function queueRoleJob(
             return { queued: true, conflict: false, revision, jobId: existing._id }
         }
     }
-    if (op.type === "settings" && op.patch.advancedVerificationEnabled === true) requireTurnstileBackend()
+    if (op.type === "settings") requireTurnstileSetup(op.patch)
     const expectedBase = validExpectedBase(input.expectedBase)
     const expectedFieldRevs = validExpectedFieldRevs(input.expectedFieldRevs)
     let mergedFromRevision: number | undefined
@@ -371,6 +371,7 @@ export const execute = serviceMutation({
             return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result: null }
         }
         integer(input.observedAt, now - 60000, now + 1000)
+        await recordCreatorCheck(ctx, job.mcpTokenId, true)
         const jobOp = job.operation as DashboardRoleOperation
         if ((state?.dashboardRevision ?? 0) !== job.expectedRevision) {
             const merge = await evaluateRolesMerge(

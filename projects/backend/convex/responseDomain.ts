@@ -6,6 +6,7 @@ import {
     ResponseReply,
     ResponseReplyInput,
     isResponseName,
+    triggerMatches,
     type ResponseAutoOperation,
     type ResponseConfigurationOperation,
     type ResponseCustomOperation,
@@ -14,9 +15,8 @@ import {
 } from "@neonflux/contracts/responses"
 import { decode, fail, listsChannel, source } from "./validation.ts"
 
-export { RESPONSE_PAGE_SIZE as PAGE_SIZE } from "@neonflux/contracts/responses"
+export { RESPONSE_DEFINITIONS as MAX_DEFINITIONS, RESPONSE_PAGE_SIZE as PAGE_SIZE } from "@neonflux/contracts/responses"
 export const RECEIPT_RETENTION = 24 * 60 * 60 * 1000
-export const MAX_DEFINITIONS = 100
 export const CLEANUP_BATCH = 256
 
 export function name(value: unknown): string {
@@ -69,10 +69,7 @@ export function eligible(definition: ResponseRule, event: ResponseEvaluateReques
 export function matches(definition: ResponseRule, event: ResponseEvaluateRequest, prefix = "!"): boolean {
     const parsed = command(event.content, prefix)
     if (definition.kind === "custom") return parsed?.name === definition.name
-    if (parsed || !definition.trigger) return false
-    const content = event.content.trim().toLowerCase()
-    const needle = definition.trigger.text.toLowerCase()
-    return definition.trigger.mode === "exact" ? content === needle : content.includes(needle)
+    return !parsed && definition.trigger !== undefined && triggerMatches(definition.trigger, event.content)
 }
 
 export function compareDefinitions(a: ResponseRule, b: ResponseRule): number {

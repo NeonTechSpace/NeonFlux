@@ -369,13 +369,28 @@ export default defineSchema({
         .index("by_token", ["tokenHash"])
         .index("by_user", ["userId"])
         .index("by_idle", ["idleAt"]),
-    // Encrypted Fluxer access tokens and verification rate-limit counters stay off dashboardSessions so token rotations
-    // and verification checks never invalidate live dashboard queries or leak secrets into session reads
+    // Encrypted Fluxer access tokens, verification rate-limit counters and the ride of the visual check stay off dashboardSessions so token
+    // rotations and verification checks never invalidate live dashboard queries or leak secrets into session reads
     dashboardSessionSecrets: defineTable({
         sessionId: v.id("dashboardSessions"),
         accessToken: v.string(),
         verificationWindowStart: v.optional(v.number()),
         verificationCount: v.optional(v.number()),
+        // Its checks write here several times a second, which must not disturb readers of the verification links
+        verificationRide: v.optional(
+            v.object({
+                challengeId: v.id("verificationLinks"),
+                attempt: v.number(),
+                from: v.number(),
+                field: v.number(),
+                way: v.number(),
+                startedAt: v.number(),
+                t: v.number(),
+                x: v.number(),
+                y: v.number(),
+                light: v.number(),
+            }),
+        ),
     }).index("by_session", ["sessionId"]),
     // Scoped, revocable per-server bearer tokens for MCP clients. Only the SHA-256 hash and display prefix are stored
     dashboardMcpTokens: defineTable({
@@ -393,6 +408,10 @@ export default defineSchema({
         expiresAt: v.number(),
         lastUsedAt: v.optional(v.number()),
         revokedAt: v.optional(v.number()),
+        // Whether the creator still managed the server at the bot's last answer, and when that was asked or answered last. A key that was
+        // never checked counts from its creation, which needs that right
+        creatorManages: v.optional(v.boolean()),
+        creatorCheckAt: v.optional(v.number()),
     })
         .index("by_token", ["tokenHash"])
         .index("by_server", ["serverId", "createdAt"])
@@ -1878,6 +1897,10 @@ export default defineSchema({
         .index("by_sweep", ["sweepPending"])
         .index("by_counts_ready", ["countsReady"])
         .index("by_counts_drop", ["countsDropPending"]),
+    // The IDs of a server's newest voice XP requests, one row per server, so a repeated request credits nobody twice
+    levelingVoiceBatches: defineTable({ serverId: v.string(), batchIds: v.array(v.string()) }).index("by_server", [
+        "serverId",
+    ]),
     // rankXp is the XP a profile is counted under in levelingScores, levelingBlocks and levelingLevels for its own scoreEpoch.
     // rankLevel is only on a profile counted before the score counts existed, under levelingLevels alone
     levelingProfiles: defineTable({
@@ -1897,6 +1920,10 @@ export default defineSchema({
         rewardDueAt: v.optional(v.number()),
         rankLevel: v.optional(v.number()),
         rankXp: v.optional(v.number()),
+        // Voice XP: When the last credited time in a call ended, and what the member earned on that UTC day
+        voiceAt: v.optional(v.number()),
+        voiceDay: v.optional(v.number()),
+        voiceXp: v.optional(v.number()),
     })
         .index("by_user", ["serverId", "userId"])
         .index("by_reward_due", ["serverId", "rewardDueAt"])
@@ -2556,6 +2583,19 @@ export default defineSchema({
         .index("by_stream", ["streamId"])
         .index("by_channel", ["twitchChannelId", "publishedAt"])
         .index("by_expiry", ["expiresAt"]),
+    // Link previews' switch, the preview hosts the server chose itself, null for a platform it turned off, and the channels left alone
+    linkPreviewSettings: defineTable({
+        serverId: v.string(),
+        enabled: v.boolean(),
+        hosts: v.object({
+            x: v.optional(v.union(v.string(), v.null())),
+            tiktok: v.optional(v.union(v.string(), v.null())),
+            instagram: v.optional(v.union(v.string(), v.null())),
+            reddit: v.optional(v.union(v.string(), v.null())),
+            bluesky: v.optional(v.union(v.string(), v.null())),
+        }),
+        ignoredChannelIds: v.array(v.string()),
+    }).index("by_server", ["serverId"]),
     // Personal reminders' switch and limit, and how many reminders the server stores. A server without a row has them on
     reminderSettings: defineTable({
         serverId: v.string(),
@@ -2942,6 +2982,51 @@ export default defineSchema({
     })
         .index("by_server_source", ["serverId", "sourceId"])
         .index("by_expiry", ["expiresAt"]),
+    // One row per reported message, whose card stands in cardChannelId once cardId is set. open is false after staff handled it. The row
+    // expires 30 days after its last report
+    messageReports: defineTable({
+        serverId: v.string(),
+        reportNo: v.number(),
+        messageId: v.string(),
+        channelId: v.string(),
+        authorId: v.string(),
+        author: v.union(v.literal("member"), v.literal("bot"), v.literal("webhook")),
+        content: v.string(),
+        attachments: v.number(),
+        count: v.number(),
+        cardChannelId: v.string(),
+        cardId: v.optional(v.string()),
+        open: v.boolean(),
+        handledBy: v.optional(v.string()),
+        deleteCaseNo: v.optional(v.number()),
+        timeoutCaseNo: v.optional(v.number()),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+    })
+        .index("by_number", ["serverId", "reportNo"])
+        .index("by_message", ["serverId", "messageId"])
+        .index("by_card", ["serverId", "cardId"])
+        .index("by_open", ["serverId", "open"])
+        .index("by_expiry", ["expiresAt"])
+        .index("by_member_data", ["authorId", "serverId"]),
+    // One member's report of one message, which the hourly limit counts
+    reportEntries: defineTable({
+        serverId: v.string(),
+        reportNo: v.number(),
+        reporterId: v.string(),
+        reason: v.string(),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+    })
+        .index("by_report", ["serverId", "reportNo"])
+        .index("by_member", ["serverId", "reportNo", "reporterId"])
+        .index("by_reporter", ["serverId", "reporterId", "createdAt"])
+        .index("by_expiry", ["expiresAt"])
+        .index("by_member_data", ["reporterId", "serverId"]),
+    // Members staff blocked from reporting. The audit log names who did
+    reportBlocks: defineTable({ serverId: v.string(), userId: v.string(), createdAt: v.number() })
+        .index("by_user", ["serverId", "userId"])
+        .index("by_member_data", ["userId", "serverId"]),
     // Retained cases are nextCaseNo - 1 - casesRemoved, because retention is the only deletion before the server's purge
     // privateDataRoleId names the role whose members may view private cases on the website. It stays outside config, so DEFCON and the
     // cases do not move with it, and a backup keeps it beside the moderation settings
@@ -2950,6 +3035,7 @@ export default defineSchema({
         config: moderationSettings,
         nextCaseNo: v.number(),
         nextAppealNo: v.number(),
+        nextReportNo: v.optional(v.number()),
         casesRemoved: v.optional(v.number()),
         privateDataRoleId: v.optional(v.string()),
     }).index("by_server", ["serverId"]),
@@ -2966,6 +3052,8 @@ export default defineSchema({
         reason: v.string(),
         ruleName: v.optional(v.string()),
         linkedCaseNo: v.optional(v.number()),
+        // The message the case is about, when staff opened it by replying to one
+        message: v.optional(v.object({ channelId: v.string(), messageId: v.string() })),
         createdAt: v.number(),
         expiresAt: v.number(),
         outcome: moderationCaseOutcome,

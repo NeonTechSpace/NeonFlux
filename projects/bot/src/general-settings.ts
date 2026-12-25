@@ -14,6 +14,7 @@ import {
     type GeneralNicknameResultRequest,
 } from "@neonflux/contracts/general"
 import type { CommandRule, CommandRules } from "@neonflux/contracts/command-rules"
+import type { YieldingCommand } from "@neonflux/contracts/responses"
 import type { ModerationActor } from "@neonflux/contracts/shared"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import { BackendRequestError, createBackendRequest } from "./backend-http.ts"
@@ -23,7 +24,9 @@ import { code, notSetUp, replyCard } from "./reply-style.ts"
 import { warnFailure } from "./contained.ts"
 
 // The prefix reader and the nickname command each decode their own part of the general settings
-const settings = GeneralGetResult.mapFields(Struct.pick(["prefix", "replyStyle", "revision", "commandRules"])),
+const settings = GeneralGetResult.mapFields(
+        Struct.pick(["prefix", "replyStyle", "revision", "commandRules", "ownWords"]),
+    ),
     nickname = GeneralGetResult.mapFields(Struct.pick(["nickname"]))
 export function createGeneralSettingsStore(backend: BackendConfig, serverId: string) {
     const request = createBackendRequest(backend)
@@ -107,17 +110,32 @@ type General = {
     readonly prefix: string
     readonly replyStyle: ReplyStyle
     readonly commandRules?: CommandRules | undefined
+    /** The moderation words the server's own custom commands answer to. Undefined while a failed read leaves them unknown */
+    readonly ownWords?: readonly string[] | undefined
 }
+/** Settings as the backend answered them, which leaves ownWords out when no custom command answers to a moderation word */
+const readGeneral = (value: General): General => ({ ...value, ownWords: value.ownWords ?? [] })
 const prefixes = new Map<string, { -readonly [K in keyof General]: General[K] } & { readAt: number }>()
-const remember = (serverId: string, { prefix, replyStyle, commandRules }: General) =>
+const remember = (serverId: string, { prefix, replyStyle, commandRules, ownWords }: General) =>
     Clock.currentTimeMillis.pipe(
         Effect.map((readAt) => {
-            prefixes.set(serverId, { prefix, replyStyle, commandRules, readAt })
+            prefixes.set(serverId, { prefix, replyStyle, commandRules, ownWords, readAt })
         }),
     )
 /** The rule on a command, from memory, so a command without one costs nothing */
 export const serverCommandRule = (serverId: string, command: string | undefined): CommandRule | undefined =>
     prefixes.get(serverId)?.commandRules?.find((rule) => rule.command === command)
+/** Whether a custom command of the server answers to a moderation word, from memory. One that could not be read counts, so no action runs in its place */
+export const serverOwnsWord = (serverId: string, word: string) => {
+    const known = prefixes.get(serverId)
+    return known !== undefined && (known.ownWords?.includes(word) ?? true)
+}
+/**
+ * Whether a custom command of the server took a built-in command's name, from memory. A failed read leaves the built-in command in
+ * place, since it runs no action on anyone and a report must not stay in the channel
+ */
+export const serverOwnsCommand = (serverId: string, command: YieldingCommand) =>
+    prefixes.get(serverId)?.ownWords?.includes(command) ?? false
 /** Keep the rules a command just read or saved, keeping when the prefix and reply style were last read */
 export const rememberCommandRules = (serverId: string, commandRules: CommandRules) =>
     Effect.sync(() => {
@@ -163,16 +181,15 @@ export function createPrefixReader(store: GeneralSettingsStore | undefined, serv
         const cached = prefixes.get(serverId)
         if (cached && (yield* Clock.currentTimeMillis) - cached.readAt < prefixTtlMs) return cached.prefix
         // A failed refresh keeps the last known settings, or ! and embeds without them, for another TTL
-        const value = yield* store
-            .get()
-            .pipe(
-                Effect.catch((error) =>
-                    warnFailure(
-                        "The configured prefix could not be read. Commands use the last known prefix or !",
-                        error,
-                    ).pipe(Effect.as<General>(cached ?? { prefix: "!", replyStyle: "embed" })),
-                ),
-            )
+        const value = yield* store.get().pipe(
+            Effect.map(readGeneral),
+            Effect.catch((error) =>
+                warnFailure(
+                    "The configured prefix could not be read. Commands use the last known prefix or !",
+                    error,
+                ).pipe(Effect.as<General>(cached ?? { prefix: "!", replyStyle: "embed" })),
+            ),
+        )
         yield* remember(serverId, value)
         return value.prefix
     })
@@ -192,7 +209,7 @@ export function handlePrefixCommand(
         }
         if (context.message.guildId !== serverId) return
         const current = yield* store.get()
-        yield* remember(serverId, current)
+        yield* remember(serverId, readGeneral(current))
         if (!args.length) {
             yield* respond(`Current prefix: ${current.prefix}`)
             return
@@ -211,7 +228,7 @@ export function handlePrefixCommand(
             return
         }
         const saved = yield* store.set(context.message.author.id, { prefix: args[0]! }, current.revision)
-        if (saved.saved) yield* remember(serverId, { ...current, prefix: args[0]! })
+        if (saved.saved) yield* remember(serverId, { ...readGeneral(current), prefix: args[0]! })
         yield* respond(
             saved.saved
                 ? `Prefix changed to ${args[0]}`
@@ -243,7 +260,7 @@ export function handleRepliesCommand(
         const current = yield* store.get(),
             style = args[0]?.toLowerCase(),
             choices = `${code(`${current.prefix}replies embed`)} or ${code(`${current.prefix}replies text`)}`
-        yield* remember(serverId, current)
+        yield* remember(serverId, readGeneral(current))
         if (!args.length) {
             yield* respond(
                 `Replies use ${styleNames[current.replyStyle]}. Server managers can change it with ${choices}`,
@@ -264,7 +281,7 @@ export function handleRepliesCommand(
             return
         }
         const saved = yield* store.set(context.message.author.id, { replyStyle: style }, current.revision)
-        if (saved.saved) yield* remember(serverId, { ...current, replyStyle: style })
+        if (saved.saved) yield* remember(serverId, { ...readGeneral(current), replyStyle: style })
         yield* respond(
             saved.saved
                 ? `Replies now use ${styleNames[style]}`

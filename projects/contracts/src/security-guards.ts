@@ -7,7 +7,6 @@ const SEVEN_DAYS_MS = 7 * 86400000
 
 /** Fluxer public account flag bits relevant to automated abuse signals */
 export const USER_FLAG_SPAMMER = UserFlags.Spammer
-export const USER_FLAG_PROFILE_HIDDEN = UserFlags.ProfileHidden
 
 /** Whether a UTF-16 code unit is an invisible, soft-hyphen, variation-selector or bidi formatting character */
 function isInvisibleCodeUnit(code: number): boolean {

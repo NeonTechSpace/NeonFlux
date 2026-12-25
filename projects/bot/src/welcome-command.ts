@@ -1,7 +1,7 @@
-import { isName } from "@neonflux/contracts/common"
+import { hasText, isName } from "@neonflux/contracts/common"
 import type { GreetingsRoute } from "@neonflux/contracts/greetings"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument } from "./command-arguments.ts"
+import { argument, typedText } from "./command-arguments.ts"
 
 export type GreetingsCommand =
     | { type: "help"; route: GreetingsRoute }
@@ -12,6 +12,8 @@ export type GreetingsCommand =
           channelId?: string
           timing: "join" | "verified"
       }
+    /** Saves the text, picks the channel and turns the greeting on in one step */
+    | { type: "set"; route: GreetingsRoute; text: string; channelId?: string }
     | { type: "module"; route: GreetingsRoute; enabled: boolean }
     | { type: "clear"; route: GreetingsRoute }
     | { type: "preview"; route: GreetingsRoute }
@@ -24,14 +26,11 @@ export type GreetingsCommand =
     | { type: "history"; route: GreetingsRoute; next?: true }
     | { type: "settings"; route: GreetingsRoute; claimsPerMinute?: number; retentionDays?: number }
 
+const GREETING_LENGTH = 2000
 export function greetingsHelp(route: GreetingsRoute) {
     const prefix = greetingsPrefix(route)
     return [
-        route === "welcome"
-            ? "!welcome configure <template> #channel join|verified: Greet new members in a channel, using a publishing template"
-            : route === "dm"
-              ? "!welcome dm configure <template> join|verified: Greet new members by DM, using a publishing template"
-              : "!goodbye configure <template> #channel: Post when a member leaves, using a publishing template",
+        `${greetingExample(route)}: ${route === "goodbye" ? "Post when a member leaves" : route === "dm" ? "Greet new members by DM" : "Greet new members in a channel"}. It saves the text and turns the greeting on. Send it again to change the text`,
         `${prefix} preview: See the greeting here with your own details`,
         `${prefix} module on|off: Turn this greeting on or off`,
         `${prefix} show: Its settings`,
@@ -41,12 +40,24 @@ export function greetingsHelp(route: GreetingsRoute) {
         `Send ${prefix} help all for the other commands`,
     ].join("\n")
 }
+/** The one command that sets a greeting up, as its help and its mistakes show it */
+export const greetingExample = (route: GreetingsRoute) =>
+    route === "welcome"
+        ? "!welcome set #channel Hi {user.mention}, welcome to {server.name}"
+        : route === "dm"
+          ? "!welcome dm set Hi {user.name}, thanks for joining {server.name}"
+          : "!goodbye set #channel {user.name} left {server.name}"
 const greetingsPrefix = (route: GreetingsRoute) =>
     route === "dm" ? "!welcome dm" : route === "welcome" ? "!welcome" : "!goodbye"
 /** The forms a greeting's help leaves out, listed by help all */
 export function greetingsHelpAll(route: GreetingsRoute) {
     const prefix = greetingsPrefix(route)
     return [
+        route === "welcome"
+            ? "!welcome configure <template> #channel join|verified: Use a publishing template, which can hold an embed, and choose to wait for the rules"
+            : route === "dm"
+              ? "!welcome dm configure <template> join|verified: Use a publishing template, which can hold an embed, and choose to wait for the rules"
+              : "!goodbye configure <template> #channel: Use a publishing template, which can hold an embed",
         `${prefix} status <number>: One greeting from the history`,
         `${prefix} clear: Remove its settings`,
         ...(route === "welcome"
@@ -59,9 +70,11 @@ export function greetingsHelpAll(route: GreetingsRoute) {
     ]
 }
 
+/** source is the command after the prefix, so a greeting's text keeps the line breaks and quotes it was typed with */
 export function parseGreetingsCommand(
     name: "welcome" | "goodbye",
     input: readonly string[],
+    source?: string,
 ): GreetingsCommand | { error: string } {
     const args = [...input]
     let route: GreetingsRoute = name === "goodbye" ? "goodbye" : "welcome"
@@ -100,6 +113,15 @@ export function parseGreetingsCommand(
                 route,
                 ...(verb === "rate" ? { claimsPerMinute: value } : { retentionDays: value }),
             }
+    }
+    if (verb === "set") {
+        const channelId = route === "dm" ? undefined : commands.parseArgument(args[1], argument.channel),
+            text = typedText(input, input.length - args.length + (route === "dm" ? 1 : 2), source),
+            how = `such as ${greetingExample(route)}`
+        if (route !== "dm" && !channelId) return { error: `Name the channel and then write the text, ${how}` }
+        if (!hasText(text)) return { error: `Write the text after ${route === "dm" ? "set" : "the channel"}, ${how}` }
+        if (text.length > GREETING_LENGTH) return { error: `Greetings hold up to ${GREETING_LENGTH} characters` }
+        return { type: "set", route, text, ...(channelId ? { channelId } : {}) }
     }
     if (verb === "configure" && isName((args[1] ?? "").toLowerCase())) {
         const channelId = route === "dm" ? undefined : commands.parseArgument(args[2], argument.channel)

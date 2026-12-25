@@ -2741,34 +2741,35 @@ test("A role setting restored from an archive that leaves out its optional value
     const roles = all.roles.before as Extract<BackupConfigObject, { family: "roles" }>
     const { reservations: _reservations, advancedVerificationEnabled: _advanced, ...plain } = roles.value
     const archived: BackupConfigObject = { ...roles, value: plain }
-    // A restore must warn before it would turn on a challenge that members cannot start.
-    withTestEnv(t, {
-        NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
-        TURNSTILE_SECRET_KEY: undefined,
-        TURNSTILE_HOSTNAMES: undefined,
-    })
-    const advanced: BackupConfigObject = { ...roles, value: { ...plain, advancedVerificationEnabled: true } }
-    assert.equal((await r.plan(r.manifest([advanced]), r.proof())).items[0]!.disposition, "blocked")
-    withTestEnv(t, { TURNSTILE_SECRET_KEY: "synthetic-widget-secret" })
-    // The server later got reservations and advanced verification
+    // An installation without Turnstile keys restores the website check and the choice about Cloudflare, which has no effect there
+    withTestEnv(t, { TURNSTILE_SECRET_KEY: undefined, TURNSTILE_HOSTNAMES: undefined })
+    // The server later got reservations and advanced verification without Cloudflare
     await r.restore({
         ...roles,
-        value: { ...plain, advancedVerificationEnabled: true, reservations: [{ userId: "20", roleIds: ["40"] }] },
+        value: {
+            ...plain,
+            advancedVerificationEnabled: true,
+            turnstileEnabled: false,
+            reservations: [{ userId: "20", roleIds: ["40"] }],
+        },
     })
     const planned = await r.plan(r.manifest([archived]), r.proof())
     assert.deepEqual(
         [planned.items[0]!.disposition, [...planned.items[0]!.changed!].sort()],
-        ["update", ["advancedVerificationEnabled", "reservations"]],
+        ["update", ["advancedVerificationEnabled", "reservations", "turnstileEnabled"]],
     )
     await r.confirm(planned.plan)
     assert.equal((await read(await r.apply(planned.items[0]!, r.proof()))).item.state, "updated")
     const settings = (await r.db.run((ctx) => ctx.db.query("roleSettings").first()))!.config
-    assert.deepEqual([settings.advancedVerificationEnabled, settings.reservations], [false, []])
+    assert.deepEqual(
+        [settings.advancedVerificationEnabled, settings.turnstileEnabled, settings.reservations],
+        [false, true, []],
+    )
     // The same archive now reads as identical, and so does one that spells the defaults out
     assert.equal((await r.plan(r.manifest([archived]), r.proof())).items[0]!.disposition, "skip")
     const spelled: BackupConfigObject = {
         ...roles,
-        value: { ...plain, advancedVerificationEnabled: false, reservations: [] },
+        value: { ...plain, advancedVerificationEnabled: false, turnstileEnabled: true, reservations: [] },
     }
     assert.equal((await r.plan(r.manifest([spelled]), r.proof())).items[0]!.disposition, "skip")
 })

@@ -9,8 +9,9 @@ import {
     outputDirectory,
     wilson,
     screenshotScores,
-    ROUTE_GUESSES,
+    PLACE_GUESSES,
 } from "../scripts/motion-screenshot-eval.ts"
+import { BLIND, PEOPLE, playLinks } from "../scripts/motion-play-eval.ts"
 
 test("single-frame attacks use public raster pixels and controls expose planted density and motion", () => {
     let density = 0,
@@ -18,8 +19,7 @@ test("single-frame attacks use public raster pixels and controls expose planted 
     for (let i = 0; i < 16; i++) {
         const result = evaluateCase(i)
         assert.equal(result.pixels.length, 320 * 320)
-        assert.ok(Object.values(result.guesses).every((guess) => guess >= 0 && guess < ROUTE_GUESSES))
-        assert.equal(result.accepted[result.answer], true)
+        assert.ok(Object.values(result.guesses).every((guess) => guess >= 0 && guess < PLACE_GUESSES))
         density += Number(result.control === result.answer)
         motion += Number(result.recording === result.answer)
         if (i === 0) {
@@ -30,10 +30,21 @@ test("single-frame attacks use public raster pixels and controls expose planted 
     }
     assert.ok(density >= 14, density + " density controls")
     assert.ok(motion >= 8, motion + " motion controls")
-    assert.deepEqual(screenshotScores(new Uint8Array(320 * 320), [() => 128, () => 100]), [
-        { density: 0, contrast: 0, edges: 0 },
+    assert.deepEqual(screenshotScores(new Uint8Array(320 * 320), [{ x: 128, y: 128 }]), [
         { density: 0, contrast: 0, edges: 0 },
     ])
+})
+test("people who see the whirl keep the spark in it, with a tremor, a finger, keys or a slow device", () => {
+    for (const name of Object.keys(PEOPLE)) {
+        const { links, linksWon } = playLinks(name, 0, 20)
+        assert.ok(linksWon >= (name === "careless" ? 10 : 18), `${name}: ${linksWon} of ${links}`)
+    }
+})
+test("nobody gets in without seeing it: Resting, dragging, circling, old or copied ways, riding along the outside or feeling for it", () => {
+    for (const name of Object.keys(BLIND)) {
+        const { links, linksWon } = playLinks(name, 0, name.startsWith("feeling") ? 20 : 100)
+        assert.ok(linksWon <= 1, `${name}: ${linksWon} of ${links}`)
+    }
 })
 test("Wilson intervals retain sampling uncertainty", () => {
     const [low, high] = wilson(25, 200)

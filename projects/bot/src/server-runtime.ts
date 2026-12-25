@@ -50,7 +50,9 @@ import { createTwitchStore } from "./twitch-store.ts"
 import { createFeedStore } from "./feed-store.ts"
 import { createCounterStore } from "./counter-store.ts"
 import { createBoardStore } from "./board-store.ts"
+import { createLinkPreviewStore } from "./links-store.ts"
 import { createReminderStore } from "./remind-store.ts"
+import { createReportStore } from "./report-store.ts"
 import { createGiveawayStore } from "./giveaway-store.ts"
 import { createShowcaseStore } from "./showcase-store.ts"
 import { createProfileStore } from "./profile-store.ts"
@@ -153,7 +155,9 @@ function createServerAdapters(config: BotConfig) {
         feed: createFeedStore(backend),
         counters: createCounterStore(backend),
         boards: createBoardStore(backend),
+        links: createLinkPreviewStore(backend),
         reminders: createReminderStore(backend),
+        reports: createReportStore(backend),
         giveaways: createGiveawayStore(backend),
     }
 }

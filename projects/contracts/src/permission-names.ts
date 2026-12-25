@@ -1,17 +1,10 @@
 import { Permissions, permissionBits, type PermissionName } from "@neontechspace/fluxerly/core"
 
-// Fluxer's permission titles by bit and by SDK name, backed by the edge-safe @neontechspace/fluxerly/core entry
+// Fluxer's permission titles by SDK name, backed by the edge-safe @neontechspace/fluxerly/core entry
 
-const permissionEntries = (Object.entries(Permissions) as [PermissionName, bigint][]).map(
-    ([key, flag]) => [key, flag.toString(2).length - 1, permissionBits.label(key)] as const,
-)
-/** The title of each permission bit */
-export const permissionTitles: Readonly<Record<number, string>> = Object.fromEntries(
-    permissionEntries.map(([, bit, title]) => [bit, title]),
-)
 /** The title of each permission by the name the SDK and the backend's setup problems use */
 export const permissionKeyTitles: Readonly<Record<string, string>> = Object.fromEntries(
-    permissionEntries.map(([key, , title]) => [key, title]),
+    (Object.keys(Permissions) as PermissionName[]).map((key) => [key, permissionBits.label(key)]),
 )
 /** The titles of the permissions in a decimal bitfield, in bit order, with the bits Fluxer has no title for counted as one entry */
 export function permissionNames(bits: string): string[] {

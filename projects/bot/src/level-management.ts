@@ -46,6 +46,10 @@ function settingsChange(c: LevelCommand, s: LevelingSettings) {
             return `Leveling is ${onOff(s.enabled).toLowerCase()}`
         case "rate":
             return `Members now earn ${s.xpPerMessage} XP at most every ${duration(s.cooldownSeconds)}`
+        case "voice":
+            return s.voice
+                ? `Members now earn ${s.voice.xp} XP for every 5 minutes in a call, up to ${s.voice.dailyXp.toLocaleString("en-US")} XP a day. At least two people must be there, not muted, not deafened and not in the AFK channel${s.enabled ? "" : ". Leveling itself is off, so this waits for `!level module on`"}`
+                : "Time in calls no longer earns XP"
         // A long list is named by its count, since !level config only, channels or roles pages it
         case "only":
             return s.onlyChannelIds?.length
@@ -80,6 +84,12 @@ const settingsCard = (s: LevelingSettings, prefix: string): Card => ({
     fields: [
         ["Status", onOff(s.enabled)],
         ["Rate", `${s.xpPerMessage} XP at most every ${duration(s.cooldownSeconds)}`],
+        [
+            "Voice XP",
+            s.voice
+                ? `${s.voice.xp} XP for every 5 minutes in a call, up to ${s.voice.dailyXp.toLocaleString("en-US")} a day`
+                : "Off",
+        ],
         [
             "XP channels",
             s.onlyChannelIds?.length
@@ -172,7 +182,7 @@ export function handleLevelCommand(
                 return yield* Effect.fail(new LevelingHandlingError({ stage: "response" }))
             rememberPosition(key, result.nextCursor)
             yield* card({
-                title: "Message XP leaderboard",
+                title: "XP leaderboard",
                 description:
                     result.profiles
                         .map(
@@ -315,6 +325,7 @@ export function handleLevelCommand(
         if (
             c.type === "module" ||
             c.type === "rate" ||
+            c.type === "voice" ||
             c.type === "only" ||
             c.type === "exclude" ||
             c.type === "rewards" ||
@@ -329,13 +340,15 @@ export function handleLevelCommand(
                     ? { enabled: c.enabled }
                     : c.type === "rate"
                       ? { xpPerMessage: c.xp, cooldownSeconds: c.cooldown }
-                      : c.type === "rewards"
-                        ? { rewardMode: c.rewardMode }
-                        : c.type === "announce"
-                          ? { levelUp: c.levelUp }
-                          : c.type === "only"
-                            ? { onlyChannelIds: c.ids }
-                            : { [c.field === "channels" ? "excludedChannelIds" : "excludedRoleIds"]: c.ids }
+                      : c.type === "voice"
+                        ? { voice: c.voice }
+                        : c.type === "rewards"
+                          ? { rewardMode: c.rewardMode }
+                          : c.type === "announce"
+                            ? { levelUp: c.levelUp }
+                            : c.type === "only"
+                              ? { onlyChannelIds: c.ids }
+                              : { [c.field === "channels" ? "excludedChannelIds" : "excludedRoleIds"]: c.ids }
             operation = { type: "settings", expectedRevision: settings.settings.revision, patch }
         }
         if (c.type === "map" || c.type === "unmap" || c.type === "clear") {
@@ -404,7 +417,7 @@ export function handleLevelCommand(
             return
         }
         if (worker) yield* worker.notify()
-        if (result.type === "settings") yield* reply(settingsChange(c, result.settings))
+        if (result.type === "settings") yield* reply(withPrefix(settingsChange(c, result.settings), prefix))
         else if (result.type === "profile")
             yield* reply(
                 `${format.userMention(result.profile.userId)} now has ${result.profile.xp.toLocaleString("en-US")} XP, level ${result.profile.level}`,

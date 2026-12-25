@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import type { TestContext } from "node:test"
 import type {
     ResponseDefinition,
+    ResponseEvaluateInput,
     ResponseEvaluateRequest,
     ResponseEvaluateResult,
     ResponseManageResult,
@@ -82,8 +83,8 @@ function fixture(ctx: TestContext) {
         assert.ok(!result.duplicate && result.type === "definition")
         return result.definition
     }
-    const evaluate = async (content: string, extras: Partial<ResponseEvaluateRequest> = {}) =>
-        read<ResponseEvaluateResult>(await post("/responses/evaluate", event(content, extras)))
+    const evaluate = async (content: string, extras: Partial<ResponseEvaluateInput> = {}) =>
+        read<ResponseEvaluateResult>(await post("/responses/evaluate", { ...event(content), ...extras }))
     const enable = (customEnabled = true, autoEnabled = true) =>
         t.run((c) => c.db.insert("responseSettings", { serverId, customEnabled, autoEnabled }))
     return {
@@ -970,4 +971,28 @@ test("Dashboard saves, restores and template imports replace the live matcher wi
     await f.manage({ type: "delete", name: definition.name }, "auto")
     assert.deepEqual(await f.evaluate("new", { roleIds: ["44"] }), { send: false, autoIdle: true })
     assert.deepEqual(await f.t.run((ctx) => ctx.db.query("responseMatchers").collect()), [])
+})
+
+test("A plain miss lists every enabled autoresponder's trigger when the bot asks, and says when none is left", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable()
+    await f.create("greeting", "auto", { trigger: { mode: "exact", text: "Hello There" } })
+    await f.create("joining", "auto", { trigger: { mode: "contains", text: "How do I join" } })
+    await f.create("paused", "auto", { trigger: { mode: "exact", text: "paused" } })
+    await f.manage({ type: "disable", name: "paused" }, "auto")
+    const ask = (content: string, extras: { channelId?: string } = {}) =>
+        f.evaluate(content, { triggers: true, ...extras })
+    const autoTriggers = [
+        { mode: "contains", text: "how do i join" },
+        { mode: "exact", text: "hello there" },
+    ]
+    assert.deepEqual(await ask("good morning"), { send: false, autoTriggers })
+    assert.deepEqual(await f.evaluate("good morning"), { send: false })
+    // A match out of its channels is a miss too, and a reply or a command brings no list
+    await f.manage({ type: "update", name: "greeting", field: "channels", channelIds: ["30"] }, "auto")
+    assert.deepEqual(await ask("hello there", { channelId: "31" }), { send: false, autoTriggers })
+    assert.equal((await ask("hello there", { channelId: "30" })).send, true)
+    assert.deepEqual(await ask("!unknown"), { send: false })
+    for (const name of ["greeting", "joining"]) await f.manage({ type: "disable", name }, "auto")
+    assert.deepEqual(await ask("good morning"), { send: false, autoIdle: true })
 })

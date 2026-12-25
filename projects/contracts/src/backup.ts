@@ -561,6 +561,7 @@ export const BACKUP_DASHBOARD_COVERAGE: Record<
         excluded: "The switch and the limit are quick to set again, and members' reminders are their own data",
     },
     giveaways: { excluded: "The switch and the role are quick to set again, and giveaways are live state" },
+    links: { excluded: "The switch, the preview hosts and the ignored channels are quick to set again" },
 }
 export const BackupConfigObject = configObjects.check(
     Schema.makeFilter((object) => object.sourceId === backupConfigIdentity(object)),

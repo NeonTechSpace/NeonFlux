@@ -99,7 +99,10 @@ function criticalOperation(op: ModerationManageOperation) {
     ]
     if (op.type === "settings")
         return Object.entries(op.patch).every(
-            ([key, value]) => key === "defcon" || (switches.includes(key) && value === false),
+            ([key, value]) =>
+                key === "defcon" ||
+                (switches.includes(key) && value === false) ||
+                (key === "reportChannelId" && value === null),
         )
     return false
 }
@@ -218,6 +221,7 @@ export async function applyCaseErase(
         await ctx.scheduler.runAfter(0, internal.moderationRetention.eraseCorrections, { caseId: row._id })
     await ctx.db.patch(row._id, {
         reason: "[Erased by owner]",
+        message: undefined,
         erased: true,
         correctionCount: 0,
         ...(row.grant ? { grant: { ...row.grant, reason: "[Erased by owner]" } } : {}),
@@ -940,7 +944,7 @@ export const gate = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<ModerationGateResult> => {
         const input = decode(ModerationGateRequest, request)
-        return gateFor(config(await readSettings(ctx, input.serverId)), input.actor, input.command)
+        return gateFor(config(await readSettings(ctx, input.serverId)), input)
     },
 })
 

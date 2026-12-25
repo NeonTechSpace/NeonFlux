@@ -16,7 +16,7 @@ import {
     type DashboardPublishingReserveResult,
 } from "@neonflux/contracts/dashboard"
 import { recordAudit } from "./auditLog.ts"
-import { liveGrant, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
+import { liveGrant, recordCreatorCheck, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { publishingContent } from "./publishingDomain.ts"
 import { reservePublishing, publicAttempt, age } from "./publishing.ts"
@@ -247,6 +247,7 @@ export const reserve = serviceMutation({
             return { grant: null, attempt: publicAttempt(attempt) }
         }
         if (job.state !== "queued") fail(409, "Dashboard message job changed")
+        await recordCreatorCheck(ctx, job.mcpTokenId, true)
         const reserved = await reservePublishing(ctx, {
             serverId,
             actorId: job.actorId,

@@ -10,7 +10,7 @@ const record = (value: unknown): Record<string, unknown> =>
 const ROLE_SECTION_KEYS = {
     reaction: ["panelsEnabled"],
     autorole: ["autoroleEnabled", "humansOnly", "autoroleIds", "reservations"],
-    verification: ["verificationEnabled", "advancedVerificationEnabled"],
+    verification: ["verificationEnabled", "advancedVerificationEnabled", "turnstileEnabled"],
 } as const
 
 /**
@@ -41,6 +41,9 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
             }
             if (type === "autorole-withdraw" || type === "autorole-retire") return ["settings:autorole"]
             const panel = lower(op.name)
+            // Binding a panel that one command set up also turns its module on
+            if (panel && type === "panel-bind" && op.activate)
+                return [`panel:${panel}`, "settings:reaction", "settings:verification"]
             if (panel) return [`panel:${panel}`]
             return ["*"]
         }
@@ -207,6 +210,7 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
         case "onboarding":
         case "lfg":
         case "alerts":
+        case "links":
         case "reminders":
         case "showcase":
         case "profile":
@@ -294,16 +298,6 @@ export async function activeDashboardJobStatus(
         if (!overlapping && scopesOverlap(row.scopeKeys ?? ["*"], scopeKeys)) overlapping = true
     }
     return { overlapping, activeCount }
-}
-
-/** Counts active in-flight dashboard jobs in one family up to ACTIVE_JOB_SCAN_LIMIT */
-export async function activeDashboardJobCount(
-    ctx: QueryCtx | MutationCtx,
-    serverId: string,
-    family: DashboardConfigurationFamily | "roles" | "metadata",
-    now = Date.now(),
-): Promise<number> {
-    return (await activeDashboardJobStatus(ctx, serverId, family, [], now)).activeCount
 }
 
 /** Checks whether any active queued/configured dashboard job in the given family overlaps the incoming scope keys */

@@ -1,14 +1,16 @@
-import type { LevelingCandidate } from "@neonflux/contracts/leveling"
-import { format, MessageType, type Client, type Message } from "@neontechspace/fluxerly/effect"
+import type { LevelingCandidate, LevelingFence } from "@neonflux/contracts/leveling"
+import { MessageType, type Client, type Message } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Redacted } from "effect"
 import { createHmac } from "node:crypto"
 import type { LevelingStore } from "./level-store.ts"
 import { createLevelQueue, levelMaxAgeMs } from "./level-queue.ts"
 import { memberFacts, readNativeMember } from "./member-evidence.ts"
 import { readChannelParent } from "./channel-parents.ts"
-import { contained, warnFailure } from "./contained.ts"
+import { warnFailure } from "./contained.ts"
+import { announceLevel } from "./level-announce.ts"
 import { remember } from "./optional-work.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
+import { voiceXpRechecks } from "./voice-xp.ts"
 
 export class LevelingHandlingError extends Data.TaggedError("LevelingHandlingError")<{
     readonly stage: "membership" | "work" | "response"
@@ -44,11 +46,24 @@ export function levelCandidate(
     return { messageId: message.id, createdAt, userId: message.author.id, channelId: message.channelId, digest }
 }
 
+/** The settings revision and score state a credit is bound to. The backend refuses a credit bound to any other */
+interface LevelCreditBasis {
+    readonly policyRevision: number
+    readonly fence: LevelingFence
+}
+/** Each member's basis of their last credit */
+type LevelCreditBases = Map<string, LevelCreditBasis>
+
+/**
+ * Credits one message. The backend checks every rule again as it credits, so a member whose last credit left a basis needs only that
+ * one call. A basis the backend refuses, because the settings or the member's score changed, is read again first
+ */
 export function processLevelCandidate(
     store: LevelingStore,
     serverId: string,
     client: Client,
     candidate: LevelingCandidate,
+    bases: LevelCreditBases = new Map(),
 ) {
     return Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -56,6 +71,24 @@ export function processLevelCandidate(
         // Excluded channels cover their threads, so a candidate from a thread carries its parent
         const parentChannelId = yield* readChannelParent(client, candidate.channelId)
         if (parentChannelId) candidate = { ...candidate, parentChannelId }
+        const credit = ({ policyRevision, fence }: LevelCreditBasis) =>
+            Effect.gen(function* () {
+                // The message's own member, member events and the message's other handlers usually leave the author cached
+                const native = (yield* readNativeMember(client, serverId, candidate.userId, { cached: true })).member
+                if (!native) return undefined
+                const member = memberFacts(native, serverId, candidate.userId)
+                if (!member || member.isBot || Date.parse(member.joinedAt) > candidate.createdAt) return undefined
+                const observedAt = yield* Clock.currentTimeMillis
+                const result = yield* store.award({ serverId, candidate, policyRevision, fence, member, observedAt })
+                if (result.awarded) remember(bases, candidate.userId, { policyRevision, fence })
+                return result
+            })
+        const known = bases.get(candidate.userId)
+        if (known) {
+            const result = yield* credit(known)
+            if (!result || result.awarded || result.reason !== "fence") return result
+            bases.delete(candidate.userId)
+        }
         const preflight = yield* store.preflight({ serverId, candidate })
         if (!preflight.eligible)
             return {
@@ -63,20 +96,7 @@ export function processLevelCandidate(
                 reason: preflight.reason,
                 ...(preflight.nextAt !== undefined ? { nextAt: preflight.nextAt } : {}),
             }
-        // The message's own member, member events and the message's other handlers usually leave the author cached
-        const native = (yield* readNativeMember(client, serverId, candidate.userId, { cached: true })).member
-        if (!native) return
-        const member = memberFacts(native, serverId, candidate.userId)
-        if (!member || member.isBot || Date.parse(member.joinedAt) > candidate.createdAt) return
-        const observedAt = yield* Clock.currentTimeMillis
-        return yield* store.award({
-            serverId,
-            candidate,
-            policyRevision: preflight.policyRevision,
-            fence: preflight.fence,
-            member,
-            observedAt,
-        })
+        return yield* credit(preflight)
     })
 }
 
@@ -99,6 +119,8 @@ export function startLevelCreditWorker(
         // When each member earns again, from the backend's last answer, so a message inside the wait costs no backend call. The wait
         // only repeats the backend's own cooldown, so a skipped message could not have earned, and a leveling change clears it
         const earnsAt = new Map<string, number>()
+        // A recheck starts a new map, so a credit that was under way leaves no basis from before it
+        let bases: LevelCreditBases = new Map()
         // Backend preflight owns enablement. After it answers disabled the server sends no candidates until a change rechecks it or the interval ends
         // A recheck starts a new generation, so a disabled answer to a preflight sent before it cannot pause the server again
         let offUntil = 0,
@@ -108,8 +130,12 @@ export function startLevelCreditWorker(
                 offUntil = 0
                 generation++
                 earnsAt.clear()
-            })
-        const forget = (userId: string) => void earnsAt.delete(userId)
+                bases = new Map()
+            }).pipe(Effect.andThen(Effect.suspend(() => voiceXpRechecks.get(serverId)?.() ?? Effect.void)))
+        const forget = (userId: string) => {
+            earnsAt.delete(userId)
+            bases.delete(userId)
+        }
         levelingRechecks.set(serverId, recheck)
         levelingForgets.set(serverId, forget)
         yield* Effect.addFinalizer(() =>
@@ -124,7 +150,7 @@ export function startLevelCreditWorker(
                     const candidate = queue.poll()
                     if (!candidate) return
                     const asked = generation
-                    yield* processLevelCandidate(store, serverId, client, candidate).pipe(
+                    yield* processLevelCandidate(store, serverId, client, candidate, bases).pipe(
                         Effect.tap((result) =>
                             Effect.sync(() => {
                                 // The wait applies to messages the backend's cooldown would refuse. !level, !preset, a website change
@@ -145,21 +171,11 @@ export function startLevelCreditWorker(
                         Effect.tap((result) =>
                             result?.awarded && result.levelUp
                                 ? Effect.forkIn(
-                                      contained(
-                                          client.messages.send(
-                                              result.levelUp.channelId ?? candidate.channelId,
-                                              {
-                                                  content: `${format.userMention(candidate.userId)} reached level ${result.levelUp.level}`,
-                                                  allowedMentions: {
-                                                      users: [],
-                                                      roles: [],
-                                                      everyone: false,
-                                                      repliedUser: false,
-                                                  },
-                                              },
-                                              { timeoutMs: 5000 },
-                                          ),
-                                          "A level-up message could not be sent",
+                                      announceLevel(
+                                          client,
+                                          result.levelUp.channelId ?? candidate.channelId,
+                                          candidate.userId,
+                                          result.levelUp.level,
                                       ),
                                       scope,
                                   )

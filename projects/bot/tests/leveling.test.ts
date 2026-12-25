@@ -550,7 +550,7 @@ test("native collection follows successful protection and rejects blocked create
                             },
                         ),
                     ),
-                    p = platform(bot)
+                    p = platform(bot, { actorOwner: false, actorPermissions: 0n })
                 yield* bot.ready()
                 const base = { timestamp: "1970-01-01T00:00:00Z" }
                 const dm = { ...bot.fixtures.message({ content: "Direct message", channel_id: f.nextId(), ...base }) }
@@ -849,13 +849,76 @@ test("an award starts the member's wait from the backend's answer, and a wait fr
                 hold = true
                 assert.equal(yield* worker.offer(candidate(p.targetId, 60000)), true)
                 yield* Deferred.await(entered)
+                // The last credit's basis saved this one its preflight
+                assert.equal(preflights(), 1)
                 yield* levelingRechecks.get(f.ids.guild)!()
                 yield* Deferred.succeed(release, undefined)
                 yield* settle
                 hold = false
                 assert.equal(yield* worker.offer(candidate(p.targetId, 61000)), true)
                 yield* settle
-                assert.equal(preflights(), 3)
+                assert.equal(preflights(), 2)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("the worker credits a member again with one call, and reads the settings again only when the backend refuses the basis", async () => {
+    const f = createFixtures()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild }))
+                candidateChannel(bot)
+                bot.rest.respond("GET /guilds/:id/members/:id", (request) => ({
+                    body: bot.fixtures.member({
+                        user: bot.fixtures.user({ id: request.path.split("/").at(-1)! }),
+                        joined_at: "1970-01-01T00:00:00Z",
+                        communication_disabled_until: null,
+                    }),
+                }))
+                yield* bot.ready()
+                // The backend's state, which a correction or a settings change moves on
+                let policyRevision = 1,
+                    current = fence
+                const remote = levelsBoundary({
+                    preflight: () => Effect.succeed({ eligible: true as const, policyRevision, fence: current }),
+                    award: (input) =>
+                        Effect.succeed(
+                            input.policyRevision === policyRevision &&
+                                input.fence.adjustmentRevision === current.adjustmentRevision
+                                ? {
+                                      awarded: true as const,
+                                      xpAdded: 15,
+                                      profile: { ...levelProfile(input.candidate.userId, 15), fence: current },
+                                      rewardQueued: false,
+                                  }
+                                : { awarded: false as const, reason: "fence" as const },
+                        ),
+                })
+                const worker = yield* startLevelCreditWorker(remote.store, f.ids.guild, bot.client)
+                const credited = (userId: string) =>
+                    Effect.gen(function* () {
+                        remote.calls.length = 0
+                        assert.equal(yield* worker.offer(candidate(userId, 0)), true)
+                        while (worker.pending()) yield* Effect.yieldNow
+                        return remote.calls.map((call) => call.method)
+                    })
+                const first = ["preflight", "award"]
+                assert.deepEqual(yield* credited("1"), first)
+                assert.deepEqual(yield* credited("1"), ["award"])
+                // Each member has their own basis
+                assert.deepEqual(yield* credited("2"), first)
+                // A corrected score refuses the old basis, and the same message is credited from a new one
+                current = { ...fence, adjustmentRevision: 5 }
+                assert.deepEqual(yield* credited("1"), ["award", ...first])
+                assert.deepEqual(yield* credited("1"), ["award"])
+                // A leveling change the bot hears of, and a member who deleted their data, start over
+                policyRevision = 2
+                yield* levelingRechecks.get(f.ids.guild)!()
+                assert.deepEqual(yield* credited("1"), first)
+                levelingForgets.get(f.ids.guild)!("1")
+                assert.deepEqual(yield* credited("1"), first)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

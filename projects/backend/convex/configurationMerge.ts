@@ -9,6 +9,7 @@ import { defaultLevelingSettings } from "./levelingDomain.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
 import { readRolesSettings } from "./rolesStore.ts"
 import { publicMetadataSettings, readMetadataSettings } from "./metadataLogsStore.ts"
+import { readLinkPreviewSettings } from "./linkPreviews.ts"
 import { readReminderSettings } from "./remindersStore.ts"
 import { readGiveawaySettings } from "./giveawaysStore.ts"
 import { readLfgSettings } from "./lfg.ts"
@@ -77,11 +78,14 @@ export async function isDirectCommitEligible(
                 return (
                     patch.staffRoleIds === undefined &&
                     patch.logChannelId === undefined &&
+                    typeof patch.reportChannelId !== "string" &&
                     patch.honeypotChannelIds === undefined &&
                     patch.probationExemptRoleIds === undefined &&
                     patch.defcon === undefined
                 )
             return true
+        case "links":
+            return patch.ignoredChannelIds === undefined
         case "leveling":
             if (type !== "settings") return false
             return (
@@ -256,6 +260,13 @@ export async function evaluateConfigurationMerge(
         const conflicts = await compare("settings", touched, current)
         return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
     }
+    if (family === "links" && type === "settings") {
+        const touched = Object.keys(object(op.patch))
+        if (!touched.length) return { mergeable: false, conflicts: [] }
+        const current = (await readLinkPreviewSettings(ctx, serverId)) as unknown as Record<string, unknown>
+        const conflicts = await compare("settings", touched, current)
+        return conflicts.length ? { mergeable: false, conflicts } : { mergeable: true, operation }
+    }
     if (family === "leveling" && type === "settings") {
         const patch = object(op.patch),
             touched = Object.keys(patch)
@@ -386,6 +397,7 @@ export async function evaluateRolesMerge(
             ...current,
             reservations: current.reservations ?? [],
             advancedVerificationEnabled: current.advancedVerificationEnabled ?? false,
+            turnstileEnabled: current.turnstileEnabled ?? true,
         }
         const [reactionMeta, autoroleMeta, verificationMeta] = await Promise.all([
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:reaction"),

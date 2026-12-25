@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { isYieldingCommand } from "@neonflux/contracts/responses"
 import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
@@ -209,10 +210,10 @@ test("help lists the groups a member can use, and a group, feature or command na
                     [
                         "Commands you can use",
                         "Send `?help <group>` to see its commands, such as `?help basics`",
-                        "Basics: Ping, help, away status, reminders, prefix and reply style",
+                        "Basics: Ping, help, away status, reminders, link previews, prefix and reply style",
                         "Moderation: Cases, automatic rules, raid protection, logs and alerts",
                         "Roles: Role panels, verification, newcomer roles, the member list and counters",
-                        "Support: Tickets, the help desk, suggestions and boards",
+                        "Support: Tickets, reports to staff, the help desk, suggestions and boards",
                         "Community: Levels, events, birthdays, showcases, profiles and feeds",
                         "Voice: Temporary voice rooms and finding a group",
                     ].join("\n"),
@@ -222,6 +223,7 @@ test("help lists the groups a member can use, and a group, feature or command na
                     "`?ticket`: Open and follow private support tickets",
                     "`?solved`: In a help post: Mark it solved and close it",
                     "`?suggest`: Share ideas and vote on suggestions",
+                    "`?report`: Reply to a message with this to report it to staff. Nobody else sees it",
                     "Add help to a command to see how to use it, such as `?ticket help`",
                 ].join("\n")
                 // A group, one of its features and one of its commands open the same page, with staff commands left out
@@ -486,12 +488,16 @@ test("help all lists a command's remaining forms ten at a time with next, also f
     )
 })
 
-test("every built-in command name is reserved from custom commands and autoresponders", () => {
+test("built-in command names are reserved from custom commands, but for the newer ones that give way to them", () => {
     assert.ok(!("error" in parseManagement("custom", ["create", "hello", "text", "Synthetic reply"])))
     for (const { name } of commandTable)
-        assert.ok("error" in parseManagement("custom", ["create", name, "text", "Synthetic reply"]), name)
+        assert.equal(
+            "error" in parseManagement("custom", ["create", name, "text", "Synthetic reply"]),
+            !isYieldingCommand(name),
+            name,
+        )
     // Names close to built-in commands that are not built-in themselves stay free
-    for (const name of ["pings", "customs", "autos"])
+    for (const name of ["pings", "customs", "autos", "links"])
         assert.ok(!("error" in parseManagement("custom", ["create", name, "text", "Synthetic reply"])), name)
 })
 

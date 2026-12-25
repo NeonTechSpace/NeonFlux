@@ -33,7 +33,6 @@ import { applyProfileConfiguration, readProfileSettings } from "./profiles.ts"
 import { profileOperation } from "./profilesDomain.ts"
 import { applyGiveawaySettings, readGiveawaySettings } from "./giveawaysStore.ts"
 import { applyReminderSettings, readReminderSettings } from "./remindersStore.ts"
-import { applyPublishingConfiguration } from "./publishing.ts"
 import { readAnalyticsSettings, writeAnalyticsEnabled } from "./analytics.ts"
 import { publicLockdownSettings, readLockdownSettings } from "./lockdownStore.ts"
 import { applyLockdownManagement } from "./lockdown.ts"
@@ -98,13 +97,6 @@ function createPresetCache(ctx: Read, serverId: string) {
         profile: () => once("profile", () => readProfileSettings(ctx, serverId)),
         giveaways: () => once("giveaways", () => readGiveawaySettings(ctx, serverId)),
         reminders: () => once("reminders", () => readReminderSettings(ctx, serverId)),
-        publishing: () =>
-            once("publishing", () =>
-                ctx.db
-                    .query("publishingSettings")
-                    .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                    .unique(),
-            ),
         analytics: () => once("analytics", () => readAnalyticsSettings(ctx, serverId)),
     }
 }
@@ -280,11 +272,6 @@ async function presetWork(
         const patch = differing("reminders", current, preset.reminders)
         if (patch) operation("reminders", { type: "settings", patch })
     }
-    if (preset.publishing) {
-        const row = await read.publishing()
-        const patch = differing("publishing", { enabled: row?.enabled ?? false }, preset.publishing)
-        if (patch) operation("publishing", { type: "settings", patch })
-    }
     if (preset.analytics) {
         const row = await read.analytics()
         const patch = differing("analytics", { enabled: row?.enabled ?? false }, preset.analytics)
@@ -386,8 +373,6 @@ export async function applyPreset(
                         await applyGiveawaySettings(ctx, identity.serverId, decode(GiveawaySettingsPatch, op.patch))
                     else if (family === "reminders")
                         await applyReminderSettings(ctx, identity.serverId, decode(ReminderSettingsPatch, op.patch))
-                    else if (family === "publishing")
-                        await applyPublishingConfiguration(ctx, identity.serverId, op, now)
                     else if (family === "lockdown")
                         await applyLockdownManagement(
                             ctx,

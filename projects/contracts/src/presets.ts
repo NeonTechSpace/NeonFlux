@@ -17,7 +17,6 @@ export const PresetFamily = Schema.Literals([
     "profile",
     "giveaways",
     "reminders",
-    "publishing",
     "analytics",
     "lockdown",
     "helpdesk",
